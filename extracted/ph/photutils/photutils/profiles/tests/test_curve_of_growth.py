@@ -121,7 +121,7 @@ class TestCurveOfGrowth:
         cg1.unnormalize()
         assert_allclose(cg1.profile, cg2.profile)
 
-        match = "invalid method, must be 'max' or 'sum'"
+        match = "method must be 'max' or 'sum', got 'invalid'"
         with pytest.raises(ValueError, match=match):
             cg1.normalize(method='invalid')
 
@@ -269,6 +269,25 @@ class TestCurveOfGrowth:
             result = cg.plot_error()
         assert result is None
 
+    @pytest.mark.skipif(not HAS_MATPLOTLIB, reason='matplotlib is required')
+    def test_plot_input_ax(self, profile_data):
+        """
+        Test the CurveOfGrowth plot methods with an input axes.
+        """
+        # matplotlib is an optional dependency
+        import matplotlib.pyplot as plt
+
+        xycen, data, error, _ = profile_data
+
+        radii = np.arange(1, 36)
+        cg = CurveOfGrowth(data, xycen, radii, error=error)
+        fig, ax = plt.subplots()
+        lines = cg.plot(ax=ax)
+        assert lines[0].axes is ax
+        poly = cg.plot_error(ax=ax)
+        assert poly.axes is ax
+        plt.close(fig)
+
     def test_repr(self, profile_data):
         """
         Test __repr__ output format.
@@ -277,11 +296,9 @@ class TestCurveOfGrowth:
 
         radii = np.arange(1, 36)
         cg = CurveOfGrowth(data, xycen, radii)
-        r = repr(cg)
-        assert 'CurveOfGrowth' in r
-        assert f'xycen={xycen}' in r
-        assert f'n_radii={len(radii)}' in r
-        assert 'normalized=False' in r
+        expected = ('<CurveOfGrowth(xycen=(50.0, 39.5), n_radii=35, '
+                    'normalized=False)>')
+        assert repr(cg) == expected
 
 
 class TestEnsquaredCurveOfGrowth:
@@ -397,7 +414,7 @@ class TestEnsquaredCurveOfGrowth:
         ecg1.unnormalize()
         assert_allclose(ecg1.profile, ecg2.profile)
 
-        match = "invalid method, must be 'max' or 'sum'"
+        match = "method must be 'max' or 'sum', got 'invalid'"
         with pytest.raises(ValueError, match=match):
             ecg1.normalize(method='invalid')
 
@@ -532,11 +549,9 @@ class TestEnsquaredCurveOfGrowth:
 
         half_sizes = np.arange(1, 36)
         ecg = EnsquaredCurveOfGrowth(data, xycen, half_sizes)
-        r = repr(ecg)
-        assert 'EnsquaredCurveOfGrowth' in r
-        assert f'xycen={xycen}' in r
-        assert f'n_half_sizes={len(half_sizes)}' in r
-        assert 'normalized=False' in r
+        expected = ('<EnsquaredCurveOfGrowth(xycen=(50.0, 39.5), '
+                    'n_half_sizes=35, normalized=False)>')
+        assert repr(ecg) == expected
 
 
 class TestEllipticalCurveOfGrowth:
@@ -664,7 +679,7 @@ class TestEllipticalCurveOfGrowth:
         ecg1.unnormalize()
         assert_allclose(ecg1.profile, ecg2.profile)
 
-        match = "invalid method, must be 'max' or 'sum'"
+        match = "method must be 'max' or 'sum', got 'invalid'"
         with pytest.raises(ValueError, match=match):
             ecg1.normalize(method='invalid')
 
@@ -724,7 +739,7 @@ class TestEllipticalCurveOfGrowth:
             EllipticalCurveOfGrowth(data, xycen, radii, axis_ratio=0.5,
                                     error=None, mask=None)
 
-        match = 'axis_ratio must be in the range 0 < axis_ratio <= 1'
+        match = r'axis_ratio must be a number in the range \(0, 1\]'
         radii = np.arange(1, 36)
         with pytest.raises(ValueError, match=match):
             EllipticalCurveOfGrowth(data, xycen, radii, axis_ratio=0.0)
@@ -732,6 +747,10 @@ class TestEllipticalCurveOfGrowth:
             EllipticalCurveOfGrowth(data, xycen, radii, axis_ratio=-0.5)
         with pytest.raises(ValueError, match=match):
             EllipticalCurveOfGrowth(data, xycen, radii, axis_ratio=1.5)
+
+        match = 'axis_ratio must be a real number'
+        with pytest.raises(TypeError, match=match):
+            EllipticalCurveOfGrowth(data, xycen, radii, axis_ratio=True)
 
         unit1 = u.Jy
         unit2 = u.km
@@ -807,13 +826,10 @@ class TestEllipticalCurveOfGrowth:
         radii = np.arange(1, 36)
         ecg = EllipticalCurveOfGrowth(data, xycen, radii, axis_ratio=0.5,
                                       theta=0.7)
-        r = repr(ecg)
-        assert 'EllipticalCurveOfGrowth' in r
-        assert f'xycen={xycen}' in r
-        assert f'n_radii={len(radii)}' in r
-        assert 'axis_ratio=0.5' in r
-        assert 'theta=0.7' in r
-        assert 'normalized=False' in r
+        expected = ('<EllipticalCurveOfGrowth(xycen=(50.0, 39.5), '
+                    'n_radii=35, axis_ratio=0.5, theta=0.7, '
+                    'normalized=False)>')
+        assert repr(ecg) == expected
 
 
 INTERP_CASES = [

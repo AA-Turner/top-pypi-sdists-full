@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
-from datetime import timedelta
+from collections.abc import Mapping
+from datetime import datetime, timedelta
 from typing import Literal, overload
 
 from pydantic_core import to_json
@@ -23,6 +24,7 @@ from pgqueuer.domain.models import utc_now
 from pgqueuer.domain.payload import EnqueuePayload
 from pgqueuer.domain.settings import DBSettings
 from pgqueuer.domain.types import (
+    Channel,
     CronEntrypoint,
     HealthCheckId,
     JobId,
@@ -169,7 +171,7 @@ class InMemoryQueries:
         entrypoint: str | list[str],
         payload: EnqueuePayload | list[bytes | None],
         priority: int | list[int] = 0,
-        execute_after: timedelta | None | list[timedelta | None] = None,
+        execute_after: timedelta | list[timedelta | None] | None = None,
         dedupe_key: str | list[str | None] | None = None,
         headers: dict[str, str] | list[dict[str, str] | None] | None = None,
         *,
@@ -363,8 +365,13 @@ class InMemoryQueries:
     async def queue_log(self) -> list[models.Log]:
         return self.logs.to_models()
 
-    async def update_heartbeat(self, job_ids: list[JobId]) -> None:
-        self.job_table.touch(job_ids, utc_now())
+    async def update_heartbeat(
+        self,
+        job_ids: list[JobId],
+        *,
+        queue_manager_id: QueueManagerId | None = None,
+    ) -> None:
+        self.job_table.touch(job_ids, utc_now(), queue_manager_id=queue_manager_id)
 
     async def job_status(
         self,
@@ -391,6 +398,10 @@ class InMemoryQueries:
             type="cancellation_event",
         )
         await self.driver.notify(self.settings.channel, event.model_dump_json())
+
+    @property
+    def channel(self) -> Channel:
+        return Channel(self.settings.channel)
 
     async def add_listener(self, channel: str, callback: NotifyCallback) -> None:
         await self.driver.add_listener(channel, callback)
@@ -419,8 +430,13 @@ class InMemoryQueries:
     ) -> list[models.Schedule]:
         return self.schedules.fetch(entrypoints)
 
-    async def set_schedule_queued(self, ids: set[ScheduleId]) -> None:
-        self.schedules.set_queued(ids)
+    async def set_schedule_queued(
+        self,
+        ids: set[ScheduleId],
+        *,
+        expected_updated: Mapping[ScheduleId, datetime] | None = None,
+    ) -> None:
+        self.schedules.set_queued(ids, expected_updated=expected_updated)
 
     async def update_schedule_heartbeat(self, ids: set[ScheduleId]) -> None:
         self.schedules.touch(ids)

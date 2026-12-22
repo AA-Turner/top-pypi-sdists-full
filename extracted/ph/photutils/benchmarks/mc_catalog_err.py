@@ -11,17 +11,19 @@ Two checks are run:
 
 * the covariance transport alone: pixel positions are drawn from a
   known pixel covariance, converted with the high-level WCS interface,
-  and their East and North scatter about the center is compared with
-  the errors that ``SourceCatalog`` transports to the sky with the
+  and their East and North scatter and East-North correlation about
+  the center are compared with the errors and correlation of the
+  covariance that ``SourceCatalog`` transports to the sky with the
   local WCS Jacobian, for several WCS types. The same transport serves
-  the isophotal, windowed, and quadratic sky centroid errors.
+  the isophotal, windowed, quadratic, and adaptive sky centroid errors
+  and error covariances.
 
 * end to end: a Gaussian source is simulated many times with Gaussian
   noise and measured with ``SourceCatalog`` given an ``error`` array
   and a sheared, anisotropic WCS. The scatter of the measured values
   is compared with the mean reported error for the isophotal,
-  windowed, and quadratic centroids in pixel and sky coordinates, and
-  for the segment and Kron fluxes.
+  windowed, quadratic, and adaptive centroids in pixel and sky
+  coordinates, and for the segment, Kron, and adaptive fluxes.
 
 The end-to-end check is sensitive to the handling of negative pixels.
 ``SourceCatalog`` zeroes negative data values within a segment before
@@ -44,6 +46,14 @@ realization. The reported error propagates the ``error`` array over
 the aperture of that realization only. At the default signal-to-noise
 ratio, the aperture varies little and the ratio stays close to one.
 
+The adaptive centroid and flux errors are the linear propagation of
+the ``error`` array through the converged adaptive moments fit,
+including the response of the fitted weight function to the noise.
+They agree at the default amplitude and at ``--amplitude 20``. With a
+``detection_catalog``, the forced ``flux_adaptive_err`` instead holds
+the weight fixed, like the Kron apertures of a detection catalog, so
+it does not include the noise of the detection image.
+
 Run ``python benchmarks/mc_catalog_err.py --help`` to see the
 available options.
 """
@@ -57,8 +67,8 @@ from astropy.coordinates import SkyCoord
 from astropy.wcs import WCS
 from bench_helpers import print_environment
 
-from photutils.datasets import make_gwcs
 from photutils.segmentation import SegmentationImage, SourceCatalog
+from photutils.simulation import make_gwcs
 from photutils.utils._optional_deps import HAS_GWCS
 
 ARCSEC_PER_RAD = 3600.0 * np.degrees(1)
@@ -74,11 +84,13 @@ PIX_XY = np.array([12.3, 27.6])
 # with East/North errors.
 CENTROID_KINDS = (('centroid', 'isophotal'),
                   ('centroid_win', 'windowed'),
-                  ('centroid_quad', 'quadratic'))
+                  ('centroid_quad', 'quadratic'),
+                  ('centroid_adaptive', 'adaptive'))
 
 # The (value, error) flux property pairs checked end to end
 FLUX_KINDS = (('segment_flux', 'segment_flux_err'),
-              ('kron_flux', 'kron_flux_err'))
+              ('kron_flux', 'kron_flux_err'),
+              ('flux_adaptive', 'flux_adaptive_err'))
 
 
 def make_tan_wcs(cd_arcsec, *, ctype=('RA---TAN', 'DEC--TAN'),
@@ -167,7 +179,7 @@ def make_wcs_cases(shape):
                                    crval=(10.0, 89.9))),
     ]
     if HAS_GWCS:
-        cases.append(('gwcs', make_gwcs(shape)))
+        cases.append(('gwcs', make_gwcs(shape, position_angle=60 * u.deg)))
     return cases
 
 
@@ -199,7 +211,8 @@ def tangent_offsets(center, coords):
 
 def check_transport(*, n_draw=400_000, seed=0):
     """
-    Compare the transported sky errors with a Monte Carlo scatter.
+    Compare the transported sky errors and East-North correlation with
+    a Monte Carlo scatter.
 
     Parameters
     ----------
@@ -217,13 +230,17 @@ def check_transport(*, n_draw=400_000, seed=0):
 
     print('\n== Covariance transport (reported vs Monte Carlo, arcsec) ==')
     print(f'{"WCS":>14}{"East":>10}{"MC":>10}{"ratio":>8}'
-          f'{"North":>10}{"MC":>10}{"ratio":>8}')
+          f'{"North":>10}{"MC":>10}{"ratio":>8}'
+          f'{"rho":>8}{"MC":>8}{"diff":>8}')
     precision = 1.0 / np.sqrt(2.0 * n_draw)
     worst = 0.0
+    worst_rho = 0.0
     for name, wcs in make_wcs_cases(shape):
         cat = SourceCatalog(data, segm, wcs=wcs)
-        err = cat._sky_err_from_cov(PIX_COV[np.newaxis], PIX_XY[np.newaxis])
-        err = err.to_value(u.arcsec)[0]
+        cov = cat._sky_covariance(PIX_COV[np.newaxis], PIX_XY[np.newaxis])
+        cov = cov.to_value(u.arcsec**2)[0]
+        err = np.sqrt(np.diag(cov))
+        rho = cov[0, 1] / (err[0] * err[1])
         draws = rng.multivariate_normal(PIX_XY, PIX_COV, size=n_draw)
         center = wcs.pixel_to_world(*PIX_XY)
         coords = wcs.pixel_to_world(draws[:, 0], draws[:, 1])
@@ -231,10 +248,17 @@ def check_transport(*, n_draw=400_000, seed=0):
         mc = np.array([east.std(ddof=1), north.std(ddof=1)])
         ratio = mc / err
         worst = max(worst, np.abs(ratio - 1.0).max())
+        mc_rho = np.corrcoef(east, north)[0, 1]
+        # The standard error of a sample correlation coefficient
+        rho_precision = (1.0 - rho**2) / np.sqrt(n_draw)
+        worst_rho = max(worst_rho, abs(mc_rho - rho) / rho_precision)
         print(f'{name:>14}{err[0]:10.5f}{mc[0]:10.5f}{ratio[0]:8.4f}'
-              f'{err[1]:10.5f}{mc[1]:10.5f}{ratio[1]:8.4f}')
+              f'{err[1]:10.5f}{mc[1]:10.5f}{ratio[1]:8.4f}'
+              f'{rho:8.4f}{mc_rho:8.4f}{mc_rho - rho:8.4f}')
     print(f'Monte Carlo precision of a standard deviation: {precision:.4f}. '
           f'Worst |ratio - 1|: {worst:.4f} ({worst / precision:.1f} sigma).')
+    print('Worst East-North correlation difference: '
+          f'{worst_rho:.1f} sigma.')
 
 
 def measure(cat):
@@ -262,8 +286,8 @@ def measure(cat):
                     skycoord.ra.deg, skycoord.dec.deg,
                     getattr(cat, f'x_{kind}_err')[0],
                     getattr(cat, f'y_{kind}_err')[0],
-                    getattr(cat, f'sky_{kind}_ra_err')[0].to_value(u.arcsec),
-                    getattr(cat, f'sky_{kind}_dec_err')[0].to_value(u.arcsec)))
+                    getattr(cat, f'sky_{kind}_lon_err')[0].to_value(u.arcsec),
+                    getattr(cat, f'sky_{kind}_lat_err')[0].to_value(u.arcsec)))
     for value, err in FLUX_KINDS:
         row.extend((getattr(cat, value)[0], getattr(cat, err)[0]))
     return row

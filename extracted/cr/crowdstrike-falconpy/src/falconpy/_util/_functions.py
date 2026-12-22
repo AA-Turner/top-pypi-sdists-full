@@ -294,7 +294,8 @@ def calc_content_return(resp: requests.Response,
         except JSONDecodeError:
             if api_method != "HEAD":
                 # It says JSON in the headers but it came back to us as a binary string.
-                json_resp = loads(resp.content.decode("ascii"))
+                # JSON is UTF-8 (RFC 8259); malformed content falls through to the non-JSON handler. [Issue #1298]
+                json_resp = loads(resp.content.decode("utf-8", errors="replace"))
         finally:
             # Default behavior is to return results as a standardized dictionary.
             returned = Result(status_code=resp.status_code,
@@ -764,7 +765,13 @@ def process_service_request(calling_object: ServiceClass,  # pylint: disable=R09
                 base_url = f"https://{ContainerBaseURL[base].value}"
                 container = True
     # Handle any provided PATH variables, should happen before query string argument abstraction.
-    target_url = handle_path_variables(passed=kwargs, route_url=f"{base_url}{target_endpoint[2]}")
+    try:
+        target_url = handle_path_variables(passed=kwargs, route_url=f"{base_url}{target_endpoint[2]}")
+    except PayloadValidationError as invalid_path:
+        # Refused path values are returned like payload validation failures. [Issue #1533]
+        if calling_object.log:
+            calling_object.log.error(invalid_path.message)
+        return invalid_path.result
     # Retrieve our keyword arguments
     passed_keywords = kwargs.get("keywords", {})  # Changed from None in v1.3.3
     passed_params = kwargs.get("params", None)
@@ -812,8 +819,18 @@ def encode_path_segment(value: Any) -> str:
     the forward slash -- so a caller supplied value cannot introduce additional
     path segments or dot-segment sequences that the HTTP client would later
     normalize into a different, unintended API route.
+
+    A value that is itself a dot segment ("." or "..") contains nothing to
+    escape, and escaping the dots does not help because the HTTP client decodes
+    them again before it normalizes the path. Such a value is never a valid
+    identifier, so it is refused with a PayloadValidationError, which callers
+    return as a standard 400 error result.
     """
-    return quote(str(value), safe="")
+    encoded = quote(str(value), safe="")
+    if encoded in (".", ".."):
+        raise PayloadValidationError(f"'{encoded}' is not a valid value for a path parameter.")
+
+    return encoded
 
 
 def handle_path_variables(passed: dict, route_url: str):

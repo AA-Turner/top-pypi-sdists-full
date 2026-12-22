@@ -23,6 +23,7 @@ from contextlib import contextmanager
 
 import litellm
 
+from agntspace.llm import ollama_readiness
 from agntspace.llm.base import (
     LLMError,
     LLMProvider,
@@ -41,6 +42,7 @@ from agntspace.llm.ollama_context import (
     probe_fit_ceiling,
 )
 from agntspace.llm.ollama_discovery import OLLAMA_BASE, release_other_ollama_models
+from agntspace.llm.ollama_readiness import DEFAULT_READINESS, ReadinessPolicy
 from agntspace.llm.progress import notify_llm_progress
 
 log = logging.getLogger(__name__)
@@ -894,11 +896,15 @@ class UniversalProvider(LLMProvider):
         thinking_config: dict | None = None,
         structured_outputs_config: dict | None = None,
         ollama_context: ContextPolicy | None = None,
+        ollama_readiness: ReadinessPolicy | None = None,
     ) -> None:
         self._model = model
         # Local context sizing (``models.yaml -> ollama.context``, read by the
         # factory). No-op for cloud providers.
         self._ollama_context: ContextPolicy = ollama_context or DEFAULT_POLICY
+        # Load-before-ask and the first-response deadline
+        # (``models.yaml -> ollama.readiness``, llm/ollama_readiness.py).
+        self._ollama_readiness: ReadinessPolicy = ollama_readiness or DEFAULT_READINESS
         self._api_key = api_key
         self._api_base = api_base
         self._fallback_model = fallback_model
@@ -1132,27 +1138,7 @@ class UniversalProvider(LLMProvider):
         if not effective_model.startswith("ollama/"):
             return {}
         out: dict = {"keep_alive": keep_alive}
-        # Estimate prompt tokens with the measured ratios in
-        # ``models.yaml -> ollama.context`` (see llm/ollama_context.py). The
-        # old flat three characters per token over-counted qwen by 40-57% and
-        # sent an 8,372-token chat prompt with a 32,768 context, which did
-        # not fit the GPU.
-        texts: list[str] = []
-        image_count = 0
-        for message in msgs:
-            content = message.get("content", "")
-            texts.extend(UniversalProvider._content_texts(content))
-            image_count += UniversalProvider._content_image_count(content)
-        if tools:
-            # Native tools occupy the same context as messages. The module
-            # budget alone can exceed 8K tokens before any history is added.
-            import json
-
-            texts.append(json.dumps(tools, ensure_ascii=False))
-        prompt_tokens = (
-            sum(estimate_text_tokens(text, policy) for text in texts)
-            + image_count * UniversalProvider._OLLAMA_IMAGE_TOKEN_ALLOWANCE
-        )
+        prompt_tokens = UniversalProvider._ollama_prompt_tokens(msgs, tools, policy)
         # ALWAYS set num_ctx (snapped to a stable bucket) — leaving it unset for
         # short prompts and explicit for long ones would itself flip the resident
         # context (unset==4096 vs explicit 8192), triggering the very reload we're
@@ -1198,6 +1184,37 @@ class UniversalProvider(LLMProvider):
             out["think"] = bool(think)
         return out
 
+    @staticmethod
+    def _ollama_prompt_tokens(
+        msgs: list[dict],
+        tools: list[dict] | None,
+        policy: ContextPolicy,
+    ) -> int:
+        """Estimated prompt tokens for an Ollama call: messages, images, tools.
+
+        Uses the measured ratios in ``models.yaml -> ollama.context`` (see
+        llm/ollama_context.py). The old flat three characters per token
+        over-counted qwen by 40-57% and sent an 8,372-token chat prompt with a
+        32,768 context, which did not fit the GPU. The context size and the
+        first-response deadline both read this one estimate.
+        """
+        texts: list[str] = []
+        image_count = 0
+        for message in msgs:
+            content = message.get("content", "")
+            texts.extend(UniversalProvider._content_texts(content))
+            image_count += UniversalProvider._content_image_count(content)
+        if tools:
+            # Native tools occupy the same context as messages. The module
+            # budget alone can exceed 8K tokens before any history is added.
+            import json
+
+            texts.append(json.dumps(tools, ensure_ascii=False))
+        return (
+            sum(estimate_text_tokens(text, policy) for text in texts)
+            + image_count * UniversalProvider._OLLAMA_IMAGE_TOKEN_ALLOWANCE
+        )
+
     async def _ollama_call_kwargs(
         self,
         effective_model: str,
@@ -1206,12 +1223,16 @@ class UniversalProvider(LLMProvider):
         *,
         keep_alive: str | int,
         tools: list[dict] | None = None,
+        stream: bool = False,
     ) -> dict:
         """``_ollama_kwargs`` with this provider's context policy and the
         largest context the model can use without leaving the GPU.
 
         Every LLM call to Ollama goes through here, so chat, tool rounds and
-        background work size their context the same way.
+        background work size their context the same way. It also makes sure
+        the model is loaded with that context before the request is sent, and
+        for a streamed call (``stream=True``) sets ``timeout`` to a
+        first-response deadline that fits the prompt (llm/ollama_readiness.py).
         """
         if not effective_model.startswith("ollama/"):
             return {}
@@ -1227,11 +1248,43 @@ class UniversalProvider(LLMProvider):
                 buckets=self._OLLAMA_NUM_CTX_BUCKETS,
                 gpu_total_mb=_gpu_total_vram_mb,
             )
-        return self._ollama_kwargs(
+        out = self._ollama_kwargs(
             effective_model, msgs, max_tokens,
             keep_alive=keep_alive, tools=tools,
             policy=policy, fit_ceiling=ceiling,
         )
+        readiness = getattr(self, "_ollama_readiness", DEFAULT_READINESS)
+        num_ctx = out.get("num_ctx")
+        # Loading needs the context the request will ask for; without one the
+        # request itself decides how Ollama loads the model.
+        if not readiness.enabled or not isinstance(num_ctx, int):
+            return out
+        bare = effective_model.removeprefix("ollama/")
+        try:
+            await ollama_readiness.ensure_loaded(
+                bare,
+                api_base=self._effective_api_base(effective_model) or OLLAMA_BASE,
+                num_ctx=num_ctx,
+                keep_alive=keep_alive,
+                timeout_s=readiness.load_timeout_s,
+            )
+        except ollama_readiness.LocalModelLoadTimeout as exc:
+            raise LLMError(
+                f"The local model {bare} did not finish loading within "
+                f"{exc.seconds:.0f} seconds. The computer may be short of memory.",
+                provider="ollama",
+                model=effective_model,
+                original=exc,
+                retryable=True,
+            ) from exc
+        if stream:
+            out["timeout"] = ollama_readiness.first_response_timeout(
+                self._ollama_prompt_tokens(msgs, tools, policy),
+                fits_gpu=ceiling is not None and num_ctx <= ceiling,
+                policy=readiness,
+                cap=LOCAL_HTTP_TIMEOUT_SECONDS,
+            )
+        return out
 
     def _effective_api_base(self, effective_model: str) -> str | None:
         """Return the api_base LiteLLM should use for this specific call.
@@ -1903,7 +1956,7 @@ class UniversalProvider(LLMProvider):
 
         extra_kwargs = await self._ollama_call_kwargs(
             effective_model, msgs, max_tokens, keep_alive=self._keep_alive,
-            tools=oai_tools,
+            tools=oai_tools, stream=True,
         )
         extra_kwargs.update(self._thinking_kwargs(effective_model))
 
@@ -2058,7 +2111,7 @@ class UniversalProvider(LLMProvider):
         # long Ollama prompts AND missing the keep_alive perf win.
         extra_kwargs = await self._ollama_call_kwargs(
             effective_model, msgs, max_tokens,
-            keep_alive=self._keep_alive,
+            keep_alive=self._keep_alive, stream=True,
         )
         # Adaptive thinking (P1). Thinking deltas stream as litellm
         # ``reasoning_content`` (not ``delta.content``) so the chunk parser

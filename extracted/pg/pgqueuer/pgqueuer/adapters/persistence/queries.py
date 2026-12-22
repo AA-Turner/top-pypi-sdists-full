@@ -1,11 +1,10 @@
 from __future__ import annotations
 
-import asyncio
 import dataclasses
 import logging
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncGenerator, Generator, Mapping
 from contextlib import asynccontextmanager, contextmanager
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Literal, overload
 
 if TYPE_CHECKING:
@@ -44,7 +43,7 @@ def is_unique_violation(exc: Exception) -> bool:
 
 
 @contextmanager
-def raising_duplicate_job(dedupe_key: list[str | None]) -> Iterator[None]:
+def raising_duplicate_job(dedupe_key: list[str | None]) -> Generator[None, None, None]:
     try:
         yield
     except Exception as e:
@@ -199,7 +198,7 @@ class Queries:
             )
 
     @asynccontextmanager
-    async def schema_lock(self) -> AsyncIterator[None]:
+    async def schema_lock(self) -> AsyncGenerator[None, None]:
         """Serialize upgrades of this installation against each other.
 
         Session-scoped, since the statements cannot share a transaction, so it
@@ -401,7 +400,7 @@ class Queries:
         entrypoint: str | list[str],
         payload: EnqueuePayload | list[bytes | None],
         priority: int | list[int] = 0,
-        execute_after: timedelta | None | list[timedelta | None] = None,
+        execute_after: timedelta | list[timedelta | None] | None = None,
         dedupe_key: str | list[str | None] | None = None,
         headers: dict[str, str] | list[dict[str, str] | None] | None = None,
         *,
@@ -481,16 +480,14 @@ class Queries:
         """
         # The log query writes one row per input id, so each id must occur once.
         unique_ids = list(dict.fromkeys(ids))
-        await asyncio.gather(
-            self.driver.execute(
-                self.qbq.build_log_job_query(),
-                unique_ids,
-                ["canceled"] * len(unique_ids),
-                [None] * len(unique_ids),
-                [None] * len(unique_ids),
-            ),
-            self.notify_job_cancellation(ids),
+        await self.driver.execute(
+            self.qbq.build_log_job_query(),
+            unique_ids,
+            ["canceled"] * len(unique_ids),
+            [None] * len(unique_ids),
+            [None] * len(unique_ids),
         )
+        await self.notify_job_cancellation(ids)
 
     async def queue_size(self) -> list[models.QueueStatistics]:
         """Per-(entrypoint, priority, status) queue counts."""
@@ -638,6 +635,10 @@ class Queries:
             ).model_dump_json(),
         )
 
+    @property
+    def channel(self) -> types.Channel:
+        return types.Channel(self.settings.channel)
+
     async def add_listener(self, channel: str, callback: NotifyCallback) -> None:
         await self.driver.add_listener(channel, callback)
 
@@ -657,10 +658,16 @@ class Queries:
             ).model_dump_json(),
         )
 
-    async def update_heartbeat(self, job_ids: list[types.JobId]) -> None:
+    async def update_heartbeat(
+        self,
+        job_ids: list[types.JobId],
+        *,
+        queue_manager_id: QueueManagerId | None = None,
+    ) -> None:
         await self.driver.execute(
             self.qbq.build_update_heartbeat_query(),
             list(set(job_ids)),
+            queue_manager_id,
         )
 
     async def insert_schedule(
@@ -688,10 +695,20 @@ class Queries:
             )
         ]
 
-    async def set_schedule_queued(self, ids: set[types.ScheduleId]) -> None:
+    async def set_schedule_queued(
+        self,
+        ids: set[types.ScheduleId],
+        *,
+        expected_updated: Mapping[types.ScheduleId, datetime] | None = None,
+    ) -> None:
+        id_list = list(ids)
+        updated_list = [
+            expected_updated.get(sid) if expected_updated is not None else None for sid in id_list
+        ]
         await self.driver.execute(
             self.qbs.build_set_schedule_queued_query(),
-            list(ids),
+            id_list,
+            updated_list,
         )
 
     async def update_schedule_heartbeat(self, ids: set[types.ScheduleId]) -> None:
@@ -974,7 +991,7 @@ class SyncQueries:
         entrypoint: str | list[str],
         payload: EnqueuePayload | list[bytes | None],
         priority: int | list[int] = 0,
-        execute_after: timedelta | None | list[timedelta | None] = None,
+        execute_after: timedelta | list[timedelta | None] | None = None,
         dedupe_key: str | list[str | None] | None = None,
         headers: dict[str, str] | list[dict[str, str] | None] | None = None,
         *,

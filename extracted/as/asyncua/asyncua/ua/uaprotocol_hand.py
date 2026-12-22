@@ -1,7 +1,7 @@
 import struct
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Self
 
 from asyncua.common import utils
 from asyncua.ua import uaprotocol_auto as auto
@@ -54,8 +54,8 @@ class ChunkType(bytes, Enum):
 
 @dataclass(slots=False)
 class Header:
-    MessageType: MessageType = None
-    ChunkType: ChunkType = None
+    MessageType: uatypes.Nullable[MessageType] = None
+    ChunkType: uatypes.Nullable[ChunkType] = None
     ChannelId: int = 0
     body_size = 0
     packet_size = 0
@@ -87,15 +87,15 @@ class Acknowledge:
 @dataclass(slots=True)
 class AsymmetricAlgorithmHeader:
     SecurityPolicyURI: uatypes.String = "http://opcfoundation.org/UA/SecurityPolicy#None"
-    SenderCertificate: uatypes.ByteString = None
-    ReceiverCertificateThumbPrint: uatypes.ByteString = None
+    SenderCertificate: uatypes.Nullable[uatypes.ByteString] = None
+    ReceiverCertificateThumbPrint: uatypes.Nullable[uatypes.ByteString] = None
 
     def __str__(self) -> str:
-        len(self.SenderCertificate) if self.SenderCertificate is not None else None
+        size1 = len(self.SenderCertificate) if self.SenderCertificate is not None else None
         size2 = len(self.ReceiverCertificateThumbPrint) if self.ReceiverCertificateThumbPrint is not None else None
         return (
             f"{self.__class__.__name__}(SecurityPolicy:{self.SecurityPolicyURI},"
-            f" certificatesize:{size2}, receiverCertificatesize:{size2} )"
+            f" certificatesize:{size1}, receiverCertificatesize:{size2} )"
         )
 
     __repr__ = __str__
@@ -112,8 +112,8 @@ class SymmetricAlgorithmHeader:
 
 @dataclass(slots=True)
 class SequenceHeader:
-    SequenceNumber: uatypes.UInt32 = None
-    RequestId: uatypes.UInt32 = None
+    SequenceNumber: uatypes.UInt32 = 0
+    RequestId: uatypes.UInt32 = 0
 
     @staticmethod
     def max_size() -> int:
@@ -164,7 +164,7 @@ class ObjectTypeAttributes(auto.ObjectTypeAttributes):
 
 @dataclass(slots=True)
 class VariableAttributes(auto.VariableAttributes):
-    ArrayDimensions: list[uatypes.UInt32] = None
+    ArrayDimensions: uatypes.Nullable[list[uatypes.UInt32]] = None
     Historizing: uatypes.Boolean = False
     AccessLevel: uatypes.Byte = auto.AccessLevel.CurrentRead.mask
     UserAccessLevel: uatypes.Byte = auto.AccessLevel.CurrentRead.mask
@@ -237,7 +237,9 @@ class ReferenceTypeAttributes(auto.ReferenceTypeAttributes):
 # maybe it will be part of spec in 1.05??? no ideas
 @dataclass(slots=True)
 class DataTypeAttributes(auto.DataTypeAttributes):
-    DataTypeDefinition: uatypes.ExtensionObject = field(default_factory=auto.ExtensionObject)
+    DataTypeDefinition: uatypes.ExtensionObjectField[auto.DataTypeDefinition] = field(
+        default_factory=auto.ExtensionObject
+    )
 
     def __post_init__(self) -> None:
         setattr(
@@ -280,6 +282,14 @@ class ViewAttributes(auto.ViewAttributes):
 @dataclass(slots=True)
 class Argument(auto.Argument):
     ValueRank: auto.Int32 = -1
+
+    @classmethod
+    def scalar(cls, datatype: uatypes.NodeId, name: str | None = None) -> Self:
+        return cls(Name=name, DataType=datatype, ValueRank=uatypes.ValueRank.Scalar)
+
+    @classmethod
+    def array(cls, datatype: uatypes.NodeId, name: str | None = None) -> Self:
+        return cls(Name=name, DataType=datatype, ValueRank=uatypes.ValueRank.OneDimension, ArrayDimensions=[0])
 
 
 @dataclass(slots=True)

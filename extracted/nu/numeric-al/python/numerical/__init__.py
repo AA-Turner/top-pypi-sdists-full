@@ -98,7 +98,7 @@ def _beside(ours, theirs):
                 {"__module__": ours.__module__, "__doc__": ours.__doc__, "__reduce__": reduce})
 
 
-__version__ = "2026.12.13"
+__version__ = "2026.12.15"
 
 def set_num_threads(n):
     """Cap the threads a kernel uses at `n`, the caller's included; ``0`` lifts the cap. At ``1`` no thread is
@@ -482,7 +482,7 @@ def _broadcast_shape(shapes):
         wide = {extent for extent in extents if extent != 1}
         if len(wide) > 1:
             raise IndexError("shape mismatch: indexing arrays could not be broadcast together with shapes "
-                             + " ".join(str(tuple(shape)) for shape in shapes))
+                             + "".join(_numpy_shape(shape) + " " for shape in shapes))
         out.append(wide.pop() if wide else 1)
     return tuple(out)
 
@@ -2989,6 +2989,11 @@ def qr(a, mode="reduced", *, pivoting=False, overwrite_a=False, lwork=None, chec
     return _QRResult(*_borrowed("qr", _qr, a, mode))
 
 
+def _numpy_shape(shape):
+    """`shape` as NumPy's messages print one: ``(2,3)``, ``(3,)``, ``()``, no space."""
+    return "(" + ",".join(str(extent) for extent in shape) + ("," if len(shape) == 1 else "") + ")"
+
+
 def _tensor(x):
     """`x` as a Tensor for a function that moves elements: :func:`asarray`'s, a bool array-like kept bool, as NumPy's."""
     return x if isinstance(x, Tensor) else asarray(x)
@@ -4964,7 +4969,7 @@ def squeeze(a, axis=None):
     else:
         drop = set(_resolved_axes(a, axis, "squeeze"))
         if _builtins.any(shape[k] != 1 for k in drop):
-            raise ValueError("squeeze: cannot select an axis to squeeze out which has size not equal to one")
+            raise ValueError("cannot select an axis to squeeze out which has size not equal to one")
     return reshape(a, tuple(extent for k, extent in enumerate(shape) if k not in drop)) if drop else a
 
 
@@ -7309,10 +7314,11 @@ def broadcast_to(array, shape):
     shape = _shape(shape)
     if _builtins.any(extent < 0 for extent in shape):
         raise ValueError("all elements of broadcast shape must be non-negative")
-    if len(a.shape) > len(shape) or _builtins.any(
-            have not in (1, want) for have, want in zip(reversed(a.shape), reversed(shape))):
+    if len(a.shape) > len(shape):
+        raise ValueError("input operand has more dimensions than allowed by the axis remapping")
+    if _builtins.any(have not in (1, want) for have, want in zip(reversed(a.shape), reversed(shape))):
         raise ValueError("operands could not be broadcast together with remapped shapes [original->remapped]: "
-                         f"{a.shape} and requested shape {shape}")
+                         f"{_numpy_shape(a.shape)}  and requested shape {_numpy_shape(shape)}")
     if a.shape == shape:
         return a
     return _numerical._broadcast_to(a, shape)
@@ -8500,7 +8506,7 @@ def _pad_pairs(x, rank, as_index=False):
     shape = (1,) * (2 - len(shape)) + tuple(shape)
     if len(shape) > 2 or shape[0] not in (1, rank) or shape[1] not in (1, 2):
         raise ValueError("operands could not be broadcast together with remapped shapes [original->remapped]: "
-                         f"{tuple(shape)} and requested shape ({rank},2)")
+                         f"{_numpy_shape(shape)}  and requested shape ({rank},2)")
     return [tuple(values[(i if shape[0] != 1 else 0) * shape[1] + (j if shape[1] != 1 else 0)] for j in range(2))
             for i in range(rank)]
 
@@ -10639,7 +10645,10 @@ class ndindex:
     def __init__(self, *shape):
         if len(shape) == 1 and isinstance(shape[0], tuple):
             shape = shape[0]
-        self._indices = _itertools.product(*(range(_operator.index(length)) for length in shape))
+        lengths = [_operator.index(length) for length in shape]
+        if _builtins.any(length < 0 for length in lengths):
+            raise ValueError("negative dimensions are not allowed")
+        self._indices = _itertools.product(*map(range, lengths))
 
     def __iter__(self):
         return self
@@ -10742,27 +10751,41 @@ def piecewise(x, condlist, funclist, *args, **kw):
 
 
 class _Grid:
-    """``numpy.mgrid`` and ``numpy.ogrid``: slices to coordinate tensors, ``start:stop:step`` as :func:`arange`,
-    ``start:stop:n j`` (a complex step) as ``n`` points from `start` to `stop` inclusive (:func:`linspace`); int64
-    where every bound and step is an integer, float64 otherwise. Several slices give the dense grid stacked (mgrid) or
-    the open one (ogrid, a tuple of tensors each along its axis); one slice its vector."""
+    """``numpy.mgrid`` and ``numpy.ogrid``: slices to coordinate tensors, ``start:stop:step`` as :func:`arange` has them,
+    ``start:stop:n j`` (a complex step) as `n` points from `start` to `stop` inclusive; int64 where every bound and step
+    is an integer. Several slices give the dense grid stacked (mgrid) or the open one (ogrid, a tuple of tensors each
+    along its axis), each point ``k * step + start``; one slice its vector."""
 
     def __init__(self, sparse):
         self._sparse = sparse
+
+    @staticmethod
+    def _counts(step):
+        """Whether `step` is a complex number, the count of points."""
+        return isinstance(step, _numbers.Complex) and not isinstance(step, _numbers.Real)
+
+    @classmethod
+    def _axis(cls, start, stop, step):
+        """The count of points of a slice, and the distance between them."""
+        if not cls._counts(step):
+            return _math.ceil((stop - start) / step), step
+        count = int(_builtins.abs(step))
+        return count, 1 if count == 1 else (stop - start) / float(count - 1)
 
     def __getitem__(self, key):
         keys = key if isinstance(key, tuple) else (key,)
         if not _builtins.all(isinstance(k, slice) for k in keys):
             raise TypeError("a grid is indexed by slices, as numpy.mgrid's and numpy.ogrid's")
-        floating = _builtins.any(isinstance(v, (float, complex)) for k in keys for v in (k.start, k.stop, k.step))
-        dtype = "float64" if floating else "int64"
-        vectors = []
-        for k in keys:
-            start = 0 if k.start is None else k.start
-            if isinstance(k.step, complex):
-                vectors.append(linspace(start, k.stop, int(_builtins.abs(k.step)), dtype=dtype))
-            else:
-                vectors.append(arange(start, k.stop, 1 if k.step is None else k.step, dtype=dtype))
+        # an integer of any width as Python's: the grid is int64
+        slices = [tuple(int(v) if isinstance(v, _numbers.Integral) else v
+                        for v in (0 if k.start is None else k.start, k.stop, 1 if k.step is None else k.step)) for k in keys]
+        if not isinstance(key, tuple) and not self._counts(key.step):
+            return arange(*slices[0])
+        dtype = result_type(0, *(_builtins.abs(v) if self._counts(v) else v for bounds in slices for v in bounds))
+        axes = [(bounds[0], *self._axis(*bounds)) for bounds in slices]
+        if not self._sparse and _builtins.any(count < 0 for _, count, _ in axes):
+            raise ValueError("negative dimensions are not allowed")
+        vectors = [arange(count, dtype=dtype) * step + start for start, count, step in axes]
         if not isinstance(key, tuple):
             return vectors[0]
         if self._sparse:

@@ -452,13 +452,6 @@ pub(crate) enum SessionStatus {
     Failed,
 }
 
-#[derive(Clone, Copy, Debug, Serialize, PartialEq)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum PendingCompletionPurpose {
-    Agent,
-    Compaction,
-}
-
 #[derive(Clone, Debug, Serialize, PartialEq)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub(crate) enum PendingActionInspection {
@@ -468,7 +461,7 @@ pub(crate) enum PendingActionInspection {
         grant_key: String,
     },
     Completion {
-        purpose: PendingCompletionPurpose,
+        purpose: CompletionPurpose,
         action_id: String,
     },
     RuntimeBuiltinToolCall {

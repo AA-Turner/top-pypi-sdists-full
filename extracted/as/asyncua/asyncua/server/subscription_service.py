@@ -13,10 +13,12 @@ from asyncua import ua
 from asyncua.common import uamethod, utils
 
 from .address_space import AddressSpace
-from .internal_subscription import InternalSubscription
+from .internal_subscription import InternalSubscription, UserIdentity
 from .monitored_item_service import ReadDenial
 
 if TYPE_CHECKING:
+    from asyncua.common.events import Event
+
     from .internal_server import InternalServer
 
 
@@ -41,6 +43,7 @@ class SubscriptionService:
         callback: Callable[..., Any],
         session_id: ua.NodeId,
         request_callback: Callable[..., Any] | None = None,
+        user_identity: UserIdentity | None = None,
     ) -> ua.CreateSubscriptionResult:
         self.logger.info("create subscription")
         max_subs = self.iserver.max_subscriptions if self.iserver else 1_000
@@ -66,9 +69,12 @@ class SubscriptionService:
             max_queue_size=max_queue_size,
             publishing_enabled=params.PublishingEnabled,
             max_notifications_per_publish=params.MaxNotificationsPerPublish,
+            user_identity=user_identity,
         )
         await internal_sub.start()
         self.subscriptions[result.SubscriptionId] = internal_sub
+        if self.iserver is not None:
+            self.iserver.diagnostics.on_subscription_created()
         return result
 
     def _clamp_lifetime_count(self, requested: int) -> int:
@@ -83,35 +89,46 @@ class SubscriptionService:
         cap = self.iserver.max_keep_alive_count
         return min(requested, cap) if requested > 0 else cap
 
-    def modify_subscription(self, params: ua.ModifySubscriptionParameters) -> ua.ModifySubscriptionResult:
+    def _find_owned_subscription(self, subscription_id: int, session_id: ua.NodeId) -> InternalSubscription | None:
+        sub = self.subscriptions.get(subscription_id)
+        if sub is None or sub.session_id != session_id:
+            return None
+        return sub
+
+    def _get_owned_subscription(self, subscription_id: int, session_id: ua.NodeId) -> InternalSubscription:
+        sub = self._find_owned_subscription(subscription_id, session_id)
+        if sub is None:
+            raise utils.ServiceError(ua.StatusCodes.BadSubscriptionIdInvalid)
+        return sub
+
+    def modify_subscription(
+        self, params: ua.ModifySubscriptionParameters, session_id: ua.NodeId
+    ) -> ua.ModifySubscriptionResult:
         self.logger.info("modify subscription")
         result = ua.ModifySubscriptionResult()
-        try:
-            sub = self.subscriptions[params.SubscriptionId]
-            sub.max_notifications_per_publish = params.MaxNotificationsPerPublish
-            if params.RequestedPublishingInterval > 0 and sub.data.RevisedPublishingInterval > 0:
-                sub.data.RevisedPublishingInterval = params.RequestedPublishingInterval
-            if params.RequestedLifetimeCount > 0:
-                sub.data.RevisedLifetimeCount = self._clamp_lifetime_count(params.RequestedLifetimeCount)
-            if params.RequestedMaxKeepAliveCount > 0:
-                sub.data.RevisedMaxKeepAliveCount = self._clamp_keep_alive_count(params.RequestedMaxKeepAliveCount)
-            result.RevisedPublishingInterval = sub.data.RevisedPublishingInterval
-            result.RevisedLifetimeCount = sub.data.RevisedLifetimeCount
-            result.RevisedMaxKeepAliveCount = sub.data.RevisedMaxKeepAliveCount
+        sub = self._get_owned_subscription(params.SubscriptionId, session_id)
+        sub.max_notifications_per_publish = params.MaxNotificationsPerPublish
+        if params.RequestedPublishingInterval > 0 and sub.data.RevisedPublishingInterval > 0:
+            sub.data.RevisedPublishingInterval = params.RequestedPublishingInterval
+        if params.RequestedLifetimeCount > 0:
+            sub.data.RevisedLifetimeCount = self._clamp_lifetime_count(params.RequestedLifetimeCount)
+        if params.RequestedMaxKeepAliveCount > 0:
+            sub.data.RevisedMaxKeepAliveCount = self._clamp_keep_alive_count(params.RequestedMaxKeepAliveCount)
+        result.RevisedPublishingInterval = sub.data.RevisedPublishingInterval
+        result.RevisedLifetimeCount = sub.data.RevisedLifetimeCount
+        result.RevisedMaxKeepAliveCount = sub.data.RevisedMaxKeepAliveCount
+        return result
 
-            return result
-        except KeyError:
-            raise utils.ServiceError(ua.StatusCodes.BadSubscriptionIdInvalid)
-
-    async def delete_subscriptions(self, ids: list[int]) -> list[ua.StatusCode]:
+    async def delete_subscriptions(self, ids: list[int], session_id: ua.NodeId) -> list[ua.StatusCode]:
         self.logger.info("delete subscriptions: %s", ids)
         res: list[ua.StatusCode] = []
         existing_subs: list[InternalSubscription] = []
         for i in ids:
-            sub = self.subscriptions.pop(i, None)
+            sub = self._find_owned_subscription(i, session_id)
             if sub is None:
                 res.append(ua.StatusCode(ua.StatusCodes.BadSubscriptionIdInvalid))
             else:
+                del self.subscriptions[i]
                 existing_subs.append(sub)
                 res.append(ua.StatusCode())
         stop_results = await asyncio.gather(*[sub.stop() for sub in existing_subs], return_exceptions=True)
@@ -120,13 +137,15 @@ class SubscriptionService:
                 self.logger.warning("Exception while stopping subscription", exc_info=stop_result)
         return res
 
-    def publish(self, acks: Iterable[ua.SubscriptionAcknowledgement]) -> tuple[int, list[ua.StatusCode]]:
+    def publish(
+        self, acks: Iterable[ua.SubscriptionAcknowledgement], session_id: ua.NodeId
+    ) -> tuple[int, list[ua.StatusCode]]:
         self.logger.info("publish request with acks %s", acks)
         if not self.subscriptions:
             raise utils.ServiceError(ua.StatusCodes.BadNoSubscription)
         results: list[ua.StatusCode] = []
         for ack in acks:
-            sub = self.subscriptions.get(ack.SubscriptionId)
+            sub = self._find_owned_subscription(ack.SubscriptionId, session_id)
             if sub is None:
                 results.append(ua.StatusCode(ua.StatusCodes.BadSubscriptionIdInvalid))
             else:
@@ -135,26 +154,29 @@ class SubscriptionService:
         return len(self.subscriptions), results
 
     async def create_monitored_items(
-        self, params: ua.CreateMonitoredItemsParameters, read_denial: ReadDenial | None = None
+        self,
+        params: ua.CreateMonitoredItemsParameters,
+        session_id: ua.NodeId,
+        read_denial: ReadDenial | None = None,
     ) -> list[ua.MonitoredItemCreateResult]:
         self.logger.info("create monitored items")
-        if params.SubscriptionId not in self.subscriptions:
-            raise utils.ServiceError(ua.StatusCodes.BadSubscriptionIdInvalid)
-        return await self.subscriptions[params.SubscriptionId].monitored_item_srv.create_monitored_items(
-            params, read_denial
-        )
+        sub = self._get_owned_subscription(params.SubscriptionId, session_id)
+        return await sub.monitored_item_srv.create_monitored_items(params, read_denial)
 
-    def modify_monitored_items(self, params: ua.ModifyMonitoredItemsParameters) -> list[ua.MonitoredItemModifyResult]:
+    def modify_monitored_items(
+        self, params: ua.ModifyMonitoredItemsParameters, session_id: ua.NodeId
+    ) -> list[ua.MonitoredItemModifyResult]:
         self.logger.info("modify monitored items")
-        if params.SubscriptionId not in self.subscriptions:
-            raise utils.ServiceError(ua.StatusCodes.BadSubscriptionIdInvalid)
-        return self.subscriptions[params.SubscriptionId].monitored_item_srv.modify_monitored_items(params)
+        sub = self._get_owned_subscription(params.SubscriptionId, session_id)
+        return sub.monitored_item_srv.modify_monitored_items(params)
 
-    async def set_publishing_mode(self, params: ua.SetPublishingModeParameters) -> list[ua.StatusCode]:
+    async def set_publishing_mode(
+        self, params: ua.SetPublishingModeParameters, session_id: ua.NodeId
+    ) -> list[ua.StatusCode]:
         self.logger.info("set publishing mode")
         results: list[ua.StatusCode] = []
         for sid in params.SubscriptionIds:
-            sub = self.subscriptions.get(sid)
+            sub = self._find_owned_subscription(sid, session_id)
             if sub is None:
                 results.append(ua.StatusCode(ua.StatusCodes.BadSubscriptionIdInvalid))
             else:
@@ -162,32 +184,36 @@ class SubscriptionService:
                 results.append(ua.StatusCode())
         return results
 
-    async def set_monitoring_mode(self, params: ua.SetMonitoringModeParameters) -> list[ua.StatusCode]:
+    async def set_monitoring_mode(
+        self, params: ua.SetMonitoringModeParameters, session_id: ua.NodeId
+    ) -> list[ua.StatusCode]:
         self.logger.info("set monitoring mode")
-        if params.SubscriptionId not in self.subscriptions:
-            raise utils.ServiceError(ua.StatusCodes.BadSubscriptionIdInvalid)
-        return await self.subscriptions[params.SubscriptionId].monitored_item_srv.set_monitoring_mode(
-            params.MonitoringMode, params.MonitoredItemIds
-        )
+        sub = self._get_owned_subscription(params.SubscriptionId, session_id)
+        return await sub.monitored_item_srv.set_monitoring_mode(params.MonitoringMode, params.MonitoredItemIds)
 
-    def delete_monitored_items(self, params: ua.DeleteMonitoredItemsParameters) -> list[ua.StatusCode]:
+    def delete_monitored_items(
+        self, params: ua.DeleteMonitoredItemsParameters, session_id: ua.NodeId
+    ) -> list[ua.StatusCode]:
         self.logger.info("delete monitored items")
-        if params.SubscriptionId not in self.subscriptions:
-            raise utils.ServiceError(ua.StatusCodes.BadSubscriptionIdInvalid)
-        return self.subscriptions[params.SubscriptionId].monitored_item_srv.delete_monitored_items(
-            params.MonitoredItemIds
-        )
+        sub = self._get_owned_subscription(params.SubscriptionId, session_id)
+        return sub.monitored_item_srv.delete_monitored_items(params.MonitoredItemIds)
 
-    def republish(self, params: ua.RepublishParameters) -> ua.NotificationMessage:
-        if params.SubscriptionId not in self.subscriptions:
-            raise ua.UaStatusCodeError(ua.StatusCodes.BadSubscriptionIdInvalid)
-        return self.subscriptions[params.SubscriptionId].republish(params.RetransmitSequenceNumber)
+    def republish(self, params: ua.RepublishParameters, session_id: ua.NodeId) -> ua.NotificationMessage:
+        sub = self._get_owned_subscription(params.SubscriptionId, session_id)
+        return sub.republish(params.RetransmitSequenceNumber)
+
+    def set_user_identity(self, session_id: ua.NodeId, user_identity: UserIdentity | None) -> None:
+        for sub in self.subscriptions.values():
+            if sub.session_id == session_id:
+                sub.user_identity = user_identity
 
     async def transfer_subscriptions(
         self,
         params: ua.TransferSubscriptionsParameters,
         session_id: ua.NodeId,
         callback: Callable[..., Any],
+        request_callback: Callable[..., Any] | None = None,
+        user_identity: UserIdentity | None = None,
     ) -> list[ua.TransferResult]:
         self.logger.info("transfer_subscriptions: %s", params.SubscriptionIds)
         results: list[ua.TransferResult] = []
@@ -198,13 +224,19 @@ class SubscriptionService:
                 result.StatusCode = ua.StatusCode(ua.StatusCodes.BadSubscriptionIdInvalid)
                 results.append(result)
                 continue
+            if sub.session_id != session_id and (user_identity is None or sub.user_identity != user_identity):
+                result.StatusCode = ua.StatusCode(ua.StatusCodes.BadUserAccessDenied)
+                results.append(result)
+                continue
             sub.session_id = session_id
+            sub.user_identity = user_identity
             sub.pub_result_callback = callback
+            sub.pub_request_callback = request_callback
             result.AvailableSequenceNumbers = sorted(sub._not_acknowledged_results.keys())
             results.append(result)
         return results
 
-    async def trigger_event(self, event: Any, subscription_id: int | None = None) -> None:
+    async def trigger_event(self, event: Event, subscription_id: int | None = None) -> None:
         if hasattr(event, "Retain") and hasattr(event, "NodeId"):
             if event.Retain:
                 self._conditions[event.NodeId] = event
@@ -219,7 +251,7 @@ class SubscriptionService:
 
     @uamethod
     async def condition_refresh(
-        self, parent: Any, subscription_id: int, mid: int | None = None
+        self, parent: ua.NodeId, subscription_id: int, mid: int | None = None
     ) -> ua.StatusCode | None:
         if subscription_id not in self.subscriptions:
             return ua.StatusCode(ua.StatusCodes.BadSubscriptionIdInvalid)

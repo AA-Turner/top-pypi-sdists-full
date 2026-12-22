@@ -7,8 +7,6 @@ maps its streamed response, SSE or NDJSON, back to the shared completion stream.
 import json
 import os
 from collections.abc import AsyncIterator, Mapping
-from contextvars import ContextVar
-from functools import partial
 from typing import Annotated, Any, ClassVar, Literal, Self
 
 import httpx
@@ -19,7 +17,7 @@ from ....session_values import EXPERIMENTAL
 from ...http_pool import HttpRequestClient, HttpTransportPool
 from ...logging import get_logger
 from ...model import RuntimeModel
-from ..credentials import ProviderCredentialProvider, ProviderCredentialSnapshot
+from ..credentials import ProviderCredentialProvider
 from ..model_facts import ModelFactSettings
 from ..models import (
     CompletionAssistantMessage,
@@ -27,7 +25,6 @@ from ..models import (
     CompletionRequest,
     CompletionRequestDescription,
     CompletionSamplingParams,
-    CompletionStreamItem,
     CompletionToolMessage,
     CompletionUsage,
 )
@@ -40,16 +37,15 @@ from ..profile import (
     wire_reasoning,
 )
 from ..profile import finish_reason as map_finish_reason
-from ..provider import DescribedCompletionProvider
 from ..retry import RetryConfig
 from . import utils
-from .host_credential import HostCredential, credential_headers, stream_http_status
+from .host_credential import HostCredential
+from .http_stream import HttpStreamProvider
 from .stream_normalization import (
     OPENAI_CALL_ID_META_KEY,
     ProviderCompletionChunk,
     ProviderEvent,
     ProviderToolCallDelta,
-    provider_events_to_completion_stream,
     response_identity_chunk,
 )
 
@@ -196,13 +192,11 @@ def _reasoning_text(message: CompletionAssistantMessage) -> str:
     )
 
 
-_ACTIVE_POOLED_CLIENT: ContextVar[HttpRequestClient | None] = ContextVar(
-    "_openai_active_pooled_client", default=None
-)
-
-
-class OpenAICompletionProvider(DescribedCompletionProvider):
+class OpenAICompletionProvider(HttpStreamProvider):
     """Stream completions from an OpenAI-compatible Chat Completions API."""
+
+    _LOG_NAME: ClassVar[str] = "openai"
+    _CALL_ID_META_KEY: ClassVar[str | None] = OPENAI_CALL_ID_META_KEY
 
     def __init__(
         self,
@@ -245,10 +239,6 @@ class OpenAICompletionProvider(DescribedCompletionProvider):
         self._tool_result_images = tool_result_images
         self._reasoning_field = reasoning_field
 
-    @property
-    def model(self) -> str:
-        return self._model
-
     def describe_request(self, request: CompletionRequest) -> CompletionRequestDescription:
         effort = wire_reasoning(
             WireFormat.OPENAI_CHAT, self._reasoning, self._reasoning_support, request.reasoning
@@ -264,20 +254,6 @@ class OpenAICompletionProvider(DescribedCompletionProvider):
             request_stream=True,
         )
 
-    @property
-    def client(self) -> httpx.AsyncClient:
-        """Lazy-initialize the HTTP client on first access."""
-        if self._client is None:
-            self._client = httpx.AsyncClient(
-                base_url=self._base_url,
-                timeout=httpx.Timeout(self._timeout),
-                headers={
-                    **self._key_header(),
-                    "Content-Type": "application/json",
-                },
-            )
-        return self._client
-
     @classmethod
     def from_env(cls, model: str = "gpt-4.1") -> "OpenAICompletionProvider":
         """Construct from OPENAI_API_KEY."""
@@ -287,42 +263,11 @@ class OpenAICompletionProvider(DescribedCompletionProvider):
         """The key's header on every request; none when the host's credential replaces it."""
         return {} if self._credentials is not None else {"Authorization": f"Bearer {self._api_key}"}
 
-    async def _open_stream(self, payload: dict[str, Any]) -> httpx.Response:
-        """Open the streaming response, with the host's credential when it passes one."""
-        attempts = partial(self._open_stream_attempts, payload)
-        if self._credentials is None:
-            return await attempts(None)
-        return await self._credentials.open_with_replay(attempts, stream_http_status)
+    def _stream_path(self) -> str:
+        return "/chat/completions"
 
-    async def _open_stream_attempts(
-        self, payload: dict[str, Any], credential: ProviderCredentialSnapshot | None
-    ) -> httpx.Response:
-        """Open the OpenAI streaming response with bounded retry."""
-        active_client = _ACTIVE_POOLED_CLIENT.get() or self.client
-        async for attempt in utils.build_stream_open_retrying(
-            config=self._retry, log_event="openai_stream_retry", model=self.model
-        ):
-            with attempt:
-                request = active_client.build_request(
-                    "POST",
-                    "/chat/completions",
-                    json=payload,
-                    headers=credential_headers(
-                        credential, lambda token: {"Authorization": f"Bearer {token}"}
-                    ),
-                    timeout=utils.stream_http_timeout(self._timeout),
-                )
-                response = await active_client.send(request, stream=True)
-                if response.is_success:
-                    return response
-
-                body = (await response.aread()).decode("utf-8", errors="replace")
-                headers = dict(response.headers)
-                await response.aclose()
-                raise OpenAIAPIError(response.status_code, body, headers=headers)
-
-        msg = "stream retry loop exited without returning or raising"
-        raise RuntimeError(msg)
+    def _api_error(self, status_code: int, body: str, headers: Mapping[str, str]) -> OpenAIAPIError:
+        return OpenAIAPIError(status_code, body, headers=headers)
 
     def _chunks_from_choice(self, choice: dict[str, Any]) -> list[ProviderCompletionChunk]:
         delta = choice.get("delta") or {}
@@ -401,65 +346,6 @@ class OpenAICompletionProvider(DescribedCompletionProvider):
             )
         ]
 
-    def complete(self, request: CompletionRequest) -> AsyncIterator[CompletionStreamItem]:
-        return self._complete_and_close(request)
-
-    async def _complete_and_close(
-        self, request: CompletionRequest
-    ) -> AsyncIterator[CompletionStreamItem]:
-        if self._client is None and self._http_transport_pool is not None:
-            async with (
-                self._http_transport_pool.borrow_client(
-                    pool_class="completion",
-                    base_url=self._base_url,
-                    timeout=httpx.Timeout(self._timeout),
-                    headers={
-                        **self._key_header(),
-                        "Content-Type": "application/json",
-                    },
-                ) as pooled_client,
-                utils.aclosing_iter(
-                    self._stream_items(request, http_client=pooled_client)
-                ) as items,
-            ):
-                async for item in items:
-                    yield item
-            return
-        try:
-            async with utils.aclosing_iter(self._stream_items(request)) as items:
-                async for item in items:
-                    yield item
-        finally:
-            if self._owns_client and self._client is not None:
-                client = self._client
-                self._client = None
-                await client.aclose()
-
-    async def _stream_items(
-        self,
-        request: CompletionRequest,
-        *,
-        http_client: HttpRequestClient | None = None,
-    ) -> AsyncIterator[CompletionStreamItem]:
-        try:
-            async with (
-                utils.aclosing_iter(
-                    self._provider_events(request, http_client=http_client)
-                ) as events,
-                utils.aclosing_iter(
-                    provider_events_to_completion_stream(
-                        events,
-                        action_id=request.action_id,
-                        history=request.messages,
-                        provider_call_id_key=OPENAI_CALL_ID_META_KEY,
-                    )
-                ) as stream_items,
-            ):
-                async for item in stream_items:
-                    yield item
-        except utils.PROVIDER_ERRORS as error:
-            raise utils.completion_error_from_provider_error(error, model=self.model) from error
-
     async def _provider_events(
         self,
         request: CompletionRequest,
@@ -501,12 +387,7 @@ class OpenAICompletionProvider(DescribedCompletionProvider):
             n_messages=len(payload["messages"]),
         )
 
-        token = _ACTIVE_POOLED_CLIENT.set(http_client) if http_client is not None else None
-        try:
-            response = await self._open_stream(payload)
-        finally:
-            if token is not None:
-                _ACTIVE_POOLED_CLIENT.reset(token)
+        response = await self._open_stream_on(payload, http_client)
         chunk_count = 0
         saw_finish_reason = False
         # An aborted reply is failed once the stream ends: its usage comes in a later chunk.

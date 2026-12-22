@@ -44,7 +44,7 @@ class RawEmailActivitiesClient:
         - Internal account ID (UUID format)
         - External ID (any string format)
 
-        **Rate limit:** 120 requests per minute
+        **Rate limit:** 240 requests per minute
 
         Parameters
         ----------
@@ -202,7 +202,7 @@ class AsyncRawEmailActivitiesClient:
         - Internal account ID (UUID format)
         - External ID (any string format)
 
-        **Rate limit:** 120 requests per minute
+        **Rate limit:** 240 requests per minute
 
         Parameters
         ----------

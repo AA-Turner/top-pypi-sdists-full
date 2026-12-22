@@ -434,7 +434,7 @@ def get_load(jid):
                 if minions_data is not None:
                     try:
                         all_minions.update(minions_data)
-                    except (TypeError, ValueError) as e:
+                    except (TypeError, ValueError):
                         log.warning(
                             "Job cache file %s contains invalid minion data, skipping.",
                             minions_path,
@@ -505,7 +505,7 @@ def get_jids_filter(count, filter_find_job=True):
     """
     Return a list of all jobs information filtered by the given criteria.
     :param int count: show not more than the count of most recent jobs
-    :param bool filter_find_jobs: filter out 'saltutil.find_job' jobs
+    :param bool filter_find_job: filter out 'saltutil.find_job' jobs
     """
     keys = []
     ret = []

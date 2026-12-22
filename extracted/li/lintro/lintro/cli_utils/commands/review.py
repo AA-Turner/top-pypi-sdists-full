@@ -79,6 +79,7 @@ from lintro.ai.review.exceptions import (
     ReviewContextError,
     ReviewPreparationError,
 )
+from lintro.ai.review.file_selection import DIFF_BUDGET_GUIDANCE
 from lintro.ai.review.finding_matcher import count_blocking_findings
 from lintro.ai.review.interrupt import defer_sigterm
 from lintro.ai.review.lifecycle.state import (
@@ -162,6 +163,8 @@ class ReviewCommandOptions:
         allow_unisolated_cli: Whether ``--allow-unisolated-cli`` was passed
             (#3759). Deliberately not a config key: a pull request can change
             the config, never the command line.
+        include_generated: Whether ``--include-generated`` was passed
+            (#3785): review generated files and lockfiles too.
         depth: ``--depth`` value, or None for ``review.depth``.
         strictness: ``--strictness`` value, or None for ``review.strictness``.
         semantic_chunks: Whether ``--semantic-chunks`` was passed.
@@ -196,6 +199,7 @@ class ReviewCommandOptions:
     repo: str | None = None
     expect_head_sha: str | None = None
     allow_unisolated_cli: bool = False
+    include_generated: bool = False
     depth: int | None = None
     strictness: str | None = None
     semantic_chunks: bool = False
@@ -445,14 +449,11 @@ def _finish_converged_review(
             record is left over — and equally not a CI failure.
 
             The exit is over *records*, so it tracks open threads rather than
-            this round's findings. The one case where that differs from the
-            round that found them is a P1 demoted to a note (#2572): the
-            demotion round exits 0 because its finding-based gate ignores
-            notes, while its record is deliberately carried open so the thread
-            stays. A skip after it exits 1, reporting the thread a human still
-            has to deal with. That is the intended reading — the skip mirrors
-            what is still open on the PR, not what the last round chose to
-            gate.
+            this round's findings. A real round reads the same records
+            (#3836): a P1 defect claim is never demoted to a note, and an
+            open P1 record the round carried without re-reporting still
+            exits 1, so a skip is never stricter or laxer than the round
+            before it.
     """
     if attempt := current_attempt.get():
         attempt.skip(reason="converged")
@@ -574,6 +575,15 @@ def _advisory_provider_error(
         "configuration (hooks, rules, skills) cannot be kept from it -- a head "
         "that could not be masked, or a fork PR on the Cursor CLI. "
         "Command line only."
+    ),
+)
+@click.option(
+    "--include-generated",
+    is_flag=True,
+    help=(
+        "Review generated files and lockfiles too. By default they are left "
+        "out of the review and of the ai.cli_max_diff_bytes measurement, and "
+        "listed as skipped. Same as ai.review_include_generated."
     ),
 )
 @click.option(
@@ -1102,20 +1112,28 @@ def _finish_context_failure(
         provider_label: Configured provider identifier.
 
     Raises:
-        SystemExit: Zero for no changes, two for a context failure.
+        SystemExit: Two for a context failure. For no changes, zero, or one
+            when the selection is empty only because generated files were
+            left out and an earlier round left an open P1 record (#3785): a
+            skipped round resolves nothing, so it keeps that round's gate,
+            as the converged and already-reviewed skips do.
     """
     from lintro.ai.review.enums.review_context_error_code import ReviewContextErrorCode
     from lintro.ai.review.github_status import post_review_no_changes_to_github
-    from lintro.ai.review.no_changes import no_changes_payload
+    from lintro.ai.review.no_changes import left_out_by_default, no_changes_payload
 
+    head_ref = getattr(exc, REVIEW_HEAD_ATTR, None)
     if attempt := current_attempt.get():
-        attempt.head_sha = getattr(exc, REVIEW_HEAD_ATTR, None)
+        attempt.head_sha = head_ref
+    gated = exc.code == ReviewContextErrorCode.NO_CHANGES and left_out_by_default(exc)
     prior_state = None
-    if options.post and targets.state_pr is not None:
+    if (options.post and targets.state_pr is not None) or gated:
         with suppress(Exception):
             prior_state = load_prior_review_state(
                 pr_number=targets.state_pr,
-                head_ref="",
+                # The ledger key of a local branch run; a pull request is
+                # keyed by its number whatever this is.
+                head_ref=(head_ref or "") if gated else "",
                 repo=targets.effective_repo or os.environ.get("GITHUB_REPOSITORY", ""),
                 post=False,
             )
@@ -1131,24 +1149,36 @@ def _finish_context_failure(
         )
     if attempt:
         attempt.skip(reason="no_changes")
-    payload = no_changes_payload(exc)
+    open_p1 = (
+        count_blocking_findings(findings=prior_state.findings)
+        if gated and prior_state is not None
+        else 0
+    )
+    payload = no_changes_payload(exc, open_p1=open_p1)
     if options.output_format == "json":
         click.echo(json.dumps(payload, indent=2))
     else:
         click.echo(payload["detail"])
         for skipped in exc.skipped_files:
             click.echo(f"  {skipped.path}: {skipped.label}")
+        if open_p1:
+            click.echo(
+                f"  {open_p1} open P1 finding(s) from an earlier round still "
+                "block: exiting 1. Pass --include-generated to review the "
+                "files left out.",
+            )
     if options.post and targets.resolved_pr is not None:
         try:
             post_review_no_changes_to_github(
                 pr_number=targets.resolved_pr,
                 repo=targets.effective_repo,
                 prior_state=prior_state,
+                skipped_files=exc.skipped_files,
             )
         except Exception as post_error:
             if attempt:
                 attempt.post_failed(error=post_error)
-    raise SystemExit(0)
+    raise SystemExit(1 if open_p1 else 0)
 
 
 def _prepare(
@@ -1194,6 +1224,14 @@ def _prepare(
         custom_agent_mode=lintro_config.review.custom_agents,
         allow_unisolated_cli=options.allow_unisolated_cli,
     )
+    if options.include_generated:
+        # The flag is ai.review_include_generated for this invocation (#3785).
+        resolved_ai = replace(
+            resolved_ai,
+            config=resolved_ai.config.model_copy(
+                update={"review_include_generated": True},
+            ),
+        )
     try:
         prepared = prepare_review(request, resolved=resolved_ai)
     except ReviewContextError as exc:
@@ -1765,7 +1803,9 @@ def _render_post_and_exit(
 
     Raises:
         Exception: Posting error propagated when no result file was requested.
-        SystemExit: Review verdict, 1 for a blocking outcome and 0 otherwise.
+        SystemExit: Review verdict, 1 for a blocking outcome (an open P1, a
+            run that reviewed nothing, files deferred over the diff ceiling)
+            and 0 otherwise.
     """
     if attempt := current_attempt.get():
         attempt.reviewed(result=result)
@@ -1782,6 +1822,7 @@ def _render_post_and_exit(
         result=result,
         prior_state=prior_state,
         head_sha=prepared.context.head_ref,
+        departed_paths=departed_paths(context=prepared.context),
     )
     question_map = build_prompt_question_map(items=prepared.checklist_items)
     render = _ReviewRender(
@@ -1844,6 +1885,19 @@ def _render_post_and_exit(
     # A run that reviewed nothing (#2731) is a delivery failure, exit 1 like a
     # P1; ``incomplete`` in general still exits 0 (that policy is separate).
     exit_code = 1 if result.has_p1_findings or result.reviewed_nothing else 0
+    deferred = result.deferred_over_diff_budget
+    if deferred:
+        # Unlike a cost stop, nothing resumes these files: the next run fits
+        # the same diff to the same ceiling and defers them again (#3785).
+        exit_code = 1
+        if options.output_format != "json":
+            click.secho(
+                f"Review incomplete: {len(deferred)} file(s) over "
+                f"ai.cli_max_diff_bytes were not reviewed, exiting 1. "
+                f"{DIFF_BUDGET_GUIDANCE[0].upper()}{DIFF_BUDGET_GUIDANCE[1:]}.",
+                err=True,
+                fg="yellow",
+            )
     if options.fail_on_findings and advisory_findings_count(advisory_results):
         exit_code = 1
     raise SystemExit(exit_code)

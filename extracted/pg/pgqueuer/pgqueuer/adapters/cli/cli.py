@@ -3,7 +3,6 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import functools
-import json
 import os
 import sys
 from collections.abc import AsyncGenerator, Callable, Coroutine, Sequence
@@ -84,6 +83,13 @@ class AppConfig:
             os.environ["PGQUEUER_DSN"] = self.pg_dsn
 
 
+def app_config(ctx: Context) -> AppConfig:
+    config: object = ctx.obj
+    if not isinstance(config, AppConfig):
+        raise TypeError(f"expected AppConfig on the CLI context, got {type(config).__name__}")
+    return config
+
+
 def main(
     ctx: Context,
     prefix: str = typer.Option(
@@ -145,7 +151,7 @@ def create_default_queries_factory(
 @contextlib.asynccontextmanager
 async def yield_queries(ctx: Context) -> AsyncGenerator[queries.Queries, None]:
     """Yield Queries from the user-supplied factory or the built-in default."""
-    config: AppConfig = ctx.obj
+    config = app_config(ctx)
     factory_fn: Callable[[], object]
     if config.factory_fn_ref:
         factory_fn = factories.load_factory(config.factory_fn_ref)
@@ -283,7 +289,7 @@ def install(
     durability: sql_cmd.DurabilityOption = None,
     create_schema: sql_cmd.CreateSchemaOption = True,
 ) -> None:
-    config: AppConfig = ctx.obj
+    config = app_config(ctx)
     durability = config.settings.durability if durability is None else durability
     settings = config.settings.model_copy(update={"durability": durability})
 
@@ -389,7 +395,7 @@ def upgrade(
     ),
     widen_id: sql_cmd.WidenIdOption = None,
 ) -> None:
-    config: AppConfig = ctx.obj
+    config = app_config(ctx)
     widen_id = config.settings.widen_id if widen_id is None else widen_id
     settings = config.settings.model_copy(update={"widen_id": widen_id})
 
@@ -457,7 +463,7 @@ def web(
         ) from exc
 
     logconfig.setup_fancy_logger(logconfig.LogLevel.INFO)
-    config: AppConfig = ctx.obj
+    config = app_config(ctx)
     uvicorn.run(
         create_web_app(config.pg_dsn or None, settings=config.settings), host=host, port=port
     )
@@ -528,10 +534,15 @@ def run(
         "--max-concurrent-tasks",
         help="Most jobs this runner holds at once. Default max(100, 2 x batch size); 0: unlimited.",
     ),
-    shutdown_on_listener_failure: bool = typer.Option(
-        False,
+    listener_mode: types.ListenerMode | None = typer.Option(
+        None,
+        "--listener-mode",
+        help="LISTEN/NOTIFY mode: optional (default), required, or disabled.",
+    ),
+    shutdown_on_listener_failure: bool | None = typer.Option(
+        None,
         "--shutdown-on-listener-failure",
-        help="Shutdown the manager if the listener fails.",
+        help="Deprecated: use --listener-mode required.",
     ),
 ) -> None:
     """Run the job manager, pulling tasks from the queue and handling them with workers.
@@ -539,6 +550,19 @@ def run(
     Extra arguments after -- are forwarded to the factory function.
     """
     logconfig.setup_fancy_logger(log_level)
+
+    try:
+        resolved_listener_mode = listeners.resolve_listener_mode(
+            listener_mode, shutdown_on_listener_failure
+        )
+    except ValueError as exc:
+        raise typer.BadParameter(str(exc)) from exc
+
+    if shutdown_on_listener_failure is not None:
+        logconfig.logger.warning(
+            "--shutdown-on-listener-failure is deprecated; use --listener-mode %s instead.",
+            resolved_listener_mode.value,
+        )
 
     factory = factories.load_factory(factory_fn)
     if factory_args:
@@ -553,7 +577,7 @@ def run(
             restart_on_failure=restart_on_failure,
             mode=mode,
             max_concurrent_tasks=max_concurrent_tasks,
-            shutdown_on_listener_failure=shutdown_on_listener_failure,
+            listener_mode=resolved_listener_mode,
             heartbeat_timeout=timedelta(seconds=heartbeat_timeout),
         )
     )
@@ -638,30 +662,21 @@ def failed(
 ) -> None:
     async def run() -> None:
         async with yield_queries(ctx) as q:
-            jobs = await q.list_failed_jobs(limit=limit)
-            if as_json:
-                print(json.dumps([job_json(j) for j in jobs]))
-                return
-            if not jobs:
-                print("No failed jobs.")
-                return
-            rows = [
-                [
-                    j.id,
-                    j.entrypoint,
-                    j.attempts,
-                    local_time(j.created),
-                    len(j.payload) if j.payload else 0,
-                ]
-                for j in jobs
-            ]
-            print(
-                tabulate(
-                    rows,
-                    headers=["ID", "Entrypoint", "Attempts", "Created", "Payload bytes"],
-                    tablefmt=tablefmt(),
-                )
-            )
+            rows = await q.list_failed_jobs(limit=limit)
+        print_report(
+            rows,
+            as_json,
+            "No failed jobs.",
+            ["ID", "Entrypoint", "Attempts", "Created", "Payload bytes"],
+            lambda j: [
+                j.id,
+                j.entrypoint,
+                j.attempts,
+                local_time(j.created),
+                len(j.payload) if j.payload else 0,
+            ],
+            json_item=job_json,
+        )
 
     asyncio_run(run())
 
@@ -695,36 +710,26 @@ def stale(
 ) -> None:
     async def run() -> None:
         async with yield_queries(ctx) as q:
-            jobs = await InsightsService(q).stale_jobs(timedelta(seconds=threshold), limit)
-            if as_json:
-                print(to_json(jobs).decode())
-                return
-            if not jobs:
-                print("No stale jobs.")
-                return
-            rows = [
-                [
-                    j.id,
-                    j.entrypoint,
-                    j.queue_manager_id,
-                    local_time(j.heartbeat),
-                    round(j.seconds_since_heartbeat),
-                ]
-                for j in jobs
-            ]
-            print(
-                tabulate(
-                    rows,
-                    headers=[
-                        "ID",
-                        "Entrypoint",
-                        "Queue manager",
-                        "Heartbeat",
-                        "Seconds since heartbeat",
-                    ],
-                    tablefmt=tablefmt(),
-                )
-            )
+            rows = await InsightsService(q).stale_jobs(timedelta(seconds=threshold), limit)
+        print_report(
+            rows,
+            as_json,
+            "No stale jobs.",
+            [
+                "ID",
+                "Entrypoint",
+                "Queue manager",
+                "Heartbeat",
+                "Seconds since heartbeat",
+            ],
+            lambda j: [
+                j.id,
+                j.entrypoint,
+                j.queue_manager_id,
+                local_time(j.heartbeat),
+                round(j.seconds_since_heartbeat),
+            ],
+        )
 
     asyncio_run(run())
 
@@ -736,35 +741,25 @@ def workers(
     async def run() -> None:
         async with yield_queries(ctx) as q:
             active = await InsightsService(q).active_workers()
-            if as_json:
-                print(to_json(active).decode())
-                return
-            if not active:
-                print("No workers are holding picked jobs.")
-                return
-            rows = [
-                [
-                    w.queue_manager_id,
-                    w.active_jobs,
-                    local_time(w.oldest_heartbeat),
-                    local_time(w.newest_heartbeat),
-                    ", ".join(w.entrypoints),
-                ]
-                for w in active
-            ]
-            print(
-                tabulate(
-                    rows,
-                    headers=[
-                        "Queue manager",
-                        "Picked jobs",
-                        "Oldest heartbeat",
-                        "Newest heartbeat",
-                        "Entrypoints",
-                    ],
-                    tablefmt=tablefmt(),
-                )
-            )
+        print_report(
+            active,
+            as_json,
+            "No workers are holding picked jobs.",
+            [
+                "Queue manager",
+                "Picked jobs",
+                "Oldest heartbeat",
+                "Newest heartbeat",
+                "Entrypoints",
+            ],
+            lambda w: [
+                w.queue_manager_id,
+                w.active_jobs,
+                local_time(w.oldest_heartbeat),
+                local_time(w.newest_heartbeat),
+                ", ".join(w.entrypoints),
+            ],
+        )
 
     asyncio_run(run())
 
@@ -776,35 +771,25 @@ def backlog(
     async def run() -> None:
         async with yield_queries(ctx) as q:
             ages = await InsightsService(q).queue_age()
-            if as_json:
-                print(to_json(ages).decode())
-                return
-            if not ages:
-                print("No queued jobs.")
-                return
-            rows = [
-                [
-                    a.entrypoint,
-                    a.queued_count,
-                    local_time(a.oldest_created),
-                    round(a.oldest_age_seconds),
-                    round(a.avg_age_seconds),
-                ]
-                for a in ages
-            ]
-            print(
-                tabulate(
-                    rows,
-                    headers=[
-                        "Entrypoint",
-                        "Queued",
-                        "Oldest created",
-                        "Oldest age (s)",
-                        "Average age (s)",
-                    ],
-                    tablefmt=tablefmt(),
-                )
-            )
+        print_report(
+            ages,
+            as_json,
+            "No queued jobs.",
+            [
+                "Entrypoint",
+                "Queued",
+                "Oldest created",
+                "Oldest age (s)",
+                "Average age (s)",
+            ],
+            lambda a: [
+                a.entrypoint,
+                a.queued_count,
+                local_time(a.oldest_created),
+                round(a.oldest_age_seconds),
+                round(a.avg_age_seconds),
+            ],
+        )
 
     asyncio_run(run())
 

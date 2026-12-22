@@ -13,7 +13,9 @@ from ..types import UNSET, Unset
 if TYPE_CHECKING:
     from ..models.dns_record_match import DnsRecordMatch
     from ..models.dns_record_write import DnsRecordWrite
+    from ..models.domain_bulk_action_request_mailbox import DomainBulkActionRequestMailbox
     from ..models.domain_contact import DomainContact
+    from ..models.mail_forwarder_create import MailForwarderCreate
 
 
 T = TypeVar("T", bound="DomainBulkActionRequest")
@@ -35,6 +37,10 @@ class DomainBulkActionRequest:
             already holds it answers `no_change`). For a delete, a `DnsRecordMatch`: every record of that type at that name
             (and that value, when given) is deleted through the same guards as `deleteDnsRecord`; a zone with none answers
             `no_change`, and a zone that cannot be read answers `refused`.
+        forwarder (MailForwarderCreate | Unset):
+        mailbox (DomainBulkActionRequestMailbox | Unset): Required for `mail_mailbox_add`, the mailbox added on every
+            selected domain: `local` plus optional `send` / `receive` as in `MailboxCreate`. A `password` is refused with a
+            422: each domain's mailbox gets its own made password, shown once in that domain's result row.
     """
 
     action: DomainBulkActionRequestAction
@@ -43,6 +49,8 @@ class DomainBulkActionRequest:
     force: bool | Unset = UNSET
     contact: DomainContact | Unset = UNSET
     record: DnsRecordMatch | DnsRecordWrite | Unset = UNSET
+    forwarder: MailForwarderCreate | Unset = UNSET
+    mailbox: DomainBulkActionRequestMailbox | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -73,6 +81,14 @@ class DomainBulkActionRequest:
         else:
             record = self.record.to_dict()
 
+        forwarder: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.forwarder, Unset):
+            forwarder = self.forwarder.to_dict()
+
+        mailbox: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.mailbox, Unset):
+            mailbox = self.mailbox.to_dict()
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -89,6 +105,10 @@ class DomainBulkActionRequest:
             field_dict["contact"] = contact
         if record is not UNSET:
             field_dict["record"] = record
+        if forwarder is not UNSET:
+            field_dict["forwarder"] = forwarder
+        if mailbox is not UNSET:
+            field_dict["mailbox"] = mailbox
 
         return field_dict
 
@@ -96,7 +116,9 @@ class DomainBulkActionRequest:
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.dns_record_match import DnsRecordMatch  # noqa: PLC0415
         from ..models.dns_record_write import DnsRecordWrite  # noqa: PLC0415
+        from ..models.domain_bulk_action_request_mailbox import DomainBulkActionRequestMailbox  # noqa: PLC0415
         from ..models.domain_contact import DomainContact  # noqa: PLC0415
+        from ..models.mail_forwarder_create import MailForwarderCreate  # noqa: PLC0415
 
         d = dict(src_dict)
         action = DomainBulkActionRequestAction(d.pop("action"))
@@ -138,6 +160,20 @@ class DomainBulkActionRequest:
 
         record = _parse_record(d.pop("record", UNSET))
 
+        _forwarder = d.pop("forwarder", UNSET)
+        forwarder: MailForwarderCreate | Unset
+        if isinstance(_forwarder, Unset):
+            forwarder = UNSET
+        else:
+            forwarder = MailForwarderCreate.from_dict(_forwarder)
+
+        _mailbox = d.pop("mailbox", UNSET)
+        mailbox: DomainBulkActionRequestMailbox | Unset
+        if isinstance(_mailbox, Unset):
+            mailbox = UNSET
+        else:
+            mailbox = DomainBulkActionRequestMailbox.from_dict(_mailbox)
+
         domain_bulk_action_request = cls(
             action=action,
             domain_ids=domain_ids,
@@ -145,6 +181,8 @@ class DomainBulkActionRequest:
             force=force,
             contact=contact,
             record=record,
+            forwarder=forwarder,
+            mailbox=mailbox,
         )
 
         domain_bulk_action_request.additional_properties = d

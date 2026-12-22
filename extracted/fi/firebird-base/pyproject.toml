@@ -30,7 +30,7 @@ classifiers = [
     "Topic :: Software Development",
     ]
 dependencies = [
-    "protobuf~=5.29",
+    "protobuf~=7.37",
     ]
 
 [project.urls]
@@ -42,6 +42,9 @@ Source = "https://github.com/FirebirdSQL/python3-base"
 
 [project.entry-points."firebird.base.protobuf"]
 "firebird.base.config" = "firebird.base.config_pb2:DESCRIPTOR"
+
+[project.entry-points."firebird.base.skills"]
+firebird-base = "firebird.base"
 
 [tool.hatch.version]
 path = "src/firebird/base/__about__.py"
@@ -57,9 +60,8 @@ dependencies = [
 ]
 
 [tool.hatch.envs.default.scripts]
-build-config-proto = "protoc -I../protobuf --python_out=src --pyi_out=src firebird/base/config.proto"
+build-config-proto = "protoc -Ifirebird/base=proto --python_out=src --pyi_out=src firebird/base/config.proto"
 build-test-proto = "protoc -Itests --python_out=./tests --pyi_out=./tests base_test.proto"
-build-skill = "python scripts/build_skill.py"
 
 [tool.hatch.envs.hatch-test]
 extra-args = ["-vv"]
@@ -148,3 +150,11 @@ exclude_lines = [
   "if __name__ == .__main__.:",
   "if TYPE_CHECKING:",
 ]
+
+[tool.hatch.envs.workflow]
+detached = true
+installer = "uv"
+python = "3.14"
+
+[tool.hatch.envs.workflow.scripts]
+backlog = "python tools/backlog.py {args}"

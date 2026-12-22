@@ -30,6 +30,8 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
+from agntspace.agent_runs.gpu import clean_gpus
+
 RUN_STATUSES = ("waiting", "running", "passed", "failed", "cancelled")
 STEP_STATUSES = ("waiting", "running", "passed", "failed", "cancelled", "skipped")
 TERMINAL_RUN = frozenset({"passed", "failed", "cancelled"})
@@ -147,6 +149,9 @@ def parse_event(raw: Any) -> Event:
             "memory_used_mb": _clean_number(worker.get("memory_used_mb"), lo=0, hi=1e9),
             "memory_total_mb": _clean_number(worker.get("memory_total_mb"), lo=0, hi=1e9),
             "load_avg": _clean_number(worker.get("load_avg"), lo=0, hi=1e6),
+            # None = this worker sent no GPU field (an older version): keep
+            # what is stored. A list (even empty) is a fresh reading.
+            "gpus": clean_gpus(worker["gpus"]) if isinstance(worker.get("gpus"), list) else None,
         }
         return Event(type=etype, worker_id=worker_id, worker_meta=meta)
 

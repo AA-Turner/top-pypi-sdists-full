@@ -10,6 +10,8 @@ from abc import (
 from chalk._gen.chalk.server.v1.stripe_billing_pb2 import (
     CancelPlanRequest,
     CancelPlanResponse,
+    CompleteSetupIntentRequest,
+    CompleteSetupIntentResponse,
     CreateSetupIntentRequest,
     CreateSetupIntentResponse,
     DeletePaymentMethodRequest,
@@ -54,6 +56,13 @@ class StripeBillingServiceStub:
         CreateSetupIntentRequest,
         CreateSetupIntentResponse,
     ]
+    CompleteSetupIntent: UnaryUnaryMultiCallable[
+        CompleteSetupIntentRequest,
+        CompleteSetupIntentResponse,
+    ]
+    """Call after Stripe.js confirms setup. Verifies the card belongs to the Team
+    and sets it as the invoice default if there is none.
+    """
     SetDefaultPaymentMethod: UnaryUnaryMultiCallable[
         SetDefaultPaymentMethodRequest,
         SetDefaultPaymentMethodResponse,
@@ -110,6 +119,15 @@ class StripeBillingServiceServicer(metaclass=ABCMeta):
         request: CreateSetupIntentRequest,
         context: ServicerContext,
     ) -> CreateSetupIntentResponse: ...
+    @abstractmethod
+    def CompleteSetupIntent(
+        self,
+        request: CompleteSetupIntentRequest,
+        context: ServicerContext,
+    ) -> CompleteSetupIntentResponse:
+        """Call after Stripe.js confirms setup. Verifies the card belongs to the Team
+        and sets it as the invoice default if there is none.
+        """
     @abstractmethod
     def SetDefaultPaymentMethod(
         self,

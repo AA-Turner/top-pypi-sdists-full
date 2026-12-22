@@ -8,9 +8,11 @@ separately).
 """
 import logging
 import os
+import stat
+import tempfile
 from math import ceil
 
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import BinaryIO, Dict, Optional, Tuple
 from urllib.error import HTTPError
 from urllib.parse import parse_qs
@@ -21,6 +23,11 @@ from pytube.itags import get_format_profile
 from pytube.monostate import Monostate
 
 logger = logging.getLogger(__name__)
+
+
+def _size_in_units(size_bytes, power: int) -> float:
+    """Convert a size in bytes to KB (power=1), MB (2) or GB (3), rounded up to 3 places."""
+    return float(ceil(float(size_bytes) / 1024 ** power * 1000) / 1000)
 
 
 class Stream:
@@ -59,19 +66,15 @@ class Stream:
         self.video_codec, self.audio_codec = self.parse_codecs()
 
         self.is_otf: bool = stream["is_otf"]
-        self.bitrate: Optional[int] = stream["bitrate"]
+        self.bitrate: Optional[int] = stream.get("bitrate")
 
         # filesize in bytes
         self._filesize: Optional[int] = int(stream.get('contentLength', 0))
-        
-        # filesize in kilobytes
-        self._filesize_kb: Optional[float] = float(ceil(float(stream.get('contentLength', 0)) / 1024 * 1000) / 1000)
-        
-        # filesize in megabytes
-        self._filesize_mb: Optional[float] = float(ceil(float(stream.get('contentLength', 0)) / 1024 / 1024 * 1000) / 1000)
-        
-        # filesize in gigabytes(fingers crossed we don't need terabytes going forward though)
-        self._filesize_gb: Optional[float] = float(ceil(float(stream.get('contentLength', 0)) / 1024 / 1024 / 1024 * 1000) / 1000)
+        content_length = stream.get('contentLength', 0)
+        # filesize in kilobytes, megabytes and gigabytes
+        self._filesize_kb: Optional[float] = _size_in_units(content_length, 1)
+        self._filesize_mb: Optional[float] = _size_in_units(content_length, 2)
+        self._filesize_gb: Optional[float] = _size_in_units(content_length, 3)
 
         # Additional information about the stream format, such as resolution,
         # frame rate, and whether the stream is live (HLS) or 3D.
@@ -160,7 +163,7 @@ class Stream:
                     raise
                 self._filesize = request.seq_filesize(self.url)
         return self._filesize
-    
+
     @property
     def filesize_kb(self) -> float:
         """File size of the media stream in kilobytes.
@@ -171,13 +174,15 @@ class Stream:
         """
         if self._filesize_kb == 0:
             try:
-                self._filesize_kb = float(ceil(request.filesize(self.url)/1024 * 1000) / 1000)
+                self._filesize_kb = _size_in_units(request.filesize(self.url), 1)
             except HTTPError as e:
                 if e.code != 404:
                     raise
-                self._filesize_kb = float(ceil(request.seq_filesize(self.url)/1024 * 1000) / 1000)
+                self._filesize_kb = _size_in_units(
+                    request.seq_filesize(self.url), 1
+                )
         return self._filesize_kb
-    
+
     @property
     def filesize_mb(self) -> float:
         """File size of the media stream in megabytes.
@@ -188,11 +193,13 @@ class Stream:
         """
         if self._filesize_mb == 0:
             try:
-                self._filesize_mb = float(ceil(request.filesize(self.url)/1024/1024 * 1000) / 1000)
+                self._filesize_mb = _size_in_units(request.filesize(self.url), 2)
             except HTTPError as e:
                 if e.code != 404:
                     raise
-                self._filesize_mb = float(ceil(request.seq_filesize(self.url)/1024/1024 * 1000) / 1000)
+                self._filesize_mb = _size_in_units(
+                    request.seq_filesize(self.url), 2
+                )
         return self._filesize_mb
 
     @property
@@ -205,13 +212,15 @@ class Stream:
         """
         if self._filesize_gb == 0:
             try:
-                self._filesize_gb = float(ceil(request.filesize(self.url)/1024/1024/1024 * 1000) / 1000)
+                self._filesize_gb = _size_in_units(request.filesize(self.url), 3)
             except HTTPError as e:
                 if e.code != 404:
                     raise
-                self._filesize_gb = float(ceil(request.seq_filesize(self.url)/1024/1024/1024 * 1000) / 1000)
+                self._filesize_gb = _size_in_units(
+                    request.seq_filesize(self.url), 3
+                )
         return self._filesize_gb
-    
+
     @property
     def title(self) -> str:
         """Get title of video
@@ -242,7 +251,10 @@ class Stream:
     @property
     def expiration(self) -> datetime:
         expire = parse_qs(self.url.split("?")[1])["expire"][0]
-        return datetime.utcfromtimestamp(int(expire))
+        # Naive UTC datetime, as before; utcfromtimestamp() is deprecated.
+        return datetime.fromtimestamp(int(expire), timezone.utc).replace(
+            tzinfo=None
+        )
 
     @property
     def default_filename(self) -> str:
@@ -262,7 +274,8 @@ class Stream:
         filename_prefix: Optional[str] = None,
         skip_existing: bool = True,
         timeout: Optional[int] = None,
-        max_retries: Optional[int] = 0
+        max_retries: Optional[int] = 0,
+        atomic: bool = False,
     ) -> str:
         """Write the media stream to disk.
 
@@ -290,6 +303,11 @@ class Stream:
         :param max_retries:
             (optional) Number of retries to attempt after socket timeout. Defaults to 0.
         :type max_retries: int
+        :param atomic:
+            (optional) Download to a temporary ``.part`` file and move into place
+            only after completion, removing the partial file on error. Defaults
+            to False.
+        :type atomic: bool
         :returns:
             Path to the saved video
         :rtype: str
@@ -309,7 +327,8 @@ class Stream:
         bytes_remaining = self.filesize
         logger.debug(f'downloading ({self.filesize} total bytes) file to {file_path}')
 
-        with open(file_path, "wb") as fh:
+        def _write_stream(fh: BinaryIO) -> None:
+            nonlocal bytes_remaining
             try:
                 for chunk in request.stream(
                     self.url,
@@ -323,7 +342,10 @@ class Stream:
             except HTTPError as e:
                 if e.code != 404:
                     raise
-                # Some adaptive streams need to be requested with sequence numbers
+                # seq_stream restarts at sequence 0; discard any partial bytes.
+                fh.seek(0)
+                fh.truncate()
+                bytes_remaining = self.filesize
                 for chunk in request.seq_stream(
                     self.url,
                     timeout=timeout,
@@ -333,6 +355,53 @@ class Stream:
                     bytes_remaining -= len(chunk)
                     # send to the on_progress callback.
                     self.on_progress(chunk, fh, bytes_remaining)
+
+        if not atomic:
+            with open(file_path, "wb") as fh:
+                _write_stream(fh)
+            self.on_complete(file_path)
+            return file_path
+
+        existing_mode: Optional[int] = None
+        if os.path.exists(file_path):
+            try:
+                existing_mode = stat.S_IMODE(os.stat(file_path).st_mode)
+            except OSError:
+                existing_mode = None
+
+        dest_dir = os.path.dirname(file_path) or "."
+        fd, write_path = tempfile.mkstemp(
+            prefix=".pytube-",
+            suffix=".part",
+            dir=dest_dir,
+        )
+        try:
+            if existing_mode is not None and hasattr(os, "fchmod"):
+                os.fchmod(fd, existing_mode)
+            with os.fdopen(fd, "wb") as fh:
+                fd = None
+                _write_stream(fh)
+            if self.filesize and bytes_remaining != 0:
+                raise IOError(
+                    f"incomplete download: {bytes_remaining} bytes remaining"
+                )
+            os.replace(write_path, file_path)
+        except BaseException:
+            if fd is not None:
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
+            try:
+                if os.path.exists(write_path):
+                    os.remove(write_path)
+            except OSError as cleanup_err:
+                logger.warning(
+                    "failed to remove temporary download file %s: %s",
+                    write_path,
+                    cleanup_err,
+                )
+            raise
         self.on_complete(file_path)
         return file_path
 

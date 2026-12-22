@@ -3,7 +3,9 @@ import typing
 from pydantic import Field
 from typing import Optional
 from typing import Any
+from typing import Union
 from .utils.base_model import BaseModel
+from .package_access_organization_summary import PackageAccessOrganizationSummary
 
 RegistryPackageType = typing.Union[typing.Literal["task", "dataset"], typing.Any]
 
@@ -27,6 +29,8 @@ class RegistryPackage(BaseModel):
     :type type: RegistryPackageType
     :param visibility: visibility
     :type visibility: RegistryPackageVisibility
+    :param owner_organization: owner_organization
+    :type owner_organization: PackageAccessOrganizationSummary
     """
 
     id: str
@@ -35,3 +39,4 @@ class RegistryPackage(BaseModel):
     name: str
     type: RegistryPackageType
     visibility: RegistryPackageVisibility
+    owner_organization: PackageAccessOrganizationSummary

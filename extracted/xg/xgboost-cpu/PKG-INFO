@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: xgboost-cpu
-Version: 3.4.1
+Version: 3.5.0
 Summary: XGBoost Python Package
 Author-Email: Hyunsu Cho <chohyu01@cs.washington.edu>, Jiaming Yuan <jm.yuan@outlook.com>
 License-Expression: Apache-2.0
@@ -13,6 +13,7 @@ Classifier: Programming Language :: Python :: 3
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
 Classifier: Programming Language :: Python :: 3.14
+Classifier: Programming Language :: Python :: 3.15
 Project-URL: documentation, https://xgboost.readthedocs.io/en/stable/
 Project-URL: repository, https://github.com/dmlc/xgboost
 Requires-Python: >=3.12
@@ -42,8 +43,8 @@ XGBoost Python Package (CPU only)
 |PyPI version|
 
 The ``xgboost-cpu`` package provides for a minimal installation, with no support for the
-GPU algorithms or federated learning. It is provided to allow XGBoost to be installed in a
-space-constrained environment.
+GPU algorithms. It is provided to allow XGBoost to be installed in a space-constrained
+environment.
 
 Note. ``xgboost-cpu`` package is only provided for x86_64 (amd64) Linux and Windows
 platforms.  For other platforms, please install ``xgboost`` from

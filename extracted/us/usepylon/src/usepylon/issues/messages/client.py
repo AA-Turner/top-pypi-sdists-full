@@ -54,7 +54,7 @@ class MessagesClient:
 
         To post a reply, use the message's top-level id—not thread_id or email_info.message_id. To post an internal note, use an internal thread's thread_id or an internal note's top-level id. Omit both limit and cursor to return all messages; when cursor is provided without limit, the page size defaults to 100.
 
-        **Rate limit:** 120 requests per minute
+        **Rate limit:** 180 requests per minute
 
         Parameters
         ----------
@@ -104,7 +104,7 @@ class MessagesClient:
         """
         Returns a single message. When has_full_body is true, full_message_html contains the full original email, including quoted history and any answers typed inline inside it that message_html omits.
 
-        **Rate limit:** 120 requests per minute
+        **Rate limit:** 240 requests per minute
 
         Parameters
         ----------
@@ -181,7 +181,8 @@ class MessagesClient:
     ) -> UpdateMessageResponseBody:
         """
         Replaces the body of a message and syncs the edit to its connected channel (Slack, Microsoft Teams, Discord, Google Chat, Telegram, or the chat widget).
-        Only messages authored by the API token's user can be edited. Emails, customer messages, and redacted messages cannot be edited.
+        You can edit messages authored by the API token's user. With issue write access, you can also edit customer messages received through the issue's own custom source. These edits stay in Pylon.
+        Emails, other customer messages, and redacted messages cannot be edited.
         Callers without issue write access can edit only their own internal notes.
 
         **Rate limit:** 30 requests per minute
@@ -321,7 +322,7 @@ class AsyncMessagesClient:
 
         To post a reply, use the message's top-level id—not thread_id or email_info.message_id. To post an internal note, use an internal thread's thread_id or an internal note's top-level id. Omit both limit and cursor to return all messages; when cursor is provided without limit, the page size defaults to 100.
 
-        **Rate limit:** 120 requests per minute
+        **Rate limit:** 180 requests per minute
 
         Parameters
         ----------
@@ -380,7 +381,7 @@ class AsyncMessagesClient:
         """
         Returns a single message. When has_full_body is true, full_message_html contains the full original email, including quoted history and any answers typed inline inside it that message_html omits.
 
-        **Rate limit:** 120 requests per minute
+        **Rate limit:** 240 requests per minute
 
         Parameters
         ----------
@@ -473,7 +474,8 @@ class AsyncMessagesClient:
     ) -> UpdateMessageResponseBody:
         """
         Replaces the body of a message and syncs the edit to its connected channel (Slack, Microsoft Teams, Discord, Google Chat, Telegram, or the chat widget).
-        Only messages authored by the API token's user can be edited. Emails, customer messages, and redacted messages cannot be edited.
+        You can edit messages authored by the API token's user. With issue write access, you can also edit customer messages received through the issue's own custom source. These edits stay in Pylon.
+        Emails, other customer messages, and redacted messages cannot be edited.
         Callers without issue write access can edit only their own internal notes.
 
         **Rate limit:** 30 requests per minute

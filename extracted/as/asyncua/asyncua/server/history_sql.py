@@ -15,12 +15,17 @@ from ..common.events import Event, select_clauses_from_evtype
 from ..common.sql_injection import validate_table_name
 from ..common.utils import Buffer
 from ..ua.ua_binary import variant_from_binary, variant_to_binary
-from .history import HistoryStorageInterface
+from ..ua.uatypes import _bytestring_identifier
+from .history import HistoryStorageInterface, with_source_timestamp
 
 if TYPE_CHECKING:
     from asyncua.common.node import Node
 
 _ASCII_LOWER = str.maketrans(string.ascii_uppercase, string.ascii_lowercase)
+
+
+def _sql_timestamp(timestamp: datetime) -> str:
+    return timestamp.isoformat(" ", timespec="microseconds")
 
 
 class HistorySQLite(HistoryStorageInterface):
@@ -34,7 +39,8 @@ class HistorySQLite(HistoryStorageInterface):
     def __init__(self, path: str = "history.db", max_history_data_response_size: int = 10000) -> None:
         self.max_history_data_response_size = max_history_data_response_size
         self.logger = logging.getLogger(__name__)
-        self._datachanges_period: dict[ua.NodeId, Any] = {}
+        self._datachanges_period: dict[ua.NodeId, tuple[timedelta | None, int]] = {}
+        self._events_period: dict[ua.NodeId, timedelta | None] = {}
         self._db_file = path
         self._event_fields: dict[ua.NodeId, list[str]] = {}
         self._db: aiosqlite.Connection = None  # type: ignore[assignment]
@@ -77,18 +83,20 @@ class HistorySQLite(HistoryStorageInterface):
 
     async def save_node_value(self, node_id: ua.NodeId, datavalue: ua.DataValue) -> None:
         table = self._get_table_name(node_id)
+        datavalue = with_source_timestamp(datavalue)
+        variant = datavalue.Value if datavalue.Value is not None else ua.Variant()
         # insert the data change into the database
         try:
             validate_table_name(table)
             await self._db.execute(
                 f'INSERT INTO "{table}" VALUES (NULL, ?, ?, ?, ?, ?, ?)',
                 (
-                    datavalue.ServerTimestamp,
-                    datavalue.SourceTimestamp,
+                    None if datavalue.ServerTimestamp is None else _sql_timestamp(datavalue.ServerTimestamp),
+                    _sql_timestamp(datavalue.SourceTimestamp),  # type: ignore[arg-type]
                     datavalue.StatusCode.value,  # type: ignore[union-attr]
-                    str(datavalue.Value.Value),  # type: ignore[union-attr]
-                    datavalue.Value.VariantType.name,  # type: ignore[union-attr]
-                    sqlite3.Binary(variant_to_binary(datavalue.Value)),
+                    str(variant.Value),
+                    variant.VariantType.name,
+                    sqlite3.Binary(variant_to_binary(variant)),
                 ),
             )
             await self._db.commit()
@@ -100,7 +108,7 @@ class HistorySQLite(HistoryStorageInterface):
             # after the insert, if a period was specified delete all records older than period
             date_limit = datetime.now(UTC) - period
             validate_table_name(table)
-            await self.execute_sql_delete("SourceTimestamp < ?", (date_limit,), table, node_id)
+            await self.execute_sql_delete("SourceTimestamp < ?", (_sql_timestamp(date_limit),), table, node_id)
         if count:
             # ensure that no more than count records are stored for the specified node
             validate_table_name(table)
@@ -146,12 +154,12 @@ class HistorySQLite(HistoryStorageInterface):
         results = results[: self.max_history_data_response_size]
         return results, cont
 
-    async def new_historized_event(  # type: ignore[override]
+    async def new_historized_event(
         self, source_id: ua.NodeId, evtypes: list[Node], period: timedelta | None, count: int = 0
     ) -> None:
         # get all fields for the event type nodes
         ev_fields = await self._get_event_fields(evtypes)
-        self._datachanges_period[source_id] = period
+        self._events_period[source_id] = period
         self._event_fields[source_id] = ev_fields
         table = self._get_table_name(source_id)
         columns = self._get_event_columns(ev_fields)
@@ -180,23 +188,23 @@ class HistorySQLite(HistoryStorageInterface):
         # event_objects' generated subclasses; mypy can't see them on the base Event.
         table = self._get_table_name(event.emitting_node)
         columns, placeholders, evtup = self._format_event(event)
-        event_type = event.EventType  # type: ignore[attr-defined]
+        event_type = event.EventType
         try:
             validate_table_name(table)
             await self._db.execute(
                 f'INSERT INTO "{table}" ("_Id", "_Timestamp", "_EventTypeName", {columns}) '
-                f'VALUES (NULL, "{event.Time}", "{event_type}", {placeholders})',  # type: ignore[attr-defined]
-                evtup,
+                f"VALUES (NULL, ?, ?, {placeholders})",
+                (_sql_timestamp(event.Time), str(event_type), *evtup),
             )
             await self._db.commit()
         except aiosqlite.Error as e:
             self.logger.error("Historizing SQL Insert Error for events from %s: %s", event.emitting_node, e)
-        period = self._datachanges_period[event.emitting_node]
+        period = self._events_period[event.emitting_node]
         if period:
             date_limit = datetime.now(UTC) - period
             try:
                 validate_table_name(table)
-                await self._db.execute(f'DELETE FROM "{table}" WHERE "_Timestamp" < ?', (date_limit.isoformat(" "),))
+                await self._db.execute(f'DELETE FROM "{table}" WHERE "_Timestamp" < ?', (_sql_timestamp(date_limit),))
                 await self._db.commit()
             except aiosqlite.Error as e:
                 self.logger.error(
@@ -209,8 +217,8 @@ class HistorySQLite(HistoryStorageInterface):
         start: datetime | None,
         end: datetime | None,
         nb_values: int,
-        evfilter: Any,
-    ) -> tuple[list[Event], Any]:
+        evfilter: ua.EventFilter,
+    ) -> tuple[list[Event], datetime | None]:
         table = self._get_table_name(source_id)
         start_time, end_time, order, limit = self._get_bounds(start, end, nb_values)
         clauses, clauses_str = self._get_select_clauses(source_id, evfilter)
@@ -242,7 +250,19 @@ class HistorySQLite(HistoryStorageInterface):
         return results, cont
 
     def _get_table_name(self, node_id: ua.NodeId) -> str:
-        return f"{node_id.NamespaceIndex}_{node_id.Identifier!r}"
+        """
+        String and opaque identifiers are written as hex, because validate_table_name rejects quotes and spaces
+        and SQLite compares table names without regard to ASCII case; the type letter keeps each kind apart
+        """
+        identifier = node_id.Identifier
+        if node_id.NodeIdType == ua.NodeIdType.String:
+            return f"{node_id.NamespaceIndex}_s={str(identifier).encode().hex()}"
+        if node_id.NodeIdType == ua.NodeIdType.ByteString:
+            return f"{node_id.NamespaceIndex}_b={_bytestring_identifier(identifier).hex()}"
+        text = str(identifier)
+        if node_id.NodeIdType == ua.NodeIdType.Guid:
+            return f"{node_id.NamespaceIndex}_g={text}"
+        return f"{node_id.NamespaceIndex}_{text}"
 
     async def _get_event_fields(self, evtypes: list[Node]) -> list[str]:
         """
@@ -261,9 +281,7 @@ class HistorySQLite(HistoryStorageInterface):
 
     @staticmethod
     def _select_clause_name(clause: ua.SimpleAttributeOperand) -> str:
-        if not clause.BrowsePath:
-            return ua.AttributeIds(clause.AttributeId).name
-        return Event.browse_path_to_attribute_name(clause.BrowsePath)
+        return Event.select_clause_name(clause)
 
     @staticmethod
     def _get_bounds(start: datetime | None, end: datetime | None, nb_values: int) -> tuple[str, str, str, int]:
@@ -274,12 +292,12 @@ class HistorySQLite(HistoryStorageInterface):
         if end is None or end == ua.get_win_epoch():
             end = datetime.now(UTC) + timedelta(days=1)
         if start < end:
-            start_time = start.isoformat(" ")
-            end_time = end.isoformat(" ")
+            start_time = _sql_timestamp(start)
+            end_time = _sql_timestamp(end)
         else:
             order = "DESC"
-            start_time = end.isoformat(" ")
-            end_time = start.isoformat(" ")
+            start_time = _sql_timestamp(end)
+            end_time = _sql_timestamp(start)
         if nb_values:
             limit = nb_values
         else:
@@ -298,6 +316,9 @@ class HistorySQLite(HistoryStorageInterface):
         placeholders = []
         ev_variant_binaries = []
         ev_variant_dict = event.get_event_props_as_fields_dict()
+        if event.select_clauses is not None:
+            selected = {self._select_clause_name(clause) for clause in event.select_clauses}
+            ev_variant_dict = {name: value for name, value in ev_variant_dict.items() if name in selected}
         names = list(ev_variant_dict.keys())
         names.sort()  # sort alphabetically since dict is not sorted
         columns: dict[str, str] = {}

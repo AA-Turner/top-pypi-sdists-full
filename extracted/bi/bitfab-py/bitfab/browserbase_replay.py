@@ -19,7 +19,8 @@ from bitfab.browserbase_web_data import (
     RecordedResponses,
     Redact,
     body_hash,
-    hashed_without_key,
+    hashed_before_prefixes,
+    hashed_with_key,
     is_web_address,
     restore_fields_script,
     same_page,
@@ -50,10 +51,13 @@ class ReplayBrowser:
         body_key: bytes | None = None,
         unkeyed_hash_redact: Redact | None = None,
         ignores_hashes: bool = False,
+        max_listed: int = MAX_LISTED_REQUESTS,
     ) -> None:
         self._redact = redact
+        self._max_listed = max_listed
         self._body_key = body_key
-        self._unkeyed = hashed_without_key(web_data)
+        self._unkeyed = hashed_before_prefixes(web_data)
+        self._keyed = hashed_with_key(web_data)
         self._unkeyed_hash_redact = unkeyed_hash_redact or redact
         self._web_data = web_data
         self._page: dict[str, Any] = web_data.get("page") or {}
@@ -195,7 +199,7 @@ class ReplayBrowser:
     def _request_hash(self, body: str | None) -> str | None:
         if self._unkeyed:
             return unkeyed_body_hash(body, self._unkeyed_hash_redact)
-        return body_hash(body, self._redact, self._body_key)
+        return body_hash(body, self._redact, self._body_key if self._keyed else None)
 
     def _redacted(self, text: str) -> str:
         return self._redact(text) if self._redact else text
@@ -255,7 +259,7 @@ class ReplayBrowser:
             return _fulfilled(found["status"], found["headers"], unpack(found["body"]))
         if kind in RECORDED_TYPES or found is not None:
             self.unrecorded_count += 1
-            if len(self.unrecorded) < MAX_LISTED_REQUESTS:
+            if len(self.unrecorded) < self._max_listed:
                 listed = {"method": request["method"], "url": self._redacted(url)}
                 if found is not None:
                     listed["bodySkipped"] = True
@@ -287,3 +291,17 @@ def _preflight_headers(request_headers: dict[str, str]) -> dict[str, str]:
         ),
         "access-control-allow-headers": asked.get("access-control-request-headers", ""),
     }
+
+
+class SessionReplayBrowser(ReplayBrowser):
+    async def open(self, url: str) -> None:
+        self._connection = await CdpConnection.open(url, self._on_event)
+        await self._targets.start(self._connection)
+        await self._targets.prepared()
+        self._responses.step_running = True
+
+    def use_redact(self, redact: Redact | None) -> None:
+        self._redact = redact
+
+    async def settle(self) -> None:
+        await self._quiet()

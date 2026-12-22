@@ -60,6 +60,7 @@ class _35photoExtractor(Extractor):
         try:
             data = data["data"][photo_id]
         except (KeyError, TypeError):
+            self.status |= 1
             self.log.debug("Server response: %s", data)
             code = data.get("response")
             data = data.get("data")

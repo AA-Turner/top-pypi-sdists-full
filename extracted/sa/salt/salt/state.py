@@ -13,6 +13,17 @@ The data sent to the state calls is as follows:
 
 from __future__ import annotations
 
+try:
+    import contextvars
+except (ImportError, SyntaxError):
+    # Some salt-ssh targets (notably Python 3.6, which lacks a stdlib
+    # contextvars) resolve ``import contextvars`` to the thin's bundled backport,
+    # which pulls in immutables/typing_extensions that can be missing or
+    # syntactically incompatible on the target. Degrade to a shared stack there
+    # -- salt-ssh runs one execution per target, so the per-context isolation
+    # contextvars provides (#63056) is not needed.
+    contextvars = None
+import contextlib
 import copy
 import datetime
 import fnmatch
@@ -330,6 +341,61 @@ def ishashable(obj: object) -> bool:
     except TypeError:
         return False
     return True
+
+
+class _NoLogScrubFilter(logging.Filter):
+    """
+    Scrub log records emitted while a state with ``no_log: True`` is
+    executing.  Scoped to loggers whose name starts with one of
+    ``_SCRUB_SCOPES`` so unrelated subsystem logs still flow normally.
+
+    Widens ``no_log_mask``, which only redacted the returned
+    ``name``/``comment``/``changes``; any intermediate
+    ``log.debug``/``log.info`` emitted by the state body itself still
+    carried plain pillar values.  This filter catches those too.
+    """
+
+    _SCRUB_SCOPES = ("salt.states.", "salt.state", "salt.loaded.int.states.")
+    _PLACEHOLDER = "**********"
+
+    def filter(self, record):  # noqa: A003 -- stdlib Filter API
+        name = record.name or ""
+        if not any(name.startswith(scope) for scope in self._SCRUB_SCOPES):
+            return True
+        record.msg = self._PLACEHOLDER
+        record.args = ()
+        return True
+
+
+@contextlib.contextmanager
+def _no_log_scope(low: LowChunk):
+    """
+    Context manager: while a state low-chunk with ``no_log: True`` is
+    executing, scrub records from ``salt.states.*`` loggers at each
+    root handler before they are formatted.
+
+    No-op when ``no_log`` is unset or falsy, so the overhead on normal
+    states is a single attribute lookup.
+    """
+    if not low.get("no_log"):
+        yield
+        return
+    flt = _NoLogScrubFilter()
+    attached = []
+    for handler in list(logging.root.handlers):
+        try:
+            handler.addFilter(flt)
+            attached.append(handler)
+        except Exception:  # pylint: disable=broad-except
+            continue
+    try:
+        yield
+    finally:
+        for handler in attached:
+            try:
+                handler.removeFilter(flt)
+            except Exception:  # pylint: disable=broad-except
+                continue
 
 
 def mock_ret(cdata: dict[str, Any]) -> dict[str, Any]:
@@ -1051,6 +1117,11 @@ class State:
             self.opts["saltenv"],
             pillar_override=self._pillar_override,
             pillarenv=self.opts.get("pillarenv"),
+            # A one-off ``pillarenv`` or pillar override is not the pillar the
+            # minion holds, so the master must not use it for targeting.
+            snapshot=not (
+                self._pillar_override or self.opts.get("__pillarenv_overridden")
+            ),
         )
         try:
             return pillar.compile_pillar()
@@ -1135,7 +1206,25 @@ class State:
             if run_cmd_arg not in cmd_opts_exclude:
                 cmd_opts[run_cmd_arg] = low.get(run_cmd_arg)
 
-        if "shell" in low and "shell" not in cmd_opts_exclude:
+        # NOTE: low.get("state") != "user" is a deliberately narrow,
+        # state-name-based carve-out, not a general mechanism. "shell" here
+        # means two different things depending on which state declared it:
+        # for cmd.run it is (correctly) the shell to run the check command
+        # in, but for user.present it is the user's login shell and has
+        # nothing to do with how the check command should execute (see
+        # #59420). A more general solution -- e.g. a registry of state
+        # modules that opt out of shell inheritance, or handling this
+        # entirely inside salt/states/user.py via a custom mod_run_check --
+        # would avoid naming a specific state module here, but no such
+        # mechanism exists today (mod_run_check is unused anywhere in the
+        # codebase), so this targeted check was chosen to fix the reported
+        # bug without introducing new, untested extensibility. Revisit if a
+        # third state module develops the same shell-name collision.
+        if (
+            "shell" in low
+            and "shell" not in cmd_opts_exclude
+            and low.get("state") != "user"
+        ):
             cmd_opts["shell"] = low["shell"]
         elif "shell" in self.opts["grains"]:
             cmd_opts["shell"] = self.opts["grains"].get("shell")
@@ -1403,6 +1492,28 @@ class State:
             self.states = salt.loader.thorium(
                 self.opts, self.functions, {}
             )  # TODO: Add runners, proxy?
+        elif self.opts.get("resource_type"):
+            # Resource context: pick state modules from the resource
+            # state loader (per-type ``salt/resources/<type>/states/``
+            # shadowed over common ``salt/resources/states/``) rather
+            # than stock ``salt/states/``. State modules rendered from
+            # an SLS therefore operate on the salt resource's overlay
+            # (e.g. common ``grains.present`` writes to the salt
+            # resource's grain YAML) instead of silently modifying the
+            # managing minion's state.  ``self.functions`` is already
+            # the resource execution-module loader at this point
+            # (built above when ``resource_type`` was set), so the
+            # state modules' ``__salt__`` dispatches resource verbs.
+            self.states = salt.loader.resource_states(
+                self.opts,
+                self.opts["resource_type"],
+                self.functions,
+                utils=self.utils,
+                serializers=self.serializers,
+                context=self.state_con,
+                minion_mods=self.minion_functions,
+                file_client=salt.fileclient.ContextlessFileClient(self.file_client),
+            )
         else:
             self.states = salt.loader.states(
                 self.opts,
@@ -1507,7 +1618,9 @@ class State:
         # ``self.functions`` on loaders that don't expose the inner
         # loader (master-side compile, older salt versions).
         self._trusted_functions = (
-            getattr(self.functions, "_dunder_salt", None) or self.functions
+            getattr(self.functions, "_dunder_salt", None)
+            or self.minion_functions
+            or self.functions
         )
         if isinstance(data, dict):
             if data.get("provider", False):
@@ -1660,19 +1773,9 @@ class State:
         else:
             # First verify that the parameters are met
             aspec = salt.utils.args.get_function_argspec(self.states[full])
-            arglen = 0
-            deflen = 0
-            if isinstance(aspec.args, list):
-                arglen = len(aspec.args)
-            if isinstance(aspec.defaults, tuple):
-                deflen = len(aspec.defaults)
-            for ind in range(arglen - deflen):
-                if aspec.args[ind] not in data:
-                    errors.append(
-                        "Missing parameter {} for state {}".format(
-                            aspec.args[ind], full
-                        )
-                    )
+            for arg in aspec.allreq:
+                if arg not in data:
+                    errors.append(f"Missing parameter {arg} for state {full}")
         return errors
 
     def verify_high(self, high: dict) -> list[str]:
@@ -2083,6 +2186,12 @@ class State:
                                     else:
                                         found = False
                                         for _id in iter(high):
+                                            # Skip non-state entries such as
+                                            # __exclude__ (a list), whose values
+                                            # are not state bodies -- mirrors the
+                                            # guard in the top-level loop above.
+                                            if not isinstance(high[_id], dict):
+                                                continue
                                             for st8 in [
                                                 _st8
                                                 for _st8 in iter(high[_id])
@@ -2371,9 +2480,7 @@ class State:
                     # If it's from a trusted builtin module, it's safe
                     module = cls.__module__
                     if module and (
-                        module == "builtins"
-                        or module.startswith("_")
-                        or module.startswith("salt.")
+                        module == "builtins" or module.startswith(("_", "salt."))
                     ):
                         continue
                     # Found a custom implementation of a dangerous method
@@ -2562,9 +2669,15 @@ class State:
                     else:
                         self.format_slots(cdata)
                         with salt.utils.files.set_umask(low.get("__umask__")):
-                            ret = self.states[cdata["full"]](
-                                *cdata["args"], **cdata["kwargs"]
-                            )
+                            # Scope a logging filter on salt.states.* for
+                            # the state body so
+                            # ``log.debug("secret is %s", pillar_val)``
+                            # inside a state with no_log: True is
+                            # scrubbed, not just the final return.
+                            with _no_log_scope(low):
+                                ret = self.states[cdata["full"]](
+                                    *cdata["args"], **cdata["kwargs"]
+                                )
                 self.states.inject_globals = {}
             if "check_cmd" in low:
                 state_check_cmd = "{0[state]}.mod_run_check_cmd".format(low)
@@ -2982,7 +3095,7 @@ class State:
                         else:
                             return "run"
                         time.sleep(1)
-            except Exception as exc:  # pylint: disable=broad-except
+            except Exception:  # pylint: disable=broad-except
                 log.error(
                     "Failed to read in pause data for file located at: %s", pause_path
                 )
@@ -3790,7 +3903,10 @@ class LazyAvailStates:
     def _fill(self) -> None:
         if self._filled:
             return
-        for saltenv in self._hs._get_envs():
+        # ``env_order`` only orders and limits the top files that are
+        # evaluated; it must not hide environments (for example gitfs branches
+        # that become saltenvs) which exist on the fileserver.
+        for saltenv in self._hs._get_envs(restrict_to_env_order=False):
             if saltenv not in self._avail:
                 self._avail[saltenv] = None
         self._filled = True
@@ -3834,6 +3950,52 @@ class BaseHighState:
         self.iorder = 10000
         self.avail = self.__gather_avail()
         self.building_highstate = HashableOrderedDict()
+
+    # Fallback shared stack, used only when contextvars is unavailable (see the
+    # guarded import at the top of the module). salt-ssh runs one execution per
+    # target, so a shared stack there is safe.
+    _shared_active_stack = []
+
+    @classmethod
+    def _active_stack(cls):
+        if _active_highstates is None:
+            return BaseHighState._shared_active_stack
+        # The active-HighState stack for the current execution context, created
+        # lazily on first use. A default= on the ContextVar would share one
+        # list object across every context, defeating the isolation, so the
+        # per-context list is set explicitly here instead.
+        try:
+            return _active_highstates.get()
+        except LookupError:
+            stack = []
+            _active_highstates.set(stack)
+            return stack
+
+    def push_active(self):
+        self._active_stack().append(self)
+
+    @classmethod
+    def clear_active(cls):
+        # Nuclear option
+        #
+        # Blow away the active-HighState stack for the current execution
+        # context. Used primarily by the test runner but also useful in custom
+        # wrappers of the HighState class, to reset the stack to a fresh state.
+        if _active_highstates is None:
+            BaseHighState._shared_active_stack.clear()
+        else:
+            _active_highstates.set([])
+
+    @classmethod
+    def pop_active(cls):
+        cls._active_stack().pop()
+
+    @classmethod
+    def get_active(cls):
+        try:
+            return cls._active_stack()[-1]
+        except IndexError:
+            return None
 
     def __gather_avail(self):
         """
@@ -3896,9 +4058,13 @@ class BaseHighState:
             opts["jinja_trim_blocks"] = mopts.get("jinja_trim_blocks", False)
         return opts
 
-    def _get_envs(self):
+    def _get_envs(self, restrict_to_env_order=True):
         """
         Pull the file server environments out of the master options
+
+        When ``env_order`` is configured the result is limited to (and ordered
+        by) it, unless ``restrict_to_env_order`` is ``False``, in which case
+        every environment known to the fileserver is returned.
         """
         envs = ["base"]
         if "file_roots" in self.opts:
@@ -3910,14 +4076,15 @@ class BaseHighState:
             env for env in env_order if not (env in members or members.add(env))
         ]
         client_envs = self.client.envs()
-        if env_order and client_envs:
-            return [env for env in env_order if env in client_envs]
-
-        elif env_order:
+        if restrict_to_env_order:
+            if env_order and client_envs:
+                return [env for env in env_order if env in client_envs]
+            elif env_order:
+                return env_order
+        elif env_order and not client_envs:
             return env_order
-        else:
-            envs.extend([env for env in client_envs if env not in envs])
-            return envs
+        envs.extend([env for env in client_envs if env not in envs])
+        return envs
 
     def get_tops(self, context=None):
         """
@@ -4050,7 +4217,7 @@ class BaseHighState:
         try:
             merge_attr = f"_merge_tops_{merging_strategy}"
             merge_func = getattr(self, merge_attr)
-            if not hasattr(merge_func, "__call__"):
+            if not callable(merge_func):
                 msg = f"'{merge_attr}' is not callable"
                 log.error(msg)
                 raise TypeError(msg)
@@ -4337,6 +4504,19 @@ class BaseHighState:
                 _filter_matches(match, data, self.opts["nodegroups"])
         ext_matches = self._master_tops()
         for saltenv in ext_matches:
+            if self.opts["saltenv"] and saltenv != self.opts["saltenv"]:
+                # A saltenv was explicitly requested for this run. Top file
+                # sections for other saltenvs are skipped above, so master_tops
+                # data for other saltenvs has to be skipped too, otherwise the
+                # run pulls in states -- and, through load_dynamic(), custom
+                # modules -- from a saltenv it was told not to use.
+                log.debug(
+                    "master_tops data for saltenv '%s' will be ignored, as this "
+                    "state run is pinned to saltenv '%s'",
+                    saltenv,
+                    self.opts["saltenv"],
+                )
+                continue
             top_file_matches = matches.get(saltenv, [])
             if self.opts.get("master_tops_first"):
                 first = ext_matches[saltenv]
@@ -4398,7 +4578,22 @@ class BaseHighState:
         """
         if not self.opts["autoload_dynamic_modules"]:
             return
-        syncd = self.state.functions["saltutil.sync_all"](list(matches), refresh=False)
+        if self.opts["saltenv"]:
+            # The state run is pinned to a single saltenv, so the dynamic
+            # modules have to come from that saltenv and nowhere else.
+            #
+            # ``matches`` cannot be trusted here: it can carry additional
+            # saltenvs picked up from master_tops data or from cross-saltenv
+            # ``- <saltenv>: <sls>`` entries in the top file. Every synced
+            # saltenv is copied into the same flat ``extension_modules``
+            # directory, so the last saltenv synced silently wins. That let a
+            # ``state.apply saltenv=qa`` clobber the qa copy of a custom module
+            # with the ``base`` copy, and left it clobbered for later runs.
+            saltenvs = [self.opts["saltenv"]]
+        else:
+            saltenvs = list(matches)
+        log.debug("Syncing dynamic modules from saltenv(s): %s", saltenvs)
+        syncd = self.state.functions["saltutil.sync_all"](saltenvs, refresh=False)
         if syncd["grains"]:
             self.opts["grains"] = salt.loader.grains(self.opts)
             self.state.opts["pillar"] = self.state._gather_pillar()
@@ -4834,10 +5029,10 @@ class BaseHighState:
                         " conflicting ID is '{}' and is found in SLS"
                         " '{}:{}' and SLS '{}:{}'".format(
                             id_,
-                            highstate[id_]["__env__"],
-                            highstate[id_]["__sls__"],
-                            state[id_]["__env__"],
-                            state[id_]["__sls__"],
+                            highstate[id_].get("__env__"),
+                            highstate[id_].get("__sls__"),
+                            state[id_].get("__env__"),
+                            state[id_].get("__sls__"),
                         )
                     )
         try:
@@ -5057,6 +5252,17 @@ class BaseHighState:
         self.destroy()
 
 
+# The stack of active HighState objects during a state run is kept per
+# execution context rather than on the class, so concurrent runs -- e.g.
+# reactor orchestrations rendered in parallel reactor worker threads -- each
+# get their own stack instead of corrupting a shared class-level list
+# (#63056). This mirrors salt.loader's loader_ctxvar.
+if contextvars is not None:
+    _active_highstates = contextvars.ContextVar("salt_active_highstates")
+else:
+    _active_highstates = None
+
+
 class HighState(BaseHighState):
     """
     Generate and execute the salt "High State". The High State is the
@@ -5064,8 +5270,9 @@ class HighState(BaseHighState):
     salt master or in the local cache.
     """
 
-    # a stack of active HighState objects during a state.highstate run
-    stack = []
+    # The stack of active HighState objects during a state run is stored per
+    # execution context in the module-level ``_active_highstates`` ContextVar;
+    # see ``_active_stack`` and the push/pop/get/clear accessors below.
 
     def __init__(
         self,
@@ -5125,28 +5332,10 @@ class HighState(BaseHighState):
         # a stack of current rendering Sls objects, maintained and used by the pydsl renderer.
         self._pydsl_render_stack = []
 
-    def push_active(self):
-        self.stack.append(self)
-
-    @classmethod
-    def clear_active(cls):
-        # Nuclear option
-        #
-        # Blow away the entire stack. Used primarily by the test runner but also
-        # useful in custom wrappers of the HighState class, to reset the stack
-        # to a fresh state.
-        cls.stack = []
-
-    @classmethod
-    def pop_active(cls):
-        cls.stack.pop()
-
-    @classmethod
-    def get_active(cls):
-        try:
-            return cls.stack[-1]
-        except IndexError:
-            return None
+        # cached top-file matches for pydsl includes, computed once per run.
+        # Held on the instance (not a module global) so concurrent runs do not
+        # share one another's matches (#63056).
+        self._pydsl_sls_matches = None
 
     def destroy(self):
         if not self.preserve_client:

@@ -133,6 +133,11 @@ class McpHttpSourceConfiguration(RuntimeModel):
     auth_header_env_vars: dict[str, str] = Field(default_factory=dict)
     model_access: ModelAccess = "programmatic"
     disabled_tools: list[str] = Field(default_factory=list)
+    tool_model_access: dict[str, ModelAccess] = Field(
+        default_factory=dict, exclude_if=lambda value: not value
+    )
+    """Tool name to the model access of that tool, over `model_access`. Left out when empty, so
+    every source reads as before."""
     startup_timeout_seconds: Annotated[float, Field(gt=0)] = 30.0
     tool_timeout_seconds: Annotated[float, Field(gt=0)] = 300.0
 
@@ -148,13 +153,15 @@ class McpHttpSourceConfiguration(RuntimeModel):
         runtime values: rotating a variable's value without changing the configuration reuses
         the saved listing until the source is explicitly listed again. Non-listing fields
         (``namespace``, ``model_access``, and timeouts) are excluded because preparing from a
-        saved catalog re-applies them.
+        saved catalog re-applies them. The names in ``tool_model_access`` are
+        included: only a fresh listing tells which of them the server does not list.
         """
         return (
             self.transport,
             self.id,
             self.name,
             frozenset(self.disabled_tools),
+            frozenset(self.tool_model_access),
             self.url,
             tuple(sorted(self.auth_header_env_vars.items())),
         )
@@ -179,6 +186,11 @@ class McpHostSourceConfiguration(RuntimeModel):
     source_ref: Annotated[str, Field(min_length=1)]
     model_access: ModelAccess = "programmatic"
     disabled_tools: list[str] = Field(default_factory=list)
+    tool_model_access: dict[str, ModelAccess] = Field(
+        default_factory=dict, exclude_if=lambda value: not value
+    )
+    """Tool name to the model access of that tool, over `model_access`. Left out when empty, so
+    every source reads as before."""
     enabled_tools: list[str] | None = Field(default=None, exclude_if=lambda value: value is None)
     """The only tools the source mounts, when set: a connector a plugin added mounts only the
     tools its `connectors.json` declares. Left out when unset, so every source reads as before."""
@@ -262,6 +274,11 @@ class McpStdioSourceConfiguration(RuntimeModel):
     env: dict[str, str] = Field(default_factory=dict, exclude_if=lambda env: not env)
     model_access: ModelAccess = "programmatic"
     disabled_tools: list[str] = Field(default_factory=list)
+    tool_model_access: dict[str, ModelAccess] = Field(
+        default_factory=dict, exclude_if=lambda value: not value
+    )
+    """Tool name to the model access of that tool, over `model_access`. Left out when empty, so
+    every source reads as before."""
     startup_timeout_seconds: Annotated[float, Field(gt=0, allow_inf_nan=False)] = 30.0
     tool_timeout_seconds: Annotated[float, Field(gt=0, allow_inf_nan=False)] = 300.0
     # The plugin whose server this is: the Host mounts it before it starts the process. Left
@@ -305,13 +322,15 @@ class McpStdioSourceConfiguration(RuntimeModel):
         ``process_key`` covers ``command``, ``args``, ``cwd``, ``env``, and ``bridge``;
         ``plugin`` covers the mounted plugin target. Non-listing fields (``namespace``,
         ``model_access``, and timeouts) are excluded because preparing from a saved catalog
-        re-applies them.
+        re-applies them. The names in ``tool_model_access`` are
+        included: only a fresh listing tells which of them the server does not list.
         """
         return (
             self.transport,
             self.id,
             self.name,
             frozenset(self.disabled_tools),
+            frozenset(self.tool_model_access),
             self.process_key,
             None
             if self.plugin is None
@@ -402,6 +421,11 @@ class MistralConnectorConfiguration(RuntimeModel):
     )
     """The tools the Session's plugins declare for each id of `plugin_connectors`: the union
     across plugins. A connector the host adds for a plugin mounts only those tools."""
+    tool_model_access: dict[str, dict[str, ModelAccess]] = Field(
+        default_factory=dict, exclude_if=lambda value: not value
+    )
+    """Connector id to the model access of each tool it names. A connector's other tools are
+    programmatic. Left out when empty, so a Session without it reads as before."""
 
 
 type MistralConnectorStatus = Literal[
@@ -719,9 +743,9 @@ TOOL_SCHEMA_NOT_OBJECT = "tool_schema_not_object"
 input schema's type is not ``object``. The source works, so it is not listed again."""
 
 DECLARED_TOOLS_NOT_FOUND = "declared_tools_not_found"
-"""The reason of the notice for a listed source whose `enabled_tools` name tools its catalog does
-not list, such as a plugin's `connectors.json` after a rename. The source works, so it is not
-listed again."""
+"""The reason of the notice for a listed source whose `enabled_tools` or `tool_model_access` name
+tools its catalog does not list, such as a plugin's `connectors.json` after a rename. The source
+works, so it is not listed again."""
 
 
 class McpSourceSnapshot(RuntimeModel):

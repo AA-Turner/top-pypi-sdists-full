@@ -10,7 +10,7 @@ create index idx on t(a);
 drop table t;
 reindex index idx;
 "), @"
-    error: index `idx` does not exist
+    error: cannot find index `idx`
       ╭▸ 
     5 │ reindex index idx;
       ╰╴              ━━━
@@ -24,7 +24,7 @@ create table t(a int primary key);
 alter table t drop constraint t_pkey;
 reindex index t_pkey;
 "), @"
-    error: index `t_pkey` does not exist
+    error: cannot find index `t_pkey`
       ╭▸ 
     4 │ reindex index t_pkey;
       ╰╴              ━━━━━━
@@ -50,7 +50,7 @@ select f();
 select null::ty;
 select * from u;
 "), @"
-    error: relation `t` does not exist
+    error: cannot find relation `t`
        ╭▸ 
     13 │ select * from t;
        │               ━
@@ -60,11 +60,11 @@ select * from u;
     13 - select * from t;
     13 + select * from u;
        ╰╴
-    error: function `f()` does not exist
+    error: cannot find function `f()`
        ╭▸ 
     14 │ select f();
        ╰╴       ━
-    error: type `ty` does not exist
+    error: cannot find type `ty`
        ╭▸ 
     15 │ select null::ty;
        ╰╴             ━━
@@ -89,23 +89,23 @@ drop schema s;
 drop server srv;
 drop publication p;
 "), @"
-    error: schema `s` does not exist
+    error: cannot find schema `s`
        ╭▸ 
     12 │ select * from s.t;
        ╰╴              ━
-    error: relation `t` does not exist
+    error: cannot find relation `t`
        ╭▸ 
     12 │ select * from s.t;
        ╰╴                ━
-    error: schema `s` does not exist
+    error: cannot find schema `s`
        ╭▸ 
     13 │ drop schema s;
        ╰╴            ━
-    error: server `srv` does not exist
+    error: cannot find server `srv`
        ╭▸ 
     14 │ drop server srv;
        ╰╴            ━━━
-    error: publication `p` does not exist
+    error: cannot find publication `p`
        ╭▸ 
     15 │ drop publication p;
        ╰╴                 ━
@@ -124,15 +124,15 @@ drop extension e;
 drop transform for int language plpython3u;
 alter extension nope add transform for int language plpython3u;
 "), @"
-    error: transform for type `int4` language `plpython3u` does not exist
+    error: cannot find transform for type `int4` and language `plpython3u`
       ╭▸ 
     8 │ drop transform for int language plpython3u;
       ╰╴                   ━━━
-    error: extension `nope` does not exist
+    error: cannot find extension `nope`
       ╭▸ 
     9 │ alter extension nope add transform for int language plpython3u;
       ╰╴                ━━━━
-    error: transform for type `int4` language `plpython3u` does not exist
+    error: cannot find transform for type `int4` and language `plpython3u`
       ╭▸ 
     9 │ alter extension nope add transform for int language plpython3u;
       ╰╴                         ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -155,7 +155,7 @@ create sequence s2.t_id_seq;
 alter table s.t set schema s2;
 select * from s.t;
 "), @"
-    error: relation `t_id_seq` does not exist
+    error: cannot find relation `t_id_seq`
       ╭▸ 
     9 │ alter sequence public.t_id_seq restart;
       ╰╴                      ━━━━━━━━
@@ -176,15 +176,15 @@ alter sequence t_id_seq restart;
 alter sequence s restart;
 alter sequence owned restart;
 "), @"
-    error: relation `t_id_seq` does not exist
+    error: cannot find relation `t_id_seq`
       ╭▸ 
     5 │ alter sequence t_id_seq restart;
       ╰╴               ━━━━━━━━
-    error: relation `s` does not exist
+    error: cannot find relation `s`
       ╭▸ 
     6 │ alter sequence s restart;
       ╰╴               ━
-    error: relation `owned` does not exist
+    error: cannot find relation `owned`
       ╭▸ 
     7 │ alter sequence owned restart;
       ╰╴               ━━━━━
@@ -204,11 +204,22 @@ drop trigger tr on t;
     error: cannot drop function `f` because other objects depend on it
       ╭▸ 
     5 │ drop function f();
-      ╰╴              ━
+      │               ━
+      ╰╴
+    help: use `cascade` to drop the dependent objects too
+      ╭╴
+    5 │ drop function f() cascade;
+      ╰╴                  +++++++
     error: cannot drop function `f` because other objects depend on it
       ╭▸ 
     6 │ drop function f() restrict;
-      ╰╴              ━
+      │               ━
+      ╰╴
+    help: use `cascade` to drop the dependent objects too
+      ╭╴
+    6 - drop function f() restrict;
+    6 + drop function f() cascade;
+      ╰╴
     ");
 }
 
@@ -221,7 +232,7 @@ create trigger tr before insert on t for each row execute function f();
 drop function f() cascade;
 drop trigger tr on t;
 "), @"
-    error: trigger `tr` does not exist
+    error: cannot find trigger `tr`
       ╭▸ 
     6 │ drop trigger tr on t;
       ╰╴             ━━
@@ -244,7 +255,7 @@ select k();
 select * from v;
 select * from w;
 "), @"
-    error: function `g()` does not exist
+    error: cannot find function `g()`
       ╭▸ 
     9 │ select g();
       │        ━
@@ -254,7 +265,7 @@ select * from w;
     9 - select g();
     9 + select k();
       ╰╴
-    error: function `h()` does not exist
+    error: cannot find function `h()`
        ╭▸ 
     10 │ select h();
        │        ━
@@ -264,7 +275,7 @@ select * from w;
     10 - select h();
     10 + select k();
        ╰╴
-    error: relation `v` does not exist
+    error: cannot find relation `v`
        ╭▸ 
     12 │ select * from v;
        │               ━
@@ -304,8 +315,13 @@ drop trigger tr2 on t;
     error: cannot drop function `g` because other objects depend on it
       ╭▸ 
     7 │ drop function g;
-      ╰╴              ━
-    error: trigger `tr2` does not exist
+      │               ━
+      ╰╴
+    help: use `cascade` to drop the dependent objects too
+      ╭╴
+    7 │ drop function g cascade;
+      ╰╴                +++++++
+    error: cannot find trigger `tr2`
       ╭▸ 
     9 │ drop trigger tr2 on t;
       ╰╴             ━━━
@@ -326,7 +342,12 @@ select g();
     error: cannot drop function `f` because other objects depend on it
       ╭▸ 
     5 │ drop function f;
-      ╰╴              ━
+      │               ━
+      ╰╴
+    help: use `cascade` to drop the dependent objects too
+      ╭╴
+    5 │ drop function f cascade;
+      ╰╴                +++++++
     ");
 }
 
@@ -352,29 +373,34 @@ drop index i;
 drop policy p on u;
 drop operator === (int, int);
 "), @"
-    error: function `f(int4)` does not exist
+    error: cannot find function `f(int4)`
       ╭▸ 
     2 │ create table t (a int check (f(a) > 0));
       │                              ━
       │
-      ╰ hint: consider adding explicit type casts
+      ╰ help: consider adding explicit type casts
     error: cannot drop function `to_text` because other objects depend on it
        ╭▸ 
     12 │ drop function to_text;
-       ╰╴              ━━━━━━━
-    error: constraint `c` does not exist
+       │               ━━━━━━━
+       ╰╴
+    help: use `cascade` to drop the dependent objects too
+       ╭╴
+    12 │ drop function to_text cascade;
+       ╰╴                      +++++++
+    error: cannot find constraint `c`
        ╭▸ 
     16 │ alter table u drop constraint c;
        ╰╴                              ━
-    error: index `i` does not exist
+    error: cannot find index `i`
        ╭▸ 
     17 │ drop index i;
        ╰╴           ━
-    error: policy `p` does not exist
+    error: cannot find policy `p`
        ╭▸ 
     18 │ drop policy p on u;
        ╰╴            ━
-    error: operator does not exist: `int4 === int4`
+    error: cannot find operator `int4 === int4`
        ╭▸ 
     19 │ drop operator === (int, int);
        ╰╴              ━━━
@@ -394,7 +420,12 @@ select a, b from t;
     error: cannot drop function `f` because other objects depend on it
       ╭▸ 
     5 │ drop function f;
-      ╰╴              ━
+      │               ━
+      ╰╴
+    help: use `cascade` to drop the dependent objects too
+      ╭╴
+    5 │ drop function f cascade;
+      ╰╴                +++++++
     ");
 }
 
@@ -413,8 +444,13 @@ select d from t;
     error: cannot drop function `f` because other objects depend on it
       ╭▸ 
     5 │ drop function f;
-      ╰╴              ━
-    error: column `b` does not exist
+      │               ━
+      ╰╴
+    help: use `cascade` to drop the dependent objects too
+      ╭╴
+    5 │ drop function f cascade;
+      ╰╴                +++++++
+    error: cannot find column `b`
       ╭▸ 
     8 │ select b from t;
       │        ━
@@ -424,7 +460,7 @@ select d from t;
     8 - select b from t;
     8 + select a from t;
       ╰╴
-    error: column `d` does not exist
+    error: cannot find column `d`
       ╭▸ 
     9 │ select d from t;
       │        ━
@@ -473,8 +509,13 @@ select c from u;
     error: cannot drop function `f` because other objects depend on it
       ╭▸ 
     6 │ drop function f;
-      ╰╴              ━
-    error: column `c` does not exist
+      │               ━
+      ╰╴
+    help: use `cascade` to drop the dependent objects too
+      ╭╴
+    6 │ drop function f cascade;
+      ╰╴                +++++++
+    error: cannot find column `c`
       ╭▸ 
     9 │ select c from u;
       │        ━
@@ -501,7 +542,12 @@ drop function f;
     error: cannot drop function `f` because other objects depend on it
       ╭▸ 
     8 │ drop function f;
-      ╰╴              ━
+      │               ━
+      ╰╴
+    help: use `cascade` to drop the dependent objects too
+      ╭╴
+    8 │ drop function f cascade;
+      ╰╴                +++++++
     ");
 }
 
@@ -532,15 +578,31 @@ drop table t;
     error: cannot drop table `t` because other objects depend on it
       ╭▸ 
     6 │ drop table t;
-      ╰╴           ━
+      │            ━
+      ╰╴
+    help: use `cascade` to drop the dependent objects too
+      ╭╴
+    6 │ drop table t cascade;
+      ╰╴             +++++++
     error: cannot drop table `t` because other objects depend on it
       ╭▸ 
     7 │ drop table t restrict;
-      ╰╴           ━
+      │            ━
+      ╰╴
+    help: use `cascade` to drop the dependent objects too
+      ╭╴
+    7 - drop table t restrict;
+    7 + drop table t cascade;
+      ╰╴
     error: cannot drop view `v` because other objects depend on it
       ╭▸ 
     8 │ drop view v;
-      ╰╴          ━
+      │           ━
+      ╰╴
+    help: use `cascade` to drop the dependent objects too
+      ╭╴
+    8 │ drop view v cascade;
+      ╰╴            +++++++
     ");
 }
 
@@ -568,7 +630,7 @@ select * from v;
 select * from w;
 select * from x;
 "), @"
-    error: relation `v` does not exist
+    error: cannot find relation `v`
       ╭▸ 
     8 │ select * from v;
       │               ━
@@ -578,7 +640,7 @@ select * from x;
     8 - select * from v;
     8 + select * from x;
       ╰╴
-    error: relation `w` does not exist
+    error: cannot find relation `w`
       ╭▸ 
     9 │ select * from w;
       │               ━
@@ -609,15 +671,15 @@ drop index i;
 drop sequence seq;
 drop statistics st;
 "), @"
-    error: index `i` does not exist
+    error: cannot find index `i`
        ╭▸ 
     13 │ drop index i;
        ╰╴           ━
-    error: relation `seq` does not exist
+    error: cannot find relation `seq`
        ╭▸ 
     14 │ drop sequence seq;
        ╰╴              ━━━
-    error: statistics object `st` does not exist
+    error: cannot find statistics object `st`
        ╭▸ 
     15 │ drop statistics st;
        ╰╴                ━━
@@ -637,8 +699,13 @@ alter table u drop constraint fk;
     error: cannot drop table `t` because other objects depend on it
       ╭▸ 
     4 │ drop table t;
-      ╰╴           ━
-    error: constraint `fk` does not exist
+      │            ━
+      ╰╴
+    help: use `cascade` to drop the dependent objects too
+      ╭╴
+    4 │ drop table t cascade;
+      ╰╴             +++++++
+    error: cannot find constraint `fk`
       ╭▸ 
     7 │ alter table u drop constraint fk;
       ╰╴                              ━━
@@ -657,8 +724,13 @@ select f();
     error: cannot drop table `t` because other objects depend on it
       ╭▸ 
     4 │ drop table t;
-      ╰╴           ━
-    error: function `f()` does not exist
+      │            ━
+      ╰╴
+    help: use `cascade` to drop the dependent objects too
+      ╭╴
+    4 │ drop table t cascade;
+      ╰╴             +++++++
+    error: cannot find function `f()`
       ╭▸ 
     6 │ select f();
       ╰╴       ━
@@ -680,12 +752,22 @@ select * from w;
     error: cannot drop function `f` because other objects depend on it
       ╭▸ 
     6 │ drop function f;
-      ╰╴              ━
+      │               ━
+      ╰╴
+    help: use `cascade` to drop the dependent objects too
+      ╭╴
+    6 │ drop function f cascade;
+      ╰╴                +++++++
     error: cannot drop view `v` because other objects depend on it
       ╭▸ 
     7 │ drop view v;
-      ╰╴          ━
-    error: relation `w` does not exist
+      │           ━
+      ╰╴
+    help: use `cascade` to drop the dependent objects too
+      ╭╴
+    7 │ drop view v cascade;
+      ╰╴            +++++++
+    error: cannot find relation `w`
       ╭▸ 
     9 │ select * from w;
       ╰╴              ━
@@ -706,7 +788,12 @@ drop table t;
     error: cannot drop table `t` because other objects depend on it
       ╭▸ 
     8 │ drop table t;
-      ╰╴           ━
+      │            ━
+      ╰╴
+    help: use `cascade` to drop the dependent objects too
+      ╭╴
+    8 │ drop table t cascade;
+      ╰╴             +++++++
     ");
 }
 
@@ -719,7 +806,7 @@ create view w as select a from v;
 drop function f cascade;
 select * from w;
 "), @"
-    error: relation `w` does not exist
+    error: cannot find relation `w`
       ╭▸ 
     6 │ select * from w;
       ╰╴              ━
@@ -743,8 +830,13 @@ drop extension pg_trgm;
     error: cannot drop schema `s` because other objects depend on it
       ╭▸ 
     4 │ drop schema s;
-      ╰╴            ━
-    error: extension `hstore` does not exist
+      │             ━
+      ╰╴
+    help: use `cascade` to drop the dependent objects too
+      ╭╴
+    4 │ drop schema s cascade;
+      ╰╴              +++++++
+    error: cannot find extension `hstore`
       ╭▸ 
     6 │ drop extension hstore;
       ╰╴               ━━━━━━
@@ -767,8 +859,13 @@ drop extension citext;
     error: cannot drop schema `s3` because other objects depend on it
       ╭▸ 
     7 │ drop schema s3;
-      ╰╴            ━━
-    error: extension `citext` does not exist
+      │             ━━
+      ╰╴
+    help: use `cascade` to drop the dependent objects too
+      ╭╴
+    7 │ drop schema s3 cascade;
+      ╰╴               +++++++
+    error: cannot find extension `citext`
        ╭▸ 
     10 │ drop extension citext;
        ╰╴               ━━━━━━
@@ -784,7 +881,7 @@ create view v as select a from s.t;
 drop schema s cascade;
 select * from v;
 "), @"
-    error: relation `v` does not exist
+    error: cannot find relation `v`
       ╭▸ 
     6 │ select * from v;
       ╰╴              ━
@@ -809,8 +906,13 @@ select (v).m from u;
     error: cannot drop type `mood` because other objects depend on it
       ╭▸ 
     6 │ drop type mood;
-      ╰╴          ━━━━
-    error: column `m` does not exist
+      │           ━━━━
+      ╰╴
+    help: use `cascade` to drop the dependent objects too
+      ╭╴
+    6 │ drop type mood cascade;
+      ╰╴               +++++++
+    error: cannot find column `m`
       ╭▸ 
     9 │ select m from t;
       │        ━
@@ -820,11 +922,11 @@ select (v).m from u;
     9 - select m from t;
     9 + select a from t;
       ╰╴
-    error: column `ms` does not exist
+    error: cannot find column `ms`
        ╭▸ 
     10 │ select ms from t;
        ╰╴       ━━
-    error: column `m` does not exist
+    error: cannot find column `m`
        ╭▸ 
     12 │ select (v).m from u;
        ╰╴           ━
@@ -854,14 +956,19 @@ select to_text(null);
     error: cannot drop type `mood` because other objects depend on it
       ╭▸ 
     9 │ drop type mood;
-      ╰╴          ━━━━
-    error: function `f(unknown)` does not exist
+      │           ━━━━
+      ╰╴
+    help: use `cascade` to drop the dependent objects too
+      ╭╴
+    9 │ drop type mood cascade;
+      ╰╴               +++++++
+    error: cannot find function `f(unknown)`
        ╭▸ 
     11 │ select f(null);
        │        ━
        │
-       ╰ hint: consider adding explicit type casts
-    error: column `a` does not exist
+       ╰ help: consider adding explicit type casts
+    error: cannot find column `a`
        ╭▸ 
     12 │ select a from t;
        │        ━
@@ -871,7 +978,7 @@ select to_text(null);
     12 - select a from t;
     12 + select b from t;
        ╰╴
-    error: type `d` does not exist
+    error: cannot find type `d`
        ╭▸ 
     14 │ select null::d;
        │              ━
@@ -881,7 +988,7 @@ select to_text(null);
     14 - select null::d;
     14 + select null::t;
        ╰╴
-    error: type `r` does not exist
+    error: cannot find type `r`
        ╭▸ 
     15 │ select null::r;
        │              ━
@@ -891,7 +998,7 @@ select to_text(null);
     15 - select null::r;
     15 + select null::t;
        ╰╴
-    error: type `rmultirange` does not exist
+    error: cannot find type `rmultirange`
        ╭▸ 
     16 │ select null::rmultirange;
        │              ━━━━━━━━━━━
@@ -901,7 +1008,7 @@ select to_text(null);
     16 - select null::rmultirange;
     16 + select null::tsmultirange;
        ╰╴
-    error: function `to_text(unknown)` does not exist
+    error: cannot find function `to_text(unknown)`
        ╭▸ 
     17 │ select to_text(null);
        │        ━━━━━━━
@@ -932,8 +1039,13 @@ select null::pos3;
     error: cannot drop type `pos2` because other objects depend on it
       ╭▸ 
     7 │ drop domain pos2;
-      ╰╴            ━━━━
-    error: column `a` does not exist
+      │             ━━━━
+      ╰╴
+    help: use `cascade` to drop the dependent objects too
+      ╭╴
+    7 │ drop domain pos2 cascade;
+      ╰╴                 +++++++
+    error: cannot find column `a`
        ╭▸ 
     10 │ select a from t;
        │        ━
@@ -943,7 +1055,7 @@ select null::pos3;
     10 - select a from t;
     10 + select b from t;
        ╰╴
-    error: type `pos3` does not exist
+    error: cannot find type `pos3`
        ╭▸ 
     12 │ select null::pos3;
        ╰╴             ━━━━
@@ -968,8 +1080,13 @@ select (c).z from v;
     error: cannot drop table `t` because other objects depend on it
       ╭▸ 
     6 │ drop table t;
-      ╰╴           ━
-    error: column `x` does not exist
+      │            ━
+      ╰╴
+    help: use `cascade` to drop the dependent objects too
+      ╭╴
+    6 │ drop table t cascade;
+      ╰╴             +++++++
+    error: cannot find column `x`
       ╭▸ 
     9 │ select x from u;
       │        ━
@@ -979,11 +1096,11 @@ select (c).z from v;
     9 - select x from u;
     9 + select y from u;
       ╰╴
-    error: column `xs` does not exist
+    error: cannot find column `xs`
        ╭▸ 
     10 │ select xs from u;
        ╰╴       ━━
-    error: column `z` does not exist
+    error: cannot find column `z`
        ╭▸ 
     12 │ select (c).z from v;
        ╰╴           ━
@@ -1004,7 +1121,12 @@ drop type mood;
     error: cannot drop type `mood` because other objects depend on it
       ╭▸ 
     8 │ drop type mood;
-      ╰╴          ━━━━
+      │           ━━━━
+      ╰╴
+    help: use `cascade` to drop the dependent objects too
+      ╭╴
+    8 │ drop type mood cascade;
+      ╰╴               +++++++
     ");
 }
 
@@ -1027,12 +1149,22 @@ select t_out(null);
     error: cannot drop type `t` because other objects depend on it
       ╭▸ 
     7 │ drop type t;
-      ╰╴          ━
+      │           ━
+      ╰╴
+    help: use `cascade` to drop the dependent objects too
+      ╭╴
+    7 │ drop type t cascade;
+      ╰╴            +++++++
     error: cannot drop function `t_in` because other objects depend on it
       ╭▸ 
     8 │ drop function t_in;
-      ╰╴              ━━━━
-    error: type `t` does not exist
+      │               ━━━━
+      ╰╴
+    help: use `cascade` to drop the dependent objects too
+      ╭╴
+    8 │ drop function t_in cascade;
+      ╰╴                   +++++++
+    error: cannot find type `t`
        ╭▸ 
     10 │ select null::t;
        │              ━
@@ -1042,7 +1174,7 @@ select t_out(null);
     10 - select null::t;
     10 + select null::u;
        ╰╴
-    error: column `a` does not exist
+    error: cannot find column `a`
        ╭▸ 
     12 │ select a from u;
        │        ━
@@ -1052,12 +1184,12 @@ select t_out(null);
     12 - select a from u;
     12 + select b from u;
        ╰╴
-    error: function `t_out(unknown)` does not exist
+    error: cannot find function `t_out(unknown)`
        ╭▸ 
     13 │ select t_out(null);
        │        ━━━━━
        │
-       ╰ hint: consider adding explicit type casts
+       ╰ help: consider adding explicit type casts
     ");
 }
 
@@ -1076,7 +1208,7 @@ select * from v;
 select m from t;
 select (v).m from u;
 "), @"
-    error: relation `v` does not exist
+    error: cannot find relation `v`
        ╭▸ 
     10 │ select * from v;
        │               ━
@@ -1086,7 +1218,7 @@ select (v).m from u;
     10 - select * from v;
     10 + select * from u;
        ╰╴
-    error: column `m` does not exist
+    error: cannot find column `m`
        ╭▸ 
     11 │ select m from t;
        │        ━
@@ -1096,7 +1228,7 @@ select (v).m from u;
     11 - select m from t;
     11 + select a from t;
        ╰╴
-    error: column `m` does not exist
+    error: cannot find column `m`
        ╭▸ 
     12 │ select (v).m from u;
        ╰╴           ━
@@ -1115,8 +1247,13 @@ select * from x;
     error: cannot drop type `t` because other objects depend on it
       ╭▸ 
     4 │ drop type t;
-      ╰╴          ━
-    error: relation `x` does not exist
+      │           ━
+      ╰╴
+    help: use `cascade` to drop the dependent objects too
+      ╭╴
+    4 │ drop type t cascade;
+      ╰╴            +++++++
+    error: cannot find relation `x`
       ╭▸ 
     6 │ select * from x;
       ╰╴              ━
@@ -1135,13 +1272,18 @@ select s(1);
     error: cannot drop function `add` because other objects depend on it
       ╭▸ 
     4 │ drop function add(int, int);
-      ╰╴              ━━━
-    error: function `s(int4)` does not exist
+      │               ━━━
+      ╰╴
+    help: use `cascade` to drop the dependent objects too
+      ╭╴
+    4 │ drop function add(int, int) cascade;
+      ╰╴                            +++++++
+    error: cannot find function `s(int4)`
       ╭▸ 
     6 │ select s(1);
       │        ━
       │
-      ╰ hint: consider adding explicit type casts
+      ╰ help: consider adding explicit type casts
     ");
 }
 
@@ -1157,8 +1299,13 @@ alter domain d drop constraint c;
     error: cannot drop function `f` because other objects depend on it
       ╭▸ 
     4 │ drop function f(int);
-      ╰╴              ━
-    error: constraint `c` does not exist
+      │               ━
+      ╰╴
+    help: use `cascade` to drop the dependent objects too
+      ╭╴
+    4 │ drop function f(int) cascade;
+      ╰╴                     +++++++
+    error: cannot find constraint `c`
       ╭▸ 
     6 │ alter domain d drop constraint c;
       ╰╴                               ━
@@ -1181,12 +1328,23 @@ drop schema if exists e;
     error: cannot drop schema `s` because other objects depend on it
       ╭▸ 
     4 │ drop schema s;
-      ╰╴            ━
+      │             ━
+      ╰╴
+    help: use `cascade` to drop the dependent objects too
+      ╭╴
+    4 │ drop schema s cascade;
+      ╰╴              +++++++
     error: cannot drop schema `s` because other objects depend on it
       ╭▸ 
     5 │ drop schema s restrict;
-      ╰╴            ━
-    error: schema `e` does not exist
+      │             ━
+      ╰╴
+    help: use `cascade` to drop the dependent objects too
+      ╭╴
+    5 - drop schema s restrict;
+    5 + drop schema s cascade;
+      ╰╴
+    error: cannot find schema `e`
       ╭▸ 
     9 │ drop schema e;
       ╰╴            ━
@@ -1212,51 +1370,51 @@ select 'a' collate s.c;
 create schema s;
 select * from s.t;
 "), @"
-    error: schema `s` does not exist
+    error: cannot find schema `s`
        ╭▸ 
     10 │ select * from s.t;
        ╰╴              ━
-    error: relation `t` does not exist
+    error: cannot find relation `t`
        ╭▸ 
     10 │ select * from s.t;
        ╰╴                ━
-    error: schema `s` does not exist
+    error: cannot find schema `s`
        ╭▸ 
     11 │ select 1::s.ty, 1::s.d;
        ╰╴          ━
-    error: type `ty` does not exist
+    error: cannot find type `ty`
        ╭▸ 
     11 │ select 1::s.ty, 1::s.d;
        ╰╴            ━━
-    error: schema `s` does not exist
+    error: cannot find schema `s`
        ╭▸ 
     11 │ select 1::s.ty, 1::s.d;
        ╰╴                   ━
-    error: type `d` does not exist
+    error: cannot find type `d`
        ╭▸ 
     11 │ select 1::s.ty, 1::s.d;
        ╰╴                     ━
-    error: schema `s` does not exist
+    error: cannot find schema `s`
        ╭▸ 
     12 │ select s.f();
        ╰╴       ━
-    error: function `s.f()` does not exist
+    error: cannot find function `s.f()`
        ╭▸ 
     12 │ select s.f();
        ╰╴         ━
-    error: relation `v` does not exist
+    error: cannot find relation `v`
        ╭▸ 
     13 │ select * from v;
        ╰╴              ━
-    error: schema `s` does not exist
+    error: cannot find schema `s`
        ╭▸ 
     14 │ select 'a' collate s.c;
        ╰╴                   ━
-    error: collation `c` does not exist
+    error: cannot find collation `c`
        ╭▸ 
     14 │ select 'a' collate s.c;
        ╰╴                     ━
-    error: relation `t` does not exist
+    error: cannot find relation `t`
        ╭▸ 
     16 │ select * from s.t;
        ╰╴                ━
@@ -1293,15 +1451,15 @@ rollback;
 drop index public.j;
 drop index s.j;
 "), @"
-    error: index `i` does not exist
+    error: cannot find index `i`
       ╭▸ 
     6 │ drop index i;
       ╰╴           ━
-    error: index `t_pkey` does not exist
+    error: cannot find index `t_pkey`
       ╭▸ 
     9 │ drop index s.t_pkey;
       ╰╴             ━━━━━━
-    error: index `j` does not exist
+    error: cannot find index `j`
        ╭▸ 
     14 │ drop index public.j;
        ╰╴                  ━
@@ -1325,7 +1483,7 @@ alter table u rename column a to x;
 rollback;
 alter table u alter column a drop identity;
 "), @"
-    error: relation `t_a_seq` does not exist
+    error: cannot find relation `t_a_seq`
       ╭▸ 
     5 │ select last_value from t_a_seq;
       ╰╴                       ━━━━━━━
@@ -1347,16 +1505,21 @@ alter table u drop constraint ex2;
     error: cannot drop function `f` because other objects depend on it
       ╭▸ 
     5 │ drop function f(int);
-      ╰╴              ━
-    error: constraint `ex` does not exist
+      │               ━
+      ╰╴
+    help: use `cascade` to drop the dependent objects too
+      ╭╴
+    5 │ drop function f(int) cascade;
+      ╰╴                     +++++++
+    error: cannot find constraint `ex`
       ╭▸ 
     7 │ alter table t drop constraint ex;
       ╰╴                              ━━
-    error: index `ex` does not exist
+    error: cannot find index `ex`
       ╭▸ 
     8 │ drop index ex;
       ╰╴           ━━
-    error: constraint `ex2` does not exist
+    error: cannot find constraint `ex2`
       ╭▸ 
     9 │ alter table u drop constraint ex2;
       ╰╴                              ━━━
@@ -1381,11 +1544,21 @@ drop function cmp2(int, int);
     error: cannot drop function `cmp` because other objects depend on it
       ╭▸ 
     4 │ drop function cmp(int, int);
-      ╰╴              ━━━
+      │               ━━━
+      ╰╴
+    help: use `cascade` to drop the dependent objects too
+      ╭╴
+    4 │ drop function cmp(int, int) cascade;
+      ╰╴                            +++++++
     error: cannot drop function `cmp2` because other objects depend on it
        ╭▸ 
     10 │ drop function cmp2(int, int);
-       ╰╴              ━━━━
+       │               ━━━━
+       ╰╴
+    help: use `cascade` to drop the dependent objects too
+       ╭╴
+    10 │ drop function cmp2(int, int) cascade;
+       ╰╴                             +++++++
     ");
 }
 
@@ -1412,19 +1585,39 @@ drop function cmp2(int, int);
     error: cannot drop function `cmp` because other objects depend on it
       ╭▸ 
     6 │ drop function cmp(int, int);
-      ╰╴              ━━━
+      │               ━━━
+      ╰╴
+    help: use `cascade` to drop the dependent objects too
+      ╭╴
+    6 │ drop function cmp(int, int) cascade;
+      ╰╴                            +++++++
     error: cannot drop function `cmp` because other objects depend on it
       ╭▸ 
     8 │ drop function cmp(int, int);
-      ╰╴              ━━━
+      │               ━━━
+      ╰╴
+    help: use `cascade` to drop the dependent objects too
+      ╭╴
+    8 │ drop function cmp(int, int) cascade;
+      ╰╴                            +++++++
     error: cannot drop function `cmp2` because other objects depend on it
        ╭▸ 
     13 │ drop function cmp2(int, int);
-       ╰╴              ━━━━
+       │               ━━━━
+       ╰╴
+    help: use `cascade` to drop the dependent objects too
+       ╭╴
+    13 │ drop function cmp2(int, int) cascade;
+       ╰╴                             +++++++
     error: cannot drop function `cmp2` because other objects depend on it
        ╭▸ 
     15 │ drop function cmp2(int, int);
-       ╰╴              ━━━━
+       │               ━━━━
+       ╰╴
+    help: use `cascade` to drop the dependent objects too
+       ╭╴
+    15 │ drop function cmp2(int, int) cascade;
+       ╰╴                             +++++++
     ");
 }
 
@@ -1449,11 +1642,22 @@ drop function eq;
     error: cannot drop operator `===` because other objects depend on it
       ╭▸ 
     7 │ drop operator === (int, int);
-      ╰╴              ━━━
+      │               ━━━
+      ╰╴
+    help: use `cascade` to drop the dependent objects too
+      ╭╴
+    7 │ drop operator === (int, int) cascade;
+      ╰╴                             +++++++
     error: cannot drop operator `===` because other objects depend on it
       ╭▸ 
     8 │ drop operator === (int, int) restrict;
-      ╰╴              ━━━
+      │               ━━━
+      ╰╴
+    help: use `cascade` to drop the dependent objects too
+      ╭╴
+    8 - drop operator === (int, int) restrict;
+    8 + drop operator === (int, int) cascade;
+      ╰╴
     ");
 }
 
@@ -1471,8 +1675,13 @@ drop operator class c using btree;
     error: cannot drop function `eq` because other objects depend on it
       ╭▸ 
     5 │ drop function eq;
-      ╰╴              ━━
-    error: operator does not exist: `int4 === int4`
+      │               ━━
+      ╰╴
+    help: use `cascade` to drop the dependent objects too
+      ╭╴
+    5 │ drop function eq cascade;
+      ╰╴                 +++++++
+    error: cannot find operator `int4 === int4`
       ╭▸ 
     7 │ drop operator === (int, int);
       ╰╴              ━━━
@@ -1498,7 +1707,12 @@ drop type s;
     error: cannot drop type `s` because other objects depend on it
        ╭▸ 
     13 │ drop type s;
-       ╰╴          ━
+       │           ━
+       ╰╴
+    help: use `cascade` to drop the dependent objects too
+       ╭╴
+    13 │ drop type s cascade;
+       ╰╴            +++++++
     ");
 }
 
@@ -1519,7 +1733,7 @@ create view v as
 drop function f cascade;
 select a from t;
 select a from v;"), @"
-    error: relation `v` does not exist
+    error: cannot find relation `v`
        ╭▸ 
     15 │ select a from v;
        │               ━
@@ -1574,13 +1788,13 @@ alter table t drop column a;
 alter table t drop column a cascade;
 create policy p on t using (b > 0);
 "), @"
-    error: cannot drop column `a` of table `t` because other objects depend on it
+    error: cannot drop column `t.a` because other objects depend on it
       ╭▸ 
     4 │ alter table t drop column a;
       │                           ━
       │
       ├ note: policy `p` depends on column `a`
-      ╰ hint: use `drop column ... cascade` to drop the dependent objects too
+      ╰ help: use `drop column ... cascade` to drop the dependent objects too
     ");
 }
 
@@ -1609,20 +1823,20 @@ alter table w drop column b;
 alter table w drop column b cascade;
 create rule r as on update to w do also insert into log values (new.a);
 "), @"
-    error: cannot drop column `b` of table `t` because other objects depend on it
+    error: cannot drop column `t.b` because other objects depend on it
       ╭▸ 
     9 │ alter table t drop column b;
       │                           ━
       │
       ├ note: trigger `tr` depends on column `b`
-      ╰ hint: use `drop column ... cascade` to drop the dependent objects too
-    error: cannot drop column `b` of table `w` because other objects depend on it
+      ╰ help: use `drop column ... cascade` to drop the dependent objects too
+    error: cannot drop column `w.b` because other objects depend on it
        ╭▸ 
     20 │ alter table w drop column b;
        │                           ━
        │
        ├ note: rule `r` depends on column `b`
-       ╰ hint: use `drop column ... cascade` to drop the dependent objects too
+       ╰ help: use `drop column ... cascade` to drop the dependent objects too
     ");
 }
 
@@ -1655,14 +1869,14 @@ create procedure p()
   end;
 create function h() returns int language sql as 'select 1';
 "), @"
-    error: cannot drop column `b` of table `t` because other objects depend on it
+    error: cannot drop column `t.b` because other objects depend on it
        ╭▸ 
     16 │ alter table t drop column b;
        │                           ━
        │
        ├ note: function `f` depends on column `b`
-       ╰ hint: use `drop column ... cascade` to drop the dependent objects too
-    error: function `h` already exists with same argument types
+       ╰ help: use `drop column ... cascade` to drop the dependent objects too
+    error: function `h` with the same argument types already exists
        ╭▸ 
     26 │ create function h() returns int language sql as 'select 1';
        ╰╴                ━
@@ -1693,20 +1907,20 @@ alter table r rename b to c;
 alter table r drop column c;
 alter table q drop column a;
 "), @"
-    error: cannot drop column `a` of table `p` because other objects depend on it
+    error: cannot drop column `p.a` because other objects depend on it
       ╭▸ 
     3 │ alter table p drop column a;
       │                           ━
       │
       ├ note: constraint `p_b_fkey` depends on column `a`
-      ╰ hint: use `drop column ... cascade` to drop the dependent objects too
-    error: cannot drop column `a` of table `q` because other objects depend on it
+      ╰ help: use `drop column ... cascade` to drop the dependent objects too
+    error: cannot drop column `q.a` because other objects depend on it
       ╭▸ 
     7 │ alter table q drop column a;
       │                           ━
       │
       ├ note: constraint `r_b_fkey` depends on column `a`
-      ╰ hint: use `drop column ... cascade` to drop the dependent objects too
+      ╰ help: use `drop column ... cascade` to drop the dependent objects too
     ");
 }
 
@@ -1774,6 +1988,11 @@ drop table u;
     error: cannot drop table `u` because other objects depend on it
        ╭▸ 
     29 │ drop table u;
-       ╰╴           ━
+       │            ━
+       ╰╴
+    help: use `cascade` to drop the dependent objects too
+       ╭╴
+    29 │ drop table u cascade;
+       ╰╴             +++++++
     ");
 }

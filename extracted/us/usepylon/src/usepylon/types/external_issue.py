@@ -38,6 +38,16 @@ class ExternalIssue(UniversalBaseModel):
     Known values: `open`, `closed`, `canceled`. This list is not exhaustive.
     """
 
+    state_label: typing.Optional[str] = pydantic.Field(default=None)
+    """
+    The workflow status label of the external issue, such as "In Progress" or "In Review", when synced from the source.
+    """
+
+    title: typing.Optional[str] = pydantic.Field(default=None)
+    """
+    The title of the external issue, when synced from the source.
+    """
+
     if IS_PYDANTIC_V2:
         model_config: typing.ClassVar[pydantic.ConfigDict] = pydantic.ConfigDict(extra="allow", frozen=True)  # type: ignore # Pydantic v2
     else:

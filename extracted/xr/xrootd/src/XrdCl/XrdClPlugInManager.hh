@@ -98,16 +98,50 @@ namespace XrdCl
       //! lib - plugin library to be loaded
       //! enable - determines whether the plug-in should be enabled or not
       //!
-      //! You may use any other keys for your own purposes.
+      //! You may use any other keys for your own purposes. The plug-ins
+      //! XrdClHttp and XrdClS3 read their settings from these keys. A key
+      //! can be the name of the setting, for example HttpCertFile or
+      //! XrdClS3Endpoint, or the name of its shell variable, for example
+      //! XRD_HTTPCERTFILE or XRDCLS3_ENDPOINT, in any case. Give each
+      //! setting only once in a file: for two names of one setting, the
+      //! first name in byte order wins, and the plug-in logs a warning.
       //!
-      //! The first directory with a setting for a URL decides it, and the
-      //! directories after it cannot change it. This applies to disabled
-      //! plug-ins as well. Within one directory, the config files are
-      //! processed in alphabetic order, and a setting for a URL found later
-      //! supersedes the previous one. However, only the first enabled
-      //! plug-in for all URLs ('url = *') is loaded. Any setting applied via
-      //! environment or config files supersedes any setting done
-      //! programmatically.
+      //! The settings of XrdClHttp, with the shell variable XRD_<NAME>:
+      //! HttpCertFile, HttpCertDir, HttpClientCertFile, HttpClientKeyFile,
+      //! HttpDisableX509, HttpStatisticsLocation, HttpMinimumHeaderTimeout,
+      //! HttpDefaultHeaderTimeout, HttpMaxPendingOps, HttpNumThreads,
+      //! HttpStallTimeout, HttpSlowRateBytesSec and HttpHeaders. Also
+      //! BearerToken and BearerTokenFile, with the shell variables
+      //! BEARER_TOKEN and BEARER_TOKEN_FILE.
+      //!
+      //! The settings of XrdClS3, with the shell variable XRDCLS3_<NAME>
+      //! of the name without XrdClS3: XrdClS3Endpoint, XrdClS3UrlStyle,
+      //! XrdClS3Region, XrdClS3AccessKeyLocation, XrdClS3SecretKeyLocation,
+      //! XrdClS3MkdirSentinel and XrdClS3BucketConfigs. For each name in
+      //! XrdClS3BucketConfigs, also XrdClS3<name>BucketName,
+      //! XrdClS3<name>AccessKeyLocation and XrdClS3<name>SecretKeyLocation,
+      //! which have no shell variable.
+      //!
+      //! These settings apply to the whole process, not to the URLs of the
+      //! file. When several files load the same library, the first file
+      //! which gives a setting decides it, in the order of the directories
+      //! above and, within one directory, in alphabetic order. An empty
+      //! value counts as no value. The shell variable supersedes all
+      //! files, and the files supersede client.conf and a value set in the
+      //! code. HttpHeaders is the exception: xrdcp sets it in the code for
+      //! its --header option, thus a value of the code or of client.conf
+      //! supersedes the shell and the files. A file can give only one
+      //! header, as its value has only one line. The plug-in reads the
+      //! settings when it makes the first file or filesystem.
+      //!
+      //! The URLs follow another rule. The first directory with a setting
+      //! for a URL decides it, and the directories after it cannot change
+      //! it. This applies to disabled plug-ins as well. Within one
+      //! directory, the config files are processed in alphabetic order, and
+      //! a setting for a URL found later supersedes the previous one.
+      //! However, only the first enabled plug-in for all URLs ('url = *')
+      //! is loaded. Any setting applied via environment or config files
+      //! supersedes any setting done programmatically.
       //!
       //! The plug-in library must implement the following C function:
       //!

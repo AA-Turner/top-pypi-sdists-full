@@ -1194,16 +1194,50 @@ GetEntityAnchor = Union[
 r"""Window alignment. 'billing_cycle' phases the interval to the customer's renewal time; 'utc' aligns to the UTC calendar."""
 
 
+GetEntityUsageLimitBillingMethod = Union[
+    Literal[
+        "included",
+        "prepaid",
+        "usage_based",
+    ],
+    UnrecognizedStr,
+]
+r"""Count only usage billed this way. 'prepaid': balances bought up front, such as credit packs. 'usage_based': only paid overage on pay-per-use items, beyond their free allowance. 'included': usage that costs nothing extra, such as a plan's free allowance, the free allowance on a pay-per-use item, or credits granted outside a plan. Other balances can still be spent once the cap is reached."""
+
+
 class GetEntityUsageLimitFilterTypedDict(TypedDict):
     r"""When set, only usage from events whose properties match counts toward this cap. Omit to count all usage of the feature."""
 
-    properties: Dict[str, str]
+    properties: NotRequired[Dict[str, str]]
+    r"""Event property equality conditions. A usage event counts toward this cap only when every listed property matches (AND)."""
+    billing_method: NotRequired[GetEntityUsageLimitBillingMethod]
+    r"""Count only usage billed this way. 'prepaid': balances bought up front, such as credit packs. 'usage_based': only paid overage on pay-per-use items, beyond their free allowance. 'included': usage that costs nothing extra, such as a plan's free allowance, the free allowance on a pay-per-use item, or credits granted outside a plan. Other balances can still be spent once the cap is reached."""
 
 
 class GetEntityUsageLimitFilter(BaseModel):
     r"""When set, only usage from events whose properties match counts toward this cap. Omit to count all usage of the feature."""
 
-    properties: Dict[str, str]
+    properties: Optional[Dict[str, str]] = None
+    r"""Event property equality conditions. A usage event counts toward this cap only when every listed property matches (AND)."""
+
+    billing_method: Optional[GetEntityUsageLimitBillingMethod] = None
+    r"""Count only usage billed this way. 'prepaid': balances bought up front, such as credit packs. 'usage_based': only paid overage on pay-per-use items, beyond their free allowance. 'included': usage that costs nothing extra, such as a plan's free allowance, the free allowance on a pay-per-use item, or credits granted outside a plan. Other balances can still be spent once the cap is reached."""
+
+    @model_serializer(mode="wrap")
+    def serialize_model(self, handler):
+        optional_fields = set(["properties", "billing_method"])
+        serialized = handler(self)
+        m = {}
+
+        for n, f in type(self).model_fields.items():
+            k = f.alias or n
+            val = serialized.get(k, serialized.get(n))
+
+            if val != UNSET_SENTINEL:
+                if val is not None or k not in optional_fields:
+                    m[k] = val
+
+        return m
 
 
 GetEntityUsageLimitSource = Union[
@@ -1303,16 +1337,50 @@ GetEntityBasis = Union[
 r"""What 100% means. balance: every grant on the feature. included: the plan allowance only. recurring: grants that reset. usage_limit: the cap of the usage limit with the same feature and filter."""
 
 
+GetEntityUsageAlertBillingMethod = Union[
+    Literal[
+        "included",
+        "prepaid",
+        "usage_based",
+    ],
+    UnrecognizedStr,
+]
+r"""Count only usage billed this way. 'prepaid': balances bought up front, such as credit packs. 'usage_based': only paid overage on pay-per-use items, beyond their free allowance. 'included': usage that costs nothing extra, such as a plan's free allowance, the free allowance on a pay-per-use item, or credits granted outside a plan. Other balances can still be spent once the cap is reached."""
+
+
 class GetEntityUsageAlertFilterTypedDict(TypedDict):
     r"""Only valid with basis usage_limit. Points the alert at the usage limit carrying the same filter."""
 
-    properties: Dict[str, str]
+    properties: NotRequired[Dict[str, str]]
+    r"""Event property equality conditions. A usage event counts toward this cap only when every listed property matches (AND)."""
+    billing_method: NotRequired[GetEntityUsageAlertBillingMethod]
+    r"""Count only usage billed this way. 'prepaid': balances bought up front, such as credit packs. 'usage_based': only paid overage on pay-per-use items, beyond their free allowance. 'included': usage that costs nothing extra, such as a plan's free allowance, the free allowance on a pay-per-use item, or credits granted outside a plan. Other balances can still be spent once the cap is reached."""
 
 
 class GetEntityUsageAlertFilter(BaseModel):
     r"""Only valid with basis usage_limit. Points the alert at the usage limit carrying the same filter."""
 
-    properties: Dict[str, str]
+    properties: Optional[Dict[str, str]] = None
+    r"""Event property equality conditions. A usage event counts toward this cap only when every listed property matches (AND)."""
+
+    billing_method: Optional[GetEntityUsageAlertBillingMethod] = None
+    r"""Count only usage billed this way. 'prepaid': balances bought up front, such as credit packs. 'usage_based': only paid overage on pay-per-use items, beyond their free allowance. 'included': usage that costs nothing extra, such as a plan's free allowance, the free allowance on a pay-per-use item, or credits granted outside a plan. Other balances can still be spent once the cap is reached."""
+
+    @model_serializer(mode="wrap")
+    def serialize_model(self, handler):
+        optional_fields = set(["properties", "billing_method"])
+        serialized = handler(self)
+        m = {}
+
+        for n, f in type(self).model_fields.items():
+            k = f.alias or n
+            val = serialized.get(k, serialized.get(n))
+
+            if val != UNSET_SENTINEL:
+                if val is not None or k not in optional_fields:
+                    m[k] = val
+
+        return m
 
 
 GetEntityUsageAlertSource = Union[

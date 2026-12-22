@@ -16,6 +16,8 @@ from photutils.aperture.core import (PixelAperture, SkyAperture,
                                      _enable_batch_photometry,
                                      _update_method_subpixels_docstring)
 from photutils.geometry._polygon_overlap import polygon_overlap_grid
+from photutils.utils._validation import validate_int, validate_number
+from photutils.utils._wcs_helpers import validate_wcs
 
 __all__ = [
     'PolygonAperture',
@@ -438,6 +440,10 @@ class PolygonAperture(PixelAperture):
         contains nonfinite values, or does not define a simple polygon
         of nonzero area with at least 3 vertices.
 
+    See Also
+    --------
+    SkyPolygonAperture
+
     Examples
     --------
     >>> import numpy as np
@@ -516,6 +522,10 @@ class PolygonAperture(PixelAperture):
             If ``vertices`` does not have shape ``(n_vertices, 2)`` or
             does not define a simple polygon of nonzero area with at
             least 3 finite vertices.
+
+        See Also
+        --------
+        from_regular_polygon
         """
         verts = np.asarray(vertices, dtype=float)
         if verts.ndim != 2 or verts.shape[1] != 2:
@@ -568,16 +578,15 @@ class PolygonAperture(PixelAperture):
         -------
         aperture : `PolygonAperture`
             The regular polygon aperture.
-        """
-        n_vertices = int(n_vertices)
-        if n_vertices < 3:
-            msg = f'n_vertices must be at least 3, got {n_vertices}'
-            raise ValueError(msg)
 
-        radius = float(radius)
-        if not np.isfinite(radius) or radius <= 0.0:
-            msg = f'radius must be a finite positive number, got {radius}'
-            raise ValueError(msg)
+        See Also
+        --------
+        from_vertices
+        """
+        n_vertices = validate_int(n_vertices, 'n_vertices',
+                                  minimum=3)
+
+        radius = validate_number(radius, 'radius')
 
         if isinstance(theta, u.Quantity):
             theta_rad = float(theta.to_value(u.rad))
@@ -671,16 +680,9 @@ class PolygonAperture(PixelAperture):
         aperture : `PolygonAperture`
             The star-shaped polygon aperture.
         """
-        n_spikes = int(n_spikes)
-        if n_spikes < 2:
-            msg = f'n_spikes must be at least 2, got {n_spikes}'
-            raise ValueError(msg)
+        n_spikes = validate_int(n_spikes, 'n_spikes', minimum=2)
 
-        outer_radius = float(outer_radius)
-        if not np.isfinite(outer_radius) or outer_radius <= 0.0:
-            msg = ('outer_radius must be a finite positive number, '
-                   f'got {outer_radius}')
-            raise ValueError(msg)
+        outer_radius = validate_number(outer_radius, 'outer_radius')
 
         # Determine which automatic mode to use, if any
         n_auto_modes = sum([optimal_shape, collinear_edges])
@@ -713,11 +715,8 @@ class PolygonAperture(PixelAperture):
                        'and collinear_edges are False')
                 raise ValueError(msg)
 
-            inner_radius = float(inner_radius)
-            if not np.isfinite(inner_radius) or inner_radius <= 0.0:
-                msg = ('inner_radius must be a finite positive number, '
-                       f'got {inner_radius}')
-                raise ValueError(msg)
+            inner_radius = validate_number(inner_radius,
+                                           'inner_radius')
 
             if inner_radius >= outer_radius:
                 msg = ('inner_radius must be less than outer_radius '
@@ -969,8 +968,9 @@ class PolygonAperture(PixelAperture):
         Parameters
         ----------
         origin : array_like, optional
-            The ``(x, y)`` position of the origin of the displayed
-            image.
+            The ``(x, y)`` pixel position of the ``(0, 0)`` pixel of the
+            displayed image. The aperture positions are shifted by
+            ``-origin``.
 
         **kwargs : dict, optional
             Any keyword arguments accepted by
@@ -984,6 +984,7 @@ class PolygonAperture(PixelAperture):
             single `~matplotlib.patches.Patch` is returned, otherwise a
             list of `~matplotlib.patches.Patch` is returned.
         """
+        # matplotlib is an optional dependency
         import matplotlib.patches as mpatches
 
         xy_positions, patch_kwargs = self._define_patch_params(origin=origin,
@@ -1013,13 +1014,20 @@ class PolygonAperture(PixelAperture):
             A world coordinate system (WCS) transformation that
             supports the `astropy shared interface for WCS
             <https://docs.astropy.org/en/stable/wcs/wcsapi.html>`_
-            (e.g., `astropy.wcs.WCS`, `gwcs.wcs.WCS`).
+            (e.g., `astropy.wcs.WCS`, `gwcs.wcs.WCS`). The WCS must be a
+            two-dimensional celestial WCS.
 
         Returns
         -------
         aperture : `SkyPolygonAperture`
             The equivalent sky-coordinate polygon aperture.
+
+        See Also
+        --------
+        SkyPolygonAperture.to_pixel
         """
+        validate_wcs(wcs)
+
         xpos, ypos = np.transpose(self.positions)
         positions = wcs.pixel_to_world(xpos, ypos)
 
@@ -1073,6 +1081,10 @@ class SkyPolygonAperture(SkyAperture):
         If ``vertex_offsets`` does not have shape ``(n_vertices, 2)``,
         contains nonfinite values, or does not define a simple polygon
         of nonzero area with at least 3 vertices.
+
+    See Also
+    --------
+    PolygonAperture
 
     Examples
     --------
@@ -1171,6 +1183,10 @@ class SkyPolygonAperture(SkyAperture):
             If ``vertices`` contains nonfinite values or does not
             define a simple polygon of nonzero area with at least 3
             vertices.
+
+        See Also
+        --------
+        from_regular_polygon
         """
         if not isinstance(vertices, SkyCoord) or vertices.ndim != 1:
             msg = 'vertices must be a one-dimensional SkyCoord'
@@ -1226,11 +1242,13 @@ class SkyPolygonAperture(SkyAperture):
         -------
         aperture : `SkyPolygonAperture`
             The regular sky polygon aperture.
+
+        See Also
+        --------
+        from_vertices
         """
-        n_vertices = int(n_vertices)
-        if n_vertices < 3:
-            msg = f'n_vertices must be at least 3, got {n_vertices}'
-            raise ValueError(msg)
+        n_vertices = validate_int(n_vertices, 'n_vertices',
+                                  minimum=3)
 
         if (not isinstance(radius, u.Quantity)
                 or not radius.unit.is_equivalent(u.deg)):
@@ -1439,13 +1457,20 @@ class SkyPolygonAperture(SkyAperture):
             A world coordinate system (WCS) transformation that
             supports the `astropy shared interface for WCS
             <https://docs.astropy.org/en/stable/wcs/wcsapi.html>`_
-            (e.g., `astropy.wcs.WCS`, `gwcs.wcs.WCS`).
+            (e.g., `astropy.wcs.WCS`, `gwcs.wcs.WCS`). The WCS must be a
+            two-dimensional celestial WCS.
 
         Returns
         -------
         aperture : `PolygonAperture`
             The equivalent pixel-coordinate polygon aperture.
+
+        See Also
+        --------
+        PolygonAperture.to_sky
         """
+        validate_wcs(wcs)
+
         xpos, ypos = wcs.world_to_pixel(self.positions)
         positions = np.transpose((xpos, ypos))
 

@@ -135,9 +135,9 @@ class CartLineCreate:
             still fix it, and before any money moves.
 
             `label` and `size` are required for a new database.: a line with `read_copy_of` buys a READ COPY of that
-            existing PostgreSQL database instead; it is priced at the copied database's own plan, takes its label and size
-            from it, and is refused with a `422` for MySQL (read copies need a 3-member cluster), a database that is not
-            available yet, or one already at the read-copy limit.
+            existing PostgreSQL or highly available MySQL database instead; it is priced at the copied database's own plan,
+            takes its label and size from it, and is refused with a `422` for a single-node MySQL, Valkey, a database that
+            is not available yet, or one already at the read-copy limit.
     """
 
     kind: SellableLineKind

@@ -32,6 +32,59 @@ from kaggle.api.kaggle_api_extended import ISSUE_TRACKER_URL, format_http_error,
 ApiException = IOError
 
 
+class _DefaultListSubParsersAction(argparse._SubParsersAction):
+    """Subparsers action for `competitions pages` that defaults to `list`.
+
+    `pages` accepts an optional competition positional (e.g. `pages titanic`)
+    as well as the {list,create,update,delete} subcommands. argparse cannot
+    carry both a positional and subparsers on the same parser -- it hands the
+    first token to the subparsers action, so `pages titanic` (and even
+    `pages list titanic`) used to fail with "invalid choice". Here the
+    competition positional lives on the `list` subparser instead, and when the
+    first token is not a known subcommand it is treated as `list <token>`.
+    """
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        # Unbind the choices mapping so argparse's early choice check does not
+        # reject a bare `pages <competition>`. add_parser() only fills
+        # _name_parser_map, which __call__ uses to route real subcommands.
+        self.choices = None
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        if not values or values[0] not in self._name_parser_map:
+            values = ["list", *values]
+        # Options accepted on the `pages` parser itself (e.g. `--content` given
+        # before the competition) are reset to their defaults when argparse
+        # parses the subcommand in a throwaway namespace and copies every key
+        # back. Preserve any value already set on the parent that the chosen
+        # subcommand leaves at its default, and drop parent-only `list` options
+        # when dispatching to another subcommand (`create`/`update`/`delete`).
+        preserved = dict(vars(namespace))
+        super().__call__(parser, namespace, values, option_string)
+        chosen = self._name_parser_map[values[0]]
+        chosen_dests = {a.dest for a in chosen._actions if a.default is not argparse.SUPPRESS}
+        for action in parser._actions:
+            dest = action.dest
+            if action is self or action.default is argparse.SUPPRESS or dest in chosen_dests:
+                continue
+            if dest in preserved and preserved[dest] != action.default:
+                opt = action.option_strings[-1] if action.option_strings else dest
+                parser.error(f"argument {opt}: not allowed with subcommand '{values[0]}'")
+            if hasattr(namespace, dest):
+                delattr(namespace, dest)
+        for action in chosen._actions:
+            dest = action.dest
+            if dest in preserved and getattr(namespace, dest, action.default) == action.default:
+                setattr(namespace, dest, preserved[dest])
+        for group in chosen._mutually_exclusive_groups:
+            present = [a for a in group._group_actions if getattr(namespace, a.dest, a.default) != a.default]
+            if len(present) > 1:
+                first = present[0].option_strings[-1] if present[0].option_strings else present[0].dest
+                second = present[1].option_strings[-1] if present[1].option_strings else present[1].dest
+                parser.error(f"argument {second}: not allowed with argument {first}")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(formatter_class=argparse.RawTextHelpFormatter, epilog=Help.examples)
 
@@ -87,6 +140,8 @@ def main() -> None:
         out = args.func(**command_args)
     except HTTPError as e:
         if e.response is not None and e.response.status_code == 401:
+            # The token may have been revoked since its username was cached.
+            api.clear_cached_access_token_username()
             print_auth_help()
         else:
             print(format_http_error(e), file=sys.stderr)
@@ -355,6 +410,9 @@ def parse_competitions(subparsers) -> None:
     parser_competitions_leaderboard_optional.add_argument(
         "-d", "--download", dest="download", action="store_true", help=Help.param_competition_leaderboard_download
     )
+    parser_competitions_leaderboard_optional.add_argument(
+        "--public", dest="public", action="store_true", help=Help.param_competition_leaderboard_public
+    )
     parser_competitions_leaderboard_optional.add_argument("-p", "--path", dest="path", help=Help.param_downfolder)
     _add_output_format_args(parser_competitions_leaderboard_optional)
     parser_competitions_leaderboard_optional.add_argument(
@@ -493,8 +551,10 @@ def parse_competitions(subparsers) -> None:
     parser_competitions_episode_logs.set_defaults(func=api.competition_episode_agent_logs_cli)
 
     # Competitions pages (group: list / create)
+    # Shared *options* only. The `competition` positional is NOT added here: on
+    # the `pages` parser it would collide with the {list,create,...} subcommand
+    # token, so it lives on the `list` subparser instead (see below).
     shared_competition_pages_list = argparse.ArgumentParser(add_help=False)
-    shared_competition_pages_list.add_argument("competition", nargs="?", default=None, help=Help.param_competition)
     shared_competition_pages_list.add_argument(
         "-c", "--competition", dest="competition_opt", required=False, help=argparse.SUPPRESS
     )
@@ -516,13 +576,20 @@ def parse_competitions(subparsers) -> None:
         "pages",
         formatter_class=argparse.RawTextHelpFormatter,
         help=Help.command_competitions_pages,
+        description="pages <competition> is shorthand for pages list <competition>.",
         parents=[shared_competition_pages_list],
     )
-    subparsers_competitions_pages = parser_competitions_pages.add_subparsers(title="commands", dest="command")
-    subparsers_competitions_pages.choices = Help.entity_pages_choices
+    subparsers_competitions_pages = parser_competitions_pages.add_subparsers(
+        title="commands",
+        dest="command",
+        action=_DefaultListSubParsersAction,
+        metavar="{" + ",".join(Help.entity_pages_choices) + "}",
+    )
 
-    # Default action when no subcommand is given: list
-    parser_competitions_pages.set_defaults(func=api.competition_list_pages_cli)
+    # Default action when no subcommand is given: list. `competition` is defined
+    # as a positional on the `list` subparser; set it here so it is present when
+    # `pages` or `pages -c <comp>` is used without an explicit subcommand.
+    parser_competitions_pages.set_defaults(func=api.competition_list_pages_cli, competition=None)
 
     # Competitions pages list (explicit)
     parser_competitions_pages_list = subparsers_competitions_pages.add_parser(
@@ -531,6 +598,7 @@ def parse_competitions(subparsers) -> None:
         help=Help.command_competitions_pages,
         parents=[shared_competition_pages_list],
     )
+    parser_competitions_pages_list.add_argument("competition", nargs="?", default=None, help=Help.param_competition)
     parser_competitions_pages_list.set_defaults(func=api.competition_list_pages_cli)
 
     # Competitions pages create
@@ -1122,7 +1190,9 @@ def parse_datasets(subparsers) -> None:
         "files", formatter_class=argparse.RawTextHelpFormatter, help=Help.command_datasets_files
     )
     parser_datasets_files_optional = parser_datasets_files._action_groups.pop()
-    parser_datasets_files_optional.add_argument("dataset", nargs="?", default=None, help=Help.param_dataset)
+    parser_datasets_files_optional.add_argument(
+        "dataset", nargs="?", default=None, help=Help.param_dataset_with_version
+    )
     parser_datasets_files_optional.add_argument(
         "-d", "--dataset", dest="dataset_opt", required=False, help=argparse.SUPPRESS
     )
@@ -1141,7 +1211,9 @@ def parse_datasets(subparsers) -> None:
         "download", formatter_class=argparse.RawTextHelpFormatter, help=Help.command_datasets_download
     )
     parser_datasets_download_optional = parser_datasets_download._action_groups.pop()
-    parser_datasets_download_optional.add_argument("dataset", nargs="?", default=None, help=Help.param_dataset)
+    parser_datasets_download_optional.add_argument(
+        "dataset", nargs="?", default=None, help=Help.param_dataset_with_version
+    )
     parser_datasets_download_optional.add_argument(
         "-d", "--dataset", dest="dataset_opt", required=False, help=argparse.SUPPRESS
     )
@@ -1516,7 +1588,7 @@ def parse_kernels(subparsers) -> None:
         "delete", formatter_class=argparse.RawTextHelpFormatter, help=Help.command_kernels_delete
     )
     parser_kernels_delete_optional = parser_kernels_delete._action_groups.pop()
-    parser_kernels_delete_optional.add_argument("kernel", help=Help.param_kernel)
+    parser_kernels_delete_optional.add_argument("kernel", help=Help.param_kernel_name)
     parser_kernels_delete_optional.add_argument(
         "-y", "--yes", dest="no_confirm", action="store_true", help=Help.param_yes
     )
@@ -1547,7 +1619,7 @@ def parse_kernels(subparsers) -> None:
     )
     parser_kernels_topics_list_optional = parser_kernels_topics_list._action_groups.pop()
     parser_kernels_topics_list_optional.add_argument(
-        "entity_ref", metavar="kernel", nargs="?", default=None, help=Help.param_kernel
+        "entity_ref", metavar="kernel", nargs="?", default=None, help=Help.param_kernel_name
     )
     parser_kernels_topics_list_optional.add_argument(
         "--sort-by",
@@ -2281,6 +2353,23 @@ def parse_benchmark_tasks(subparsers) -> None:
         required=False,
         help=Help.param_benchmarks_force,
     )
+    parser_download_optional.add_argument(
+        "--trajectories",
+        dest="trajectories",
+        action="store_true",
+        required=False,
+        help=Help.param_benchmarks_trajectories,
+    )
+    parser_download_optional.add_argument(
+        "-v", "--version", dest="version", type=int, required=False, help=Help.param_benchmarks_task_version
+    )
+    parser_download_optional.add_argument(
+        "--no-extract",
+        dest="no_extract",
+        action="store_true",
+        required=False,
+        help=Help.param_benchmarks_trajectories_no_extract,
+    )
     parser_download._action_groups.append(parser_download_optional)
     parser_download.set_defaults(func=api.benchmarks_tasks_download_cli)
 
@@ -2807,7 +2896,7 @@ options a specific command accepts."""
     command_benchmarks_topics = "List discussion topics for a benchmark"
     command_benchmarks_leaderboard = "Get benchmark leaderboard information"
     command_benchmarks_init = (
-        "Fetch and persist  Model Proxy credentials and other Kaggle Benchmarks environment variables"
+        "Fetch and persist Model Proxy credentials and other Kaggle Benchmarks environment variables"
     )
     command_benchmarks_quota = "Show the current user's Model Proxy (AI inference) spend quota, in USD"
     command_benchmarks_tasks_push = "Create or update a task from a Python source file"
@@ -2821,7 +2910,7 @@ options a specific command accepts."""
     command_benchmarks_tasks_list = "List benchmark tasks owned by the current user"
     command_benchmarks_tasks_status = "Show task details and per-model run status"
 
-    command_benchmarks_tasks_download = "Download output files for completed runs"
+    command_benchmarks_tasks_download = "Download output files for completed runs, or agent trajectories"
     command_benchmarks_tasks_log = "Get execution logs for a benchmark task run"
     command_benchmarks_tasks_models = "List available benchmark models"
     command_benchmarks_tasks_delete = "Remove a task"
@@ -2913,12 +3002,22 @@ options a specific command accepts."""
     param_competition = (
         'Competition URL suffix (use "kaggle competitions list" '
         "to show options)\nIf empty, the default competition "
-        'will be used (use "kaggle config set competition")"'
+        'will be used (use "kaggle config set competition")'
     )
     param_competitions_host_add_user = "Kaggle user name (URL slug, e.g. 'kerneler') of the user to add as a host"
     param_competition_nonempty = 'Competition URL suffix (use "kaggle competitions list" to show ' "options)"
-    param_competition_leaderboard_view = "Show the top of the leaderboard"
-    param_competition_leaderboard_download = "Download entire leaderboard"
+    param_competition_leaderboard_view = (
+        "Show the top of the leaderboard.\nOnce a competition has concluded this is the final leaderboard, "
+        "which is\nwhat the competition page shows by default. Pass --public for the\npublic one."
+    )
+    param_competition_leaderboard_download = (
+        "Download entire leaderboard.\nThis is always the public leaderboard, so on a concluded competition it\n"
+        "differs from --show unless --public is passed."
+    )
+    param_competition_leaderboard_public = (
+        "Return the public leaderboard rather than the final one.\nOnly makes a difference once a competition "
+        "has concluded."
+    )
     param_competition_file = (
         'File name, all files downloaded if not provided\n(use "kaggle '
         'competitions files -c <competition>" to show options)'
@@ -2942,6 +3041,10 @@ options a specific command accepts."""
     # Datasets params
     param_dataset = (
         "Dataset URL suffix in format <owner>/<dataset-name> (use " '"kaggle datasets list" to show options)'
+    )
+    param_dataset_with_version = (
+        "Dataset URL suffix in format <owner>/<dataset-name> or <owner>/<dataset-name>/<version-number> (use "
+        '"kaggle datasets list" to show options)'
     )
     param_dataset_file = (
         "File name, all files downloaded if not provided\n(use " '"kaggle datasets files -d <dataset>" to show options)'
@@ -2984,6 +3087,8 @@ options a specific command accepts."""
         'Kernel URL suffix in format <owner>/<kernel-name> or <owner>/<kernel-name>/<version> (use "kaggle '
         'kernels list" to show options)'
     )
+
+    param_kernel_name = 'Kernel URL suffix in format <owner>/<kernel-name> (use "kaggle kernels list" to show options)'
 
     param_kernel_init = (
         "Create a metadata file for an existing kernel URL suffix in format "
@@ -3113,6 +3218,14 @@ options a specific command accepts."""
     param_benchmarks_list_all = "Print every task at once and skip the interactive pager"
     param_benchmarks_force = "Force re-download, replacing existing output directories."
     param_benchmarks_include_source = "Also download the kernel session's source notebooks."
+    param_benchmarks_trajectories = (
+        "Download the agent trajectories of each model's latest run, plus a runs.json manifest, "
+        "instead of run output files"
+    )
+    param_benchmarks_task_version = "With --trajectories: task version number (defaults to the latest version)"
+    param_benchmarks_trajectories_no_extract = (
+        "With --trajectories: keep the downloaded trajectories.zip instead of extracting it."
+    )
     param_benchmarks_kaggle_dataset = (
         "Kaggle dataset to attach (format: owner/dataset-slug, repeat for multiple: -d ds1 -d ds2). "
         "The latest published version is used. "

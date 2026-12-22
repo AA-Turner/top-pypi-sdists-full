@@ -1,6 +1,7 @@
 from __future__ import unicode_literals
 import os
 import pytest
+from unittest.mock import Mock, patch
 
 from telesign.phoneid import PhoneIdClient
 
@@ -20,7 +21,7 @@ def api_key():
 
 @pytest.fixture
 def phone_number():
-    return "11234567890"
+    return os.getenv("PHONE_NUMBER", "11234567890")
 
 
 @pytest.fixture
@@ -37,7 +38,15 @@ def test_phoneid_pid(phoneid_client, phone_number):
     content_type_expected = "application/json"
     status_code_expected = 200
 
-    response = phoneid_client.phoneid(phone_number)
+    with patch("telesign.rest.requests.Session.post") as mock_post:
+        mock_post.return_value = Mock(
+            status_code=status_code_expected,
+            headers={"Content-Type": content_type_expected},
+            ok=True,
+            text="{}",
+        )
+
+        response = phoneid_client.phoneid(phone_number)
 
     assert response.headers.get("Content-Type") == content_type_expected
     assert response.status_code == status_code_expected

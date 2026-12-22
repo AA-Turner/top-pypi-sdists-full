@@ -41,15 +41,20 @@ class ModelProvider(str, Enum):
 
 class ModelType(str, Enum):
     CHAT = 'chat'
-    CHAT_VISION = 'chat_vision'
-    COMPLETION = 'completion'
+    CHAT_VISION = 'chat_vision'  # TODO: to deprecate
+    COMPLETION = 'completion'  # TODO: to deprecate
     EMBEDDING = 'embedding'
+    DECISION = 'decision'
 
     def __str__(self):
         return self.value
 
     def __repr__(self):
         return self.value
+
+    @staticmethod
+    def is_chat_model_type(model_type):
+        return model_type not in {ModelType.EMBEDDING, ModelType.DECISION}
 
 
 class ProviderConfig(BaseModel):

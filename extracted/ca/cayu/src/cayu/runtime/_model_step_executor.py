@@ -119,6 +119,7 @@ from cayu.context.structured_output import (
     structured_output_tool_instruction,
     structured_output_tool_spec,
 )
+from cayu.context.structured_output_checks import StructuredOutputChecks
 from cayu.context.thinking import ThinkingConfig, thinking_config_payload
 from cayu.deadlines import current_execution_deadline
 from cayu.events import (
@@ -147,6 +148,7 @@ from cayu.knowledge.checks import (
     knowledge_reader_scope,
 )
 from cayu.knowledge.scopes import agent_knowledge_lineage_for_session
+from cayu.knowledge.usage import UnreportedKnowledgeReads
 from cayu.memory.evidence import ContextExposure, ContextExposureEvidenceKind, ContextExposureState
 from cayu.messages import (
     FilePart,
@@ -944,6 +946,7 @@ class ModelStepExecutor:
         max_total_file_attachment_bytes: int,
         max_file_attachments_per_request: int,
         secret_redactor: SecretRedactor,
+        structured_output_checks: StructuredOutputChecks,
         clock: Callable[[], datetime],
         apply_budget_evaluation: BudgetEvaluationEventStream,
         apply_limit_evaluation: LimitEvaluationEventStream,
@@ -997,6 +1000,7 @@ class ModelStepExecutor:
             run_limit_controller=run_limit_controller,
             cancellation=self._provider_operation_cancellation,
             secret_redactor=secret_redactor,
+            structured_output_checks=structured_output_checks,
             clock=clock,
         )
         self._live_model_attempt = LiveModelAttempt(
@@ -1004,6 +1008,7 @@ class ModelStepExecutor:
             event_writer=event_writer,
             session_control=session_control,
             secret_redactor=secret_redactor,
+            structured_output_checks=structured_output_checks,
             clock=clock,
             provider_operation_start=self._provider_operation_start,
             provider_operation_cancellation=self._provider_operation_cancellation,
@@ -2852,6 +2857,7 @@ class ModelStepRun:
             *fork_lineage_limits,
             *self._request_budget_limits,
         )
+        self._contextual_limits = contextual_limits
         self._deferred_contextual_price = any(
             has_deferred_contextual_price(
                 limit.pricing,
@@ -3874,6 +3880,7 @@ class ModelStepRun:
             reservation_identity_guard=self._reservation_identity_guard,
             binding=resolved_budget_binding,
             _binding_provenance=_DISPATCH_RESOLVED_BINDING_PROVENANCE,
+            admitted_pricing=self._limit_gate.admitted_pricing,
         )
         budget_reservations = list(reservation_setup.reservations)
         try:
@@ -3991,6 +3998,7 @@ class ModelStepRun:
                 reservation_identity_guard=self._reservation_identity_guard,
                 binding=resolved_budget_binding,
                 _binding_provenance=_TRUSTED_BINDING_PROVENANCE,
+                admitted_pricing=self._limit_gate.admitted_pricing,
             )
             if retry_setup.error is not None:
                 return settlement_events + list(retry_setup.events), None, retry_setup.error
@@ -5354,7 +5362,17 @@ class ModelStepRun:
         yield None, limit_evaluation.decision is not None
 
     def _has_deferred_contextual_price(self) -> bool:
-        return self._deferred_contextual_price
+        # A limit that takes a Gateway's prices has them only once its first check has
+        # read the catalog, so they are asked here, after that check, not when the step
+        # was set up.
+        return self._deferred_contextual_price or self._limit_gate.defers_policy_price(
+            self._contextual_limits,
+            provider_name=(
+                self._request_provider.billing_provider_name
+                or self._request_registered_provider.name
+            ),
+            model=self._request_model,
+        )
 
     async def _stop_for_budget_reservation_failure(
         self,
@@ -6132,6 +6150,10 @@ async def _build_context(
         build_cache_prefix_request=build_cache_prefix_request,
         force_bounded_compaction=force_bounded_compaction,
     )
+    # Whichever policy builds this step's context (the agent's, one it delegates to, or
+    # the overflow policy), a read of the store it didn't record leaves a mark.
+    knowledge_reads = UnreportedKnowledgeReads()
+    request._bind_runtime_knowledge_reads(knowledge_reads)
     if isinstance(context_policy, RuntimeManagedContextPolicy):
         checkpoint = project_runtime_managed_context_checkpoint(
             await session_store.load_checkpoint(session.id)
@@ -6206,7 +6228,10 @@ async def _build_context(
             safe_checkpoint,
             safe_checkpoint_event_payload,
             [telemetry.model_copy(deep=True) for telemetry in result.compaction_telemetry],
-            [telemetry.model_copy(deep=True) for telemetry in result.recall_telemetry],
+            [
+                *(telemetry.model_copy(deep=True) for telemetry in result.recall_telemetry),
+                *await _unreported_context_reads(knowledge_reads, knowledge_store),
+            ],
             reference,
         )
 
@@ -6214,10 +6239,34 @@ async def _build_context(
         session_knowledge_labels(session.labels),
         agent_knowledge_scope_for(agent_knowledge_scope),
         _context_secret_redactor_scope(secret_redactor),
+        # A plain policy's own lookups are recorded as a runtime-managed one's are.
+        _context_recall_telemetry_publisher_scope(publish_recall_telemetry),
         knowledge_reader_scope(knowledge_reader),
     ):
-        result = await context_policy.build(request)
-    return copy_context_messages(result), None, None, [], [], None
+        plain_result = await context_policy.build(request)
+    return (
+        copy_context_messages(plain_result),
+        None,
+        None,
+        [],
+        await _unreported_context_reads(knowledge_reads, knowledge_store),
+        None,
+    )
+
+
+async def _unreported_context_reads(
+    reads: UnreportedKnowledgeReads, knowledge_store: Any
+) -> list[ContextRecallTelemetry]:
+    """The step's mark, if its policy took the store without recording what it showed.
+
+    It is returned with the step's recall telemetry, which is published with the step's
+    context checkpoint, so it can't fail after context was selected and lose progress.
+    """
+
+    payload = await reads.payload(knowledge_store)
+    if payload is None:
+        return []
+    return [ContextRecallTelemetry(event_type=EventType.KNOWLEDGE_LOOKUP, payload=payload)]
 
 
 async def _context_usage_state_for_session(

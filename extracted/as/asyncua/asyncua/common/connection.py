@@ -14,7 +14,8 @@ from ..crypto.uacrypto import InvalidSignature
 from ..ua.ua_binary import header_from_binary, header_to_binary, struct_from_binary, struct_to_binary
 
 if TYPE_CHECKING:
-    from ..crypto.security_policies import CryptographyNone, SecurityPolicy
+    from ..crypto.security_policies import CryptographyNone, SecurityPolicy, SecurityPolicyFactory
+    from ..server.internal_server import InternalServer
     from .utils import Buffer
 
 _logger = logging.getLogger("asyncua.uaprotocol")
@@ -137,6 +138,7 @@ class MessageChunk:
             raise ValueError("Full body expected here")
         data = buf.copy(header.body_size)
         buf.skip(header.body_size)
+        security_header: ua.SymmetricAlgorithmHeader | ua.AsymmetricAlgorithmHeader
         if header.MessageType in (ua.MessageType.SecureMessage, ua.MessageType.SecureClose):
             security_header = struct_from_binary(ua.SymmetricAlgorithmHeader, data)
             crypto = security_policy.symmetric_cryptography
@@ -145,7 +147,7 @@ class MessageChunk:
             crypto = security_policy.asymmetric_cryptography
         else:
             raise ua.UaError(f"Unsupported message type: {header.MessageType}")
-        crypto.use_prev_key = use_prev_key  # type: ignore[attr-defined]
+        crypto.use_prev_key = use_prev_key
         obj = MessageChunk(crypto)
         obj.MessageHeader = header
         obj.SecurityHeader = security_header
@@ -255,24 +257,26 @@ class SecureConnection:
         self._incoming_parts: list[MessageChunk] = []
         self._incoming_size = 0
         self.security_policy = security_policy
-        self._policies: list[Any] = []
+        self._policies: list[SecurityPolicyFactory] = []
         self._open = False
         self.security_token = ua.ChannelSecurityToken()
         self.next_security_token = ua.ChannelSecurityToken()
         self.prev_security_token = ua.ChannelSecurityToken()
-        self.local_nonce: int | bytes = 0
-        self.remote_nonce: int | bytes = 0
+        self.local_nonce = b""
+        self.remote_nonce = b""
         self._allow_prev_token = False
         self._limits = limits
 
-    def set_channel(self, params: Any, request_type: ua.SecurityTokenRequestType, client_nonce: bytes) -> None:
+    def set_channel(
+        self, params: ua.OpenSecureChannelResult, request_type: ua.SecurityTokenRequestType, client_nonce: bytes
+    ) -> None:
         """
         Called on client side when getting secure channel data from server.
         """
         if request_type == ua.SecurityTokenRequestType.Issue:
             self.security_token = params.SecurityToken
             self.local_nonce = client_nonce
-            self.remote_nonce = params.ServerNonce
+            self.remote_nonce = self._checked_remote_nonce(params.ServerNonce)
             self.security_policy.make_local_symmetric_key(self.remote_nonce, self.local_nonce)
             self.security_policy.make_remote_symmetric_key(
                 self.local_nonce, self.remote_nonce, self.security_token.RevisedLifetime
@@ -281,17 +285,17 @@ class SecureConnection:
         else:
             self.next_security_token = params.SecurityToken
             self.local_nonce = client_nonce
-            self.remote_nonce = params.ServerNonce
+            self.remote_nonce = self._checked_remote_nonce(params.ServerNonce)
 
         self._allow_prev_token = True
 
-    def open(self, params: Any, server: Any) -> ua.OpenSecureChannelResult:
+    def open(self, params: ua.OpenSecureChannelParameters, server: InternalServer) -> ua.OpenSecureChannelResult:
         """
         Called on server side to open secure channel.
         """
 
         self.local_nonce = ua.utils.create_nonce(self.security_policy.secure_channel_nonce_length)
-        self.remote_nonce = params.ClientNonce
+        self.remote_nonce = self._checked_remote_nonce(params.ClientNonce)
         response = ua.OpenSecureChannelResult()
         response.ServerNonce = self.local_nonce
 
@@ -318,13 +322,19 @@ class SecureConnection:
 
         return response
 
+    def _checked_remote_nonce(self, nonce: bytes | None) -> bytes:
+        expected_length = self.security_policy.secure_channel_nonce_length
+        if expected_length and (nonce is None or len(nonce) != expected_length):
+            raise ua.UaStatusCodeError(ua.StatusCodes.BadNonceInvalid)
+        return nonce or b""
+
     def close(self) -> None:
         self._open = False
 
     def is_open(self) -> bool:
         return self._open
 
-    def set_policy_factories(self, policies: list[Any]) -> None:
+    def set_policy_factories(self, policies: list[SecurityPolicyFactory]) -> None:
         """
         Set a list of available security policies.
         Use this in servers with multiple endpoints with different security.
@@ -332,7 +342,7 @@ class SecureConnection:
         self._policies = policies
 
     @staticmethod
-    def _policy_matches(policy: Any, uri: str, mode: ua.MessageSecurityMode | None = None) -> bool:
+    def _policy_matches(policy: SecurityPolicy, uri: str, mode: ua.MessageSecurityMode | None = None) -> bool:
         return policy.URI == uri and (mode is None or policy.Mode == mode)
 
     def select_policy(
@@ -457,21 +467,21 @@ class SecureConnection:
         """
         if header.MessageType == ua.MessageType.SecureOpen:
             data = body.copy(header.body_size)
-            security_header = struct_from_binary(ua.AsymmetricAlgorithmHeader, data)
+            asymmetric_header = struct_from_binary(ua.AsymmetricAlgorithmHeader, data)
 
             if not self.is_open():
                 # Only call select_policy if the channel isn't open. Otherwise
                 # it will break the Secure channel renewal.
-                self.select_policy(security_header.SecurityPolicyURI, security_header.SenderCertificate)
+                self.select_policy(asymmetric_header.SecurityPolicyURI, asymmetric_header.SenderCertificate)
 
         elif header.MessageType in (ua.MessageType.SecureMessage, ua.MessageType.SecureClose):
             data = body.copy(header.body_size)
-            security_header = struct_from_binary(ua.SymmetricAlgorithmHeader, data)
-            self._check_sym_header(security_header)
+            symmetric_header = struct_from_binary(ua.SymmetricAlgorithmHeader, data)
+            self._check_sym_header(symmetric_header)
 
         if header.MessageType in (ua.MessageType.SecureMessage, ua.MessageType.SecureOpen, ua.MessageType.SecureClose):
+            pos = body.cur_pos
             try:
-                pos = body.cur_pos
                 chunk = MessageChunk.from_header_and_body(self.security_policy, header, body, use_prev_key=False)
             except InvalidSignature:
                 body.rewind(cur_pos=pos)
@@ -481,13 +491,13 @@ class SecureConnection:
             msg = struct_from_binary(ua.Hello, body)
             return msg
         if header.MessageType == ua.MessageType.Acknowledge:
-            msg = struct_from_binary(ua.Acknowledge, body)
-            self._limits.update_client_limits(msg)
-            return msg
+            ack = struct_from_binary(ua.Acknowledge, body)
+            self._limits.update_client_limits(ack)
+            return ack
         if header.MessageType == ua.MessageType.Error:
-            msg = struct_from_binary(ua.ErrorMessage, body)
-            _logger.warning("Received an error: %s", msg)
-            return msg
+            error = struct_from_binary(ua.ErrorMessage, body)
+            _logger.warning("Received an error: %s", error)
+            return error
         raise ua.UaError(f"Unsupported message type {header.MessageType}")
 
     def _drop_incoming_parts(self) -> None:

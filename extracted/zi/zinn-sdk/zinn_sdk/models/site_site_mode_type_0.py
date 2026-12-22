@@ -21,10 +21,13 @@ class SiteSiteModeType0:
         Attributes:
             mode (SiteSiteModeType0Mode):
             since (datetime.datetime): When this mode was last switched on or changed.
+            paused (bool): The customer paused the site (`pauseSite`). Shown as "Paused", not "Maintenance"; `since` is when
+                it was paused. Billing continues.
     """
 
     mode: SiteSiteModeType0Mode
     since: datetime.datetime
+    paused: bool
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -32,12 +35,15 @@ class SiteSiteModeType0:
 
         since = self.since.isoformat()
 
+        paused = self.paused
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
             {
                 "mode": mode,
                 "since": since,
+                "paused": paused,
             }
         )
 
@@ -50,9 +56,12 @@ class SiteSiteModeType0:
 
         since = datetime.datetime.fromisoformat(d.pop("since"))
 
+        paused = d.pop("paused")
+
         site_site_mode_type_0 = cls(
             mode=mode,
             since=since,
+            paused=paused,
         )
 
         site_site_mode_type_0.additional_properties = d

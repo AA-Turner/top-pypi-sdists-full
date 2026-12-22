@@ -10,12 +10,12 @@ use std::collections::BTreeSet;
 use crate::core::action_id;
 use crate::core::error::CoreError;
 
+use self::completion::AgentCompletionPlan;
 use self::completion::candidate::{
     AcceptedCompletion, AcceptedCompletionContinuation, CandidateContext, CandidateHooks,
     CandidateTurn, CompletionEvent, CompletionFinish, CompletionResolution, CompletionTransition,
     CompletionWait, RetryBudget, parse_completion_result, resolve_completion,
 };
-use self::completion::{AgentCompletionPlan, AgentCompletionRequest, plan_agent_completion};
 use self::lifecycle_hooks::{
     HookResolution, PreAgentTurnInput, resolve_failed_lifecycle_hook, resolve_lifecycle_hook,
     turn_input_message,
@@ -531,12 +531,21 @@ fn next_completion(state: &HarnessState) -> Result<ActivePhase, CoreError> {
 fn plan_next_agent_completion(state: &HarnessState) -> Result<AgentCompletionPlan, CoreError> {
     let config = state.config();
     let task_scope = action_id::task_scope(&config.task_id, config.action_id_namespace.as_deref());
-    plan_agent_completion(AgentCompletionRequest::new(
-        &task_scope,
-        state.context.message_count(),
-        state.compaction_count,
-        hook_binding_ids(state, HookPoint::PreLlmCall, None),
-    ))
+    let message_count = state.context.message_count();
+    let compaction_count = state.compaction_count;
+    let pre_llm_hook_binding_ids = hook_binding_ids(state, HookPoint::PreLlmCall, None);
+    let completion_action_id = action_id::completion(&task_scope, compaction_count, message_count);
+    if !pre_llm_hook_binding_ids.is_empty() {
+        return Ok(AgentCompletionPlan::AwaitPreLlmHook {
+            pending: Box::new(PendingLifecycleHook::pre_llm_call(
+                completion_action_id,
+                pre_llm_hook_binding_ids,
+            )?),
+        });
+    }
+    Ok(AgentCompletionPlan::AwaitCompletion {
+        action_id: completion_action_id,
+    })
 }
 
 fn active_phase_for_agent_completion(plan: AgentCompletionPlan) -> ActivePhase {

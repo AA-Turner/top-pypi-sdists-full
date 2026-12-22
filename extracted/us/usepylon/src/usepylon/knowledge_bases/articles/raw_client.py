@@ -26,6 +26,7 @@ from ...types.delete_article_response_body import DeleteArticleResponseBody
 from ...types.error_api_response_body import ErrorApiResponseBody
 from ...types.get_article_response_body import GetArticleResponseBody
 from ...types.get_articles_response_body import GetArticlesResponseBody
+from ...types.publish_article_translations_response_body import PublishArticleTranslationsResponseBody
 from ...types.request_article_review_response_body import RequestArticleReviewResponseBody
 from ...types.update_article_response_body import UpdateArticleResponseBody
 from .types.list_articles_request_media import ListArticlesRequestMedia
@@ -53,7 +54,7 @@ class RawArticlesClient:
         """
         Returns a paginated list of articles for the specified knowledge base.
 
-        **Rate limit:** 120 requests per minute
+        **Rate limit:** 240 requests per minute
 
         Parameters
         ----------
@@ -210,7 +211,7 @@ class RawArticlesClient:
         """
         Creates a new article within a knowledge base.
 
-        **Rate limit:** 30 requests per minute
+        **Rate limit:** 45 requests per minute
 
         Parameters
         ----------
@@ -382,7 +383,7 @@ class RawArticlesClient:
         """
         Returns a single article by ID within the specified knowledge base.
 
-        **Rate limit:** 300 requests per minute
+        **Rate limit:** 600 requests per minute
 
         Parameters
         ----------
@@ -633,7 +634,7 @@ class RawArticlesClient:
         """
         Updates an existing article. Only provided fields are modified.
 
-        **Rate limit:** 120 requests per minute
+        **Rate limit:** 180 requests per minute
 
         Parameters
         ----------
@@ -721,6 +722,123 @@ class RawArticlesClient:
                     UpdateArticleResponseBody,
                     parse_obj_as(
                         type_=UpdateArticleResponseBody,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
+                return HttpResponse(response=_response, data=_data)
+            if _response.status_code == 400:
+                raise BadRequestError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        ErrorApiResponseBody,
+                        parse_obj_as(
+                            type_=ErrorApiResponseBody,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 401:
+                raise UnauthorizedError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        ErrorApiResponseBody,
+                        parse_obj_as(
+                            type_=ErrorApiResponseBody,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 403:
+                raise ForbiddenError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        ErrorApiResponseBody,
+                        parse_obj_as(
+                            type_=ErrorApiResponseBody,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 404:
+                raise NotFoundError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        ErrorApiResponseBody,
+                        parse_obj_as(
+                            type_=ErrorApiResponseBody,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 429:
+                raise TooManyRequestsError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        ErrorApiResponseBody,
+                        parse_obj_as(
+                            type_=ErrorApiResponseBody,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 500:
+                raise InternalServerError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        ErrorApiResponseBody,
+                        parse_obj_as(
+                            type_=ErrorApiResponseBody,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            _response_json = _response.json()
+        except JSONDecodeError:
+            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
+        except ValidationError as e:
+            raise ParsingError(
+                status_code=_response.status_code, headers=dict(_response.headers), body=_response.json(), cause=e
+            )
+        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
+
+    def publish_translations(
+        self, knowledge_base_id: str, article_id: str, *, request_options: typing.Optional[RequestOptions] = None
+    ) -> HttpResponse[PublishArticleTranslationsResponseBody]:
+        """
+        Queues regeneration and publication of missing or outdated Auto-translate languages for one published article. Uses the published source version, even when a newer draft exists. Manual translations are skipped and Auto-translate stays enabled. Requires article publishing permission and Auto-translate access. One request covers all supported languages. The response confirms queueing only. Languages are skipped if the source version changes or Auto-translate is turned off before publication.
+
+        **Rate limit:** 30 requests per minute
+
+        Parameters
+        ----------
+        knowledge_base_id : str
+            The ID of the knowledge base.
+
+        article_id : str
+            The ID of the article.
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        HttpResponse[PublishArticleTranslationsResponseBody]
+
+        """
+        _request_options_with_retries_disabled: typing.Optional[RequestOptions] = (
+            {**request_options, "max_retries": 0} if request_options is not None else {"max_retries": 0}
+        )
+        _response = self._client_wrapper.httpx_client.request(
+            f"knowledge-bases/{encode_path_param(knowledge_base_id)}/articles/{encode_path_param(article_id)}/publish-translations",
+            method="POST",
+            request_options=_request_options_with_retries_disabled,
+        )
+        try:
+            if 200 <= _response.status_code < 300:
+                _data = typing.cast(
+                    PublishArticleTranslationsResponseBody,
+                    parse_obj_as(
+                        type_=PublishArticleTranslationsResponseBody,  # type: ignore
                         object_=_response.json(),
                     ),
                 )
@@ -955,7 +1073,7 @@ class AsyncRawArticlesClient:
         """
         Returns a paginated list of articles for the specified knowledge base.
 
-        **Rate limit:** 120 requests per minute
+        **Rate limit:** 240 requests per minute
 
         Parameters
         ----------
@@ -1115,7 +1233,7 @@ class AsyncRawArticlesClient:
         """
         Creates a new article within a knowledge base.
 
-        **Rate limit:** 30 requests per minute
+        **Rate limit:** 45 requests per minute
 
         Parameters
         ----------
@@ -1287,7 +1405,7 @@ class AsyncRawArticlesClient:
         """
         Returns a single article by ID within the specified knowledge base.
 
-        **Rate limit:** 300 requests per minute
+        **Rate limit:** 600 requests per minute
 
         Parameters
         ----------
@@ -1538,7 +1656,7 @@ class AsyncRawArticlesClient:
         """
         Updates an existing article. Only provided fields are modified.
 
-        **Rate limit:** 120 requests per minute
+        **Rate limit:** 180 requests per minute
 
         Parameters
         ----------
@@ -1626,6 +1744,123 @@ class AsyncRawArticlesClient:
                     UpdateArticleResponseBody,
                     parse_obj_as(
                         type_=UpdateArticleResponseBody,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
+                return AsyncHttpResponse(response=_response, data=_data)
+            if _response.status_code == 400:
+                raise BadRequestError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        ErrorApiResponseBody,
+                        parse_obj_as(
+                            type_=ErrorApiResponseBody,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 401:
+                raise UnauthorizedError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        ErrorApiResponseBody,
+                        parse_obj_as(
+                            type_=ErrorApiResponseBody,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 403:
+                raise ForbiddenError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        ErrorApiResponseBody,
+                        parse_obj_as(
+                            type_=ErrorApiResponseBody,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 404:
+                raise NotFoundError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        ErrorApiResponseBody,
+                        parse_obj_as(
+                            type_=ErrorApiResponseBody,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 429:
+                raise TooManyRequestsError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        ErrorApiResponseBody,
+                        parse_obj_as(
+                            type_=ErrorApiResponseBody,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 500:
+                raise InternalServerError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        ErrorApiResponseBody,
+                        parse_obj_as(
+                            type_=ErrorApiResponseBody,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            _response_json = _response.json()
+        except JSONDecodeError:
+            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
+        except ValidationError as e:
+            raise ParsingError(
+                status_code=_response.status_code, headers=dict(_response.headers), body=_response.json(), cause=e
+            )
+        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
+
+    async def publish_translations(
+        self, knowledge_base_id: str, article_id: str, *, request_options: typing.Optional[RequestOptions] = None
+    ) -> AsyncHttpResponse[PublishArticleTranslationsResponseBody]:
+        """
+        Queues regeneration and publication of missing or outdated Auto-translate languages for one published article. Uses the published source version, even when a newer draft exists. Manual translations are skipped and Auto-translate stays enabled. Requires article publishing permission and Auto-translate access. One request covers all supported languages. The response confirms queueing only. Languages are skipped if the source version changes or Auto-translate is turned off before publication.
+
+        **Rate limit:** 30 requests per minute
+
+        Parameters
+        ----------
+        knowledge_base_id : str
+            The ID of the knowledge base.
+
+        article_id : str
+            The ID of the article.
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        AsyncHttpResponse[PublishArticleTranslationsResponseBody]
+
+        """
+        _request_options_with_retries_disabled: typing.Optional[RequestOptions] = (
+            {**request_options, "max_retries": 0} if request_options is not None else {"max_retries": 0}
+        )
+        _response = await self._client_wrapper.httpx_client.request(
+            f"knowledge-bases/{encode_path_param(knowledge_base_id)}/articles/{encode_path_param(article_id)}/publish-translations",
+            method="POST",
+            request_options=_request_options_with_retries_disabled,
+        )
+        try:
+            if 200 <= _response.status_code < 300:
+                _data = typing.cast(
+                    PublishArticleTranslationsResponseBody,
+                    parse_obj_as(
+                        type_=PublishArticleTranslationsResponseBody,  # type: ignore
                         object_=_response.json(),
                     ),
                 )

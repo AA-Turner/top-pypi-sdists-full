@@ -78,7 +78,7 @@ class LinkedinAdsSearchInput(TypedDict, total=False):
     keyword: NotRequired[str]
     """Keyword term for the ad search."""
     pages: NotRequired[int]
-    """Omit for one page at the standard per-page price with nextCursor when available. Send pages: 1 for one final page without nextCursor. This unlocks first-page-only sources, full failover, more capacity and any lower single-page price. Send pages: 2 through 10 with a wallet balance to fetch up to that many pages in one final call without nextCursor. The call stops when results end. You pay only for billable pages returned, at the applicable per-page price including any multi-page discount. Range: 1 to 10."""
+    """Omit for one page at the standard per-page price with nextCursor when available. Send pages: 1 for one final page without nextCursor. This unlocks first-page-only sources, full failover, more capacity and any lower single-page price. Send pages: 2 through 10 with a wallet balance to fetch up to that many pages in one final call without nextCursor. The call stops when results end. You pay only for billable pages returned, at the applicable per-page price including any multi-page discount. Note: pages cannot be combined with cursor, paginationToken, page > 1, requireCursor: true or requireFields containing nextCursor. To continue from a nextCursor, omit pages. Range: 1 to 10."""
     paginationToken: NotRequired[str]
     """Legacy pagination alias. Prefer `cursor`; omit both fields for the first page."""
     preferLatencyUnderMs: NotRequired[int]
@@ -388,7 +388,7 @@ class LinkedinJobsInput(TypedDict, total=False):
     location: NotRequired[str]
     """City, region, or country to search within (e.g. United States, San Francisco)."""
     pages: NotRequired[int]
-    """Omit for one page at the standard per-page price with nextCursor when available. Send pages: 1 for one final page without nextCursor. This unlocks first-page-only sources, full failover, more capacity and any lower single-page price. Send pages: 2 through 10 with a wallet balance to fetch up to that many pages in one final call without nextCursor. The call stops when results end. You pay only for billable pages returned, at the applicable per-page price including any multi-page discount. Range: 1 to 10."""
+    """Omit for one page at the standard per-page price with nextCursor when available. Send pages: 1 for one final page without nextCursor. This unlocks first-page-only sources, full failover, more capacity and any lower single-page price. Send pages: 2 through 10 with a wallet balance to fetch up to that many pages in one final call without nextCursor. The call stops when results end. You pay only for billable pages returned, at the applicable per-page price including any multi-page discount. Note: pages cannot be combined with cursor, paginationToken, page > 1, requireCursor: true or requireFields containing nextCursor. To continue from a nextCursor, omit pages. Range: 1 to 10."""
     postedLimit: NotRequired[Literal["1h", "24h", "week", "month"]]
     """Only jobs posted within this window (past hour, 24 hours, week, or month)."""
     preferLatencyUnderMs: NotRequired[int]
@@ -441,7 +441,7 @@ class LinkedinJobsThinInput(TypedDict, total=False):
     location: NotRequired[str]
     """City, region, or country to search within."""
     pages: NotRequired[int]
-    """Omit for one page at the standard per-page price with nextCursor when available. Send pages: 1 for one final page without nextCursor. This unlocks first-page-only sources, full failover, more capacity and any lower single-page price. Send pages: 2 through 10 with a wallet balance to fetch up to that many pages in one final call without nextCursor. The call stops when results end. You pay only for billable pages returned, at the applicable per-page price including any multi-page discount. Range: 1 to 10."""
+    """Omit for one page at the standard per-page price with nextCursor when available. Send pages: 1 for one final page without nextCursor. This unlocks first-page-only sources, full failover, more capacity and any lower single-page price. Send pages: 2 through 10 with a wallet balance to fetch up to that many pages in one final call without nextCursor. The call stops when results end. You pay only for billable pages returned, at the applicable per-page price including any multi-page discount. Note: pages cannot be combined with cursor, paginationToken, page > 1, requireCursor: true or requireFields containing nextCursor. To continue from a nextCursor, omit pages. Range: 1 to 10."""
     postedLimit: NotRequired[Literal["24h", "week", "month"]]
     """Only jobs posted within this window (past 24 hours, week, or month)."""
     preferLatencyUnderMs: NotRequired[int]
@@ -629,7 +629,7 @@ class LinkedinProfilePostsFullInput(TypedDict, total=False):
     limit: NotRequired[int]
     """Most posts to return (1-100, default 10). Ignored on sources that page: each call returns one full page of 50 posts; follow nextCursor for more. Sources that cannot page return up to `limit` posts in one call with no nextCursor. Range: 1 to 100. Default: 10."""
     pages: NotRequired[int]
-    """Omit for one page at the standard per-page price with nextCursor when available. Send pages: 1 for one final page without nextCursor. This unlocks first-page-only sources, full failover, more capacity and any lower single-page price. Send pages: 2 through 10 with a wallet balance to fetch up to that many pages in one final call without nextCursor. The call stops when results end. You pay only for billable pages returned, at the applicable per-page price including any multi-page discount. Range: 1 to 10."""
+    """Omit for one page at the standard per-page price with nextCursor when available. Send pages: 1 for one final page without nextCursor. This unlocks first-page-only sources, full failover, more capacity and any lower single-page price. Send pages: 2 through 10 with a wallet balance to fetch up to that many pages in one final call without nextCursor. The call stops when results end. You pay only for billable pages returned, at the applicable per-page price including any multi-page discount. Note: pages cannot be combined with cursor, paginationToken, page > 1, requireCursor: true or requireFields containing nextCursor. To continue from a nextCursor, omit pages. Range: 1 to 10."""
     postedLimit: NotRequired[
         Literal["any", "1h", "24h", "week", "month", "3months", "6months", "year"]
     ]
@@ -660,7 +660,7 @@ class LinkedinProfilePostsThinInput(TypedDict, total=False):
     limit: NotRequired[int]
     """Most posts to return (10-100, default 10). Ignored on sources that page: each call returns one full page of 50 posts; follow nextCursor for more. Sources that cannot page return up to `limit` posts in one call with no nextCursor. Range: 10 to 100. Default: 10."""
     pages: NotRequired[int]
-    """Omit for one page at the standard per-page price with nextCursor when available. Send pages: 1 for one final page without nextCursor. This unlocks first-page-only sources, full failover, more capacity and any lower single-page price. Send pages: 2 through 10 with a wallet balance to fetch up to that many pages in one final call without nextCursor. The call stops when results end. You pay only for billable pages returned, at the applicable per-page price including any multi-page discount. Range: 1 to 10."""
+    """Omit for one page at the standard per-page price with nextCursor when available. Send pages: 1 for one final page without nextCursor. This unlocks first-page-only sources, full failover, more capacity and any lower single-page price. Send pages: 2 through 10 with a wallet balance to fetch up to that many pages in one final call without nextCursor. The call stops when results end. You pay only for billable pages returned, at the applicable per-page price including any multi-page discount. Note: pages cannot be combined with cursor, paginationToken, page > 1, requireCursor: true or requireFields containing nextCursor. To continue from a nextCursor, omit pages. Range: 1 to 10."""
     preferLatencyUnderMs: NotRequired[int]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
     preferQuality: NotRequired[Literal["best_value", "best_quality"]]
@@ -1874,7 +1874,7 @@ class LinkedinSearchPostsInput(TypedDict, total=False):
     ignoreSources: NotRequired[list[str]]
     """Optional. Source ids to skip for this request, taken from this endpoint's `lanes[].source.id`. The cheapest remaining source serves. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the remaining sources. An id that does not serve this endpoint, or that is also in `source`, is rejected as invalid input with no charge; skipping every source is rejected the same way."""
     pages: NotRequired[int]
-    """Omit for one page at the standard per-page price with nextCursor when available. Send pages: 1 for one final page without nextCursor. This unlocks first-page-only sources, full failover, more capacity and any lower single-page price. Send pages: 2 through 10 with a wallet balance to fetch up to that many pages in one final call without nextCursor. The call stops when results end. You pay only for billable pages returned, at the applicable per-page price including any multi-page discount. Range: 1 to 10."""
+    """Omit for one page at the standard per-page price with nextCursor when available. Send pages: 1 for one final page without nextCursor. This unlocks first-page-only sources, full failover, more capacity and any lower single-page price. Send pages: 2 through 10 with a wallet balance to fetch up to that many pages in one final call without nextCursor. The call stops when results end. You pay only for billable pages returned, at the applicable per-page price including any multi-page discount. Note: pages cannot be combined with cursor, paginationToken, page > 1, requireCursor: true or requireFields containing nextCursor. To continue from a nextCursor, omit pages. Range: 1 to 10."""
     preferLatencyUnderMs: NotRequired[int]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
     preferQuality: NotRequired[Literal["best_value", "best_quality"]]
@@ -1891,6 +1891,7 @@ class LinkedinSearchPostsInput(TypedDict, total=False):
                 "pollOptions",
                 "pollQuestion",
                 "pollTotalVotes",
+                "videoUrl",
             ]
             | str
         ]
@@ -2343,7 +2344,7 @@ class LinkedinSearchProfilesThinInput(TypedDict, total=False):
     locationId: NotRequired[str]
     """Filter by location, using a LinkedIn geocode id."""
     pages: NotRequired[int]
-    """Omit for one page at the standard per-page price with nextCursor when available. Send pages: 1 for one final page without nextCursor. This unlocks first-page-only sources, full failover, more capacity and any lower single-page price. Send pages: 2 through 10 with a wallet balance to fetch up to that many pages in one final call without nextCursor. The call stops when results end. You pay only for billable pages returned, at the applicable per-page price including any multi-page discount. Range: 1 to 10."""
+    """Omit for one page at the standard per-page price with nextCursor when available. Send pages: 1 for one final page without nextCursor. This unlocks first-page-only sources, full failover, more capacity and any lower single-page price. Send pages: 2 through 10 with a wallet balance to fetch up to that many pages in one final call without nextCursor. The call stops when results end. You pay only for billable pages returned, at the applicable per-page price including any multi-page discount. Note: pages cannot be combined with cursor, paginationToken, page > 1, requireCursor: true or requireFields containing nextCursor. To continue from a nextCursor, omit pages. Range: 1 to 10."""
     pastCompanyId: NotRequired[str]
     """Filter by a previous employer, using a numeric LinkedIn company id."""
     preferLatencyUnderMs: NotRequired[int]
@@ -2401,7 +2402,7 @@ class LinkedinWebSearchPostsInput(TypedDict, total=False):
     ignoreSources: NotRequired[list[str]]
     """Optional. Source ids to skip for this request, taken from this endpoint's `lanes[].source.id`. The cheapest remaining source serves. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the remaining sources. An id that does not serve this endpoint, or that is also in `source`, is rejected as invalid input with no charge; skipping every source is rejected the same way."""
     pages: NotRequired[int]
-    """Omit for one page at the standard per-page price with nextCursor when available. Send pages: 1 for one final page without nextCursor. This unlocks first-page-only sources, full failover, more capacity and any lower single-page price. Send pages: 2 through 10 with a wallet balance to fetch up to that many pages in one final call without nextCursor. The call stops when results end. You pay only for billable pages returned, at the applicable per-page price including any multi-page discount. Range: 1 to 10."""
+    """Omit for one page at the standard per-page price with nextCursor when available. Send pages: 1 for one final page without nextCursor. This unlocks first-page-only sources, full failover, more capacity and any lower single-page price. Send pages: 2 through 10 with a wallet balance to fetch up to that many pages in one final call without nextCursor. The call stops when results end. You pay only for billable pages returned, at the applicable per-page price including any multi-page discount. Note: pages cannot be combined with cursor, paginationToken, page > 1, requireCursor: true or requireFields containing nextCursor. To continue from a nextCursor, omit pages. Range: 1 to 10."""
     preferLatencyUnderMs: NotRequired[int]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
     preferQuality: NotRequired[Literal["best_value", "best_quality"]]
@@ -5712,7 +5713,8 @@ class LinkedinProfileThinData(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
 
     about: str | None = Field(
-        default=None, description="About/summary text of the profile."
+        default=None,
+        description="About/summary text of the profile. For most members it is only the first 80 to 90 characters, ending in an ellipsis; linkedin.profile returns the whole text.",
     )
     articles: list[LinkedinProfileThinArticle] | None = Field(
         default=None,
@@ -6178,11 +6180,11 @@ class LinkedinSearchPostsPost(BaseModel):
     top_comments: list[LinkedinSearchPostsTopComment] | None = Field(
         default=None,
         alias="topComments",
-        description="A few of the post's top comments as the serving source returns them, not every comment. Null when the serving source does not report them.",
+        description="A few of the post's top comments. No source of this search returns comments today, so it is null; use linkedin.web_search_posts for posts with top comments, or linkedin.post_comments for every comment on one post.",
     )
     transcript: str | None = Field(
         default=None,
-        description="Transcript of the post's video. Null when the post has no video, no transcript is available, or the serving source does not report it.",
+        description="Transcript of the post's video. No source of this search returns transcripts today, so it is null; use linkedin.web_search_posts for posts with transcripts.",
     )
     url: str = Field(
         description="Canonical URL of the post. Populated whenever the provider has data for the entity."
@@ -7476,9 +7478,12 @@ class LinkedinNamespace:
         where the source and the profile show them, so name headline or
         currentPosition in requireFields when you need them; no per-role
         descriptions or skills; past companies may be redacted). How much work
-        history comes back varies by source and may be only the latest role. For the
-        full work history, skills, certifications, and verified flags use
-        linkedin.profile.
+        history comes back varies by source and may be only the latest role. This
+        reads LinkedIn signed out: for most members the about text is only its first
+        80 to 90 characters, and a profile LinkedIn shows only to signed-in members
+        comes back found: false with reason unavailable. For those profiles, the
+        full about text, the full work history, skills, certifications, and verified
+        flags use linkedin.profile.
 
         Example:
             res = client.linkedin.profile_thin(url="https://www.linkedin.com/in/williamhgates")
@@ -7584,9 +7589,13 @@ class LinkedinNamespace:
     ) -> RunResult[LinkedinSearchPostsData]:
         """LinkedIn Post Search
 
-        Search public LinkedIn posts by keyword with LinkedIn's own post search:
-        text, link, author, engagement and publish date. For web search results with
-        top comments, video links and transcripts, use linkedin.web_search_posts.
+        Search public LinkedIn posts by keyword with LinkedIn's own post search, one
+        page per call: text, link, author, engagement, images, video link, poll and
+        publish date. Use this when you want LinkedIn's own keyword results at a
+        flat price per page. For filters by author, company, industry or content
+        type, sorting, and full author and attachment details, priced per post, use
+        linkedin.search_posts_full. For top comments and video transcripts, use
+        linkedin.web_search_posts.
 
         Example:
             res = client.linkedin.search_posts(datePosted="last-week", query="hiring")
@@ -7628,7 +7637,10 @@ class LinkedinNamespace:
         """LinkedIn Post Search (full)
 
         Search public LinkedIn posts with rich author, engagement, attachment, and
-        poll details.
+        poll details. Use this when you need to filter by author, company, industry,
+        mention or content type, sort the results, or need full author and
+        attachment details; it is priced per post returned. For a plain keyword
+        search at a flat price per page, use linkedin.search_posts.
 
         Example:
             res = client.linkedin.search_posts_full(datePosted="last-week", limit=10, query="artificial intelligence", sort="relevance")
@@ -7768,8 +7780,9 @@ class LinkedinNamespace:
         Search public LinkedIn posts by keyword through web search results: text,
         link, author, engagement, publish date, top comments, video and transcript.
         Results are the posts a search engine has indexed, not LinkedIn's own post
-        search, and work best with English keywords. For LinkedIn's own post search,
-        use linkedin.search_posts.
+        search, and work best with English keywords. Use this when you need top
+        comments or a video transcript with each post, when available. For
+        LinkedIn's own post search, use linkedin.search_posts.
 
         Example:
             res = client.linkedin.web_search_posts(datePosted="last-week", query="hiring")
@@ -8441,9 +8454,12 @@ class AsyncLinkedinNamespace:
         where the source and the profile show them, so name headline or
         currentPosition in requireFields when you need them; no per-role
         descriptions or skills; past companies may be redacted). How much work
-        history comes back varies by source and may be only the latest role. For the
-        full work history, skills, certifications, and verified flags use
-        linkedin.profile.
+        history comes back varies by source and may be only the latest role. This
+        reads LinkedIn signed out: for most members the about text is only its first
+        80 to 90 characters, and a profile LinkedIn shows only to signed-in members
+        comes back found: false with reason unavailable. For those profiles, the
+        full about text, the full work history, skills, certifications, and verified
+        flags use linkedin.profile.
 
         Example:
             res = client.linkedin.profile_thin(url="https://www.linkedin.com/in/williamhgates")
@@ -8549,9 +8565,13 @@ class AsyncLinkedinNamespace:
     ) -> RunResult[LinkedinSearchPostsData]:
         """LinkedIn Post Search
 
-        Search public LinkedIn posts by keyword with LinkedIn's own post search:
-        text, link, author, engagement and publish date. For web search results with
-        top comments, video links and transcripts, use linkedin.web_search_posts.
+        Search public LinkedIn posts by keyword with LinkedIn's own post search, one
+        page per call: text, link, author, engagement, images, video link, poll and
+        publish date. Use this when you want LinkedIn's own keyword results at a
+        flat price per page. For filters by author, company, industry or content
+        type, sorting, and full author and attachment details, priced per post, use
+        linkedin.search_posts_full. For top comments and video transcripts, use
+        linkedin.web_search_posts.
 
         Example:
             res = client.linkedin.search_posts(datePosted="last-week", query="hiring")
@@ -8593,7 +8613,10 @@ class AsyncLinkedinNamespace:
         """LinkedIn Post Search (full)
 
         Search public LinkedIn posts with rich author, engagement, attachment, and
-        poll details.
+        poll details. Use this when you need to filter by author, company, industry,
+        mention or content type, sort the results, or need full author and
+        attachment details; it is priced per post returned. For a plain keyword
+        search at a flat price per page, use linkedin.search_posts.
 
         Example:
             res = client.linkedin.search_posts_full(datePosted="last-week", limit=10, query="artificial intelligence", sort="relevance")
@@ -8733,8 +8756,9 @@ class AsyncLinkedinNamespace:
         Search public LinkedIn posts by keyword through web search results: text,
         link, author, engagement, publish date, top comments, video and transcript.
         Results are the posts a search engine has indexed, not LinkedIn's own post
-        search, and work best with English keywords. For LinkedIn's own post search,
-        use linkedin.search_posts.
+        search, and work best with English keywords. Use this when you need top
+        comments or a video transcript with each post, when available. For
+        LinkedIn's own post search, use linkedin.search_posts.
 
         Example:
             res = client.linkedin.web_search_posts(datePosted="last-week", query="hiring")

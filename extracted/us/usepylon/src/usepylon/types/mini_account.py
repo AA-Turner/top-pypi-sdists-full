@@ -4,11 +4,11 @@ import typing
 
 import pydantic
 from ..core.pydantic_utilities import IS_PYDANTIC_V2, UniversalBaseModel
-from .external_id import ExternalId
+from .issue_external_id import IssueExternalId
 
 
 class MiniAccount(UniversalBaseModel):
-    external_ids: typing.Optional[typing.List[ExternalId]] = pydantic.Field(default=None)
+    external_ids: typing.Optional[typing.List[IssueExternalId]] = pydantic.Field(...)
     """
     External IDs associated with the account.
     """

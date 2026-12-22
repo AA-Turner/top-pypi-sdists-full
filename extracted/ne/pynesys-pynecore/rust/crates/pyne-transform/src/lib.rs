@@ -12,6 +12,7 @@
 pub mod ast_dump;
 pub mod data;
 pub mod dynamic_default_guard;
+pub mod edge_gate;
 pub mod fdlibm;
 pub mod module_interface;
 pub mod node_ids;
@@ -63,6 +64,15 @@ impl fmt::Display for Error {
 }
 
 impl std::error::Error for Error {}
+
+/// Why the module an import finds published no interface (`module_interface.Rejection`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Rejection {
+    /// What is wrong with the module, as its importer's report states it
+    pub reason: String,
+    /// Whether importing the module fails: its transform raised an error
+    pub raises: bool,
+}
 
 /// What a step needs to know that the tree does not say, answered by whoever runs
 /// the pipeline: the Python host from the interpreter's file system, a browser host
@@ -155,6 +165,14 @@ pub trait Host {
         Err(Unsupported(format!("no host for the interface of {path}")))
     }
 
+    /// Why the last [`Host::interface`] of a module got none, when the module itself is
+    /// the reason (`module_interface.rejection(path)`): its transform raised an error,
+    /// it is no Pyne code, it cannot be read. A host that records nothing answers `None`.
+    fn rejection(&self, path: &str) -> Result<Option<Rejection>, Unsupported> {
+        let _ = path;
+        Ok(None)
+    }
+
     /// Whether reaching a module closes an import cycle: its analysis is on the stack
     /// (`module_interface.closes_cycle(path)`).
     fn closes_cycle(&self, path: &str) -> Result<bool, Unsupported> {
@@ -179,6 +197,13 @@ pub trait Host {
     /// readable Python module.
     fn module_spec_origin(&self, dotted: &str) -> Result<Option<String>, Unsupported> {
         Err(Unsupported(format!("no host to find module {dotted}")))
+    }
+
+    /// Whether an import of a dotted module name finds a module of any kind, found
+    /// without running a package (`module_paths.module_found(dotted)`). A host that
+    /// knows only `.py` sources answers from [`Host::module_spec_origin`].
+    fn module_found(&self, dotted: &str) -> Result<bool, Unsupported> {
+        Ok(self.module_spec_origin(dotted)?.is_some())
     }
 
     /// The source of a module below a package directory
@@ -289,6 +314,14 @@ pub const PORTED_SHA256: &str = data::PORTED_SHA256;
 /// Python steps (the Python extension, the WebAssembly entry) asserts it false at
 /// compile time: Cargo unifies the feature into every dependent of one build.
 pub const PUBLIC_LIB_ROUTES: bool = cfg!(feature = "public-lib-routes");
+
+/// The checks with a native port: each reads a module and answers diagnostics, no
+/// tree, under the name its `ported.json` entry has. A host selects one like a
+/// step, by its digest, and compares its list with the Python check's under
+/// `verify`.
+///
+/// - `EdgeGate`: [`edge_gate::gate_module`], the port of `pine_edge_gate.gate_module`
+pub static CHECKS: &[&str] = &["EdgeGate"];
 
 /// Every step with a native port.
 pub static STEPS: &[Step] = &[

@@ -2243,6 +2243,7 @@ class ComponentNodeConversationNodeModelConfigNodeModelConfigPrimary(BaseModel):
         "gemini-3.7-flash",
         "gemini-3.8-flash",
         "gemini-4-neon",
+        "gemini-helium",
         "gemini-4-hydrogen",
         "gemini-4-carbon",
         "gemini-4-argon",
@@ -3025,6 +3026,7 @@ class ComponentNodeSubagentNodeModelConfigNodeModelConfigPrimary(BaseModel):
         "gemini-3.7-flash",
         "gemini-3.8-flash",
         "gemini-4-neon",
+        "gemini-helium",
         "gemini-4-hydrogen",
         "gemini-4-carbon",
         "gemini-4-argon",
@@ -4963,6 +4965,7 @@ class ComponentNodeEndNodeModelConfigNodeModelConfigPrimary(BaseModel):
         "gemini-3.7-flash",
         "gemini-3.8-flash",
         "gemini-4-neon",
+        "gemini-helium",
         "gemini-4-hydrogen",
         "gemini-4-carbon",
         "gemini-4-argon",
@@ -5008,6 +5011,13 @@ class ComponentNodeEndNode(BaseModel):
 
     instruction: Optional[ComponentNodeEndNodeInstruction] = None
     """What to say when ending the call, only used when speak during execution"""
+
+    interruption_sensitivity: Optional[float] = None
+    """Overrides the agent's interruption sensitivity while this node is active.
+
+    Set to 0 to prevent speech interruptions. Omit or set to null to inherit the
+    agent setting. Not applied in Flex Mode.
+    """
 
     api_model_config: Optional[ComponentNodeEndNodeModelConfig] = FieldInfo(alias="model_config", default=None)
     """Model override for this node. Only cascading flows use it."""
@@ -5482,6 +5492,7 @@ class ComponentNodeFunctionNodeModelConfigNodeModelConfigPrimary(BaseModel):
         "gemini-3.7-flash",
         "gemini-3.8-flash",
         "gemini-4-neon",
+        "gemini-helium",
         "gemini-4-hydrogen",
         "gemini-4-carbon",
         "gemini-4-argon",
@@ -6024,6 +6035,7 @@ class ComponentNodeCodeNodeModelConfigNodeModelConfigPrimary(BaseModel):
         "gemini-3.7-flash",
         "gemini-3.8-flash",
         "gemini-4-neon",
+        "gemini-helium",
         "gemini-4-hydrogen",
         "gemini-4-carbon",
         "gemini-4-argon",
@@ -6538,6 +6550,7 @@ class ComponentNodeEscalateChatNodeModelConfigNodeModelConfigPrimary(BaseModel):
         "gemini-3.7-flash",
         "gemini-3.8-flash",
         "gemini-4-neon",
+        "gemini-helium",
         "gemini-4-hydrogen",
         "gemini-4-carbon",
         "gemini-4-argon",
@@ -7290,6 +7303,7 @@ class ComponentNodeTransferCallNodeModelConfigNodeModelConfigPrimary(BaseModel):
         "gemini-3.7-flash",
         "gemini-3.8-flash",
         "gemini-4-neon",
+        "gemini-helium",
         "gemini-4-hydrogen",
         "gemini-4-carbon",
         "gemini-4-argon",
@@ -7353,6 +7367,14 @@ class ComponentNodeTransferCallNode(BaseModel):
     instruction: Optional[ComponentNodeTransferCallNodeInstruction] = None
     """What to say when transferring the call, only used when speak during execution"""
 
+    interruption_sensitivity: Optional[float] = None
+    """
+    Overrides interruption sensitivity for this node's speech before the transfer
+    starts. Set to 0 to prevent speech interruptions. Omit or set to null to inherit
+    the agent setting. Does not change interruption or cancellation during transfer.
+    Not applied in Flex Mode.
+    """
+
     api_model_config: Optional[ComponentNodeTransferCallNodeModelConfig] = FieldInfo(alias="model_config", default=None)
     """Model override for this node. Only cascading flows use it."""
 
@@ -7361,6 +7383,13 @@ class ComponentNodeTransferCallNode(BaseModel):
 
     speak_during_execution: Optional[bool] = None
     """If true, will speak during execution"""
+
+    voice_speed: Optional[float] = None
+    """Overrides voice speed for this node's speech and warm-transfer handoff messages.
+
+    Omit or set to null to inherit the agent setting. A configured transfer agent
+    keeps its own settings. Not applied in Flex Mode.
+    """
 
 
 class ComponentNodePressDigitNodeInstruction(BaseModel):
@@ -7818,6 +7847,7 @@ class ComponentNodePressDigitNodeModelConfigNodeModelConfigPrimary(BaseModel):
         "gemini-3.7-flash",
         "gemini-3.8-flash",
         "gemini-4-neon",
+        "gemini-helium",
         "gemini-4-hydrogen",
         "gemini-4-carbon",
         "gemini-4-argon",
@@ -8319,6 +8349,7 @@ class ComponentNodeBranchNodeModelConfigNodeModelConfigPrimary(BaseModel):
         "gemini-3.7-flash",
         "gemini-3.8-flash",
         "gemini-4-neon",
+        "gemini-helium",
         "gemini-4-hydrogen",
         "gemini-4-carbon",
         "gemini-4-argon",
@@ -8816,6 +8847,7 @@ class ComponentNodeSMSNodeModelConfigNodeModelConfigPrimary(BaseModel):
         "gemini-3.7-flash",
         "gemini-3.8-flash",
         "gemini-4-neon",
+        "gemini-helium",
         "gemini-4-hydrogen",
         "gemini-4-carbon",
         "gemini-4-argon",
@@ -9489,6 +9521,7 @@ class ComponentNodeExtractDynamicVariablesNodeModelConfigNodeModelConfigPrimary(
         "gemini-3.7-flash",
         "gemini-3.8-flash",
         "gemini-4-neon",
+        "gemini-helium",
         "gemini-4-hydrogen",
         "gemini-4-carbon",
         "gemini-4-argon",
@@ -9926,6 +9959,7 @@ class ComponentNodeAgentSwapNodeModelConfigNodeModelConfigPrimary(BaseModel):
         "gemini-3.7-flash",
         "gemini-3.8-flash",
         "gemini-4-neon",
+        "gemini-helium",
         "gemini-4-hydrogen",
         "gemini-4-carbon",
         "gemini-4-argon",
@@ -10474,6 +10508,7 @@ class ComponentNodeMcpNodeModelConfigNodeModelConfigPrimary(BaseModel):
         "gemini-3.7-flash",
         "gemini-3.8-flash",
         "gemini-4-neon",
+        "gemini-helium",
         "gemini-4-hydrogen",
         "gemini-4-carbon",
         "gemini-4-argon",
@@ -11310,6 +11345,7 @@ class ComponentNodeBridgeTransferNodeModelConfigNodeModelConfigPrimary(BaseModel
         "gemini-3.7-flash",
         "gemini-3.8-flash",
         "gemini-4-neon",
+        "gemini-helium",
         "gemini-4-hydrogen",
         "gemini-4-carbon",
         "gemini-4-argon",
@@ -11680,6 +11716,7 @@ class ComponentNodeCancelTransferNodeModelConfigNodeModelConfigPrimary(BaseModel
         "gemini-3.7-flash",
         "gemini-3.8-flash",
         "gemini-4-neon",
+        "gemini-helium",
         "gemini-4-hydrogen",
         "gemini-4-carbon",
         "gemini-4-argon",
@@ -12264,6 +12301,7 @@ class ModelConfigCascadingModelConfigBackupBackupModelRef(BaseModel):
         "gemini-3.7-flash",
         "gemini-3.8-flash",
         "gemini-4-neon",
+        "gemini-helium",
         "gemini-4-hydrogen",
         "gemini-4-carbon",
         "gemini-4-argon",
@@ -12330,6 +12368,7 @@ class ModelConfigCascadingModelConfigPrimary(BaseModel):
         "gemini-3.7-flash",
         "gemini-3.8-flash",
         "gemini-4-neon",
+        "gemini-helium",
         "gemini-4-hydrogen",
         "gemini-4-carbon",
         "gemini-4-argon",
@@ -12432,6 +12471,7 @@ class ModelConfigDuplexModelConfigBackend(BaseModel):
         "gemini-3.7-flash",
         "gemini-3.8-flash",
         "gemini-4-neon",
+        "gemini-helium",
         "gemini-4-hydrogen",
         "gemini-4-carbon",
         "gemini-4-argon",
@@ -12492,6 +12532,7 @@ class ModelConfigDuplexModelConfigBackupBackupModelRef(BaseModel):
         "gemini-3.7-flash",
         "gemini-3.8-flash",
         "gemini-4-neon",
+        "gemini-helium",
         "gemini-4-hydrogen",
         "gemini-4-carbon",
         "gemini-4-argon",
@@ -13152,6 +13193,7 @@ class NodeConversationNodeModelConfigNodeModelConfigPrimary(BaseModel):
         "gemini-3.7-flash",
         "gemini-3.8-flash",
         "gemini-4-neon",
+        "gemini-helium",
         "gemini-4-hydrogen",
         "gemini-4-carbon",
         "gemini-4-argon",
@@ -13927,6 +13969,7 @@ class NodeSubagentNodeModelConfigNodeModelConfigPrimary(BaseModel):
         "gemini-3.7-flash",
         "gemini-3.8-flash",
         "gemini-4-neon",
+        "gemini-helium",
         "gemini-4-hydrogen",
         "gemini-4-carbon",
         "gemini-4-argon",
@@ -15860,6 +15903,7 @@ class NodeEndNodeModelConfigNodeModelConfigPrimary(BaseModel):
         "gemini-3.7-flash",
         "gemini-3.8-flash",
         "gemini-4-neon",
+        "gemini-helium",
         "gemini-4-hydrogen",
         "gemini-4-carbon",
         "gemini-4-argon",
@@ -15905,6 +15949,13 @@ class NodeEndNode(BaseModel):
 
     instruction: Optional[NodeEndNodeInstruction] = None
     """What to say when ending the call, only used when speak during execution"""
+
+    interruption_sensitivity: Optional[float] = None
+    """Overrides the agent's interruption sensitivity while this node is active.
+
+    Set to 0 to prevent speech interruptions. Omit or set to null to inherit the
+    agent setting. Not applied in Flex Mode.
+    """
 
     api_model_config: Optional[NodeEndNodeModelConfig] = FieldInfo(alias="model_config", default=None)
     """Model override for this node. Only cascading flows use it."""
@@ -16373,6 +16424,7 @@ class NodeFunctionNodeModelConfigNodeModelConfigPrimary(BaseModel):
         "gemini-3.7-flash",
         "gemini-3.8-flash",
         "gemini-4-neon",
+        "gemini-helium",
         "gemini-4-hydrogen",
         "gemini-4-carbon",
         "gemini-4-argon",
@@ -16910,6 +16962,7 @@ class NodeCodeNodeModelConfigNodeModelConfigPrimary(BaseModel):
         "gemini-3.7-flash",
         "gemini-3.8-flash",
         "gemini-4-neon",
+        "gemini-helium",
         "gemini-4-hydrogen",
         "gemini-4-carbon",
         "gemini-4-argon",
@@ -17415,6 +17468,7 @@ class NodeEscalateChatNodeModelConfigNodeModelConfigPrimary(BaseModel):
         "gemini-3.7-flash",
         "gemini-3.8-flash",
         "gemini-4-neon",
+        "gemini-helium",
         "gemini-4-hydrogen",
         "gemini-4-carbon",
         "gemini-4-argon",
@@ -18148,6 +18202,7 @@ class NodeTransferCallNodeModelConfigNodeModelConfigPrimary(BaseModel):
         "gemini-3.7-flash",
         "gemini-3.8-flash",
         "gemini-4-neon",
+        "gemini-helium",
         "gemini-4-hydrogen",
         "gemini-4-carbon",
         "gemini-4-argon",
@@ -18209,6 +18264,14 @@ class NodeTransferCallNode(BaseModel):
     instruction: Optional[NodeTransferCallNodeInstruction] = None
     """What to say when transferring the call, only used when speak during execution"""
 
+    interruption_sensitivity: Optional[float] = None
+    """
+    Overrides interruption sensitivity for this node's speech before the transfer
+    starts. Set to 0 to prevent speech interruptions. Omit or set to null to inherit
+    the agent setting. Does not change interruption or cancellation during transfer.
+    Not applied in Flex Mode.
+    """
+
     api_model_config: Optional[NodeTransferCallNodeModelConfig] = FieldInfo(alias="model_config", default=None)
     """Model override for this node. Only cascading flows use it."""
 
@@ -18217,6 +18280,13 @@ class NodeTransferCallNode(BaseModel):
 
     speak_during_execution: Optional[bool] = None
     """If true, will speak during execution"""
+
+    voice_speed: Optional[float] = None
+    """Overrides voice speed for this node's speech and warm-transfer handoff messages.
+
+    Omit or set to null to inherit the agent setting. A configured transfer agent
+    keeps its own settings. Not applied in Flex Mode.
+    """
 
 
 class NodePressDigitNodeInstruction(BaseModel):
@@ -18665,6 +18735,7 @@ class NodePressDigitNodeModelConfigNodeModelConfigPrimary(BaseModel):
         "gemini-3.7-flash",
         "gemini-3.8-flash",
         "gemini-4-neon",
+        "gemini-helium",
         "gemini-4-hydrogen",
         "gemini-4-carbon",
         "gemini-4-argon",
@@ -19161,6 +19232,7 @@ class NodeBranchNodeModelConfigNodeModelConfigPrimary(BaseModel):
         "gemini-3.7-flash",
         "gemini-3.8-flash",
         "gemini-4-neon",
+        "gemini-helium",
         "gemini-4-hydrogen",
         "gemini-4-carbon",
         "gemini-4-argon",
@@ -19654,6 +19726,7 @@ class NodeSMSNodeModelConfigNodeModelConfigPrimary(BaseModel):
         "gemini-3.7-flash",
         "gemini-3.8-flash",
         "gemini-4-neon",
+        "gemini-helium",
         "gemini-4-hydrogen",
         "gemini-4-carbon",
         "gemini-4-argon",
@@ -20319,6 +20392,7 @@ class NodeExtractDynamicVariablesNodeModelConfigNodeModelConfigPrimary(BaseModel
         "gemini-3.7-flash",
         "gemini-3.8-flash",
         "gemini-4-neon",
+        "gemini-helium",
         "gemini-4-hydrogen",
         "gemini-4-carbon",
         "gemini-4-argon",
@@ -20745,6 +20819,7 @@ class NodeAgentSwapNodeModelConfigNodeModelConfigPrimary(BaseModel):
         "gemini-3.7-flash",
         "gemini-3.8-flash",
         "gemini-4-neon",
+        "gemini-helium",
         "gemini-4-hydrogen",
         "gemini-4-carbon",
         "gemini-4-argon",
@@ -21288,6 +21363,7 @@ class NodeMcpNodeModelConfigNodeModelConfigPrimary(BaseModel):
         "gemini-3.7-flash",
         "gemini-3.8-flash",
         "gemini-4-neon",
+        "gemini-helium",
         "gemini-4-hydrogen",
         "gemini-4-carbon",
         "gemini-4-argon",
@@ -22106,6 +22182,7 @@ class NodeBridgeTransferNodeModelConfigNodeModelConfigPrimary(BaseModel):
         "gemini-3.7-flash",
         "gemini-3.8-flash",
         "gemini-4-neon",
+        "gemini-helium",
         "gemini-4-hydrogen",
         "gemini-4-carbon",
         "gemini-4-argon",
@@ -22463,6 +22540,7 @@ class NodeCancelTransferNodeModelConfigNodeModelConfigPrimary(BaseModel):
         "gemini-3.7-flash",
         "gemini-3.8-flash",
         "gemini-4-neon",
+        "gemini-helium",
         "gemini-4-hydrogen",
         "gemini-4-carbon",
         "gemini-4-argon",

@@ -20,7 +20,7 @@ class BatcaveBase():
     root = "https://batcave.biz"
 
     def _extract_window_data(self, html):
-        data = text.extr(html, ">window.__DATA__ = {", "};</script>")
+        data = text.extr(html, ">window.__DATA__ = {", "};")
         return util.json_loads(f"{{{data}}}")
 
 

@@ -7,12 +7,12 @@ name: 🔬 Tests
       - main
     paths:
       - click_extra/**
-      - docs/**
       - tests/**
       - pyproject.toml
-      - readme.md
       - uv.lock
       - .github/workflows/tests.yaml
+      - docs/**
+      - readme.md
   pull_request:
     branches-ignore:
       # This filter matches the PR's *base* branch (always `main`), not its
@@ -28,12 +28,12 @@ name: 🔬 Tests
       - prepare-release
     paths:
       - click_extra/**
-      - docs/**
       - tests/**
       - pyproject.toml
-      - readme.md
       - uv.lock
       - .github/workflows/tests.yaml
+      - docs/**
+      - readme.md
   schedule:
     # Run tests monthly to catch regressions from dependency or environment changes.
     - cron: "17 9 1 * *"
@@ -61,9 +61,9 @@ concurrency:
 # any command in this workflow. Set here, not per command, so it also covers the
 # `metadata` bootstrap and any step added later; a workflow-level `env:` cannot
 # reference `needs`, so the window is a literal kept equal to `[tool.repomatic]
-# minimum-release-age`. repomatic's own test suite enforces that upstream; a
-# synced copy is kept in step by hand. Deliberate bypasses are per-package CLI
-# flags (`--exclude-newer-package`, `--min-release-age-exclude`).
+# minimum-release-age`. repomatic's own test suite enforces that upstream, and
+# `repomatic init` writes a synced copy from that key. Deliberate bypasses are
+# per-package CLI flags (`--exclude-newer-package`, `--min-release-age-exclude`).
 # See https://repomatic.net/workflows#install-time-cooldown for the rationale.
 env:
   NPM_CONFIG_MIN_RELEASE_AGE: 7
@@ -97,9 +97,9 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          version: "0.13.9"
+          version: "0.13.12"
       - name: Run repomatic show-metadata
         id: metadata
         # The `--exclude-newer-package` flag is not optional: the workflow-level
@@ -110,9 +110,9 @@ jobs:
         # failure while running no test at all. `uvx` reads no project config, so
         # the bypass has to ride on the command line. See AGENTS.md.
         run: >
-          uvx --no-progress --exclude-newer-package repomatic=P0D 'repomatic==8.4.0' show-metadata
+          uvx --no-progress --exclude-newer-package repomatic=P0D 'repomatic==8.6.0' show-metadata
           --output-format github-json --output "$GITHUB_OUTPUT"
-          test_matrix test_matrix_pr latest_stable_python
+          test_matrix test_matrix_pr latest_stable_python npm_min_release_age_days
 
   once-tests:
     name: 🔂 Once tests
@@ -124,9 +124,9 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          version: "0.13.9"
+          version: "0.13.12"
       - name: Install Python
         env:
           PYTHON_VERSION: ${{ fromJSON(needs.metadata.outputs.metadata).latest_stable_python }}
@@ -192,9 +192,13 @@ jobs:
       # on a throwaway runner. See AGENTS.md.
       UV_EXCLUDE_NEWER: P0D
     steps:
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          version: "0.13.9"
+          # The job checks out no code, so the workdir is empty by design. The default `cache-dependency-glob` then
+          # matches no file, and the cache would never invalidate.
+          enable-cache: false
+          ignore-empty-workdir: true
+          version: "0.13.12"
       - name: Install Python
         run: uv --no-progress venv --python "${PYTHON_VERSION}"
 
@@ -224,8 +228,11 @@ jobs:
           uv --no-progress tool uninstall click-extra
 
       - name: Run CLI via pipx
+        env:
+          # pipx is a tool of this job, not its subject, so its install keeps the cooldown that the job lifts.
+          COOLDOWN_DAYS: ${{ fromJSON(needs.metadata.outputs.metadata).npm_min_release_age_days }}
         run: |
-          uv --no-progress tool install 'pipx==1.19.1'
+          uv --no-progress tool install --exclude-newer "P${COOLDOWN_DAYS}D" 'pipx==1.21.3'
           pipx run                                                      click-extra --version
           pipx run --spec click-extra                                   click-extra --version
           pipx run --spec git+https://github.com/kdeldycke/click-extra  click-extra --version
@@ -285,9 +292,9 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          version: "0.13.9"
+          version: "0.13.12"
       - name: Install Python ${{ matrix.python-version }}
         # If UV cannot find the requested Python version, it exits with code 2, which let the job pass unnoticed on
         # Windows. So we force the shell to bash, even on Windows, whose runners ship Git Bash: GitHub runs a bash
@@ -380,5 +387,5 @@ jobs:
         if: matrix.source != 'sdist'
         shell: bash
         run: >
-          uvx --no-progress --exclude-newer-package repomatic=P0D 'repomatic==8.4.0' lint-coverage
+          uvx --no-progress --exclude-newer-package repomatic=P0D 'repomatic==8.6.0' lint-coverage
           --report "${RUNNER_TEMP}/coverage.json" --no-fatal

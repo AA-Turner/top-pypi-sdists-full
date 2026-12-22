@@ -415,10 +415,16 @@ def check_key_file(
     config=".ssh/authorized_keys",
     saltenv="base",
     fingerprint_hash_type=None,
+    options=None,
 ):
     """
     Check a keyfile from a source destination against the local keys and
     return the keys to change
+
+    options
+        List of options applied to every key in the source file. When set,
+        these replace the options parsed from the file, matching
+        ``set_auth_key_from_file``. When omitted, file options are used.
 
     CLI Example:
 
@@ -438,12 +444,15 @@ def check_key_file(
     else:
         ret = {}
         for key in s_keys:
+            # Same override as set_auth_key_from_file: state options win when
+            # provided, otherwise keep the options parsed from the source file.
+            key_options = options or s_keys[key]["options"]
             ret[key] = check_key(
                 user,
                 key,
                 s_keys[key]["enc"],
                 s_keys[key]["comment"],
-                s_keys[key]["options"],
+                key_options,
                 config=config,
                 fingerprint_hash_type=fingerprint_hash_type,
             )
@@ -749,7 +758,7 @@ def set_auth_key(
             if not salt.utils.platform.is_windows():
                 if os.geteuid() == 0:
                     os.chown(dpath, uinfo["uid"], uinfo["gid"])
-                os.chmod(dpath, 448)
+                os.chmod(dpath, 0o700)
             # If SELINUX is available run a restorecon on the file
             rcon = salt.utils.path.which("restorecon")
             if rcon:
@@ -787,7 +796,7 @@ def set_auth_key(
                 if new_file and not salt.utils.platform.is_windows():
                     if os.geteuid() == 0:
                         os.fchown(_fh.fileno(), uinfo["uid"], uinfo["gid"])
-                    os.fchmod(_fh.fileno(), 384)
+                    os.fchmod(_fh.fileno(), 0o600)
         except OSError as exc:
             msg = "Could not write to key file: {0}"
             raise CommandExecutionError(msg.format(exc))

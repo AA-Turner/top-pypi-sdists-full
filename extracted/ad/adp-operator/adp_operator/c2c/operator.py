@@ -30,6 +30,7 @@ class C2COperatorBase(C2CDependent):
     listen_tcp = True
     background = None
     http_routes = ()
+    subscription_routes = ()
     weight = "medium"
     c2c_capabilities = ()
     generation_startup_timeout = 30.0

@@ -14,6 +14,17 @@ on:
     tags:
       - '*'
   workflow_dispatch:
+    # Select which jobs a manual run starts. The emulated architectures
+    # are slow, so they can be skipped or run on their own.
+    inputs:
+      jobs:
+        description: 'Jobs to run'
+        type: choice
+        options:
+          - all
+          - tests
+          - test_more_architectures
+        default: all
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -22,10 +33,6 @@ concurrency:
 permissions:
   contents: read
 
-env:
-  TOXARGS: '-v'
-  IS_CRON: 'true'
-
 jobs:
   tests:
     if: |
@@ -33,19 +40,31 @@ jobs:
       (
         github.event_name == 'push' ||
         github.event_name == 'schedule' ||
-        github.event_name == 'workflow_dispatch' ||
+        (github.event_name == 'workflow_dispatch' && inputs.jobs != 'test_more_architectures') ||
         contains(github.event.pull_request.labels.*.name, 'Weekly CI')
       )
     name: ${{ matrix.os }}, ${{ matrix.tox_env }}
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
     continue-on-error: ${{ matrix.allow_failure }}
     strategy:
       fail-fast: false
       matrix:
         include:
           - os: ubuntu-latest
-            python: '3.14'
-            tox_env: 'py314-test-alldeps-devinfra'
+            python: '3.15'
+            tox_env: 'py315-test-alldeps-devinfra'
+            toxposargs: -n=auto
+            allow_failure: false
+
+          # Run each test in several threads at once on a free-threaded
+          # build to catch thread-safety bugs. Astropy, pyerfa, and
+          # regions do not yet provide free-threaded wheels, so they are
+          # built from source.
+          - os: ubuntu-latest
+            python: '3.14t'
+            tox_env: 'py314t-test-alldeps-parallel'
+            toxposargs: ''
             allow_failure: false
 
     steps:
@@ -55,7 +74,7 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
       - name: Set up Python ${{ matrix.python }}
-        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ matrix.python }}
       - name: Install base dependencies
@@ -67,7 +86,7 @@ jobs:
           python -c "import setuptools; print(f'setuptools {setuptools.__version__}')"
           python -c "import tox; print(f'tox {tox.__version__}')"
       - name: Run tests
-        run: python -m tox -e ${{ matrix.tox_env }} -- ${{ matrix.toxposargs }}
+        run: python -m tox -v -e ${{ matrix.tox_env }} -- ${{ matrix.toxposargs }}
 
   test_more_architectures:
     # The following architectures are emulated and are therefore slow, so
@@ -77,19 +96,17 @@ jobs:
     # x87 FPU, whose extended-precision intermediates the other
     # architectures do not exercise.
 
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.runner || 'ubuntu-latest' }}
+    timeout-minutes: 180
     name: More architectures
     if: |
       github.repository == 'astropy/photutils' &&
       (
         github.event_name == 'push' ||
         github.event_name == 'schedule' ||
-        github.event_name == 'workflow_dispatch' ||
+        (github.event_name == 'workflow_dispatch' && inputs.jobs != 'tests') ||
         contains(github.event.pull_request.labels.*.name, 'Arch CI')
       )
-    env:
-      ARCH_ON_CI: ${{ matrix.arch }}
-
     strategy:
       fail-fast: false
       matrix:
@@ -97,16 +114,22 @@ jobs:
           - arch: s390x
           - arch: ppc64le
           - arch: armv7
+          # Docker 29.4.2 on the ubuntu-26.04 runner image blocks
+          # socketcall, which i386 glibc uses for network access, so apt
+          # cannot resolve any hosts. Use ubuntu-latest again once that
+          # is fixed. See
+          # https://github.com/actions/runner-images/issues/14790.
           - arch: none
             distro: none
             base_image: --platform=linux/386 i386/debian:sid
+            runner: ubuntu-24.04
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0
-      - uses: uraimo/run-on-arch-action@460cb8e6d9f726a588fc9b5e681c8a6cab09ae41 # v3.2.0
+      - uses: uraimo/run-on-arch-action@9893a0f995e5148dcc313ba661820f3992cffcc1 # v3.3
         name: Run tests
         id: build
         with:
@@ -115,16 +138,12 @@ jobs:
           base_image: ${{ matrix.base_image }}
 
           shell: /bin/bash
-          env: |
-            ARCH_ON_CI: ${{ env.ARCH_ON_CI }}
-            IS_CRON: ${{ env.IS_CRON }}
 
           install: |
             apt-get update -q -y
             apt-get install -q -y --no-install-recommends \
                                   git \
                                   g++ \
-                                  pkg-config \
                                   python3 \
                                   python3-astropy \
                                   python3-erfa \
@@ -137,8 +156,7 @@ jobs:
                                   python3-setuptools-scm \
                                   python3-scipy \
                                   python3-venv \
-                                  python3-wheel \
-                                  wcslib-dev
+                                  python3-wheel
 
           run: |
             uname -a
@@ -147,7 +165,6 @@ jobs:
             source tests/bin/activate
             # Update older versions
             pip install -U cython setuptools packaging
-            pip install -U --no-build-isolation pyerfa
-            ASTROPY_USE_SYSTEM_ALL=1 pip3 install -v --no-build-isolation -e .[test]
+            pip3 install -v --no-build-isolation -e .[test]
             pip3 list
             python3 -m pytest

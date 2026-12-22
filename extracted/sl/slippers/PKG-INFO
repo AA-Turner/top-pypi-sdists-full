@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: slippers
-Version: 0.8.0
+Version: 0.8.1
 Summary: Build reusable components in Django without writing a single line of Python.
 Keywords: django,components
 Author: Mitchel Cabuloy

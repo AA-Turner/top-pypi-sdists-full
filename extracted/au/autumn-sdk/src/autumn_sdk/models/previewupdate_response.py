@@ -6,7 +6,7 @@ from .creditdimensioninput_union import (
     CreditDimensionInputUnionTypedDict,
 )
 from .plan import Plan, PlanTypedDict
-from .previewupdate_upsert_license_expiry import (
+from .previewupdate_upsert_license_rollover import (
     PreviewUpdateAddItemPlanItem,
     PreviewUpdateAddItemPlanItemTypedDict,
     PreviewUpdateBasePrice,
@@ -27,8 +27,6 @@ from .previewupdate_upsert_license_expiry import (
     PreviewUpdatePlanItemFilterTypedDict,
     PreviewUpdateUpsertLicenseBasePrice,
     PreviewUpdateUpsertLicenseBasePriceTypedDict,
-    PreviewUpdateUpsertLicenseExpiry,
-    PreviewUpdateUpsertLicenseExpiryTypedDict,
     PreviewUpdateUpsertLicensePrice,
     PreviewUpdateUpsertLicensePriceTypedDict,
     PreviewUpdateUpsertLicenseProration,
@@ -54,6 +52,29 @@ from pydantic import model_serializer
 from pydantic.functional_validators import AfterValidator
 from typing import Any, Dict, List, Literal, Optional, Union
 from typing_extensions import Annotated, NotRequired, TypeAliasType, TypedDict
+
+
+PreviewUpdateUpsertLicenseDuration = Literal[
+    "day",
+    "week",
+    "month",
+    "year",
+]
+
+
+class PreviewUpdateUpsertLicenseExpiryTypedDict(TypedDict):
+    r"""Purchased units expire this long after each purchase. One-off prepaid consumable items only."""
+
+    duration: PreviewUpdateUpsertLicenseDuration
+    length: float
+
+
+class PreviewUpdateUpsertLicenseExpiry(BaseModel):
+    r"""Purchased units expire this long after each purchase. One-off prepaid consumable items only."""
+
+    duration: PreviewUpdateUpsertLicenseDuration
+
+    length: float
 
 
 class PreviewUpdateCreditSchemaUpsertLicense3TypedDict(TypedDict):

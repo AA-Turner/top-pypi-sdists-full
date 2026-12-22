@@ -9,12 +9,21 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any, TypeVar
 
-from bitfab.constants import _replay_context, replay_item_is_running
+from bitfab.constants import (
+    _replay_context,
+    _seed_context,
+    replay_item_is_running,
+    sandboxed_run_is_running,
+)
+from bitfab.mock_override import MockOverrideCtx, SpanNodeMeta
 from bitfab.recorded_states import update_recorded_state
 from bitfab.sandbox import (
     SANDBOX_SESSION_KEY,
+    SandboxSession,
     current_session,
     fail_replay_item,
+    is_live_sandbox,
+    lost_context_session,
     seeding_session,
     seeding_with,
 )
@@ -92,7 +101,23 @@ def current_call() -> ServiceCall | None:
 
 
 def replaying() -> bool:
-    return _replay_context.get() is not None or replay_item_is_running()
+    return (
+        _replay_context.get() is not None
+        or replay_item_is_running()
+        or lost_replay_context()
+    )
+
+
+def lost_replay_context() -> bool:
+    return (
+        _replay_context.get() is None
+        and _seed_context.get() is None
+        and sandboxed_run_is_running()
+    )
+
+
+def active_session() -> SandboxSession | None:
+    return lost_context_session() if lost_replay_context() else current_session()
 
 
 _sending_own_call: ContextVar[bool] = ContextVar(
@@ -141,14 +166,10 @@ def held_back_in_context(integration: str) -> bool:
     return _replay_context.get() is not None or seeding_with(integration)
 
 
-def replaying_without_context() -> bool:
-    return _replay_context.get() is None and replay_item_is_running()
-
-
 def sandbox_on(name: str) -> bool:
-    if _replay_context.get() is None and seeding_session() is None:
-        return replay_item_is_running()
-    session = current_session()
+    if not sandboxing():
+        return False
+    session = active_session()
     return session is not None and session.find_named(name) is not None
 
 
@@ -168,22 +189,18 @@ def refuse(
     return error
 
 
-def held_back_without_context(what: str) -> ServiceCallHeldBackError:
-    return refuse(
-        ServiceCallHeldBackError(
-            f"{what} was held back: a replay is running in this process and "
-            "this call carries no replay context, so Bitfab cannot tell it apart "
-            "from a call the replay made. Make the call inside the replayed "
-            "function's context, for example by passing it along with "
-            "contextvars.copy_context() when handing work to another thread, or "
-            "turn on Bitfab(trace_across_threads=True)."
-        )
-    )
-
-
 def _inside_trace() -> bool:
     from_client = sys.modules.get("bitfab.client")
     return from_client is not None and bool(from_client._get_span_stack())
+
+
+def _held_back(method: str) -> ServiceCallHeldBackError:
+    return ServiceCallHeldBackError(
+        f"{method} was held back during replay so it never reaches the real "
+        "service: no sandbox answered it and the original trace has no recorded "
+        "output for it. Pass a sandbox for this service to replay, or record the "
+        "call on the original trace."
+    )
 
 
 def _send_current(**_params: Any) -> Any:
@@ -191,15 +208,52 @@ def _send_current(**_params: Any) -> Any:
     if call is None:
         raise RuntimeError("Bitfab could not find the service call to send.")
     if holds_back(call.integration):
-        raise refuse(
-            ServiceCallHeldBackError(
-                f"{call.method} was held back during replay so it never reaches "
-                "the real service: no sandbox answered it and the original trace "
-                "has no recorded output for it. Pass a sandbox for this service "
-                "to replay, or record the call on the original trace."
-            )
-        )
+        raise refuse(_held_back(call.method))
     return call.send()
+
+
+def _warn_lost_replay_context(method: str) -> None:
+    warn_once(
+        f"lost-replay-context:{method}",
+        f"{method} ran during a replay or a seed without the replay's context, so Bitfab "
+        "cannot tell which replayed trace it belongs to. It was answered by a "
+        "sandbox shared by every such call, which has none of that trace's "
+        "earlier calls, and it is not recorded on the replay trace. It was not "
+        "sent to the real service. This happens when the call runs from work "
+        "started outside the replayed function, such as a queue, pool or worker "
+        "created before the replay. Make the call from inside the replayed "
+        "function to keep it with its trace.",
+    )
+
+
+def _no_original_output() -> Any:
+    raise RuntimeError(
+        "A sandbox answers from its own state; read the original trace in its "
+        "start function instead of get_original_output()."
+    )
+
+
+def _answer_without_span(session: SandboxSession | None, call: ServiceCall) -> Any:
+    node = SpanNodeMeta(
+        trace_function_key=call.method, span_name=call.method, type="function"
+    )
+    sandbox = session.find(node) if session is not None else None
+    if session is None or sandbox is None or is_live_sandbox(sandbox):
+        raise refuse(_held_back(call.method))
+    token = _current.set(call)
+    try:
+        return session.answer(
+            sandbox,
+            MockOverrideCtx(
+                node=node,
+                inputs=[],
+                kwargs=dict(call.params),
+                get_original_output=_no_original_output,
+            ),
+            lambda _report: None,
+        )
+    finally:
+        _current.reset(token)
 
 
 def _traced_call(client: Any, method: str) -> Any:
@@ -288,7 +342,25 @@ def save_recorded_sandbox_state(
 
 
 def run(call: ServiceCall) -> Any:
+    """Run one call to an outside service through a span named for the call.
+
+    Outside a replay the call is sent, and recorded when a client records its
+    integration inside a trace. During a replay it is never sent: inside a
+    trace it is answered by the replay item's sandbox or the original trace's
+    recorded output; outside a trace, by the item's sandbox without a span;
+    and when it lost the replay's context, by a sandbox shared by every such
+    call, with a warning. A call nothing answers raises
+    ``ServiceCallHeldBackError``.
+    """
+    if lost_replay_context():
+        _warn_lost_replay_context(call.method)
+        return _answer_without_span(lost_context_session(), call)
     replay_ctx = _replay_context.get()
+    if replay_ctx is not None and not _inside_trace():
+        session = replay_ctx.get(SANDBOX_SESSION_KEY)
+        return _answer_without_span(
+            session if isinstance(session, SandboxSession) else None, call
+        )
     if replay_ctx is not None:
         session = replay_ctx.get(SANDBOX_SESSION_KEY)
         alive = _alive_clients()
@@ -301,8 +373,6 @@ def run(call: ServiceCall) -> Any:
                 )
             )
         _warn_replayed_while_off_by_default(client, call.integration)
-    elif replay_item_is_running():
-        raise held_back_without_context(call.method)
     else:
         seeding = seeding_session() if seeding_with(call.integration) else None
         client = (

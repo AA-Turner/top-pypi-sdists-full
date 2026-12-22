@@ -63,6 +63,17 @@
 
 XrdVERSIONINFOREF( XrdCl );
 
+namespace
+{
+  //----------------------------------------------------------------------------
+  // The lock of a later load of the security library. It is made at the load
+  // of this library: a function-local static object would be made at the
+  // first failed load, after the start of the client threads, and it would be
+  // destroyed before the exit handler stops them.
+  //----------------------------------------------------------------------------
+  XrdSysMutex authLoadMutex;
+}
+
 namespace XrdCl
 {
   struct PluginUnloadHandler
@@ -1841,6 +1852,8 @@ namespace XrdCl
   {
     XRootDChannelInfo *info = 0;
     channelData.Get( info );
+    if( !info )
+      return;
     if( info->finstcnt.load( std::memory_order_relaxed ) > 0 )
       info->finstcnt.fetch_sub( 1, std::memory_order_relaxed );
   }
@@ -1862,6 +1875,8 @@ namespace XrdCl
   {
     XRootDChannelInfo *info = 0;
     channelData.Get( info );
+    if( !info )
+      return false; // HandShake() already failed without channel data
 
     XrdCl::Env *env = XrdCl::DefaultEnv::GetEnv();
     int notlsok = DefaultNoTlsOK;
@@ -2875,8 +2890,7 @@ namespace XrdCl
     // first time and we hope the environment changed
 
     // obtain a lock
-    static XrdSysMutex mtx;
-    XrdSysMutexHelper lck( mtx );
+    XrdSysMutexHelper lck( authLoadMutex );
     // check if in the meanwhile some else didn't load the library
     ret = authHandler.load( std::memory_order_relaxed );
     if( ret ) return ret;

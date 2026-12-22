@@ -55,6 +55,8 @@ from .paginator import (
     ListInvitationsPaginator,
     ListMembersPaginator,
     ListOrganizationAdminAccountsPaginator,
+    ListProviderDeploymentsPaginator,
+    ListProviderTenantsPaginator,
     ListSecurityControlDefinitionsPaginator,
     ListStandardsControlAssociationsPaginator,
 )
@@ -107,6 +109,10 @@ from .type_defs import (
     CreateInsightResponseTypeDef,
     CreateMembersRequestTypeDef,
     CreateMembersResponseTypeDef,
+    CreateProviderDeploymentRequestTypeDef,
+    CreateProviderDeploymentResponseTypeDef,
+    CreateProviderTenantRequestTypeDef,
+    CreateProviderTenantResponseTypeDef,
     CreateTicketV2RequestTypeDef,
     CreateTicketV2ResponseTypeDef,
     DeclineInvitationsRequestTypeDef,
@@ -127,6 +133,10 @@ from .type_defs import (
     DeleteInvitationsResponseTypeDef,
     DeleteMembersRequestTypeDef,
     DeleteMembersResponseTypeDef,
+    DeleteProviderDeploymentRequestTypeDef,
+    DeleteProviderDeploymentResponseTypeDef,
+    DeleteProviderTenantRequestTypeDef,
+    DeleteProviderTenantResponseTypeDef,
     DescribeActionTargetsRequestTypeDef,
     DescribeActionTargetsResponseTypeDef,
     DescribeHubRequestTypeDef,
@@ -191,6 +201,10 @@ from .type_defs import (
     GetMasterAccountResponseTypeDef,
     GetMembersRequestTypeDef,
     GetMembersResponseTypeDef,
+    GetProviderDeploymentRequestTypeDef,
+    GetProviderDeploymentResponseTypeDef,
+    GetProviderTenantRequestTypeDef,
+    GetProviderTenantResponseTypeDef,
     GetRecommendedPolicyV2RequestTypeDef,
     GetRecommendedPolicyV2ResponseTypeDef,
     GetRemediationsV2RequestTypeDef,
@@ -241,12 +255,18 @@ from .type_defs import (
     ListMembersResponseTypeDef,
     ListOrganizationAdminAccountsRequestTypeDef,
     ListOrganizationAdminAccountsResponseTypeDef,
+    ListProviderDeploymentsRequestTypeDef,
+    ListProviderDeploymentsResponseTypeDef,
+    ListProviderTenantsRequestTypeDef,
+    ListProviderTenantsResponseTypeDef,
     ListSecurityControlDefinitionsRequestTypeDef,
     ListSecurityControlDefinitionsResponseTypeDef,
     ListStandardsControlAssociationsRequestTypeDef,
     ListStandardsControlAssociationsResponseTypeDef,
     ListTagsForResourceRequestTypeDef,
     ListTagsForResourceResponseTypeDef,
+    PutProviderParametersRequestTypeDef,
+    PutProviderParametersResponseTypeDef,
     RegisterConnectorV2RequestTypeDef,
     RegisterConnectorV2ResponseTypeDef,
     StartConfigurationPolicyAssociationRequestTypeDef,
@@ -254,6 +274,8 @@ from .type_defs import (
     StartConfigurationPolicyDisassociationRequestTypeDef,
     StartExportJobV2RequestTypeDef,
     StartExportJobV2ResponseTypeDef,
+    StartProviderDeploymentRequestTypeDef,
+    StartProviderDeploymentResponseTypeDef,
     TagResourceRequestTypeDef,
     UntagResourceRequestTypeDef,
     UpdateActionTargetRequestTypeDef,
@@ -271,6 +293,10 @@ from .type_defs import (
     UpdateFindingsRequestTypeDef,
     UpdateInsightRequestTypeDef,
     UpdateOrganizationConfigurationRequestTypeDef,
+    UpdateProviderDeploymentRequestTypeDef,
+    UpdateProviderDeploymentResponseTypeDef,
+    UpdateProviderTenantRequestTypeDef,
+    UpdateProviderTenantResponseTypeDef,
     UpdateSecurityControlRequestTypeDef,
     UpdateSecurityHubConfigurationRequestTypeDef,
     UpdateSecurityHubV2RequestTypeDef,
@@ -601,6 +627,26 @@ class SecurityHubClient(BaseClient):
         [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_securityhub/client/#create_members)
         """
 
+    def create_provider_deployment(
+        self, **kwargs: Unpack[CreateProviderDeploymentRequestTypeDef]
+    ) -> CreateProviderDeploymentResponseTypeDef:
+        """
+        Creates a provider deployment.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/securityhub/client/create_provider_deployment.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_securityhub/client/#create_provider_deployment)
+        """
+
+    def create_provider_tenant(
+        self, **kwargs: Unpack[CreateProviderTenantRequestTypeDef]
+    ) -> CreateProviderTenantResponseTypeDef:
+        """
+        Creates a provider tenant for an Extended plan product.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/securityhub/client/create_provider_tenant.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_securityhub/client/#create_provider_tenant)
+        """
+
     def create_ticket_v2(
         self, **kwargs: Unpack[CreateTicketV2RequestTypeDef]
     ) -> CreateTicketV2ResponseTypeDef:
@@ -722,6 +768,27 @@ class SecurityHubClient(BaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/securityhub/client/delete_members.html)
         [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_securityhub/client/#delete_members)
+        """
+
+    def delete_provider_deployment(
+        self, **kwargs: Unpack[DeleteProviderDeploymentRequestTypeDef]
+    ) -> DeleteProviderDeploymentResponseTypeDef:
+        """
+        Deletes a provider deployment and the resources that it deployed to the
+        accounts in your organization.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/securityhub/client/delete_provider_deployment.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_securityhub/client/#delete_provider_deployment)
+        """
+
+    def delete_provider_tenant(
+        self, **kwargs: Unpack[DeleteProviderTenantRequestTypeDef]
+    ) -> DeleteProviderTenantResponseTypeDef:
+        """
+        Deletes a provider tenant.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/securityhub/client/delete_provider_tenant.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_securityhub/client/#delete_provider_tenant)
         """
 
     def describe_action_targets(
@@ -1144,6 +1211,26 @@ class SecurityHubClient(BaseClient):
         [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_securityhub/client/#get_members)
         """
 
+    def get_provider_deployment(
+        self, **kwargs: Unpack[GetProviderDeploymentRequestTypeDef]
+    ) -> GetProviderDeploymentResponseTypeDef:
+        """
+        Returns the details of a provider deployment, including its status.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/securityhub/client/get_provider_deployment.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_securityhub/client/#get_provider_deployment)
+        """
+
+    def get_provider_tenant(
+        self, **kwargs: Unpack[GetProviderTenantRequestTypeDef]
+    ) -> GetProviderTenantResponseTypeDef:
+        """
+        Returns the details of a provider tenant, including the tenant data.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/securityhub/client/get_provider_tenant.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_securityhub/client/#get_provider_tenant)
+        """
+
     def get_recommended_policy_v2(
         self, **kwargs: Unpack[GetRecommendedPolicyV2RequestTypeDef]
     ) -> GetRecommendedPolicyV2ResponseTypeDef:
@@ -1407,6 +1494,26 @@ class SecurityHubClient(BaseClient):
         [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_securityhub/client/#list_organization_admin_accounts)
         """
 
+    def list_provider_deployments(
+        self, **kwargs: Unpack[ListProviderDeploymentsRequestTypeDef]
+    ) -> ListProviderDeploymentsResponseTypeDef:
+        """
+        Returns a list of the provider deployments in your account.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/securityhub/client/list_provider_deployments.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_securityhub/client/#list_provider_deployments)
+        """
+
+    def list_provider_tenants(
+        self, **kwargs: Unpack[ListProviderTenantsRequestTypeDef]
+    ) -> ListProviderTenantsResponseTypeDef:
+        """
+        Returns a list of the provider tenants in your account.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/securityhub/client/list_provider_tenants.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_securityhub/client/#list_provider_tenants)
+        """
+
     def list_security_control_definitions(
         self, **kwargs: Unpack[ListSecurityControlDefinitionsRequestTypeDef]
     ) -> ListSecurityControlDefinitionsResponseTypeDef:
@@ -1436,6 +1543,17 @@ class SecurityHubClient(BaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/securityhub/client/list_tags_for_resource.html)
         [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_securityhub/client/#list_tags_for_resource)
+        """
+
+    def put_provider_parameters(
+        self, **kwargs: Unpack[PutProviderParametersRequestTypeDef]
+    ) -> PutProviderParametersResponseTypeDef:
+        """
+        Reports the status of a provisioning request to Security Hub, and sends the
+        provider parameters.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/securityhub/client/put_provider_parameters.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_securityhub/client/#put_provider_parameters)
         """
 
     def register_connector_v2(
@@ -1479,6 +1597,16 @@ class SecurityHubClient(BaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/securityhub/client/start_export_job_v2.html)
         [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_securityhub/client/#start_export_job_v2)
+        """
+
+    def start_provider_deployment(
+        self, **kwargs: Unpack[StartProviderDeploymentRequestTypeDef]
+    ) -> StartProviderDeploymentResponseTypeDef:
+        """
+        Starts a provider deployment.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/securityhub/client/start_provider_deployment.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_securityhub/client/#start_provider_deployment)
         """
 
     def tag_resource(self, **kwargs: Unpack[TagResourceRequestTypeDef]) -> dict[str, Any]:
@@ -1592,6 +1720,26 @@ class SecurityHubClient(BaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/securityhub/client/update_organization_configuration.html)
         [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_securityhub/client/#update_organization_configuration)
+        """
+
+    def update_provider_deployment(
+        self, **kwargs: Unpack[UpdateProviderDeploymentRequestTypeDef]
+    ) -> UpdateProviderDeploymentResponseTypeDef:
+        """
+        Updates a provider deployment.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/securityhub/client/update_provider_deployment.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_securityhub/client/#update_provider_deployment)
+        """
+
+    def update_provider_tenant(
+        self, **kwargs: Unpack[UpdateProviderTenantRequestTypeDef]
+    ) -> UpdateProviderTenantResponseTypeDef:
+        """
+        Updates a provider tenant.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/securityhub/client/update_provider_tenant.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_securityhub/client/#update_provider_tenant)
         """
 
     def update_security_control(
@@ -1937,6 +2085,28 @@ class SecurityHubClient(BaseClient):
     def get_paginator(  # type: ignore[override]
         self, operation_name: Literal["list_organization_admin_accounts"]
     ) -> ListOrganizationAdminAccountsPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/securityhub/client/get_paginator.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_securityhub/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_provider_deployments"]
+    ) -> ListProviderDeploymentsPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/securityhub/client/get_paginator.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_securityhub/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_provider_tenants"]
+    ) -> ListProviderTenantsPaginator:
         """
         Create a paginator for an operation.
 

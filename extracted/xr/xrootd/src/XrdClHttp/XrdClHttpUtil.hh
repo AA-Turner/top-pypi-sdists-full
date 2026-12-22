@@ -55,6 +55,11 @@ const uint64_t kLogXrdClHttp = 73173;
 
 bool HTTPStatusIsError(unsigned status);
 
+// Parse an HTTP date, for example "Wed, 21 Aug 2024 11:02:53 GMT", into
+// seconds since the epoch, in any of the three formats of RFC 7231 and in
+// any locale. Return false when the text is not such a date.
+bool ParseHttpDate(const char *text, time_t &result);
+
 std::pair<uint16_t, uint32_t> HTTPStatusConvert(unsigned status);
 
 // Read a bearer token from the standard XrdCl environment options, falling
@@ -216,11 +221,17 @@ public:
     void Expire();
 
     void Shutdown();
+    // In the child of a fork, make the condition variables new, which the
+    // workers of the parent wait for (see ResetInForkChild()).
+    void ResetInForkChild();
     // Cleanup all idle handles in current thread.
     void ReleaseHandles();
 
     // Returns the class default number of pending operations.
     static unsigned GetDefaultMaxPendingOps() {return m_default_max_pending_ops;}
+
+    // Returns the number of pending operations allowed in this queue.
+    unsigned GetMaxPendingOps() const {return m_max_pending_ops;}
 
     // Returns a summary of the queue's performance statistics.
     static std::string GetMonitoringJson();

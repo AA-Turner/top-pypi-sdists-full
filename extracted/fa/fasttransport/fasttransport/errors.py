@@ -17,9 +17,9 @@ assert err.retryable and err.code == "overloaded_error"
 # - title: Structured API errors
 
 from fastcore.utils import AttrDict, patch
-import httpx2, json
+import asyncio, httpx2, json
 
-__all__ = ['APIError', 'api_error_from_event']
+__all__ = ['APIError', 'api_error_from_event', 'ContextWindowExceededError', 'model_error', 'retry_model_call', 'retry_model_stream']
 
 
 def _to_text(v) -> str:
@@ -94,6 +94,57 @@ class APIError(Exception):
         return f"APIError({', '.join(parts)})"
 
     __repr__ = __str__
+
+
+class ContextWindowExceededError(APIError):
+    "Raised when a provider rejects a request for exceeding its token limit."
+
+_CTX_PHRASES = ('exceed context limit', 'maximum context length', 'maximum context limit', "longer than the model's context length",
+    'input tokens exceed the configured limit', 'exceeds the maximum number of tokens allowed',
+    'prompt is too long', 'exceeds the context window', 'max_tokens_exceeded')
+
+def model_error(exc:APIError) -> APIError:
+    "Return a `ContextWindowExceededError` for a model context limit, otherwise the original error."
+    msg = exc.message.lower()
+    if 'string_above_max_length' in msg or "invalid 'user'" in msg: return exc
+    if str(exc.code).lower() in ('context_length_exceeded', 'max_tokens_exceeded') or any(s in msg for s in _CTX_PHRASES):
+        return ContextWindowExceededError(exc.message, provider=exc.provider, model=exc.model,
+            endpoint=exc.endpoint, status_code=exc.status_code, error_type=exc.error_type,
+            code=exc.code, request_id=exc.request_id, retryable=exc.retryable, raw=exc.raw, response=exc.response)
+    return exc
+
+
+def _attempts(retries):
+    if retries < 0: raise ValueError(f"`retries` must be >= 0, got {retries}")
+    return range(retries+1)
+
+
+async def _raise_if_done(e, n, retries, retry_delay, yielded=False):
+    if yielded or not e.retryable or n == retries: raise model_error(e)
+    await asyncio.sleep(retry_delay*2**n)
+
+
+async def retry_model_call(
+    f, # Zero-argument async callable to execute
+    retries:int=2, # Maximum retry attempts after the initial call
+    retry_delay:float=0.5, # Initial backoff delay in seconds, doubled per retry
+):
+    "Await `f()`, retrying retryable `APIError`s with exponential backoff."
+    for n in _attempts(retries):
+        try: return await f()
+        except APIError as e: await _raise_if_done(e, n, retries, retry_delay)
+
+
+async def retry_model_stream(mk_gen, retries=2, retry_delay=0.5):
+    "Retry a model stream only until its first item. Later failures propagate without replaying earlier output."
+    for n in _attempts(retries):
+        yielded = False
+        try:
+            async for o in mk_gen():
+                yielded = True
+                yield o
+            return
+        except APIError as e: await _raise_if_done(e, n, retries, retry_delay, yielded=yielded)
 
 
 def api_error_from_event(

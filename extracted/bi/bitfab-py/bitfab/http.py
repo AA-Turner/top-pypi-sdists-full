@@ -1489,6 +1489,33 @@ class HttpClient:
             timeout=30,
         )
 
+    def lookup_imported_trace(
+        self, trace_function_key: str, external_id: str
+    ) -> dict[str, Any]:
+        return self.request(
+            "/api/sdk/importedTraces/lookup",
+            {"traceFunctionKey": trace_function_key, "externalId": external_id},
+            timeout=30,
+        )
+
+    def save_imported_trace(
+        self,
+        trace_function_key: str,
+        external_id: str,
+        content_hash: str,
+        trace_id: str,
+    ) -> dict[str, Any]:
+        return self.request(
+            "/api/sdk/importedTraces",
+            {
+                "traceFunctionKey": trace_function_key,
+                "externalId": external_id,
+                "contentHash": content_hash,
+                "traceId": trace_id,
+            },
+            timeout=30,
+        )
+
     def seed_scenario(self, body: dict[str, Any]) -> dict[str, Any]:
         return self.request("/api/sdk/scenarios", body, timeout=30)
 

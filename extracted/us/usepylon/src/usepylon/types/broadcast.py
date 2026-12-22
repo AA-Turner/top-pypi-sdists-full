@@ -48,6 +48,11 @@ class Broadcast(UniversalBaseModel):
     """
 
     owner_id: str
+    revision: str = pydantic.Field()
+    """
+    Opaque saved-state revision for updates and sends.
+    """
+
     scheduled_for: typing.Optional[dt.datetime] = pydantic.Field(default=None)
     """
     Scheduled time for a one-off broadcast, when set.

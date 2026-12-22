@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 
+import asyncpg
 import pytest
 
 from pgqueuer.adapters.persistence.query_helpers import cell
@@ -37,6 +39,24 @@ async def test_upgrade_releases_its_lock(apgdriver: AsyncpgDriver) -> None:
     assert await advisory_locks_held(apgdriver, settings) == 0
 
 
+async def test_upgrade_waits_while_another_session_holds_the_lock(
+    apgdriver: AsyncpgDriver, dsn: str
+) -> None:
+    key = advisory_key(DBSettings())
+    async with (
+        asyncpg.create_pool(dsn=dsn, min_size=1, max_size=1) as pool,
+        pool.acquire() as holder,
+    ):
+        await holder.execute("SELECT pg_advisory_lock($1)", key)
+        upgrade = asyncio.create_task(Queries(apgdriver).upgrade())
+        try:
+            await asyncio.sleep(0.5)
+            assert not upgrade.done()
+        finally:
+            await holder.execute("SELECT pg_advisory_unlock($1)", key)
+            await upgrade
+
+
 async def test_the_lock_is_released_when_planning_refuses(apgdriver: AsyncpgDriver) -> None:
     """The lock is held across plan-and-apply, so the failure path matters.
 
@@ -61,20 +81,6 @@ async def test_a_scoped_install_plans_nothing(apgdriver: AsyncpgDriver) -> None:
     queries = queries_for(apgdriver, DBSettings(db_schema="scoped_plan", prefix="iso_"))
     await queries.install()
 
-    assert (await queries.plan_upgrade()).statements == ()
-
-
-async def test_upgrade_applies_exactly_what_it_planned(apgdriver: AsyncpgDriver) -> None:
-    settings = DBSettings()
-    name = f"{settings.queue_table}_ep_ea_idx"
-    await apgdriver.execute(f"DROP INDEX {name};")
-
-    queries = Queries(apgdriver)
-    planned = await queries.plan_upgrade()
-    assert len(planned.statements) == 1
-    assert planned.statements[0].startswith(f"CREATE INDEX {name} ON")
-
-    await queries.upgrade()
     assert (await queries.plan_upgrade()).statements == ()
 
 
@@ -130,9 +136,11 @@ async def test_two_installations_do_not_block_each_other(apgdriver: AsyncpgDrive
         pytest.param(
             False,
             (
-                "CREATE TRIGGER tg_pgqueuer_changed\n"
-                "AFTER INSERT OR UPDATE OR DELETE OR TRUNCATE ON pgqueuer\n"
-                "EXECUTE FUNCTION fn_pgqueuer_changed();",
+                (
+                    "CREATE TRIGGER tg_pgqueuer_changed\n"
+                    "AFTER INSERT OR UPDATE OR DELETE OR TRUNCATE ON pgqueuer\n"
+                    "EXECUTE FUNCTION fn_pgqueuer_changed();"
+                ),
             ),
             id="ours-missing",
         ),

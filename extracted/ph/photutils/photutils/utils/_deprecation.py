@@ -16,10 +16,13 @@ must use the new column names when calling such functions.
 """
 
 import inspect
+import sys
 import warnings
 from copy import deepcopy
 from functools import wraps
 
+import astropy.units as u
+import numpy as np
 from astropy.table import QTable, Table
 from astropy.utils.decorators import deprecated as astropy_deprecated
 from astropy.utils.decorators import (
@@ -29,15 +32,16 @@ from photutils._future_column_names import get_future_column_names
 from photutils.utils.exceptions import PhotutilsDeprecationWarning
 
 
-def deprecated(since, *, alternative=None, until=None):
+def deprecated(since, *, alternative=None, until=None, obj_type=None):
     """
-    Decorator to mark a function or method as deprecated.
+    Decorator to mark a function, method, or class as deprecated.
 
     This is a wrapper around `astropy.utils.decorators.deprecated` that
     allows for an optional ``until`` parameter to specify when the
-    deprecated functionality will be removed. If ``until`` is provided,
-    the warning message will include both the deprecation version and the
-    removal version.
+    deprecated functionality will be removed. The warning message names
+    the deprecated object by its qualified name (e.g.,
+    ``'EllipseGeometry.update_sma'``) and includes the deprecation
+    version, the alternative if one is given, and the removal version.
 
     Parameters
     ----------
@@ -51,31 +55,92 @@ def deprecated(since, *, alternative=None, until=None):
 
     until : str or int, optional
         The version in which the deprecated functionality will be removed.
-        If `None`, the removal version is not mentioned in the warning
-        message.
+        If `None`, the warning message says that it will be removed in a
+        future version.
+
+    obj_type : str or None, optional
+        The type of the deprecated object in the warning message, e.g.,
+        ``'attribute'`` for the getter of a property. If `None`, it is
+        ``'class'``, ``'method'``, or ``'function'``.
 
     Returns
     -------
     decorator : function
-        A decorator function that can be applied to any function or method
-        to mark it as deprecated.
+        A decorator function that can be applied to any function, method,
+        or class to mark it as deprecated.
     """
-    if until is None:
-        message = (f'This function was deprecated in version {since} and will '
-                   'be removed in a future version.')
-    else:
-        remove_version = 'version ' + str(until)
-        message = (f'This function was deprecated in version {since} and will '
-                   f'be removed in {remove_version}.')
+    remove_version = ('a future version' if until is None
+                      else f'version {until}')
+    use = '' if alternative is None else ' Use {alternative} instead.'
 
+    # The message in the docstring note does not name the object.
+    doc_message = (f'This function was deprecated in version {since} and '
+                   f'will be removed in {remove_version}.')
     if alternative is not None:
-        message += f' Use {alternative} instead.'
+        doc_message += f' Use {alternative} instead.'
 
-    return astropy_deprecated(since, message=message,
-                              warning_type=PhotutilsDeprecationWarning)
+    def decorator(obj):  # numpydoc ignore=GL08
+        func = getattr(obj, '__func__', obj)
+        # Drop the enclosing scopes of an object defined in a function.
+        name = func.__qualname__.rpartition('<locals>.')[2]
+        if obj_type is not None:
+            type_name = obj_type
+        elif isinstance(obj, type):
+            type_name = 'class'
+        elif '.' in name:
+            type_name = 'method'
+        else:
+            type_name = 'function'
+
+        # The name and the alternative are inserted by the format fields
+        # of the astropy decorator.
+        message = (f"The '{{func}}' {{obj_type}} was deprecated in version "
+                   f'{since}.{use} It will be removed in {remove_version}.')
+        result = astropy_deprecated(
+            since, message=message, name=name, alternative=alternative,
+            obj_type=type_name,
+            warning_type=PhotutilsDeprecationWarning)(obj)
+
+        message = message.format(func=name, obj_type=type_name,
+                                 alternative=alternative)
+        replace_docstring_message(result, message, doc_message)
+        return result
+
+    return decorator
 
 
-def deprecated_renamed_argument(old_name, new_name, since, *, until=None):
+def replace_docstring_message(obj, message, doc_message):
+    """
+    Replace ``message`` with ``doc_message`` in the docstrings that
+    `astropy.utils.decorators.deprecated` changed.
+
+    Parameters
+    ----------
+    obj : object
+        The object returned by `astropy.utils.decorators.deprecated`.
+        For a class, the docstrings of its ``__init__`` and ``__new__``
+        methods are also changed.
+
+    message : str
+        The warning message.
+
+    doc_message : str
+        The message for the docstring note.
+    """
+    targets = [obj, getattr(obj, '__func__', None)]
+    if isinstance(obj, type):
+        targets.extend(obj.__dict__.get(name)
+                       for name in ('__init__', '__new__'))
+    for target in targets:
+        if target is None:
+            continue
+        doc = target.__doc__
+        if doc and message in doc:
+            target.__doc__ = doc.replace(message, doc_message, 1)
+
+
+def deprecated_renamed_argument(old_name, new_name, since, *, until=None,
+                                alternative=None):
     """
     Decorator to warn when a renamed argument is used.
 
@@ -85,42 +150,504 @@ def deprecated_renamed_argument(old_name, new_name, since, *, until=None):
     name will be removed. If ``until`` is provided, the warning message
     will include both the deprecation version and the removal version.
 
+    Several arguments can be deprecated by a single decorator by
+    passing lists for ``old_name`` and ``new_name``. The warnings are
+    then issued by a single wrapper. When that wrapper is the outermost
+    one, its warnings point at the caller of the decorated function.
+
     Parameters
     ----------
-    old_name : str
-        The old (deprecated) argument name.
+    old_name : str or list of str
+        The old (deprecated) argument name or names.
 
-    new_name : str or None
+    new_name : str, `None`, or list of str or `None`
         The new argument name that should be used instead, or `None` if
-        the argument has been removed entirely.
+        the argument has been removed entirely. If ``old_name`` is a
+        list, this must be a list of the same length.
 
-    since : str or int
-        The version in which the argument was renamed or removed.
+    since : str, int, or list of str or int
+        The version in which the argument was renamed or removed. If
+        ``old_name`` is a list, this can be a single version for all
+        of the names or a list of the same length.
 
     until : str or int, optional
         The version in which the old argument name will be removed. If
         `None`, the removal version is not mentioned in the warning
         message.
 
+    alternative : str, `None`, or list of str or `None`, optional
+        The argument to use instead of a removed argument, which is
+        one whose ``new_name`` is `None`. The warning message names
+        it. If ``old_name`` is a list, this must be `None` or a list of
+        the same length.
+
     Returns
     -------
     decorator : function
         A decorator function that can be applied to any function to warn
         about the use of a renamed argument.
+
+    Raises
+    ------
+    ValueError
+        If ``alternative`` is given for an argument that has a new
+        name.
     """
-    if until is None:
+    if isinstance(old_name, (list, tuple)):
+        old_names = list(old_name)
+        new_names = list(new_name)
+        if isinstance(since, (list, tuple)):
+            since_list = list(since)
+        else:
+            since_list = [since] * len(old_names)
+        if until is None and alternative is None:
+            return astropy_deprecated_renamed_argument(
+                old_names, new_names, since_list,
+                warning_type=PhotutilsDeprecationWarning)
+        if alternative is None:
+            alternative = [None] * len(old_names)
+        messages = [renamed_argument_message(old, new, version, until,
+                                             alternative=alt)
+                    for old, new, version, alt
+                    in zip(old_names, new_names, since_list, alternative,
+                           strict=True)]
+        return astropy_deprecated_renamed_argument(
+            old_names, new_names, since_list, message=messages,
+            warning_type=PhotutilsDeprecationWarning)
+
+    if until is None and alternative is None:
         return astropy_deprecated_renamed_argument(
             old_name, new_name, since,
             warning_type=PhotutilsDeprecationWarning)
 
-    remove_version = 'version ' + str(until)
-    message = (f"'{old_name}' was deprecated in version {since} and will "
-               f'be removed in {remove_version}.')
-    if new_name is not None:
-        message += f" Use argument '{new_name}' instead."
+    message = renamed_argument_message(old_name, new_name, since, until,
+                                       alternative=alternative)
     return astropy_deprecated_renamed_argument(
         old_name, new_name, since, message=message,
         warning_type=PhotutilsDeprecationWarning)
+
+
+def renamed_argument_message(old_name, new_name, since, until, *,
+                             alternative=None):
+    """
+    Return the warning message for a renamed or removed argument.
+
+    Parameters
+    ----------
+    old_name : str
+        The old (deprecated) argument name.
+
+    new_name : str or `None`
+        The new argument name, or `None` if the argument was removed.
+
+    since : str or int
+        The version in which the argument was renamed or removed.
+
+    until : str, int, or `None`
+        The version in which the old argument name will be removed. If
+        `None`, the removal version is not mentioned in the message.
+
+    alternative : str or `None`, optional
+        The argument to use instead of a removed argument.
+
+    Returns
+    -------
+    message : str
+        The warning message.
+
+    Raises
+    ------
+    ValueError
+        If ``alternative`` is given for an argument that has a new
+        name.
+    """
+    if new_name is not None and alternative is not None:
+        msg = (f'An alternative cannot be given for {old_name!r}, '
+               f'which was renamed to {new_name!r}')
+        raise ValueError(msg)
+
+    if until is None:
+        remove_version = 'a future version'
+    else:
+        remove_version = 'version ' + str(until)
+    message = (f"'{old_name}' was deprecated in version {since} and will "
+               f'be removed in {remove_version}.')
+    if new_name is None:
+        new_name = alternative
+    if new_name is not None:
+        message += f" Use argument '{new_name}' instead."
+    return message
+
+
+def _get_since(since, name):
+    """
+    Return the deprecation version of a name.
+
+    Parameters
+    ----------
+    since : str, int, dict, or `None`
+        The deprecation version, or a dictionary mapping each
+        deprecated name to its deprecation version.
+
+    name : str
+        The deprecated name.
+
+    Returns
+    -------
+    since : str, int, or `None`
+        The deprecation version of ``name``, or `None` if ``since``
+        is a dictionary that does not contain ``name``.
+    """
+    if isinstance(since, dict):
+        return since.get(name)
+    return since
+
+
+def warn_deprecated_attribute(name, new_name, *, since=None, until=None,
+                              stacklevel=2):
+    """
+    Issue a deprecation warning for a renamed attribute.
+
+    Parameters
+    ----------
+    name : str
+        The deprecated attribute name.
+
+    new_name : str
+        The new attribute name.
+
+    since : str or int, optional
+        The version in which the attribute was deprecated. If `None`,
+        the deprecation version is not mentioned in the warning
+        message.
+
+    until : str or int, optional
+        The version in which the old attribute name will be removed.
+        If `None`, the removal version is not mentioned in the warning
+        message.
+
+    stacklevel : int, optional
+        The stack level for the warning. A value of 1 points to the
+        function that calls this function, and the default of 2 points
+        to the caller of that function.
+    """
+    since_str = ''
+    if since is not None:
+        since_str = f' in version {since}'
+    if until is not None:
+        remove_str = 'version ' + str(until)
+    else:
+        remove_str = 'a future version'
+    warn_msg = (f'The {name!r} attribute was deprecated{since_str}. '
+                f'Use {new_name!r} instead. It will be removed in '
+                f'{remove_str}.')
+    warnings.warn(warn_msg, PhotutilsDeprecationWarning,
+                  stacklevel=stacklevel + 1)
+
+
+class DeprecatedDimensionlessArray(np.ndarray):
+    # numpydoc ignore: PR02
+    """
+    A plain array that still answers the attributes of a dimensionless
+    `~astropy.units.Quantity`, with a deprecation warning.
+
+    This is the transitional return type of a property that changes
+    from a dimensionless `~astropy.units.Quantity` to a plain
+    `~numpy.ndarray`. The array behaves as a plain array, and it is not
+    a `~astropy.units.Quantity`. The ``value`` and ``unit`` attributes
+    and the ``to`` and ``to_value`` methods still work, and each emits
+    a `~photutils.utils.exceptions.PhotutilsDeprecationWarning`.
+    Slices, copies, single elements, and the float results of
+    arithmetic and rounding keep these attributes. The result of a
+    NumPy ufunc that is not a float (e.g., a comparison) is a plain
+    `~numpy.ndarray`.
+
+    Astropy looks up the ``unit``, ``value``, ``to``, and ``to_value``
+    attributes of the arrays that it is given (e.g., when an array
+    is multiplied by or concatenated with a
+    `~astropy.units.Quantity`). Those lookups raise an `AttributeError`
+    without a warning, so astropy treats the array as a plain array.
+    The NumPy functions defer to the other array types that override
+    them, so a `~astropy.units.Quantity` input keeps its unit.
+
+    Only astropy is treated this way. Any other code that looks up
+    these attributes (e.g., to test whether an array has a unit) finds
+    a dimensionless unit, as it did for the
+    `~astropy.units.Quantity`, and emits the warning.
+
+    Parameters
+    ----------
+    array : array_like
+        The dimensionless values.
+
+    name : str
+        The name of the property, used in the warning message.
+
+    since : str
+        The version in which the Quantity attributes were deprecated.
+
+    until : str
+        The version in which the Quantity attributes will be removed.
+    """
+
+    def __new__(cls, array, *, name, since, until):
+        obj = np.asarray(array).view(cls)
+        obj._deprecation = (name, since, until)
+        return obj
+
+    def __array_finalize__(self, obj):
+        self._deprecation = getattr(obj, '_deprecation', None)
+
+    def __array_wrap__(self, array, context=None, return_scalar=False):
+        if array.dtype.kind != 'f':
+            # Only a float result keeps the deprecated attributes. A
+            # comparison of a Quantity is a plain boolean array.
+            array = array.view(np.ndarray)
+            return array[()] if return_scalar else array
+        return super().__array_wrap__(array, context, return_scalar)
+
+    def __array_function__(self, func, types, args, kwargs):
+        # Defer to the other array types that override the NumPy
+        # functions (e.g., Quantity). The default implementation calls
+        # the function for every ndarray subclass, which drops the unit
+        # of a Quantity.
+        default = np.ndarray.__array_function__
+        for type_ in types:
+            if (not issubclass(type_, DeprecatedDimensionlessArray)
+                    and type_.__array_function__ is not default):
+                return NotImplemented
+        return super().__array_function__(func, types, args, kwargs)
+
+    def __getitem__(self, item):
+        result = super().__getitem__(item)
+        if not isinstance(result, np.ndarray):
+            # A single element keeps the deprecated attributes, as the
+            # element of a Quantity does
+            result = np.asarray(result).view(type(self))
+            result._deprecation = self._deprecation
+        return result
+
+    def __hash__(self):
+        # A single element is hashable, as the element of a Quantity
+        # and a NumPy scalar are
+        if self.ndim != 0:
+            msg = f'unhashable type: {type(self).__name__!r}'
+            raise TypeError(msg)
+        value = self.item()
+        if self.dtype.kind in 'fc' and np.isnan(value):
+            # A NaN is hashed by the identity of its object, and the
+            # value here is a temporary object
+            return object.__hash__(self)
+        return hash(value)
+
+    def __round__(self, ndigits=None):
+        # A single element can be rounded, as the element of a
+        # Quantity and a NumPy scalar can
+        if self.ndim != 0:
+            msg = (f"type {type(self).__name__} doesn't define "
+                   '__round__ method')
+            raise TypeError(msg)
+        if ndigits is None:
+            return round(self.item())
+        return self.round(ndigits)
+
+    def round(self, decimals=0, out=None):
+        """
+        Return the array with each element rounded to the given number
+        of decimals.
+
+        Parameters
+        ----------
+        decimals : int, optional
+            The number of decimals.
+
+        out : `~numpy.ndarray`, optional
+            The array in which to place the result.
+
+        Returns
+        -------
+        result : `~numpy.ndarray`
+            The rounded array, which keeps the deprecated attributes
+            unless ``out`` is input.
+        """
+        result = super().round(decimals, out)
+        if out is None and not isinstance(result, type(self)):
+            # NumPy returns a plain array for a nonzero number of
+            # decimals
+            result = np.asarray(result).view(type(self))
+            result._deprecation = self._deprecation
+        return result
+
+    @staticmethod
+    def _hide_from_astropy(attr):
+        """
+        Raise an `AttributeError` if the attribute of the array is
+        looked up by astropy.
+
+        Parameters
+        ----------
+        attr : str
+            The name of the attribute.
+        """
+        # Frame 0 is this function and frame 1 is the property
+        module = sys._getframe(2).f_globals.get('__name__', '')
+        if module == 'astropy' or module.startswith('astropy.'):
+            raise AttributeError(attr)
+
+    def _warn(self, attr):
+        """
+        Emit the deprecation warning for a Quantity attribute.
+
+        Parameters
+        ----------
+        attr : str
+            The name of the attribute.
+        """
+        if self._deprecation is None:
+            # The property name is not kept by an unpickled array
+            prefix = 'This property is a plain array'
+            suffix = 'is deprecated'
+        else:
+            name, since, until = self._deprecation
+            prefix = f'The {name!r} property is a plain array'
+            suffix = (f'was deprecated in version {since} and will be '
+                      f'removed in version {until}')
+        msg = (f'{prefix}, not a dimensionless Quantity. The {attr!r} '
+               f'attribute of the array {suffix}. Use the array directly.')
+        # The stack level points to the caller of the property or method
+        warnings.warn(msg, PhotutilsDeprecationWarning, stacklevel=3)
+
+    @property
+    def value(self):
+        """
+        The values as a plain array (deprecated).
+        """
+        self._hide_from_astropy('value')
+        self._warn('value')
+        return self.view(np.ndarray)[()]
+
+    @property
+    def unit(self):
+        """
+        The dimensionless unit (deprecated).
+        """
+        self._hide_from_astropy('unit')
+        self._warn('unit')
+        return u.dimensionless_unscaled
+
+    @property
+    def to_value(self):
+        """
+        The method that returns the values in a dimensionless unit
+        (deprecated).
+        """
+        self._hide_from_astropy('to_value')
+        return self._to_value
+
+    @property
+    def to(self):
+        """
+        The method that returns a Quantity in a dimensionless unit
+        (deprecated).
+        """
+        self._hide_from_astropy('to')
+        return self._to
+
+    def _to_value(self, *args, **kwargs):
+        """
+        Return the values in the given dimensionless unit.
+
+        Parameters
+        ----------
+        *args : tuple
+            The positional arguments of the ``to_value`` method of
+            `~astropy.units.Quantity`.
+
+        **kwargs : dict, optional
+            The keyword arguments of the ``to_value`` method of
+            `~astropy.units.Quantity`.
+
+        Returns
+        -------
+        result : `~numpy.ndarray`
+            The values.
+        """
+        self._warn('to_value')
+        quantity = u.Quantity(self.view(np.ndarray), copy=False)
+        return quantity.to_value(*args, **kwargs)
+
+    def _to(self, *args, **kwargs):
+        """
+        Return a Quantity in the given dimensionless unit.
+
+        Parameters
+        ----------
+        *args : tuple
+            The positional arguments of the ``to`` method of
+            `~astropy.units.Quantity`.
+
+        **kwargs : dict, optional
+            The keyword arguments of the ``to`` method of
+            `~astropy.units.Quantity`.
+
+        Returns
+        -------
+        result : `~astropy.units.Quantity`
+            The quantity.
+        """
+        self._warn('to')
+        quantity = u.Quantity(self.view(np.ndarray), copy=False)
+        return quantity.to(*args, **kwargs)
+
+
+def deprecated_attribute(name, new_name, since, *, until=None):
+    """
+    Make a property for a renamed attribute.
+
+    Getting or setting the returned property issues a deprecation
+    warning and forwards to the ``new_name`` attribute. Use it, instead
+    of `deprecated_getattr`, for an attribute that users can set,
+    because an assignment to the old name would otherwise create a new
+    attribute that nothing reads.
+
+    Parameters
+    ----------
+    name : str
+        The deprecated attribute name.
+
+    new_name : str
+        The new attribute name.
+
+    since : str or int
+        The version in which the attribute was deprecated.
+
+    until : str or int, optional
+        The version in which the old attribute name will be removed.
+        If `None`, the removal version is not mentioned in the warning
+        message.
+
+    Returns
+    -------
+    result : property
+        The property to assign to the old name in the class body.
+    """
+    def getter(self):  # numpydoc ignore=GL08
+        warn_deprecated_attribute(name, new_name, since=since,
+                                  until=until, stacklevel=2)
+        return getattr(self, new_name)
+
+    def setter(self, value):  # numpydoc ignore=GL08
+        warn_deprecated_attribute(name, new_name, since=since,
+                                  until=until, stacklevel=2)
+        setattr(self, new_name, value)
+
+    doc = f"""
+    Deprecated alias of ``{new_name}``.
+
+    .. deprecated:: {since}
+        Use ``{new_name}`` instead.
+    """
+    return property(getter, setter, doc=doc)
 
 
 def deprecated_getattr(instance, name, deprecated_map, *, since=None,
@@ -146,9 +673,11 @@ def deprecated_getattr(instance, name, deprecated_map, *, since=None,
         A dictionary mapping old (deprecated) attribute names to their
         new attribute names.
 
-    since : str or int, optional
-        The version in which the attribute was deprecated. If `None`,
-        the deprecation version is not mentioned in the warning message.
+    since : str, int, or dict, optional
+        The version in which the attribute was deprecated, or a
+        dictionary mapping each deprecated attribute name to its
+        version. If `None`, the deprecation version is not mentioned
+        in the warning message.
 
     until : str or int, optional
         The version in which the old attribute name will be removed.
@@ -167,25 +696,16 @@ def deprecated_getattr(instance, name, deprecated_map, *, since=None,
     """
     if name in deprecated_map:
         new_name = deprecated_map[name]
-        since_str = ''
-        if since is not None:
-            since_str = f' in version {since}'
-        if until is not None:
-            remove_str = 'version ' + str(until)
-        else:
-            remove_str = 'a future version'
-        warn_msg = (f'The {name!r} attribute was deprecated{since_str}. '
-                    f'Use {new_name!r} instead. It will be removed in '
-                    f'{remove_str}.')
-        warnings.warn(warn_msg, PhotutilsDeprecationWarning,
-                      stacklevel=3)
+        warn_deprecated_attribute(name, new_name,
+                                  since=_get_since(since, name),
+                                  until=until, stacklevel=3)
         return getattr(instance, new_name)
 
     msg = f'{type(instance).__name__!r} object has no attribute {name!r}'
     raise AttributeError(msg)
 
 
-def deprecated_positional_kwargs(since, *, until=None):
+def deprecated_positional_kwargs(since, *, until=None, stacklevel=2):
     """
     Decorator to warn when optional arguments are passed positionally.
 
@@ -205,6 +725,12 @@ def deprecated_positional_kwargs(since, *, until=None):
         will be removed. If `None`, the removal version is not mentioned
         in the warning message.
 
+    stacklevel : int, optional
+        The stack level for the warning. The default of 2 points to
+        the caller of the decorated function. Use 3 when the decorated
+        function is wrapped by one other decorator, placed outside this
+        one, so that the warning still points to the caller.
+
     Returns
     -------
     decorator : function
@@ -218,16 +744,20 @@ def deprecated_positional_kwargs(since, *, until=None):
         n_positional = 0
         param_names = []
         for name, param in sig.parameters.items():
+            if param.kind not in (inspect.Parameter.POSITIONAL_ONLY,
+                                  inspect.Parameter.POSITIONAL_OR_KEYWORD):
+                continue
             param_names.append(name)
-            if (param.kind in (inspect.Parameter.POSITIONAL_ONLY,
-                               inspect.Parameter.POSITIONAL_OR_KEYWORD)
-                    and param.default is inspect.Parameter.empty):
+            if param.default is inspect.Parameter.empty:
                 n_positional += 1
 
         @wraps(func)
         def wrapper(*args, **kwargs):  # numpydoc ignore=GL08
-            if len(args) > n_positional:
-                extra_names = param_names[n_positional:len(args)]
+            # Only the optional parameters that can be passed
+            # positionally are named. Positional arguments beyond them
+            # are left to the function call.
+            extra_names = param_names[n_positional:len(args)]
+            if extra_names:
                 quoted = [f"'{name}'" for name in extra_names]
                 if len(quoted) == 1:
                     params_str = quoted[0]
@@ -252,7 +782,7 @@ def deprecated_positional_kwargs(since, *, until=None):
                        f'Pass {pronoun} as {kwarg_noun} instead '
                        f'(e.g., {examples_str}).')
                 warnings.warn(msg, PhotutilsDeprecationWarning,
-                              stacklevel=2)
+                              stacklevel=stacklevel)
             return func(*args, **kwargs)
         return wrapper
     return decorator
@@ -275,7 +805,7 @@ class DeprecatedColumnMixin:
     _deprecation_since = None
     _deprecation_until = None
 
-    def _warn_deprecated(self, name, new_name, *, stacklevel=4):
+    def _warn_deprecated(self, name, new_name, *, stacklevel=5):
         """
         Issue a deprecation warning for a column name.
 
@@ -288,11 +818,15 @@ class DeprecatedColumnMixin:
             The new column name.
 
         stacklevel : int, optional
-            The stack level for the warning. The default is 4.
+            The stack level for the warning. The default of 5 points
+            to the caller of a public table method that calls
+            ``_translate_names``, which calls ``_translate_name``,
+            which calls this method.
         """
+        since = _get_since(self._deprecation_since, name)
         since_str = ''
-        if self._deprecation_since is not None:
-            since_str = f' in version {self._deprecation_since}'
+        if since is not None:
+            since_str = f' in version {since}'
         if self._deprecation_until is not None:
             remove_str = 'version ' + str(self._deprecation_until)
         else:
@@ -306,7 +840,7 @@ class DeprecatedColumnMixin:
         warnings.warn(msg, PhotutilsDeprecationWarning,
                       stacklevel=stacklevel)
 
-    def _translate_name(self, name, *, stacklevel=4):
+    def _translate_name(self, name, *, stacklevel=5):
         """
         Translate a single name, issue a warning, and return the new
         name.
@@ -317,7 +851,8 @@ class DeprecatedColumnMixin:
             The column name to be translated.
 
         stacklevel : int, optional
-            The stack level for the warning. The default is 4.
+            The stack level for the warning. The default of 5 points
+            to the caller of the public table method.
 
         Returns
         -------
@@ -331,7 +866,7 @@ class DeprecatedColumnMixin:
             return new_name
         return name
 
-    def _translate_names(self, names, *, stacklevel=4):
+    def _translate_names(self, names, *, stacklevel=5):
         """
         Translate a single name or a list/tuple of names.
 
@@ -341,7 +876,8 @@ class DeprecatedColumnMixin:
             The column name(s) to be translated.
 
         stacklevel : int, optional
-            The stack level for the warning. The default is 4.
+            The stack level for the warning. The default of 5 points
+            to the caller of the public table method.
 
         Returns
         -------
@@ -599,10 +1135,11 @@ def create_empty_deprecated_qtable(deprecation_map, *, since=None,
     deprecation_map : dict
         A dictionary mapping old (deprecated) names to new names.
 
-    since : str or int, optional
-        The version in which the column names were deprecated. If
-        `None`, the deprecation version is not mentioned in the
-        warning message.
+    since : str, int, or dict, optional
+        The version in which the column names were deprecated, or a
+        dictionary mapping each deprecated column name to its
+        version. If `None`, the deprecation version is not mentioned
+        in the warning message.
 
     until : str or int, optional
         The version in which the old column names will be removed. If
@@ -676,10 +1213,11 @@ def create_deprecated_table_from_data(data, deprecation_map, *,
     deprecation_map : dict
         A dictionary mapping old (deprecated) names to new names.
 
-    since : str or int, optional
-        The version in which the column names were deprecated. If
-        `None`, the deprecation version is not mentioned in the
-        warning message.
+    since : str, int, or dict, optional
+        The version in which the column names were deprecated, or a
+        dictionary mapping each deprecated column name to its
+        version. If `None`, the deprecation version is not mentioned
+        in the warning message.
 
     until : str or int, optional
         The version in which the old column names will be removed. If

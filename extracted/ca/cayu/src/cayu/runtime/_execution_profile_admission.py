@@ -13,7 +13,10 @@ from uuid import uuid4
 from weakref import ReferenceType, ref
 
 from cayu._validation import canonical_durable_json_bytes, revalidate_model_input
-from cayu.approvals.user_input import user_input_lifecycle_authority_from_checkpoint
+from cayu.approvals.user_input import (
+    pause_belongs_to_invocation,
+    user_input_lifecycle_authority_from_checkpoint,
+)
 from cayu.artifacts._store_identity import local_artifact_store_profile_identity
 from cayu.artifacts.local import LocalArtifactStore
 from cayu.budgets.run_limits import RunLimits
@@ -849,7 +852,12 @@ def prepare_execution_profile_continuation(
                 redactor=redactor,
                 consume_on_rejection=True,
             ),
-            pending_user_input,
+            # A question or wake keeps the profile it opened under when its
+            # invocation adopts another; the approval and the round move with it.
+            None
+            if pending_user_input is not None
+            and pause_belongs_to_invocation(pending_user_input, snapshot)
+            else pending_user_input,
         )
         if pending is not None
     }
@@ -1183,6 +1191,7 @@ def _cayu_tool_material_extractors() -> dict[type[object], _ExecutionProfileMate
     from cayu.mcp.tools import McpToolAdapter
     from cayu.tools.browser import ScreenshotPageTool
     from cayu.tools.browser_session import BrowserSessionTool
+    from cayu.tools.clock import CurrentTimeTool
     from cayu.tools.commands import ExecCommandTool
     from cayu.tools.files import (
         DeleteFileTool,
@@ -1233,6 +1242,7 @@ def _cayu_tool_material_extractors() -> dict[type[object], _ExecutionProfileMate
         ScreenshotPageTool,
         UserInputTool,
         SleepUntilTool,
+        CurrentTimeTool,
         KnowledgeReviewWaitTool,
         PlanTool,
         WebFetchTool,

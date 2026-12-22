@@ -2,6 +2,7 @@
 
 import asyncio
 import math
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -67,10 +68,12 @@ class LocalBackgroundProcessTransport(BackgroundProcessTransport):
         *,
         policy: LocalProcessServerPolicy | None = None,
         default_cwd: str | Path | None = None,
+        base_env: Callable[[], Mapping[str, str] | None] | None = None,
     ) -> None:
         self._state_root = str(state_root) if state_root is not None else None
         self._policy = DEFAULT_LOCAL_PROCESS_SERVER_POLICY if policy is None else policy
         self._default_cwd = _normalize_default_cwd(default_cwd)
+        self._base_env = base_env
         self._mutation_lock = asyncio.Lock()
 
     async def execute(
@@ -85,6 +88,22 @@ class LocalBackgroundProcessTransport(BackgroundProcessTransport):
             payload["cwd"] = _resolve_start_cwd(self._default_cwd, payload.get("cwd", ""))
         if operation != "process_dispose" and self._policy.idle_timeout_seconds is not None:
             payload["idle_timeout_seconds"] = self._policy.idle_timeout_seconds
+        if (
+            self._base_env is not None
+            and operation == "process_start"
+            and payload.get("env_base", "inherit") == "inherit"
+            and "base_env" not in payload
+        ):
+            try:
+                env = await asyncio.to_thread(_read_base_env, self._base_env)
+            except OSError as error:
+                raise BackgroundProcessOperationError(
+                    "tool_execution_unavailable",
+                    str(error),
+                    retryable=False,
+                ) from error
+            if env is not None:
+                payload["base_env"] = env
         try:
             if operation in _MUTATING_OPERATIONS:
                 async with self._mutation_lock:
@@ -110,6 +129,23 @@ class LocalBackgroundProcessTransport(BackgroundProcessTransport):
         if cancellation is not None:
             raise cancellation
         return result
+
+
+def _read_base_env(provider: Callable[[], Mapping[str, str] | None]) -> dict[object, object] | None:
+    if (raw := provider()) is None:
+        return None
+    sanitized: dict[object, object] = {}
+    for key, value in raw.items():
+        if isinstance(key, str) and isinstance(value, str):
+            if key.startswith("="):
+                continue
+            try:
+                key.encode("utf-8")
+                value.encode("utf-8")
+            except UnicodeEncodeError:
+                continue
+        sanitized[key] = value
+    return sanitized
 
 
 __all__ = [

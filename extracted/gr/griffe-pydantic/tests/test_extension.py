@@ -21,6 +21,8 @@
 from __future__ import annotations
 
 import logging
+import re
+from html import unescape
 from typing import TYPE_CHECKING
 
 import pytest
@@ -73,6 +75,10 @@ code = """
 
     class RegularClass(object):
         regular_attr = 1
+
+    class AliasClass(BaseModel):
+        internal_name: str = Field(default="test", alias="external_name")
+        regular_field: int = Field(default=42)
 """
 
 
@@ -99,6 +105,442 @@ def test_extension(analysis: str) -> None:
 
         schema = package.classes["ExampleModel"].extra["griffe_pydantic"]["schema"]
         assert schema.startswith('{\n  "description"')
+
+        # Both analysis modes must collect fields, including inherited ones.
+        fields = package.classes["ExampleModel"].extra["griffe_pydantic"]["fields"]()
+        assert set(fields) == {
+            "parent_field",
+            "field_without_default",
+            "field_plain_with_validator",
+            "field_with_validator_and_alias",
+            "field_with_constraints_and_description",
+        }
+
+        # Aliases describe input and output without renaming Python attributes.
+        assert package.classes["AliasClass"].labels == {"pydantic-model"}
+        fields = package.classes["AliasClass"].extra["griffe_pydantic"]["fields"]()
+        assert set(fields) == {"internal_name", "regular_field"}
+
+
+@pytest.mark.parametrize("analysis", ["static", "dynamic"])
+@pytest.mark.parametrize("annotated", [False, True])
+@pytest.mark.parametrize("future_annotations", [False, True])
+@pytest.mark.parametrize(
+    ("field_arguments", "expected_aliases"),
+    [
+        ("", {}),
+        ('alias="external_name"', {"validation_alias": "external_name", "serialization_alias": "external_name"}),
+        ('validation_alias="input_name"', {"validation_alias": "input_name"}),
+        ('serialization_alias="output_name"', {"serialization_alias": "output_name"}),
+        (
+            'validation_alias="input_name", serialization_alias="output_name"',
+            {"validation_alias": "input_name", "serialization_alias": "output_name"},
+        ),
+        (
+            'alias="external_name", validation_alias="input_name"',
+            {"validation_alias": "input_name", "serialization_alias": "external_name"},
+        ),
+        (
+            'alias="external_name", serialization_alias="output_name"',
+            {"validation_alias": "external_name", "serialization_alias": "output_name"},
+        ),
+        (
+            'alias="external_name", validation_alias="input_name", serialization_alias="output_name"',
+            {"validation_alias": "input_name", "serialization_alias": "output_name"},
+        ),
+        (
+            'alias="external_name", validation_alias=None, serialization_alias=None',
+            {"validation_alias": "external_name", "serialization_alias": "external_name"},
+        ),
+        ('alias=""', {"validation_alias": "", "serialization_alias": ""}),
+    ],
+)
+def test_field_aliases(
+    *,
+    analysis: str,
+    annotated: bool,
+    future_annotations: bool,
+    field_arguments: str,
+    expected_aliases: dict[str, str],
+    python_handler: PythonHandler,
+) -> None:
+    """Collect and render effective aliases without changing Python field names."""
+    # Direction-specific aliases override the shared alias independently.
+    field_call = f'Field(default=1, description="The field description.", {field_arguments})'
+    field_definition = (
+        f"internal_name: Annotated[int, {field_call}]" if annotated else f"internal_name: int = {field_call}"
+    )
+    future_import = "from __future__ import annotations" if future_annotations else ""
+    code = f"""
+    {future_import}
+    from typing import Annotated
+    from pydantic import BaseModel, Field
+
+    class Model(BaseModel):
+        {field_definition}
+    """
+
+    loader = {"static": temporary_visited_package, "dynamic": temporary_inspected_package}[analysis]
+    with loader(
+        "field_aliases",
+        modules={"__init__.py": code},
+        extensions=Extensions(PydanticExtension()),
+        search_sys_path=analysis == "dynamic",
+    ) as package:
+        model = package["Model"]
+        fields = model.extra["griffe_pydantic"]["fields"]()
+        field = fields["internal_name"]
+        metadata = field.extra["griffe_pydantic"]
+
+        # Aliases are metadata, so Python names, types, defaults, and descriptions remain available.
+        assert set(fields) == {"internal_name"}
+        assert field.path == "field_aliases.Model.internal_name"
+        assert str(field.annotation) == "int"
+        assert field.value == "1"
+        assert field.docstring.value == "The field description."
+        assert {
+            name: metadata[name] for name in ("validation_alias", "serialization_alias") if name in metadata
+        } == expected_aliases
+        assert "alias" not in metadata["constraints"]
+        assert "validation_alias" not in metadata["constraints"]
+        assert "serialization_alias" not in metadata["constraints"]
+
+        # Both templates show one shared alias or the separate input and output aliases.
+        options = python_handler.get_options({})
+        for data, validation_label, serialization_label in (
+            (model, "validation alias", "serialization alias"),
+            (field, "input / validation alias", "output / serialization alias"),
+        ):
+            html = python_handler.render(data, options).lower()
+
+            if not expected_aliases:
+                assert "alias: <code>" not in html
+            elif (
+                len(expected_aliases) == 2
+                and expected_aliases["validation_alias"] == expected_aliases["serialization_alias"]
+            ):
+                assert f"alias: <code>{expected_aliases['validation_alias']}</code>" in html
+                assert f"{validation_label}:" not in html
+                assert f"{serialization_label}:" not in html
+            else:
+                for name, label in (
+                    ("validation_alias", validation_label),
+                    ("serialization_alias", serialization_label),
+                ):
+                    if name in expected_aliases:
+                        assert f"{label}: <code>{expected_aliases[name]}</code>" in html
+                    else:
+                        assert f"{label}:" not in html
+
+
+def test_unresolved_field_alias(caplog: pytest.LogCaptureFixture) -> None:
+    """Skip unresolved overrides instead of displaying an incorrect shared alias."""
+    code = """
+    from typing import Annotated
+    from pydantic import BaseModel, Field
+
+    input_alias = "input_name"
+
+    class Model(BaseModel):
+        field: Annotated[int, Field(alias="external_name", validation_alias=input_alias)]
+    """
+
+    with (
+        caplog.at_level(logging.DEBUG),
+        temporary_visited_package(
+            "unresolved_alias",
+            modules={"__init__.py": code},
+            extensions=Extensions(PydanticExtension()),
+        ) as package,
+    ):
+        metadata = package["Model.field"].extra["griffe_pydantic"]
+
+        # The known output alias remains available even when the input alias cannot be resolved.
+        assert "validation_alias" not in metadata
+        assert metadata["serialization_alias"] == "external_name"
+        assert (
+            "Could not resolve expression 'input_alias' as a literal for field unresolved_alias.Model.field"
+            in caplog.text
+        )
+
+
+@pytest.mark.parametrize("analysis", ["static", "dynamic"])
+def test_collect_field_metadata(analysis: str, python_handler: PythonHandler) -> None:
+    """Collect field metadata that can be rendered by the model template."""
+    code = """
+    from pydantic import BaseModel, Field
+
+    class Model(BaseModel):
+        required: int
+        name: str = Field(default="example", description="The model's name.")
+        optional: str | None = None
+        items: list[int] = []
+    """
+
+    loader = {"static": temporary_visited_package, "dynamic": temporary_inspected_package}[analysis]
+    with loader(
+        "field_metadata",
+        modules={"__init__.py": code},
+        extensions=Extensions(PydanticExtension()),
+        search_sys_path=analysis == "dynamic",
+    ) as package:
+        model = package["Model"]
+        fields = model.extra["griffe_pydantic"]["fields"]()
+
+        # Required fields have no default; explicit defaults keep their Python representation.
+        assert set(fields) == {"required", "name", "optional", "items"}
+        assert fields["required"].value is None
+        assert fields["name"].value == "'example'"
+        assert fields["optional"].value == "None"
+        assert str(fields["items"].value) == "[]"
+
+        # Collected fields must retain their types, descriptions, and owning class.
+        assert str(fields["required"].annotation) == "int"
+        assert str(fields["name"].annotation) == "str"
+        assert str(fields["optional"].annotation) == "str | None"
+        assert str(fields["items"].annotation) == "list[int]"
+        assert fields["name"].docstring.value == "The model's name."
+        assert fields["name"].parent is model
+        assert fields["name"].path == "field_metadata.Model.name"
+
+        # The model template renders every field annotation.
+        python_handler.render(model, python_handler.get_options({}))
+
+
+@pytest.mark.parametrize("analysis", ["static", "dynamic"])
+@pytest.mark.parametrize("style", [None, "table", "list", "spacy"])
+def test_render_field_section(analysis: str, style: str | None, python_handler: PythonHandler) -> None:
+    """Render field descriptions and defaults in the configured section style."""
+    # Include inherited fields, required fields, and defaults that could be mistaken for missing values.
+    code = """
+    from pydantic import BaseModel, Field
+
+    class Parent(BaseModel):
+        inherited: str = Field(default="parent", description="An **inherited** field.")
+
+    class Model(Parent):
+        required: int
+        explicit_required: str = Field(..., description="A required field.")
+        count: int = Field(default=0, description="The **item count**.")
+        enabled: bool = False
+        name: str = ""
+        optional: str | None = None
+        items: list[int] = []
+        mapping: dict[str, int] = {}
+        aliased: str = Field(default="example", validation_alias="input_name", serialization_alias="output_name")
+    """
+    python_handler.env.filters["convert_markdown"] = python_handler.do_convert_markdown
+    section_options = {} if style is None else {"docstring_section_style": style}
+    options = python_handler.get_options({**section_options, "members": False, "show_source": False})
+
+    loader = {"static": temporary_visited_package, "dynamic": temporary_inspected_package}[analysis]
+    with loader(
+        "field_sections",
+        modules={"__init__.py": code},
+        extensions=Extensions(PydanticExtension()),
+        search_sys_path=analysis == "dynamic",
+    ) as package:
+        html = python_handler.render(package["Model"], options)
+
+    # Descriptions use Markdown, and field names retain links and direction-specific aliases.
+    assert "An <strong>inherited</strong> field." in html
+    assert "The <strong>item count</strong>." in html
+    assert '<autoref optional hover identifier="field_sections.Model.count">count</autoref>' in html
+    assert "validation alias: <code>input_name</code>" in html
+    assert "serialization alias: <code>output_name</code>" in html
+
+    # Compare the visible cells so markup changes do not obscure incorrect column contents.
+    if style in {None, "table", "spacy"}:
+        rows = []
+        for row in re.findall(r"<tr[^>]*>(.*?)</tr>", html, flags=re.DOTALL):
+            cells = re.findall(r"<t[dh][^>]*>(.*?)</t[dh]>", row, flags=re.DOTALL)
+            rows.append([" ".join(unescape(re.sub(r"<[^>]+>", "", cell)).split()) for cell in cells])
+
+        if style in {None, "table"}:
+            assert rows[0] == ["Name", "Type", "Description", "Default"]
+            fields = {row[0]: row[1:] for row in rows[1:]}
+            assert fields["inherited"] == ["str", "An inherited field.", "'parent'"]
+            assert fields["required"] == ["int", "", "required"]
+            assert fields["explicit_required"] == ["str", "A required field.", "required"]
+            assert fields["count"] == ["int", "The item count.", "0"]
+            assert fields["enabled"] == ["bool", "", "False"]
+            assert fields["name"] == ["str", "", "''"]
+            assert fields["optional"] == ["str | None", "", "None"]
+            assert fields["items"] == ["list[int]", "", "[]"]
+            assert fields["mapping"] == ["dict[str, int]", "", "{}"]
+        else:
+            assert rows[0] == ["FIELD", "DESCRIPTION"]
+            fields = {row[0]: row[1] for row in rows[1:]}
+            assert fields["count"] == "The item count. TYPE: int DEFAULT: 0"
+            assert fields["required"] == "TYPE: int DEFAULT: required"
+            assert fields["optional"] == "TYPE: str | None DEFAULT: None"
+    else:
+        assert "<table>" not in html
+        assert "<em>required</em>" in html
+
+        # List items keep each field's type and default alongside its name.
+        fields = {}
+        for item in re.findall(r'<li class="doc-section-item field-body">(.*?)</li>', html, flags=re.DOTALL):
+            codes = re.findall(r"<code>(.*?)</code>", item, flags=re.DOTALL)
+            values = [unescape(re.sub(r"<[^>]+>", "", code)) for code in codes]
+            fields[values[0]] = values[1:]
+
+        assert fields["required"] == ["int"]
+        assert fields["count"] == ["int", "0"]
+        assert fields["enabled"] == ["bool", "False"]
+        assert fields["name"] == ["str", "''"]
+        assert fields["optional"] == ["str | None", "None"]
+        assert fields["items"] == ["list[int]", "[]"]
+        assert fields["mapping"] == ["dict[str, int]", "{}"]
+
+
+@pytest.mark.parametrize("style", ["table", "list", "spacy"])
+def test_render_model_without_fields(style: str, python_handler: PythonHandler) -> None:
+    """Omit the field section when a model has no fields."""
+    code = """
+    from pydantic import BaseModel
+
+    class Model(BaseModel):
+        pass
+    """
+
+    with temporary_visited_package(
+        "empty_model",
+        modules={"__init__.py": code},
+        extensions=Extensions(PydanticExtension()),
+    ) as package:
+        options = python_handler.get_options({"docstring_section_style": style})
+        html = python_handler.render(package["Model"], options)
+
+    assert "Fields:" not in html
+    assert "<table>" not in html
+
+
+@pytest.mark.parametrize("analysis", ["static", "dynamic"])
+def test_exclude_non_field_attributes(analysis: str) -> None:
+    """Keep ordinary attributes out of the model's field collection."""
+    code = """
+    from typing import ClassVar
+    from pydantic import BaseModel, ConfigDict, PrivateAttr
+
+    class Ignored:
+        pass
+
+    class Mixin:
+        inherited: int = 1
+        ignored = Ignored()
+
+        def __init__(self):
+            self.inherited_instance_only: int = 2
+
+    class Model(BaseModel, Mixin):
+        model_config = ConfigDict(extra="allow", ignored_types=(Ignored,))
+        field: str
+        class_variable: ClassVar[int] = 3
+        ignored = Ignored()
+        _private: str = PrivateAttr(default="secret")
+        _implicit_private: str = "secret"
+
+        def __init__(self, **data):
+            super().__init__(**data)
+            self.instance_only: int = 4
+            self.unannotated_instance = 5
+            self.ignored_after_init: int = 6
+
+        ignored_after_init = Ignored()
+
+        @property
+        def property_value(self) -> str:
+            return self.field
+    """
+
+    loader = {"static": temporary_visited_package, "dynamic": temporary_inspected_package}[analysis]
+    with loader(
+        "non_field_attributes",
+        modules={"__init__.py": code},
+        extensions=Extensions(PydanticExtension()),
+        search_sys_path=analysis == "dynamic",
+    ) as package:
+        # Annotated fields inherited from ordinary classes remain valid fields.
+        fields = package["Model"].extra["griffe_pydantic"]["fields"]()
+        assert set(fields) == {"field", "inherited"}
+
+        # Unannotated model configuration must still be collected separately.
+        assert package["Model"].extra["griffe_pydantic"]["config"]["extra"] == "allow"
+
+
+def test_class_fields_assigned_in_init() -> None:
+    """Assignments in constructors must not hide fields declared on the class."""
+    code = """
+    from pydantic import BaseModel
+
+    class Parent(BaseModel):
+        inherited: int
+
+    class Model(Parent):
+        before: int
+
+        def __init__(self, **data):
+            super().__init__(**data)
+            self.before = 1
+            self.after: int = 2
+            self.instance_only: int = 3
+            self.inherited = 4
+
+        after: int
+    """
+
+    with temporary_visited_package(
+        "package",
+        modules={"__init__.py": code},
+        extensions=Extensions(PydanticExtension()),
+    ) as package:
+        # Declaration order must not affect whether an attribute is a field.
+        fields = package["Model"].extra["griffe_pydantic"]["fields"]()
+        assert set(fields) == {"before", "after", "inherited"}
+
+        # Constructor assignments do not change defaults or the origin of inherited fields.
+        assert all(field.value is None for field in fields.values())
+        assert fields["inherited"].canonical_path == "package.Parent.inherited"
+
+
+@pytest.mark.parametrize("analysis", ["static", "dynamic"])
+def test_inherited_and_overridden_fields(analysis: str) -> None:
+    """Keep inherited fields and collect subclass overrides independently."""
+    code = """
+    from pydantic import BaseModel, Field
+
+    class Parent(BaseModel):
+        inherited: str = Field(default="parent", description="An inherited field.")
+        overridden: int = 1
+
+    class Child(Parent):
+        overridden: str = "child"
+        own: bool = False
+    """
+
+    loader = {"static": temporary_visited_package, "dynamic": temporary_inspected_package}[analysis]
+    with loader(
+        "field_inheritance",
+        modules={"__init__.py": code},
+        extensions=Extensions(PydanticExtension()),
+        search_sys_path=analysis == "dynamic",
+    ) as package:
+        parent_fields = package["Parent"].extra["griffe_pydantic"]["fields"]()
+        child_fields = package["Child"].extra["griffe_pydantic"]["fields"]()
+
+        # Inherited fields keep their defining class and description.
+        assert set(child_fields) == {"inherited", "overridden", "own"}
+        assert child_fields["inherited"].is_alias
+        assert child_fields["inherited"].canonical_path == "field_inheritance.Parent.inherited"
+        assert child_fields["inherited"].docstring.value == "An inherited field."
+
+        # An override must not change the parent model's field metadata.
+        assert child_fields["overridden"].canonical_path == "field_inheritance.Child.overridden"
+        assert str(child_fields["overridden"].annotation) == "str"
+        assert child_fields["overridden"].value == "'child'"
+        assert str(parent_fields["overridden"].annotation) == "int"
+        assert parent_fields["overridden"].value == "1"
 
 
 def test_imported_models() -> None:

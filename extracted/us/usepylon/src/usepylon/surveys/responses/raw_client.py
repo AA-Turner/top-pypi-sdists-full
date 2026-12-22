@@ -44,7 +44,7 @@ class RawResponsesClient:
         Returns paginated survey responses visible to the caller, optionally filtered by time range, account, or contact.
         Responses to surveys on issues the caller cannot read are omitted, so a page can hold fewer than limit responses, even none. Keep requesting with pagination.cursor while has_next_page is true.
 
-        **Rate limit:** 300 requests per minute
+        **Rate limit:** 600 requests per minute
 
         Parameters
         ----------
@@ -212,7 +212,7 @@ class AsyncRawResponsesClient:
         Returns paginated survey responses visible to the caller, optionally filtered by time range, account, or contact.
         Responses to surveys on issues the caller cannot read are omitted, so a page can hold fewer than limit responses, even none. Keep requesting with pagination.cursor while has_next_page is true.
 
-        **Rate limit:** 300 requests per minute
+        **Rate limit:** 600 requests per minute
 
         Parameters
         ----------

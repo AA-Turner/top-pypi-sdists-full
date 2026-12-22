@@ -11,7 +11,24 @@ from render.sandbox._wait import DEFAULT_INTERVAL_SECONDS
 # The plans the API offered when this SDK was released, for editor hints. The
 # API can add plans at any time, and create() sends any plan string as is, so a
 # newer plan works without an SDK update.
-SandboxPlan = Literal["1c-2g", "2c-4g", "4c-8g", "8c-16g"]
+SandboxPlan = Literal[
+    "1c-2g", "2c-4g", "4c-8g", "8c-16g", "16c-32g", "32c-64g", "32c-128g"
+]
+
+
+@dataclass
+class SandboxFileStat:
+    """Metadata for a sandbox path, without following its final symlink.
+
+    mode contains Unix permission and file-type bits. size is in bytes and
+    modified_at has whole-second precision. type is file, directory, symlink,
+    or other.
+    """
+
+    type: str
+    size: int
+    mode: int
+    modified_at: datetime
 
 
 @dataclass
@@ -55,13 +72,15 @@ class ExposedPort:
 class SharedFilesystemMount:
     """A workspace shared filesystem mounted in a sandbox.
 
-    The first sandbox to use a name creates the filesystem; later sandboxes in
-    the workspace that use the same name share it. mount_path is an absolute
-    path in the sandbox, such as ``/data``.
+    The first sandbox to use a name creates the filesystem. Later sandboxes in
+    the workspace can use the same name to share it. Set mount_path to an
+    absolute path in the sandbox, such as ``/data``. Set ``read_only=True`` to
+    prevent this sandbox from writing to the filesystem.
     """
 
     name: str
     mount_path: str
+    read_only: bool = False
 
 
 @dataclass
@@ -292,3 +311,19 @@ class SandboxExecExit:
 
 
 SandboxExecEvent = SandboxExecOutput | SandboxExecExit
+
+
+@dataclass
+class SandboxProcessResult:
+    """How a process started with spawn ended, and everything it wrote.
+
+    exit_code is -1 when a signal ended the process, and signal then names it,
+    such as ``SIGTERM``. It is also -1, with no signal, when the sandbox stopped
+    the command before it started. stdout and stderr hold all of the process's
+    output, decoded as UTF-8 with invalid bytes replaced.
+    """
+
+    exit_code: int
+    signal: str | None
+    stdout: str
+    stderr: str

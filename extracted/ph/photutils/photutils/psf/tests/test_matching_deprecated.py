@@ -9,7 +9,8 @@ from photutils import psf_matching
 from photutils.psf import matching as old_matching
 from photutils.utils.exceptions import PhotutilsDeprecationWarning
 
-DEPRECATION_MATCH = 'photutils.psf.matching is deprecated'
+DEPRECATION_MATCH = ('photutils.psf.matching is deprecated.*removed in '
+                     'version 4.0')
 
 
 @pytest.mark.parametrize('name', old_matching.__all__)
@@ -29,6 +30,7 @@ def test_deprecated_from_import():
     a deprecation warning.
     """
     with pytest.warns(PhotutilsDeprecationWarning, match=DEPRECATION_MATCH):
+        # The import itself emits the deprecation warning
         from photutils.psf.matching import resize_psf
     assert resize_psf is psf_matching.resize_psf
 

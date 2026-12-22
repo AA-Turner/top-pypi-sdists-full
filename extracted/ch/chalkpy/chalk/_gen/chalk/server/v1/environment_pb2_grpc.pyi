@@ -14,6 +14,8 @@ from chalk._gen.chalk.server.v1.environment_pb2 import (
     DeleteEnvironmentResponse,
     DeleteSelfSignupTeamRequest,
     DeleteSelfSignupTeamResponse,
+    DeleteSignupProberTeamRequest,
+    DeleteSignupProberTeamResponse,
     DiscoverEnvironmentBucketsRequest,
     DiscoverEnvironmentBucketsResponse,
     ProbeCloudStorageRequest,
@@ -65,6 +67,15 @@ class EnvironmentServiceStub:
     carry it if a Chalk employee deliberately minted one with it --
     CreateServiceToken requires the permission to be a subset of the caller's
     own, and GetAvailablePermissions does not offer it in the UI.
+    """
+    DeleteSignupProberTeam: UnaryUnaryMultiCallable[
+        DeleteSignupProberTeamRequest,
+        DeleteSignupProberTeamResponse,
+    ]
+    """Deletes the caller's self-signup team for signup-prober cleanup. The
+    environment.create annotation is only a floor: the handler also requires
+    a non-empty team whose every user is a signup-prober alias.
+    The prober's own token already carries environment.create, so cleanup needs no new permission.
     """
     SetDefaultEnvironment: UnaryUnaryMultiCallable[
         SetDefaultEnvironmentRequest,
@@ -122,6 +133,17 @@ class EnvironmentServiceServicer(metaclass=ABCMeta):
         carry it if a Chalk employee deliberately minted one with it --
         CreateServiceToken requires the permission to be a subset of the caller's
         own, and GetAvailablePermissions does not offer it in the UI.
+        """
+    @abstractmethod
+    def DeleteSignupProberTeam(
+        self,
+        request: DeleteSignupProberTeamRequest,
+        context: ServicerContext,
+    ) -> DeleteSignupProberTeamResponse:
+        """Deletes the caller's self-signup team for signup-prober cleanup. The
+        environment.create annotation is only a floor: the handler also requires
+        a non-empty team whose every user is a signup-prober alias.
+        The prober's own token already carries environment.create, so cleanup needs no new permission.
         """
     @abstractmethod
     def SetDefaultEnvironment(

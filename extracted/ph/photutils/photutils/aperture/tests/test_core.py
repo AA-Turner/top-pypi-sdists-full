@@ -3,18 +3,23 @@
 Tests for the core module.
 """
 
+import threading
+from concurrent.futures import ThreadPoolExecutor
+from copy import deepcopy
+
 import astropy.units as u
 import numpy as np
 import pytest
 from astropy.coordinates import SkyCoord
 from numpy.testing import assert_allclose
 
-from photutils.aperture import (Aperture, AperturePhotometry, CircularAperture,
-                                EllipticalAnnulus, EllipticalAperture,
-                                PolygonAperture, RectangularAnnulus,
-                                RectangularAperture, SkyCircularAperture,
-                                SkyEllipticalAnnulus, SkyEllipticalAperture,
-                                SkyRectangularAnnulus, SkyRectangularAperture)
+from photutils.aperture import (AperturePhotometry, CircularAnnulus,
+                                CircularAperture, EllipticalAnnulus,
+                                EllipticalAperture, PolygonAperture,
+                                RectangularAnnulus, RectangularAperture,
+                                SkyCircularAperture, SkyEllipticalAnnulus,
+                                SkyEllipticalAperture, SkyRectangularAnnulus,
+                                SkyRectangularAperture)
 from photutils.aperture.core import (_aperture_metadata,
                                      _update_method_subpixels_docstring)
 from photutils.utils.exceptions import PhotutilsDeprecationWarning
@@ -47,31 +52,13 @@ ROTATABLE_SKY_APERTURES = [
 ]
 
 
-class MinimalAperture(Aperture):
-    """
-    Minimal concrete Aperture subclass that is neither PixelAperture nor
-    SkyAperture.
-
-    Used to exercise bare-Aperture code paths.
-    """
-
-    _params = ('positions',)
-
-    @property
-    def positions(self):
-        """
-        Return a fixed single position.
-        """
-        return np.array([[5.0, 5.0]])
-
-
 class _CachedMaskAperture(CircularAperture):
     """
     A CircularAperture that caches and reuses its aperture mask, so that
     any in-place modification of the mask data is observable.
     """
 
-    def to_mask(self, method='exact', subpixels=5):
+    def to_mask(self, *, method='exact', subpixels=5):
         """
         Return the cached aperture mask, computing it if needed.
         """
@@ -99,16 +86,6 @@ class TestAperture:
     """
     Tests for branches of the Aperture base class not covered elsewhere.
     """
-
-    def test_positions_str_raises_for_unknown_type(self):
-        """
-        Test that _positions_str raises TypeError when the aperture is
-        not a PixelAperture or SkyAperture subclass.
-        """
-        aper = MinimalAperture()
-        match = 'Aperture must be a subclass of PixelAperture or SkyAperture'
-        with pytest.raises(TypeError, match=match):
-            aper._positions_str()
 
     def test_eq_different_class(self):
         """
@@ -193,7 +170,7 @@ class TestPixelAperture:
         _translate_mask_method).
         """
         aper = CircularAperture(SCALAR_POS, r=3)
-        match = 'Invalid mask method'
+        match = "mask method must be 'center', 'subpixel', or 'exact'"
         with pytest.raises(ValueError, match=match):
             aper.to_mask(method='invalid')
 
@@ -214,8 +191,8 @@ class TestPixelAperture:
         of int, so True would otherwise be silently used as subpixels=1.
         """
         aper = CircularAperture(SCALAR_POS, r=3)
-        match = 'subpixels must be a strictly positive integer'
-        with pytest.raises(ValueError, match=match):
+        match = 'subpixels must be an integer'
+        with pytest.raises(TypeError, match=match):
             aper.to_mask(method='subpixel', subpixels=subpixels)
 
     def test_area_overlap_does_not_modify_mask(self):
@@ -262,7 +239,7 @@ class TestPixelAperturePhotometry:
         Test that photometry raises ValueError when the error array
         does not match the data shape.
         """
-        match = 'error and data must have the same shape'
+        match = 'error must have the same shape as data'
         with pytest.raises(ValueError, match=match):
             self.aper._photometry(self.data, error=np.ones((5, 5)))
 
@@ -271,8 +248,6 @@ class TestPixelAperturePhotometry:
         Test that photometry raises ValueError when data and error
         have different units.
         """
-        import astropy.units as u
-
         match = 'they both must have the same units'
         with pytest.raises(ValueError, match=match):
             self.aper._photometry(
@@ -440,6 +415,34 @@ class TestApertureParameterMutation:
         assert aper._theta_rad == expected._theta_rad
         assert aper.to_pixel(tan_wcs) == expected.to_pixel(tan_wcs)
 
+    def test_concurrent_first_reassignment(self):
+        """
+        Test that the first parameter reassignments of instances of a
+        new aperture class are safe when made concurrently from multiple
+        threads.
+
+        Each reassignment resets the cached properties named by the
+        class. A new class is used for each round so that no per-class
+        state is left over from earlier rounds or tests.
+        """
+        n_threads = 8
+
+        def reassign(aper, barrier):
+            barrier.wait()
+            aper.r = 4.0
+            return aper.r
+
+        for i in range(200):
+            aperture_class = type(f'CircularAperture{i}',
+                                  (CircularAperture,), {})
+            apertures = [aperture_class(SCALAR_POS_20, r=3.0)
+                         for _ in range(n_threads)]
+            barrier = threading.Barrier(n_threads)
+            with ThreadPoolExecutor(max_workers=n_threads) as executor:
+                results = list(executor.map(reassign, apertures,
+                                            [barrier] * n_threads))
+            assert results == [4.0] * n_threads
+
 
 class TestApertureReprStr:
     """
@@ -450,35 +453,48 @@ class TestApertureReprStr:
         """
         Test __repr__ for a scalar CircularAperture.
         """
-        aper = CircularAperture(SCALAR_POS, r=3)
-        result = repr(aper)
-        assert 'CircularAperture' in result
-        assert 'r=3.0' in result
+        aper = CircularAperture(SCALAR_POS, r=np.float64(3))
+        assert repr(aper) == 'CircularAperture([5., 5.], r=3.0)'
 
     def test_repr_multi(self):
         """
-        Test __repr__ for a multiposition CircularAperture.
+        Test that the rows of the positions are aligned in __repr__.
         """
-        aper = CircularAperture(POSITIONS, r=3)
-        result = repr(aper)
-        assert 'CircularAperture' in result
+        aper = CircularAnnulus(POSITIONS, r_in=3, r_out=5)
+        expected = ('CircularAnnulus([[ 5.,  5.],\n'
+                    '                 [10., 10.],\n'
+                    '                 [15., 15.]], r_in=3.0, r_out=5.0)')
+        assert repr(aper) == expected
+
+    def test_repr_quantity(self):
+        """
+        Test __repr__ for an angle Quantity.
+        """
+        aper = EllipticalAperture(SCALAR_POS, a=3, b=2, theta=30 * u.deg)
+        expected = 'EllipticalAperture([5., 5.], a=3.0, b=2.0, theta=30.0 deg)'
+        assert repr(aper) == expected
 
     def test_str_scalar(self):
         """
         Test __str__ for a scalar CircularAperture.
         """
         aper = CircularAperture(SCALAR_POS, r=3)
-        result = str(aper)
-        assert 'Aperture: CircularAperture' in result
-        assert 'r: 3.0' in result
+        expected = ('<photutils.aperture.CircularAperture>\n'
+                    'positions: [5., 5.]\n'
+                    'r: 3.0')
+        assert str(aper) == expected
 
     def test_str_multi(self):
         """
-        Test __str__ for a multiposition CircularAperture.
+        Test that the rows of the positions are aligned in __str__.
         """
         aper = CircularAperture(POSITIONS, r=3)
-        result = str(aper)
-        assert 'Aperture: CircularAperture' in result
+        expected = ('<photutils.aperture.CircularAperture>\n'
+                    'positions: [[ 5.,  5.],\n'
+                    '            [10., 10.],\n'
+                    '            [15., 15.]]\n'
+                    'r: 3.0')
+        assert str(aper) == expected
 
     def test_repr_sky(self):
         """
@@ -486,8 +502,24 @@ class TestApertureReprStr:
         """
         pos = SkyCoord(ra=10, dec=20, unit='deg')
         aper = SkyCircularAperture(pos, r=1.0 * u.arcsec)
-        result = repr(aper)
-        assert 'SkyCircularAperture' in result
+        expected = ('SkyCircularAperture(<SkyCoord (ICRS): (ra, dec) in deg\n'
+                    '    (10., 20.)>, r=1.0 arcsec)')
+        assert repr(aper) == expected
+
+    def test_repr_unset(self):
+        """
+        Test that an aperture whose parameters are not set has no such
+        attributes and can still be shown.
+        """
+        aper = CircularAperture.__new__(CircularAperture)
+        assert not hasattr(aper, 'r')
+        with pytest.raises(AttributeError, match="no attribute 'positions'"):
+            _ = aper.positions
+        assert repr(aper) == 'CircularAperture(<unset>, r=<unset>)'
+        expected = ('<photutils.aperture.CircularAperture>\n'
+                    'positions: <unset>\n'
+                    'r: <unset>')
+        assert str(aper) == expected
 
 
 class TestApertureIteration:
@@ -525,6 +557,35 @@ class TestApertureIteration:
         aper = SkyCircularAperture(pos, r=1.0 * u.arcsec)
         aper_copy = aper.copy()
         assert aper == aper_copy
+
+    def test_concurrent_deepcopy(self):
+        """
+        Regression test that a shared aperture can be deep copied while
+        other threads read its cached properties.
+
+        A deep copy iterates the instance dict. On a free-threaded build
+        this raised "dictionary changed size during iteration" when
+        another thread added a cached property at the same time.
+        """
+        positions = np.random.default_rng(0).uniform(20, 80, (30, 2))
+        n_threads = 8
+        for _ in range(50):
+            aper = CircularAperture(positions, r=5.0)
+            names = aper._cached_properties
+            barrier = threading.Barrier(n_threads)
+
+            def worker(start, *, aper=aper, names=names, barrier=barrier):
+                barrier.wait()
+                copies = []
+                for name in names[start:] + names[:start]:
+                    _ = getattr(aper, name)
+                    copies.append(deepcopy(aper))
+                return copies
+
+            with ThreadPoolExecutor(max_workers=n_threads) as executor:
+                results = list(executor.map(worker, range(n_threads)))
+            for copies in results:
+                assert all(aper_copy == aper for aper_copy in copies)
 
 
 class TestApertureMetadata:

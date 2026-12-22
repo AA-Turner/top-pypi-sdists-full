@@ -2,8 +2,7 @@
  * Copyright 2019-2026, XGBoost Contributors
  */
 
-#include <thrust/copy.h>  // for copy_n
-#include <thrust/functional.h>
+#include <thrust/copy.h>                                // for copy_n
 #include <thrust/iterator/transform_iterator.h>         // for make_transform_iterator
 #include <thrust/iterator/transform_output_iterator.h>  // for make_transform_output_iterator
 #include <thrust/random.h>
@@ -11,6 +10,10 @@
 #include <thrust/transform.h>
 #include <thrust/version.h>
 
+#include <cuda/std/functional>  // for plus
+#include <cuda/std/tuple>       // for tuple
+
+#include "../../common/cuda_compat.cuh"  // for CUDA compatibility
 #include "../../common/nvtx_utils.h"
 
 #if CCCL_MAJOR_VERSION > 3 || (CCCL_MAJOR_VERSION == 3 && CCCL_MINOR_VERSION >= 2)
@@ -23,7 +26,9 @@
 #include <cuda/std/iterator>  // for distance
 #include <limits>
 
+#include "../../common/algorithm.cuh"       // for InclusiveSum
 #include "../../common/cuda_context.cuh"    // for CUDAContext
+#include "../../common/deterministic.cuh"   // for FloatQuantiser
 #include "../../common/device_helpers.cuh"  // for MakeTransformIterator
 #include "../../common/random.cuh"          // for DefaultRng, UniformRealDistribution
 #include "../hist/sampler.h"                // for kDefaultMvsLambda
@@ -121,7 +126,7 @@ void UniformSampling::Sample(Context const* ctx, linalg::MatrixView<GradientPair
   seed_ = ctx->Rng()();
   auto sampling = this->GetSamplingInfo();
   thrust::replace_if(
-      cuctx->CTP(), linalg::tbegin(gpair), linalg::tend(gpair), thrust::make_counting_iterator(0ul),
+      cuctx->CTP(), linalg::tbegin(gpair), linalg::tend(gpair), dh::make_counting_iterator(0ul),
       [=] XGBOOST_DEVICE(std::size_t i) {
         auto ridx = i / n_targets;
         return !sampling.IsSampled(ridx);
@@ -136,7 +141,7 @@ void UniformSampling::ApplySampling(Context const* ctx, linalg::Matrix<GradientP
   auto sampling = this->GetSamplingInfo();
   thrust::replace_if(
       ctx->CUDACtx()->CTP(), linalg::tbegin(d_value), linalg::tend(d_value),
-      thrust::make_counting_iterator(0ul),
+      dh::make_counting_iterator(0ul),
       [=] XGBOOST_DEVICE(std::size_t i) {
         auto ridx = i / n_targets;
         return !sampling.IsSampled(ridx);
@@ -170,7 +175,7 @@ void ReduceGradImpl(Context const* ctx, linalg::MatrixView<GPair const> gpairs, 
   auto grad_op = MvsGradOp{kDefaultMvsLambda};
 
   auto in_it = thrust::make_transform_iterator(
-      thrust::make_zip_iterator(thrust::make_counting_iterator(0ul), linalg::tcbegin(gpairs)),
+      thrust::make_zip_iterator(dh::make_counting_iterator(0ul), linalg::tcbegin(gpairs)),
       [=] XGBOOST_DEVICE(cuda::std::tuple<std::size_t, GPair> tup) -> float {
         auto [i, gpair] = tup;
         return grad_op(to_float(i, gpair));
@@ -226,19 +231,20 @@ std::size_t CalculateThresholdIndex(Context const* ctx, common::Span<float> sort
     return n_samples;
   }
 
-  // scan is not yet made deterministic
+  // Accumulate in fixed point for a deterministic scan.
   double h_total_sum = thrust::reduce(cuctx->CTP(), dh::tbegin(sorted_rag),
                                       dh::tend(sorted_rag) - 1, 0.0, cuda::std::plus{});
-  FloatQuantiser quantiser{h_total_sum, n_samples};
-  auto in_it =
-      dh::MakeTransformIterator<std::int64_t>(dh::tbegin(sorted_rag), ToFixedPointOp{quantiser});
-  auto out_it =
-      thrust::make_transform_output_iterator(dh::tbegin(grad_csum), ToFloatingPointOp{quantiser});
-  thrust::inclusive_scan(cuctx->CTP(), in_it, in_it + n_samples, out_it);
+  common::FloatQuantiser quantiser{h_total_sum, n_samples};
+  auto in_it = dh::MakeTransformIterator<std::int64_t>(
+      dh::tbegin(sorted_rag), [=] __device__(float v) { return quantiser.ToFixedPoint(v); });
+  auto out_it = thrust::make_transform_output_iterator(
+      dh::tbegin(grad_csum),
+      [=] __device__(std::int64_t v) { return quantiser.ToFloatingPoint(v); });
+  common::InclusiveSum(ctx, in_it, out_it, n_samples);
 
   // Find the threshold u for each row.
   thrust::transform(cuctx->CTP(), dh::tbegin(grad_csum), dh::tend(grad_csum),
-                    thrust::make_counting_iterator(0ul), dh::tbegin(grad_csum),
+                    dh::make_counting_iterator(0ul), dh::tbegin(grad_csum),
                     SampleRateDelta{sorted_rag, n_samples, sample_rows});
   // Find the first 0 element in grad_sum, which is within the threshold bound
   thrust::device_ptr<float> min =
@@ -276,7 +282,7 @@ void GradientBasedSampling::Sample(Context const* ctx, linalg::MatrixView<Gradie
   // Only the threshold_[threshold_index_] is used. (that is the \mu in the paper)
   auto sampling = this->GetSamplingInfo();
   thrust::transform(cuctx->CTP(), linalg::tcbegin(gpair), linalg::tcend(gpair),
-                    thrust::make_counting_iterator(0ul), linalg::tbegin(gpair),
+                    dh::make_counting_iterator(0ul), linalg::tbegin(gpair),
                     PoissonSampling{roundings, sampling});
 }
 
@@ -291,7 +297,7 @@ void GradientBasedSampling::ApplySampling(Context const* ctx,
 
   auto sampling = this->GetSamplingInfo();
   thrust::transform(ctx->CUDACtx()->CTP(), linalg::tcbegin(d_value), linalg::tcend(d_value),
-                    thrust::make_counting_iterator(0ul), linalg::tbegin(d_value),
+                    dh::make_counting_iterator(0ul), linalg::tbegin(d_value),
                     [=] XGBOOST_DEVICE(GradientPair gpair, std::size_t i) {
                       auto ridx = i / n_targets;
                       auto p = sampling.Probability(ridx);

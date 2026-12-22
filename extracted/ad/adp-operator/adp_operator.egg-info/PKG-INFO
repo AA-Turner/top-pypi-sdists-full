@@ -1,6 +1,6 @@
-Metadata-Version: 2.4
-Name: adp_operator
-Version: 1.3.54
+Metadata-Version: 2.1
+Name: adp-operator
+Version: 1.3.55
 Summary: ADP operator management and C2C runtime tools
 Requires-Python: >=3.9
 Description-Content-Type: text/markdown
@@ -20,11 +20,6 @@ Requires-Dist: cryptography
 Requires-Dist: watchdog
 Requires-Dist: websockets
 Requires-Dist: clickhouse_driver
-Dynamic: description
-Dynamic: description-content-type
-Dynamic: requires-dist
-Dynamic: requires-python
-Dynamic: summary
 
 # ADP Operator
 
@@ -280,12 +275,54 @@ C2C TCP 当前按指令类型处理以下常用 JSON 消息；完整集合以 `t
 | 节点身份与生命周期 | `identify`、`info`、`visible`、`hidden`、`shutdown`、`kill` |
 | 算子执行与事件 | `run`、`call`、`event` |
 | 文件与会话控制 | `receive_file`、`file_manifest`、`sync_files`、`close_session` |
-| 流和自定义通道控制 | `file_stream`、`http_stream`、`frontend_stream`、`proxy_stream`、`channel`、`channel_close`、`data`、`bridge_lane_attach` |
+| 流和自定义通道控制 | `file_stream`、`http_stream`、`frontend_stream`、`proxy_stream`、`subscription_stream`、`channel`、`channel_close`、`data`、`bridge_lane_attach` |
 | Generation 与 member 管理 | `business_state`、`business_create`、`business_start`、`business_stop`、`business_terminate`、`operator_member_create`、`operator_member_terminate` |
 
 这里的 `file_stream`、`http_stream`、`channel` 和 `bridge_lane_attach` 只描述建立或切换数据通道的 JSON 控制阶段，不包含其后的二进制流。JSON `handshake` 是节点业务握手指令，不是连接建立时交换的512 bit 二进制首包。
 
 Panel 的 WebSocket 监听端口是独立的面板协议，不是 C2C TCP 端口的 WebSocket 形式。它支持订阅、主动拓扑扫描和面板管理操作；`route_probe`、`route_probe_group` 等 C2C 指令应发送到完成二进制握手的 C2C TCP 连接。
+
+### 节点业务订阅
+
+节点可声明由 Panel WebSocket 转发的长连接订阅：
+
+```python
+class MetricsNode(PermanentOperator):
+    subscription_routes = ({
+        "topic": "metrics",
+        "handler": "subscribe_metrics",
+    },)
+
+    def subscribe_metrics(self, params, emit):
+        listener = metrics.add_listener(
+            lambda value: emit({"value": value})
+        )
+        return lambda: metrics.remove_listener(listener)
+```
+
+handler 在订阅建立时执行一次，接收订阅参数和线程安全的 `emit(data)`。
+它必须返回清理函数或 `None`。浏览器断开、显式取消、C2C 路由断开或节点退出时，
+连接 EOF 会触发该清理函数；业务代码不应依赖前端额外发送取消请求。
+
+浏览器连接 `C2CPanelNode.websocket_port`（默认 61000）后发送：
+
+```json
+{
+  "type": "node_subscribe",
+  "subscription_id": "page-local-id",
+  "instance_id": "目标物理节点 instance_id",
+  "operator_name": "MetricsNode",
+  "topic": "metrics",
+  "params": {"scope": "system"}
+}
+```
+
+Panel 返回 `node_subscribe_ack`，后续推送 `node_subscription_event`。客户端可发送
+`node_unsubscribe` 和本地 `subscription_id` 主动取消；直接关闭页面也会得到相同的
+资源回收结果。相同目标、算子、topic 和 params 的多个浏览器订阅在 Panel 内复用
+一条 `subscription_stream`，最后一个浏览器离开时才关闭上游 C2C socket。
+
+订阅数据不进入 EventBus，不使用 TTL、全网传播或事件去重。
 
 UDP 发现入口处理 `announce` 和 `leave`；观察者心跳使用 TCP `observe` 长连接。反向控制连接内部使用 `reverse_request`、`reverse_response` 和 `reverse_error`。Bridge 使用 `bridge_lane_attach` 把长期 TLS 数据 lane 绑定到对应控制 transport，lane 内部再按 `stream_id` 传输二进制帧。`bridge_sync` 用于短连接目录同步。它们都不是算子应该直接发送的业务指令。
 

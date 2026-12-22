@@ -3,6 +3,8 @@
 import asyncio
 import json
 import logging
+import socket
+import threading
 import uuid
 from typing import Optional
 
@@ -12,6 +14,7 @@ from websockets.exceptions import ConnectionClosed, InvalidMessage, InvalidUpgra
 from adp_operator.c2c.handlers.operator import collect_info
 from adp_operator.c2c.handlers.scan import collect_scan
 from adp_operator.c2c.node_context import C2CNodeTransport
+from adp_operator.c2c.transport import C2CTransport
 from adp_operator.c2c.network_topology import (
     C2CNetworkTopology,
     TOPOLOGY_EVENTS,
@@ -103,6 +106,8 @@ class C2CPanelNode(PermanentOperator):
         self.request_tracker = client.request_tracker
         self.loop: Optional[asyncio.AbstractEventLoop] = None
         self.subscribers: dict[asyncio.Queue, set[str]] = {}
+        self.websocket_subscriptions: dict[asyncio.Queue, dict[str, tuple]] = {}
+        self.upstream_subscriptions: dict[tuple, dict] = {}
         self.running_tasks: dict[str, int] = {}
         self.member_running_tasks: dict[tuple[str, str], int] = {}
         self.generation_states: dict[tuple[str, str], dict] = {}
@@ -163,6 +168,7 @@ class C2CPanelNode(PermanentOperator):
                 )
         finally:
             self.subscribers.pop(queue, None)
+            await self._remove_websocket_subscriptions(queue)
             sender.cancel()
             await asyncio.gather(sender, return_exceptions=True)
 
@@ -377,7 +383,281 @@ class C2CPanelNode(PermanentOperator):
                 "entry_node_id": self.state.network_identity()[1],
                 "nodes": self._nodes(),
             }
+        if message_type == "node_subscribe":
+            return await self._node_subscribe(message, queue)
+        if message_type == "node_unsubscribe":
+            subscription_id = message.get("subscription_id")
+            if not isinstance(subscription_id, str) or not subscription_id:
+                raise ValueError("node_unsubscribe 必须提供 subscription_id")
+            removed = await self._remove_websocket_subscription(
+                queue, subscription_id
+            )
+            return {
+                "type": "node_unsubscribe_ack",
+                "status": "ok" if removed else "not_found",
+                "subscription_id": subscription_id,
+            }
         raise ValueError(f"WebSocket 不支持指令: {message_type}")
+
+    async def _node_subscribe(
+        self,
+        message: dict,
+        queue: asyncio.Queue,
+    ) -> dict:
+        subscription_id = message.get("subscription_id")
+        instance_id = message.get("instance_id")
+        operator_name = message.get("operator_name")
+        topic = message.get("topic")
+        params = message.get("params", {})
+        if not isinstance(subscription_id, str) or not subscription_id:
+            raise ValueError("node_subscribe 必须提供 subscription_id")
+        if not isinstance(instance_id, str) or not instance_id:
+            raise ValueError("node_subscribe 必须提供 instance_id")
+        if not isinstance(operator_name, str) or not operator_name:
+            raise ValueError("node_subscribe 必须提供 operator_name")
+        if not isinstance(topic, str) or not topic:
+            raise ValueError("node_subscribe 必须提供 topic")
+        if not isinstance(params, dict):
+            raise ValueError("node_subscribe params 必须是对象")
+        params = self._normalize_subscription_params(
+            instance_id, operator_name, topic, params
+        )
+        await self._remove_websocket_subscription(queue, subscription_id)
+        params_key = json.dumps(
+            params, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+        )
+        key = (instance_id, operator_name, topic, params_key)
+        upstream = self.upstream_subscriptions.get(key)
+        if upstream is None:
+            connection = await asyncio.to_thread(
+                self._open_subscription_stream,
+                instance_id, operator_name, topic, params,
+            )
+            upstream = {
+                "instance_id": instance_id,
+                "operator_name": operator_name,
+                "topic": topic,
+                "params": dict(params),
+                "clients": set(),
+                "connection": connection,
+            }
+            self.upstream_subscriptions[key] = upstream
+        upstream["clients"].add((queue, subscription_id))
+        self.websocket_subscriptions.setdefault(queue, {})[
+            subscription_id
+        ] = key
+        if "thread" not in upstream:
+            thread = threading.Thread(
+                target=self._read_subscription_stream,
+                args=(key, upstream),
+                name=f"c2c-panel-subscription-{topic}",
+                daemon=True,
+            )
+            upstream["thread"] = thread
+            thread.start()
+        return {
+            "type": "node_subscribe_ack",
+            "status": "ok",
+            "subscription_id": subscription_id,
+            "instance_id": instance_id,
+            "operator_name": operator_name,
+            "topic": topic,
+            "effective_params": dict(params),
+        }
+
+    def _normalize_subscription_params(
+        self,
+        instance_id: str,
+        operator_name: str,
+        topic: str,
+        params: dict,
+    ) -> dict:
+        operator = None
+        node = next((
+            item for item in self._nodes()
+            if item.get("instance_id") == instance_id
+        ), None)
+        if node is not None:
+            if node.get("operator_name") == operator_name:
+                operator = node.get("operator")
+            if operator is None:
+                member = next((
+                    item for item in (node.get("operator") or {}).get("members", ())
+                    if item.get("operator_name") == operator_name
+                ), None)
+                if member is not None:
+                    operator = member.get("operator")
+        route = next((
+            item for item in (operator or {}).get("subscription_routes", ())
+            if item.get("topic") == topic
+        ), None)
+        if route is None:
+            return dict(params)
+        normalized = dict(params)
+        default = route.get("default_interval")
+        minimum = route.get("min_interval")
+        maximum = route.get("max_interval")
+        if default is None and minimum is None and maximum is None:
+            return normalized
+        requested = normalized.get("interval_seconds", default)
+        if not isinstance(requested, (int, float)) or requested <= 0:
+            raise ValueError("interval_seconds 必须是正数")
+        if minimum is not None:
+            requested = max(requested, minimum)
+        if maximum is not None:
+            requested = min(requested, maximum)
+        normalized["interval_seconds"] = requested
+        return normalized
+
+    async def _remove_websocket_subscriptions(
+        self, queue: asyncio.Queue,
+    ) -> None:
+        for subscription_id in tuple(
+            self.websocket_subscriptions.get(queue, {})
+        ):
+            await self._remove_websocket_subscription(queue, subscription_id)
+
+    async def _remove_websocket_subscription(
+        self,
+        queue: asyncio.Queue,
+        subscription_id: str,
+    ) -> bool:
+        subscriptions = self.websocket_subscriptions.get(queue)
+        if not subscriptions or subscription_id not in subscriptions:
+            return False
+        key = subscriptions.pop(subscription_id)
+        if not subscriptions:
+            self.websocket_subscriptions.pop(queue, None)
+        upstream = self.upstream_subscriptions.get(key)
+        if upstream is None:
+            return True
+        upstream["clients"].discard((queue, subscription_id))
+        if upstream["clients"]:
+            return True
+        self.upstream_subscriptions.pop(key, None)
+        self._close_subscription_stream(upstream)
+        return True
+
+    def _open_subscription_stream(
+        self,
+        instance_id: str,
+        operator_name: str,
+        topic: str,
+        params: dict,
+    ) -> socket.socket:
+        transport = C2CNodeTransport(self.c2c.client, lambda: False)
+        route = transport._route(instance_id)
+        if route is None:
+            raise ConnectionError(f"探测不到节点 {operator_name}")
+        message = {
+            "type": "subscription_stream",
+            "operator_name": operator_name,
+            "identifier": instance_id,
+            "route": route[1:],
+            "topic": topic,
+            "params": params,
+        }
+        if len(route) == 1:
+            message["route"] = [self.c2c.client.instance_id]
+            return C2CTransport(
+                "127.0.0.1",
+                self.state.service_port,
+                self.state,
+            ).open_stream(message)
+        transport._validate_local_route(route)
+        return self.registry.open_stream(route[1], message)
+
+    @staticmethod
+    def _close_subscription_stream(upstream: dict) -> None:
+        connection = upstream.get("connection")
+        if connection is None:
+            return
+        upstream["connection"] = None
+        try:
+            connection.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+        connection.close()
+
+    def _read_subscription_stream(self, key: tuple, upstream: dict) -> None:
+        connection = upstream.get("connection")
+        buffer = bytearray()
+        error = None
+        try:
+            while connection is not None:
+                chunk = connection.recv(65536)
+                if not chunk:
+                    break
+                buffer.extend(chunk)
+                while b"\n" in buffer:
+                    line, _, buffer = buffer.partition(b"\n")
+                    if not line:
+                        continue
+                    message = json.loads(line)
+                    if self.loop is not None and not self.loop.is_closed():
+                        self.loop.call_soon_threadsafe(
+                            self._deliver_subscription_message,
+                            key,
+                            message,
+                        )
+        except (OSError, ValueError, json.JSONDecodeError) as exc:
+            error = str(exc)
+        finally:
+            self._close_subscription_stream(upstream)
+            if self.loop is not None and not self.loop.is_closed():
+                self.loop.call_soon_threadsafe(
+                    self._subscription_stream_ended, key, upstream, error
+                )
+
+    def _deliver_subscription_message(
+        self, key: tuple, message: dict,
+    ) -> None:
+        upstream = self.upstream_subscriptions.get(key)
+        if upstream is None:
+            return
+        for queue, subscription_id in tuple(upstream["clients"]):
+            event_type = (
+                "node_subscription_error"
+                if message.get("type") == "subscription_error"
+                else "node_subscription_event"
+            )
+            event = {
+                "type": event_type,
+                "subscription_id": subscription_id,
+                "instance_id": upstream["instance_id"],
+                "operator_name": upstream["operator_name"],
+                "topic": upstream["topic"],
+                "data": message.get("data"),
+            }
+            if message.get("error"):
+                event["error"] = message["error"]
+            if queue.full():
+                queue.get_nowait()
+            queue.put_nowait(event)
+
+    def _subscription_stream_ended(
+        self, key: tuple, upstream: dict, error: Optional[str],
+    ) -> None:
+        if self.upstream_subscriptions.get(key) is not upstream:
+            return
+        self.upstream_subscriptions.pop(key, None)
+        for queue, subscription_id in tuple(upstream["clients"]):
+            subscriptions = self.websocket_subscriptions.get(queue, {})
+            subscriptions.pop(subscription_id, None)
+            if not subscriptions:
+                self.websocket_subscriptions.pop(queue, None)
+            message = {
+                "type": "node_subscription_end",
+                "subscription_id": subscription_id,
+                "instance_id": upstream["instance_id"],
+                "operator_name": upstream["operator_name"],
+                "topic": upstream["topic"],
+            }
+            if error:
+                message["error"] = error
+            if queue.full():
+                queue.get_nowait()
+            queue.put_nowait(message)
 
     async def _send_events(
         self,

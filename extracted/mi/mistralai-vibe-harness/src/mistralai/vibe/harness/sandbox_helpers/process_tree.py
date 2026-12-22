@@ -37,6 +37,19 @@ its own, so that the server and the Session's background processes outlive the c
 """
 
 
+def merge_env_case_insensitive(
+    base: Mapping[str, str], overrides: Mapping[str, str]
+) -> dict[str, str]:
+    """Merge overrides into base as Windows does: names fold case, so an override wins by case."""
+    return dict(
+        {
+            key.casefold(): (key, value)
+            for source in (base, overrides)
+            for key, value in source.items()
+        }.values()
+    )
+
+
 def windows_command_env(env: Mapping[str, str] | None) -> dict[str, str]:
     """Return `env`, else this process's environment, for a command that this process starts
     on Windows: with this process as the parent of a process server that the command starts."""

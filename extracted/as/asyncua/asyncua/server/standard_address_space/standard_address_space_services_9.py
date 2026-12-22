@@ -6,18 +6,22 @@ Model Uri:http://opcfoundation.org/UA/
 Version:1.05.07
 Publication date:2026-07-30T00:00:00Z
 
-File creation Date:2026-11-03 20:44:01.662809+00:00
+File creation Date:2026-12-20 15:22:30.331074+00:00
 """
 import datetime
 from dateutil.tz import tzutc
 from asyncua import ua
 from asyncua.ua import NodeId, QualifiedName, NumericNodeId, StringNodeId, GuidNodeId
 from asyncua.ua import NodeClass, LocalizedText
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from .standard_address_space import PostponeReferences
 
 
 
-
-def create_standard_address_space_Services_9(server):
+def create_standard_address_space_Services_9(server: "PostponeReferences") -> None:
+    attrs: ua.NodeAttributes
 
     attrs = ua.DataTypeAttributes(
         DisplayName=LocalizedText("JsonServerEndpointsMessage"),
@@ -1473,7 +1477,7 @@ def create_standard_address_space_Services_9(server):
     attrs = ua.VariableAttributes(
         DisplayName=LocalizedText("OptionSetValues"),
         DataType=ua.NodeId(ua.ObjectIds.LocalizedText),
-        Value=[LocalizedText('SupportInitialPasswordChange'), LocalizedText('SupportDisableUser'), LocalizedText('SupportDisableDeleteForUser'), LocalizedText('SupportNoChangeForUser'), LocalizedText('SupportDescriptionForUser'), LocalizedText('RequiresUpperCaseCharacters'), LocalizedText('RequiresLowerCaseCharacters'), LocalizedText('RequiresDigitCharacters'), LocalizedText('RequiresSpecialCharacters')],
+        Value=ua.Variant([LocalizedText('SupportInitialPasswordChange'), LocalizedText('SupportDisableUser'), LocalizedText('SupportDisableDeleteForUser'), LocalizedText('SupportNoChangeForUser'), LocalizedText('SupportDescriptionForUser'), LocalizedText('RequiresUpperCaseCharacters'), LocalizedText('RequiresLowerCaseCharacters'), LocalizedText('RequiresDigitCharacters'), LocalizedText('RequiresSpecialCharacters')], ua.VariantType.LocalizedText),
         ValueRank=1,
         ArrayDimensions=[9],
         )
@@ -1505,7 +1509,7 @@ def create_standard_address_space_Services_9(server):
     attrs = ua.VariableAttributes(
         DisplayName=LocalizedText("OptionSetValues"),
         DataType=ua.NodeId(ua.ObjectIds.LocalizedText),
-        Value=[LocalizedText('NoDelete'), LocalizedText('Disabled'), LocalizedText('NoChangeByUser'), LocalizedText('MustChangePassword')],
+        Value=ua.Variant([LocalizedText('NoDelete'), LocalizedText('Disabled'), LocalizedText('NoChangeByUser'), LocalizedText('MustChangePassword')], ua.VariantType.LocalizedText),
         ValueRank=1,
         ArrayDimensions=[4],
         )
@@ -4803,7 +4807,7 @@ def create_standard_address_space_Services_9(server):
     attrs = ua.VariableAttributes(
         DisplayName=LocalizedText("OptionSetValues"),
         DataType=ua.NodeId(ua.ObjectIds.LocalizedText),
-        Value=[LocalizedText('Other'), LocalizedText('Repeater'), LocalizedText('Bridge'), LocalizedText('WlanAccessPoint'), LocalizedText('Router'), LocalizedText('Telephone'), LocalizedText('DocsisCableDevice'), LocalizedText('StationOnly'), LocalizedText('CvlanComponent'), LocalizedText('SvlanComponent'), LocalizedText('TwoPortMacRelay')],
+        Value=ua.Variant([LocalizedText('Other'), LocalizedText('Repeater'), LocalizedText('Bridge'), LocalizedText('WlanAccessPoint'), LocalizedText('Router'), LocalizedText('Telephone'), LocalizedText('DocsisCableDevice'), LocalizedText('StationOnly'), LocalizedText('CvlanComponent'), LocalizedText('SvlanComponent'), LocalizedText('TwoPortMacRelay')], ua.VariantType.LocalizedText),
         ValueRank=1,
         ArrayDimensions=[11],
         )
@@ -7108,7 +7112,7 @@ def create_standard_address_space_Services_9(server):
     attrs = ua.VariableAttributes(
         DisplayName=LocalizedText("OptionSetValues"),
         DataType=ua.NodeId(ua.ObjectIds.LocalizedText),
-        Value=[LocalizedText('EventType'), LocalizedText('SourceNode'), LocalizedText('SourceName'), LocalizedText('TraceContext'), LocalizedText('AdditionalData')],
+        Value=ua.Variant([LocalizedText('EventType'), LocalizedText('SourceNode'), LocalizedText('SourceName'), LocalizedText('TraceContext'), LocalizedText('AdditionalData')], ua.VariantType.LocalizedText),
         ValueRank=1,
         ArrayDimensions=[5],
         )
@@ -7433,7 +7437,7 @@ def create_standard_address_space_Services_9(server):
     attrs = ua.VariableAttributes(
         DisplayName=LocalizedText("EnumStrings"),
         DataType=ua.NodeId(ua.ObjectIds.LocalizedText),
-        Value=[LocalizedText('Numeric'), LocalizedText('String'), LocalizedText('Guid'), LocalizedText('Opaque')],
+        Value=ua.Variant([LocalizedText('Numeric'), LocalizedText('String'), LocalizedText('Guid'), LocalizedText('Opaque')], ua.VariantType.LocalizedText),
         ValueRank=1,
         ArrayDimensions=[4],
         )
@@ -7544,7 +7548,7 @@ def create_standard_address_space_Services_9(server):
     attrs = ua.VariableAttributes(
         DisplayName=LocalizedText("OptionSetValues"),
         DataType=ua.NodeId(ua.ObjectIds.LocalizedText),
-        Value=[LocalizedText('Browse'), LocalizedText('ReadRolePermissions'), LocalizedText('WriteAttribute'), LocalizedText('WriteRolePermissions'), LocalizedText('WriteHistorizing'), LocalizedText('Read'), LocalizedText('Write'), LocalizedText('ReadHistory'), LocalizedText('InsertHistory'), LocalizedText('ModifyHistory'), LocalizedText('DeleteHistory'), LocalizedText('ReceiveEvents'), LocalizedText('Call'), LocalizedText('AddReference'), LocalizedText('RemoveReference'), LocalizedText('DeleteNode'), LocalizedText('AddNode')],
+        Value=ua.Variant([LocalizedText('Browse'), LocalizedText('ReadRolePermissions'), LocalizedText('WriteAttribute'), LocalizedText('WriteRolePermissions'), LocalizedText('WriteHistorizing'), LocalizedText('Read'), LocalizedText('Write'), LocalizedText('ReadHistory'), LocalizedText('InsertHistory'), LocalizedText('ModifyHistory'), LocalizedText('DeleteHistory'), LocalizedText('ReceiveEvents'), LocalizedText('Call'), LocalizedText('AddReference'), LocalizedText('RemoveReference'), LocalizedText('DeleteNode'), LocalizedText('AddNode')], ua.VariantType.LocalizedText),
         ValueRank=1,
         ArrayDimensions=[17],
         )
@@ -7576,7 +7580,7 @@ def create_standard_address_space_Services_9(server):
     attrs = ua.VariableAttributes(
         DisplayName=LocalizedText("OptionSetValues"),
         DataType=ua.NodeId(ua.ObjectIds.LocalizedText),
-        Value=[LocalizedText('CurrentRead'), LocalizedText('CurrentWrite'), LocalizedText('HistoryRead'), LocalizedText('HistoryWrite'), LocalizedText('SemanticChange'), LocalizedText('StatusWrite'), LocalizedText('TimestampWrite')],
+        Value=ua.Variant([LocalizedText('CurrentRead'), LocalizedText('CurrentWrite'), LocalizedText('HistoryRead'), LocalizedText('HistoryWrite'), LocalizedText('SemanticChange'), LocalizedText('StatusWrite'), LocalizedText('TimestampWrite')], ua.VariantType.LocalizedText),
         ValueRank=1,
         ArrayDimensions=[7],
         )
@@ -7608,7 +7612,7 @@ def create_standard_address_space_Services_9(server):
     attrs = ua.VariableAttributes(
         DisplayName=LocalizedText("OptionSetValues"),
         DataType=ua.NodeId(ua.ObjectIds.LocalizedText),
-        Value=[LocalizedText('CurrentRead'), LocalizedText('CurrentWrite'), LocalizedText('HistoryRead'), LocalizedText('HistoryWrite'), LocalizedText('SemanticChange'), LocalizedText('StatusWrite'), LocalizedText('TimestampWrite'), LocalizedText('Reserved'), LocalizedText('NonatomicRead'), LocalizedText('NonatomicWrite'), LocalizedText('WriteFullArrayOnly'), LocalizedText('NoSubDataTypes'), LocalizedText('NonVolatile'), LocalizedText('Constant')],
+        Value=ua.Variant([LocalizedText('CurrentRead'), LocalizedText('CurrentWrite'), LocalizedText('HistoryRead'), LocalizedText('HistoryWrite'), LocalizedText('SemanticChange'), LocalizedText('StatusWrite'), LocalizedText('TimestampWrite'), LocalizedText('Reserved'), LocalizedText('NonatomicRead'), LocalizedText('NonatomicWrite'), LocalizedText('WriteFullArrayOnly'), LocalizedText('NoSubDataTypes'), LocalizedText('NonVolatile'), LocalizedText('Constant')], ua.VariantType.LocalizedText),
         ValueRank=1,
         ArrayDimensions=[14],
         )
@@ -7640,7 +7644,7 @@ def create_standard_address_space_Services_9(server):
     attrs = ua.VariableAttributes(
         DisplayName=LocalizedText("OptionSetValues"),
         DataType=ua.NodeId(ua.ObjectIds.LocalizedText),
-        Value=[LocalizedText('SubscribeToEvents'), LocalizedText('Reserved'), LocalizedText('HistoryRead'), LocalizedText('HistoryWrite')],
+        Value=ua.Variant([LocalizedText('SubscribeToEvents'), LocalizedText('Reserved'), LocalizedText('HistoryRead'), LocalizedText('HistoryWrite')], ua.VariantType.LocalizedText),
         ValueRank=1,
         ArrayDimensions=[4],
         )
@@ -7672,7 +7676,7 @@ def create_standard_address_space_Services_9(server):
     attrs = ua.VariableAttributes(
         DisplayName=LocalizedText("OptionSetValues"),
         DataType=ua.NodeId(ua.ObjectIds.LocalizedText),
-        Value=[LocalizedText('SigningRequired'), LocalizedText('EncryptionRequired'), LocalizedText('SessionRequired'), LocalizedText('ApplyRestrictionsToBrowse')],
+        Value=ua.Variant([LocalizedText('SigningRequired'), LocalizedText('EncryptionRequired'), LocalizedText('SessionRequired'), LocalizedText('ApplyRestrictionsToBrowse')], ua.VariantType.LocalizedText),
         ValueRank=1,
         ArrayDimensions=[4],
         )
@@ -7732,7 +7736,7 @@ def create_standard_address_space_Services_9(server):
     attrs = ua.VariableAttributes(
         DisplayName=LocalizedText("EnumStrings"),
         DataType=ua.NodeId(ua.ObjectIds.LocalizedText),
-        Value=[LocalizedText('Structure'), LocalizedText('StructureWithOptionalFields'), LocalizedText('Union'), LocalizedText('StructureWithSubtypedValues'), LocalizedText('UnionWithSubtypedValues')],
+        Value=ua.Variant([LocalizedText('Structure'), LocalizedText('StructureWithOptionalFields'), LocalizedText('Union'), LocalizedText('StructureWithSubtypedValues'), LocalizedText('UnionWithSubtypedValues')], ua.VariantType.LocalizedText),
         ValueRank=1,
         ArrayDimensions=[5],
         )
@@ -8184,7 +8188,7 @@ def create_standard_address_space_Services_9(server):
     attrs = ua.VariableAttributes(
         DisplayName=LocalizedText("EnumStrings"),
         DataType=ua.NodeId(ua.ObjectIds.LocalizedText),
-        Value=[LocalizedText('Server'), LocalizedText('Client'), LocalizedText('ClientAndServer'), LocalizedText('DiscoveryServer')],
+        Value=ua.Variant([LocalizedText('Server'), LocalizedText('Client'), LocalizedText('ClientAndServer'), LocalizedText('DiscoveryServer')], ua.VariantType.LocalizedText),
         ValueRank=1,
         ArrayDimensions=[4],
         )
@@ -8398,7 +8402,7 @@ def create_standard_address_space_Services_9(server):
     attrs = ua.VariableAttributes(
         DisplayName=LocalizedText("EnumStrings"),
         DataType=ua.NodeId(ua.ObjectIds.LocalizedText),
-        Value=[LocalizedText('Invalid'), LocalizedText('None'), LocalizedText('Sign'), LocalizedText('SignAndEncrypt')],
+        Value=ua.Variant([LocalizedText('Invalid'), LocalizedText('None'), LocalizedText('Sign'), LocalizedText('SignAndEncrypt')], ua.VariantType.LocalizedText),
         ValueRank=1,
         ArrayDimensions=[4],
         )
@@ -8430,7 +8434,7 @@ def create_standard_address_space_Services_9(server):
     attrs = ua.VariableAttributes(
         DisplayName=LocalizedText("EnumStrings"),
         DataType=ua.NodeId(ua.ObjectIds.LocalizedText),
-        Value=[LocalizedText('Anonymous'), LocalizedText('UserName'), LocalizedText('Certificate'), LocalizedText('IssuedToken')],
+        Value=ua.Variant([LocalizedText('Anonymous'), LocalizedText('UserName'), LocalizedText('Certificate'), LocalizedText('IssuedToken')], ua.VariantType.LocalizedText),
         ValueRank=1,
         ArrayDimensions=[4],
         )
@@ -8616,7 +8620,7 @@ def create_standard_address_space_Services_9(server):
     attrs = ua.VariableAttributes(
         DisplayName=LocalizedText("EnumStrings"),
         DataType=ua.NodeId(ua.ObjectIds.LocalizedText),
-        Value=[LocalizedText('Issue'), LocalizedText('Renew')],
+        Value=ua.Variant([LocalizedText('Issue'), LocalizedText('Renew')], ua.VariantType.LocalizedText),
         ValueRank=1,
         ArrayDimensions=[2],
         )

@@ -9,6 +9,7 @@ from ..types.contact import Contact
 from ..types.create_contact_response_body import CreateContactResponseBody
 from ..types.custom_field_value import CustomFieldValue
 from ..types.delete_contact_response_body import DeleteContactResponseBody
+from ..types.erase_contacts_response_body import EraseContactsResponseBody
 from ..types.external_id import ExternalId
 from ..types.filter import Filter
 from ..types.get_contact_response_body import GetContactResponseBody
@@ -49,7 +50,7 @@ class ContactsClient:
         """
         Returns a paginated list of contacts for the organization.
 
-        **Rate limit:** 300 requests per minute
+        **Rate limit:** 600 requests per minute
 
         Parameters
         ----------
@@ -102,7 +103,7 @@ class ContactsClient:
         """
         Creates a new contact with the specified email and optional metadata.
 
-        **Rate limit:** 300 requests per minute
+        **Rate limit:** 450 requests per minute
 
         Parameters
         ----------
@@ -174,6 +175,41 @@ class ContactsClient:
             primary_phone_number=primary_phone_number,
             request_options=request_options,
         )
+        return _response.data
+
+    def erase(
+        self, *, emails: typing.Sequence[str], request_options: typing.Optional[RequestOptions] = None
+    ) -> EraseContactsResponseBody:
+        """
+        Finds the contacts with the given email addresses and erases their personal data from their messages, issues and attachments in the background. Only available to admins. Addresses that match no contact are returned in `not_found` and nothing is erased for them. When at least one address matches, the response is 202 with the ID of the job that performs the erasure.
+
+        **Rate limit:** 30 requests per minute
+
+        Parameters
+        ----------
+        emails : typing.Sequence[str]
+            The email addresses to erase, from 1 to 100. Matching ignores case. Every contact with one of these addresses is erased.
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        EraseContactsResponseBody
+
+
+        Examples
+        --------
+        from usepylon import Pylon
+
+        client = Pylon(
+            token="YOUR_TOKEN",
+        )
+        client.contacts.erase(
+            emails=["emails"],
+        )
+        """
+        _response = self._raw_client.erase(emails=emails, request_options=request_options)
         return _response.data
 
     def merge(
@@ -253,7 +289,7 @@ class ContactsClient:
 
         Set `field` to the custom field's slug. A custom field with the slug `updated_at` takes precedence over the built-in field.
 
-        **Rate limit:** 120 requests per minute
+        **Rate limit:** 240 requests per minute
 
         Parameters
         ----------
@@ -298,7 +334,7 @@ class ContactsClient:
         """
         Returns a single contact by ID or external ID.
 
-        **Rate limit:** 300 requests per minute
+        **Rate limit:** 600 requests per minute
 
         Parameters
         ----------
@@ -327,9 +363,11 @@ class ContactsClient:
         _response = self._raw_client.get(id, request_options=request_options)
         return _response.data
 
-    def delete(self, id: str, *, request_options: typing.Optional[RequestOptions] = None) -> DeleteContactResponseBody:
+    def delete(
+        self, id: str, *, erase: typing.Optional[bool] = OMIT, request_options: typing.Optional[RequestOptions] = None
+    ) -> DeleteContactResponseBody:
         """
-        Permanently deletes a contact by ID or external ID.
+        Permanently deletes a contact by ID or external ID. With `erase`, the contact's personal data is erased in the background before the contact is deleted.
 
         **Rate limit:** 30 requests per minute
 
@@ -337,6 +375,10 @@ class ContactsClient:
         ----------
         id : str
             The ID or external ID of the contact to delete.
+
+        erase : typing.Optional[bool]
+            Erase the contact's personal data from its messages, issues and attachments before deleting it. Only available to admins.
+            The erasure runs in the background: the response is 202 with the ID of the job that performs it.
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
@@ -357,7 +399,7 @@ class ContactsClient:
             id="id",
         )
         """
-        _response = self._raw_client.delete(id, request_options=request_options)
+        _response = self._raw_client.delete(id, erase=erase, request_options=request_options)
         return _response.data
 
     def update(
@@ -381,7 +423,7 @@ class ContactsClient:
         """
         Updates a contact by ID or external ID. Only provided fields are modified.
 
-        **Rate limit:** 300 requests per minute
+        **Rate limit:** 450 requests per minute
 
         Parameters
         ----------
@@ -526,7 +568,7 @@ class AsyncContactsClient:
         """
         Returns a paginated list of contacts for the organization.
 
-        **Rate limit:** 300 requests per minute
+        **Rate limit:** 600 requests per minute
 
         Parameters
         ----------
@@ -588,7 +630,7 @@ class AsyncContactsClient:
         """
         Creates a new contact with the specified email and optional metadata.
 
-        **Rate limit:** 300 requests per minute
+        **Rate limit:** 450 requests per minute
 
         Parameters
         ----------
@@ -668,6 +710,49 @@ class AsyncContactsClient:
             primary_phone_number=primary_phone_number,
             request_options=request_options,
         )
+        return _response.data
+
+    async def erase(
+        self, *, emails: typing.Sequence[str], request_options: typing.Optional[RequestOptions] = None
+    ) -> EraseContactsResponseBody:
+        """
+        Finds the contacts with the given email addresses and erases their personal data from their messages, issues and attachments in the background. Only available to admins. Addresses that match no contact are returned in `not_found` and nothing is erased for them. When at least one address matches, the response is 202 with the ID of the job that performs the erasure.
+
+        **Rate limit:** 30 requests per minute
+
+        Parameters
+        ----------
+        emails : typing.Sequence[str]
+            The email addresses to erase, from 1 to 100. Matching ignores case. Every contact with one of these addresses is erased.
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        EraseContactsResponseBody
+
+
+        Examples
+        --------
+        import asyncio
+
+        from usepylon import AsyncPylon
+
+        client = AsyncPylon(
+            token="YOUR_TOKEN",
+        )
+
+
+        async def main() -> None:
+            await client.contacts.erase(
+                emails=["emails"],
+            )
+
+
+        asyncio.run(main())
+        """
+        _response = await self._raw_client.erase(emails=emails, request_options=request_options)
         return _response.data
 
     async def merge(
@@ -755,7 +840,7 @@ class AsyncContactsClient:
 
         Set `field` to the custom field's slug. A custom field with the slug `updated_at` takes precedence over the built-in field.
 
-        **Rate limit:** 120 requests per minute
+        **Rate limit:** 240 requests per minute
 
         Parameters
         ----------
@@ -809,7 +894,7 @@ class AsyncContactsClient:
         """
         Returns a single contact by ID or external ID.
 
-        **Rate limit:** 300 requests per minute
+        **Rate limit:** 600 requests per minute
 
         Parameters
         ----------
@@ -847,10 +932,10 @@ class AsyncContactsClient:
         return _response.data
 
     async def delete(
-        self, id: str, *, request_options: typing.Optional[RequestOptions] = None
+        self, id: str, *, erase: typing.Optional[bool] = OMIT, request_options: typing.Optional[RequestOptions] = None
     ) -> DeleteContactResponseBody:
         """
-        Permanently deletes a contact by ID or external ID.
+        Permanently deletes a contact by ID or external ID. With `erase`, the contact's personal data is erased in the background before the contact is deleted.
 
         **Rate limit:** 30 requests per minute
 
@@ -858,6 +943,10 @@ class AsyncContactsClient:
         ----------
         id : str
             The ID or external ID of the contact to delete.
+
+        erase : typing.Optional[bool]
+            Erase the contact's personal data from its messages, issues and attachments before deleting it. Only available to admins.
+            The erasure runs in the background: the response is 202 with the ID of the job that performs it.
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
@@ -886,7 +975,7 @@ class AsyncContactsClient:
 
         asyncio.run(main())
         """
-        _response = await self._raw_client.delete(id, request_options=request_options)
+        _response = await self._raw_client.delete(id, erase=erase, request_options=request_options)
         return _response.data
 
     async def update(
@@ -910,7 +999,7 @@ class AsyncContactsClient:
         """
         Updates a contact by ID or external ID. Only provided fields are modified.
 
-        **Rate limit:** 300 requests per minute
+        **Rate limit:** 450 requests per minute
 
         Parameters
         ----------

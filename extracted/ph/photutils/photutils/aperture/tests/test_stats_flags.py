@@ -269,6 +269,9 @@ class TestSigmaClipFlags:
         assert stats.flags == (APERTURE_FLAGS.SIGMA_CLIPPED
                                | APERTURE_FLAGS.ALL_CLIPPED)
         assert np.isnan(stats.mean)
+        # No pixels remain, so the moments are NaN
+        assert np.all(np.isnan(stats.moments))
+        assert np.all(np.isnan(stats.moments_central))
 
     def test_all_clipped_fast_path(self):
         """
@@ -291,6 +294,9 @@ class TestSigmaClipFlags:
         assert stats.flags == (APERTURE_FLAGS.SIGMA_CLIPPED
                                | APERTURE_FLAGS.ALL_CLIPPED)
         assert np.isnan(stats.mean)
+        # No pixels remain, so the moments are NaN
+        assert np.all(np.isnan(stats.moments))
+        assert np.all(np.isnan(stats.moments_central))
 
     @pytest.mark.usefixtures('maybe_mask_path')
     def test_too_few_pixels_single_pixel(self, unit_data):
@@ -421,10 +427,11 @@ class TestMaskPathParity:
                        {'ddof': 1}):
             fast = ApertureStats(data, aper, **kwargs)
             assert fast._batch_inputs is not None
-            with _force_mask_path():
-                slow = ApertureStats(data, aper, **kwargs)
-                assert slow._batch_inputs is None
-                assert_array_equal(fast.flags, slow.flags)
+            slow = ApertureStats(data, aper, **kwargs)
+            slow._batch_inputs = None  # force the mask-based path
+            assert_array_equal(fast.flags, slow.flags)
+            assert slow._fast_gather is None
+            assert slow._fast_sum is None
 
 
 class TestFlagsAPI:
@@ -878,14 +885,13 @@ class TestUndefinedShape:
         assert (flags[3] & APERTURE_FLAGS.NO_OVERLAP) != 0
 
     @pytest.mark.usefixtures('maybe_mask_path')
-    def test_empty_source_central_moments(self):
+    def test_empty_source_moments(self):
         """
-        Test the central moments of sources with no valid pixels.
+        Test the raw and central moments of sources with no valid
+        pixels.
 
-        The zeroth central moment does not depend on the centroid, so it
-        equals the zeroth raw moment (zero for a fully masked source and
-        NaN for a source with no overlap). The other central moments are
-        NaN because the centroid is undefined.
+        A fully masked source and a source with no overlap have no
+        measurement, so all of their raw and central moments are NaN.
         """
         data = np.ones(UNIT_SHAPE)
         mask = np.zeros(UNIT_SHAPE, dtype=bool)
@@ -895,13 +901,14 @@ class TestUndefinedShape:
         stats = ApertureStats(data, aper, mask=mask)
         raw = stats.moments
         central = stats.moments_central
-        assert_array_equal(central[:, 0, 0], raw[:, 0, 0])
-        assert central[0, 0, 0] == 0.0
-        assert np.isnan(central[1, 0, 0])
-        assert central[2, 0, 0] > 0
         for i in (0, 1):
-            assert np.all(np.isnan(central[i].ravel()[1:]))
+            assert np.all(np.isnan(raw[i]))
+            assert np.all(np.isnan(central[i]))
+        assert np.all(np.isfinite(raw[2]))
         assert np.all(np.isfinite(central[2]))
+        assert central[2, 0, 0] == raw[2, 0, 0]
+        assert central[2, 0, 0] > 0
+        assert np.isnan(stats.sum[0])
 
     @pytest.mark.usefixtures('maybe_mask_path')
     def test_in_default_table(self):

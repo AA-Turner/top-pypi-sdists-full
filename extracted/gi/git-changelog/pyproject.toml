@@ -48,7 +48,7 @@ dependencies = [
     "semver>=3.0",
     "typing-extensions>=4.9; python_version < '3.13'",
 ]
-version = "2.13.0"
+version = "2.13.1"
 
 [project.urls]
 Homepage = "https://pawamoy.github.io/git-changelog"

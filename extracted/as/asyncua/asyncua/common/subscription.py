@@ -5,17 +5,16 @@ high level interface to subscriptions
 from __future__ import annotations
 
 import asyncio
-import collections.abc
 import inspect
 import logging
 import time
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Protocol, overload
+from typing import TYPE_CHECKING, Any, Protocol
 
 from asyncua import ua
 from asyncua.client.ua_session import UaSession
-from asyncua.common.ua_utils import copy_dataclass_attr
+from asyncua.common.ua_utils import copy_dataclass_attr, require_type
 from asyncua.common.utils import ServiceError
 from asyncua.observer import SubscriptionEvent
 from asyncua.ua.uaerrors import BadMessageNotAvailable
@@ -23,7 +22,7 @@ from asyncua.ua.uaerrors import BadMessageNotAvailable
 if TYPE_CHECKING:
     from asyncua.server.internal_session import InternalSession
 
-from .events import Event, get_filter_from_event_type
+from .events import Event, get_default_filter_from_event_type
 from .node import Node
 
 
@@ -37,10 +36,10 @@ class SubscriptionItemData:
 
     def __init__(self) -> None:
         self.node: Node | None = None
-        self.client_handle: int | None = None
+        self.client_handle: int = 0
         self.server_handle: int | None = None
-        self.attribute: ua.AttributeIds | None = None
-        self.mfilter: ua.MonitoringFilter | ua.EventFilter | None = None
+        self.attribute: int | None = None
+        self.mfilter: ua.MonitoringFilter | ua.ExtensionObject | None = None
         self.queuesize: int = 0
         self.monitoring_mode: ua.MonitoringMode = ua.MonitoringMode.Reporting
         self.sampling_interval: ua.Duration = 0.0
@@ -215,6 +214,11 @@ class Subscription:
     def is_deleted(self) -> bool:
         """True once the user has called delete() (or it failed past a recoverable point)."""
         return self._deleted
+
+    def _created_subscription_id(self) -> int:
+        if self.subscription_id is None:
+            raise ua.UaError("The subscription is not created on the server")
+        return self.subscription_id
 
     def _observe(self, hook: Callable[[], None]) -> None:
         try:
@@ -526,7 +530,7 @@ class Subscription:
 
         mirs: list[ua.MonitoredItemCreateRequest] = []
         for item in saved_monitored_items:
-            if item.node is None or item.attribute is None or item.client_handle is None:
+            if item.node is None or item.attribute is None:
                 self.logger.warning("Skipping monitored item with missing fields during recreate")
                 continue
             rv = ua.ReadValueId()
@@ -552,7 +556,7 @@ class Subscription:
         if not mirs:
             return
         params = ua.CreateMonitoredItemsParameters()
-        params.SubscriptionId = self.subscription_id
+        params.SubscriptionId = self._created_subscription_id()
         params.ItemsToCreate = mirs
         params.TimestampsToReturn = ua.TimestampsToReturn.Both
         try:
@@ -562,8 +566,8 @@ class Subscription:
         for idx, result in enumerate(results):
             mi = params.ItemsToCreate[idx]
             assert mi.RequestedParameters.ClientHandle is not None
-            item = self._monitored_items.get(mi.RequestedParameters.ClientHandle)
-            if item is None:
+            restored_item = self._monitored_items.get(mi.RequestedParameters.ClientHandle)
+            if restored_item is None:
                 continue
             if not result.StatusCode.is_good():
                 self.logger.warning(
@@ -573,192 +577,126 @@ class Subscription:
                 )
                 del self._monitored_items[mi.RequestedParameters.ClientHandle]
                 continue
-            item.server_handle = result.MonitoredItemId
-
-    @overload
-    async def subscribe_data_change(
-        self,
-        nodes: Node,
-        attr: ua.AttributeIds = ua.AttributeIds.Value,
-        queuesize: int = 0,
-        monitoring: ua.MonitoringMode = ua.MonitoringMode.Reporting,
-        sampling_interval: ua.Duration = 0.0,
-    ) -> int: ...
-
-    @overload
-    async def subscribe_data_change(
-        self,
-        nodes: Node | Iterable[Node],
-        attr: ua.AttributeIds = ua.AttributeIds.Value,
-        queuesize: int = 0,
-        monitoring: ua.MonitoringMode = ua.MonitoringMode.Reporting,
-        sampling_interval: ua.Duration = 0.0,
-    ) -> list[int | ua.StatusCode]: ...
+            restored_item.server_handle = result.MonitoredItemId
 
     async def subscribe_data_change(
         self,
-        nodes: Node | Iterable[Node],
+        node: Node,
         attr: ua.AttributeIds = ua.AttributeIds.Value,
         queuesize: int = 0,
         monitoring: ua.MonitoringMode = ua.MonitoringMode.Reporting,
-        sampling_interval: ua.Duration = 50.0,
-    ) -> int | list[int | ua.StatusCode]:
+        sampling_interval: float = 50.0,
+    ) -> int:
         """
-        Subscribe to data change events of one or multiple nodes.
-        The default attribute used for the subscription is `Value`.
-        Return value is a handle which can be used to modify/cancel the subscription.
-        The handle is an integer value for single Nodes. If the creation of the subscription fails an
-        `UaStatusCodeError` is raised.
-        If multiple Nodes are supplied, a List of integers or ua.StatusCode objects is returned. A list of
-        StatusCode objects are returned to indicate that the subscription has failed (no exception will be
-        raised in this case).
-        If more control is necessary the `create_monitored_items` method can be used directly.
+        Subscribe to data change events of a node, by default to its `Value` attribute.
+        Return the handle to modify or cancel the monitored item; raise `UaStatusCodeError` if the server refuses it.
 
-        :param nodes: One Node or an Iterable of Nodes
-        :param attr: The Node attribute you want to subscribe to
         :param queuesize: 0 or 1 for default queue size (shall be 1 - no queuing), n for FIFO queue
-        :param sampling_interval: ua.Duration
-        :return: Handle for changing/cancelling of the subscription
         """
-        return await self._subscribe(
-            nodes, attr, queuesize=queuesize, monitoring=monitoring, sampling_interval=sampling_interval
-        )
+        return await self._subscribe(node, attr, None, queuesize, monitoring, sampling_interval)
 
-    async def _create_eventfilter(
+    async def subscribe_data_change_many(
         self,
-        evtypes: Node | ua.NodeId | str | int | Iterable[Node | ua.NodeId | str | int],
-        where_clause_generation: bool = True,
-    ) -> ua.EventFilter:
-        raw_types: Iterable[Node | ua.NodeId | str | int]
-        if isinstance(evtypes, int | str | ua.NodeId | Node):
-            raw_types = [evtypes]
-        else:
-            raw_types = evtypes
-        nodes = [Node(self.server, t) for t in raw_types]
-        return await get_filter_from_event_type(nodes, where_clause_generation)
+        nodes: Sequence[Node],
+        attr: ua.AttributeIds = ua.AttributeIds.Value,
+        queuesize: int = 0,
+        monitoring: ua.MonitoringMode = ua.MonitoringMode.Reporting,
+        sampling_interval: float = 50.0,
+    ) -> list[int | ua.UaStatusCodeError]:
+        """
+        Subscribe to data change events of several nodes in one request.
+        Return one handle per node, or a `UaStatusCodeError` object for a node the server refused.
+        """
+        return await self._subscribe_many(nodes, attr, None, queuesize, monitoring, sampling_interval)
 
     async def subscribe_events(
         self,
-        sourcenode: Node | ua.NodeId | str | int = ua.ObjectIds.Server,
-        evtypes: Node | ua.NodeId | str | int | Iterable[Node | ua.NodeId | str | int] = ua.ObjectIds.BaseEventType,
-        evfilter: ua.EventFilter | None = None,
+        source: ua.NodeId = ua.NodeIds.Server,
+        evtypes: Sequence[ua.NodeId] = (ua.NodeIds.BaseEventType,),
         queuesize: int = 0,
         where_clause_generation: bool = True,
     ) -> int:
         """
-        Subscribe to events from a node. Default node is Server node.
-        In most servers the server node is the only one you can subscribe to.
-        If evtypes is not provided, evtype defaults to BaseEventType.
-        If evtypes is a list or tuple of custom event types, the events will be filtered to the supplied types.
-        A handle (integer value) is returned which can be used to modify/cancel the subscription.
+        Subscribe to the events of the given types that a node emits; most servers emit events only on the
+        Server node. Return the handle to modify or cancel the monitored item.
+        The events carry the fields `events.get_default_filter_from_event_type` selects; pass the filter of
+        `events.get_filter_from_event_type` to `subscribe_events_with_filter` to get every field.
 
-        :param sourcenode: int, str, ua.NodeId or Node
-        :param evtypes: ua.ObjectIds, str, ua.NodeId or Node
-        :param evfilter: ua.EventFilter which provides the SelectClauses and WhereClause
         :param queuesize: 0 for default queue size, 1 for minimum queue size, n for FIFO queue,
         MaxUInt32 for max queue size
-        :param where_clause_generation: No where_clause generation when no eventfilter is provided. Need for TwinCAT, Codesys
-        :return: Handle for changing/cancelling of the subscription
+        :param where_clause_generation: False to send no where clause; needed for TwinCAT and Codesys
         """
-        sourcenode = Node(self.server, sourcenode)
-        if evfilter is None:
-            if isinstance(evtypes, int | str | ua.NodeId | Node) and Node(self.server, evtypes).nodeid == ua.NodeId(
-                ua.ObjectIds.BaseEventType
-            ):
-                # Remove where clause for base event type, for servers that have problems with long WhereClauses.
-                # Also because BaseEventType wants every event we can ommit it. Issue: #1205
-                where_clause_generation = False
-            evfilter = await self._create_eventfilter(evtypes, where_clause_generation)
-        return await self._subscribe(sourcenode, ua.AttributeIds.EventNotifier, evfilter, queuesize=queuesize)
+        if tuple(evtypes) == (ua.NodeIds.BaseEventType,):
+            where_clause_generation = False
+        nodes = [Node(self.server, evtype) for evtype in evtypes]
+        evfilter = await get_default_filter_from_event_type(nodes, where_clause_generation)
+        return await self.subscribe_events_with_filter(source, evfilter, queuesize)
+
+    async def subscribe_events_with_filter(
+        self, source: ua.NodeId, evfilter: ua.EventFilter, queuesize: int = 0
+    ) -> int:
+        """
+        Subscribe to the events a node emits, selected and filtered by `evfilter`.
+        Return the handle to modify or cancel the monitored item.
+        """
+        return await self._subscribe(Node(self.server, source), ua.AttributeIds.EventNotifier, evfilter, queuesize)
 
     async def subscribe_alarms_and_conditions(
         self,
-        sourcenode: Node | ua.NodeId | str | int = ua.ObjectIds.Server,
-        evtypes: Node | ua.NodeId | str | int | Iterable[Node | ua.NodeId | str | int] = ua.ObjectIds.ConditionType,
-        evfilter: ua.EventFilter | None = None,
+        source: ua.NodeId = ua.NodeIds.Server,
+        evtypes: Sequence[ua.NodeId] = (ua.NodeIds.ConditionType,),
         queuesize: int = 0,
+        where_clause_generation: bool = True,
     ) -> int:
         """
-        Subscribe to alarm and condition events from a node. Default node is Server node.
-        In many servers the server node is the only one you can subscribe to.
-        If evtypes is not provided, evtype defaults to ConditionType.
-        If evtypes is a list or tuple of custom event types, the events will be filtered to the supplied types.
-        A handle (integer value) is returned which can be used to modify/cancel the subscription.
-
-        :param sourcenode: int, str, ua.NodeId or Node
-        :param evtypes: ua.ObjectIds, str, ua.NodeId or Node
-        :param evfilter: ua.EventFilter which provides the SelectClauses and WhereClause
-        :param queuesize: 0 for default queue size, 1 for minimum queue size, n for FIFO queue,
-        MaxUInt32 for max queue size
-        :return: Handle for changing/cancelling of the subscription
+        Subscribe to the alarm and condition events of the given types that a node emits.
+        Return the handle to modify or cancel the monitored item.
         """
-        return await self.subscribe_events(sourcenode, evtypes, evfilter, queuesize)
+        return await self.subscribe_events(source, evtypes, queuesize, where_clause_generation)
 
-    @overload
+    async def subscribe_alarms_and_conditions_with_filter(
+        self, source: ua.NodeId, evfilter: ua.EventFilter, queuesize: int = 0
+    ) -> int:
+        """
+        Subscribe to the alarm and condition events a node emits, selected and filtered by `evfilter`.
+        Return the handle to modify or cancel the monitored item.
+        """
+        return await self.subscribe_events_with_filter(source, evfilter, queuesize)
+
     async def _subscribe(
         self,
-        nodes: Node,
+        node: Node,
         attr: ua.AttributeIds = ua.AttributeIds.Value,
         mfilter: ua.MonitoringFilter | None = None,
         queuesize: int = 0,
         monitoring: ua.MonitoringMode = ua.MonitoringMode.Reporting,
-        sampling_interval: ua.Duration = 0.0,
-    ) -> int: ...
+        sampling_interval: float = 0.0,
+    ) -> int:
+        require_type(
+            node, Node, "node", "pass one Node, or a list to subscribe_data_change_many or deadband_monitor_many"
+        )
+        result = (await self._subscribe_many([node], attr, mfilter, queuesize, monitoring, sampling_interval))[0]
+        if isinstance(result, ua.UaStatusCodeError):
+            raise result
+        return result
 
-    @overload
-    async def _subscribe(
+    async def _subscribe_many(
         self,
-        nodes: Iterable[Node],
+        nodes: Sequence[Node],
         attr: ua.AttributeIds = ua.AttributeIds.Value,
         mfilter: ua.MonitoringFilter | None = None,
         queuesize: int = 0,
         monitoring: ua.MonitoringMode = ua.MonitoringMode.Reporting,
-        sampling_interval: ua.Duration = 0.0,
-    ) -> list[int | ua.StatusCode]: ...
-
-    async def _subscribe(
-        self,
-        nodes: Node | Iterable[Node],
-        attr: ua.AttributeIds = ua.AttributeIds.Value,
-        mfilter: ua.MonitoringFilter | None = None,
-        queuesize: int = 0,
-        monitoring: ua.MonitoringMode = ua.MonitoringMode.Reporting,
-        sampling_interval: ua.Duration = 0.0,
-    ) -> int | list[int | ua.StatusCode]:
-        """
-        Private low level method for subscribing.
-        :param nodes: One Node or an Iterable of Nodes.
-        :param attr: ua.AttributeId which shall be subscribed
-        :param mfilter: ua.MonitoringFilter which shall be applied
-        :param queuesize: queue size
-        :param monitoring: ua.MonitoringMode
-        :param sampling_interval: ua.Duration
-        :return: Integer handle or if multiple Nodes were given a List of Integer handles/ua.StatusCode
-        """
-        is_list = True
-        if isinstance(nodes, collections.abc.Iterable):
-            nodes = list(nodes)
-        else:
-            nodes = [nodes]
-            is_list = False
-        # Create List of MonitoredItemCreateRequest
-        mirs = []
-        for node in nodes:
-            mir = self._make_monitored_item_request(node, attr, mfilter, queuesize, monitoring, sampling_interval)
-            mirs.append(mir)
-        # Await MonitoredItemCreateResult
-        mids = await self.create_monitored_items(mirs)
-        if is_list:
-            # Return results for multiple nodes
-            return mids
-        # Check and return result for single node (raise `UaStatusCodeError` if subscription failed)
-        first = mids[0]
-        if isinstance(first, ua.StatusCode):
-            first.check()
-            # check() raises for Bad codes; create_monitored_items only stores Bad codes
-            # here, so this fallthrough is unreachable. Guard for type-narrowing only.
-            raise ua.uaerrors.UaError(f"Unexpected Good StatusCode in monitored-item failure path: {first}")
-        return first
+        sampling_interval: float = 0.0,
+    ) -> list[int | ua.UaStatusCodeError]:
+        mirs = [
+            self._make_monitored_item_request(node, attr, mfilter, queuesize, monitoring, sampling_interval)
+            for node in nodes
+        ]
+        return [
+            ua.UaStatusCodeError(mid.value) if isinstance(mid, ua.StatusCode) else mid
+            for mid in await self.create_monitored_items(mirs)
+        ]
 
     def _make_monitored_item_request(
         self,
@@ -767,7 +705,7 @@ class Subscription:
         mfilter: ua.MonitoringFilter | None,
         queuesize: int,
         monitoring: ua.MonitoringMode,
-        sampling_interval: ua.Duration,
+        sampling_interval: float,
     ) -> ua.MonitoredItemCreateRequest:
         rv = ua.ReadValueId()
         rv.NodeId = node.nodeid
@@ -797,7 +735,7 @@ class Subscription:
         monitored_items = list(monitored_items)
         recreate_count = self._recreate_count
         params = ua.CreateMonitoredItemsParameters()
-        params.SubscriptionId = self.subscription_id
+        params.SubscriptionId = self._created_subscription_id()
         params.ItemsToCreate = monitored_items
         params.TimestampsToReturn = ua.TimestampsToReturn.Both
         # insert monitored item into map to avoid notification arrive before result return
@@ -826,7 +764,7 @@ class Subscription:
         if recreate_count != self._recreate_count:
             self._forget_monitored_items(params.ItemsToCreate, recreate_count)
             raise ua.UaStatusCodeError(ua.StatusCodes.BadSubscriptionIdInvalid)
-        mids = []
+        mids: list[int | ua.StatusCode] = []
         # process result, add server_handle, or remove it if failed
         for idx, result in enumerate(results):
             mi = params.ItemsToCreate[idx]
@@ -845,38 +783,52 @@ class Subscription:
         for mi in requests:
             self._monitored_items.pop(mi.RequestedParameters.ClientHandle, None)
 
-    async def unsubscribe(self, handle: int | Iterable[int]) -> None:
+    async def unsubscribe(self, handle: int) -> None:
         """
-        Unsubscribe from datachange or events using the handle returned while subscribing.
-        If you delete the subscription, you do not need to unsubscribe.
-        :param handle: The handle that was returned when subscribing to the node/nodes
+        Delete the monitored item of a handle returned while subscribing; raise `UaStatusCodeError` on failure.
+        Deleting the subscription deletes its monitored items too.
         """
-        handles: Iterable[int] = [handle] if isinstance(handle, int) else handle
+        require_type(handle, int, "handle", "pass one handle, or a list to unsubscribe_many")
+        (await self.unsubscribe_many([handle]))[0].check()
+
+    async def unsubscribe_many(self, handles: Sequence[int | ua.UaStatusCodeError]) -> list[ua.StatusCode]:
+        """
+        Delete the monitored items of several handles in one request and return the status of each.
+        Takes the result of a `_many` subscribe call as is: a `UaStatusCodeError` item is skipped
+        and its own status code is returned at its position.
+        """
+        valid_handles = [handle for handle in handles if isinstance(handle, int)]
+        deleted = iter(await self._delete_monitored_items(valid_handles))
+        return [
+            ua.StatusCode(handle.code) if isinstance(handle, ua.UaStatusCodeError) else next(deleted)
+            for handle in handles
+        ]
+
+    async def _delete_monitored_items(self, handles: list[int]) -> list[ua.StatusCode]:
         if not handles:
-            return
+            return []
         params = ua.DeleteMonitoredItemsParameters()
-        params.SubscriptionId = self.subscription_id
-        params.MonitoredItemIds = list(handles)
+        params.SubscriptionId = self._created_subscription_id()
+        params.MonitoredItemIds = handles
         try:
             results = await self.server.delete_monitored_items(params)
         except ServiceError as e:
             raise ua.UaStatusCodeError(e.code)
-        results[0].check()
         handle_map = {v.server_handle: k for k, v in self._monitored_items.items()}
         for handle in handles:
             if handle in handle_map:
                 del self._monitored_items[handle_map[handle]]
+        return results
 
     async def modify_monitored_item(
-        self, handle: int, new_samp_time: ua.Duration, new_queuesize: int = 0, mod_filter_val: int = -1
-    ) -> list[ua.MonitoredItemModifyResult]:
+        self, handle: int, new_samp_time: float, new_queuesize: int = 0, mod_filter_val: int = -1
+    ) -> ua.MonitoredItemModifyResult:
         """
-        Modify a monitored item.
+        Modify a monitored item; raise `UaStatusCodeError` if the server refuses the change.
         :param handle: Handle returned when originally subscribing
         :param new_samp_time: New wanted sample time
         :param new_queuesize: New wanted queuesize, default is 0
         :param mod_filter_val: New deadband filter value
-        :return: Return a Modify Monitored Item Result
         """
         item_to_change = next((item for item in self._monitored_items.values() if item.server_handle == handle), None)
         if item_to_change is None:
@@ -898,74 +850,61 @@ class Subscription:
             new_queuesize, new_samp_time, mod_filter, item_to_change.client_handle
         )
         params = ua.ModifyMonitoredItemsParameters()
-        params.SubscriptionId = self.subscription_id
+        params.SubscriptionId = self._created_subscription_id()
         params.ItemsToModify.append(modif_item)
         try:
             results = await self.server.modify_monitored_items(params)
         except ServiceError as e:
             raise ua.UaStatusCodeError(e.code)
-        item_to_change.mfilter = results[0].FilterResult
-        return results
+        result = results[0]
+        result.StatusCode.check()
+        item_to_change.mfilter = mod_filter
+        return result
 
     def _modify_monitored_item_request(
         self,
         new_queuesize: int,
-        new_samp_time: ua.Duration,
-        mod_filter: ua.DataChangeFilter | None,
-        client_handle: ua.IntegerId,
+        new_samp_time: float,
+        mod_filter: ua.MonitoringFilter | ua.ExtensionObject | None,
+        client_handle: int,
     ) -> ua.MonitoringParameters:
         req_params = ua.MonitoringParameters()
         req_params.ClientHandle = client_handle
         req_params.QueueSize = new_queuesize
-        req_params.Filter = mod_filter
+        req_params.Filter = ua.ExtensionObject() if mod_filter is None else mod_filter
         req_params.SamplingInterval = new_samp_time
         return req_params
 
-    @overload
     async def deadband_monitor(
         self,
         var: Node,
-        deadband_val: ua.Double,
-        deadbandtype: ua.UInt32 = 1,
+        deadband_val: float,
+        deadbandtype: int = 1,
         queuesize: int = 0,
         attr: ua.AttributeIds = ua.AttributeIds.Value,
-    ) -> int: ...
-
-    @overload
-    async def deadband_monitor(
-        self,
-        var: Iterable[Node],
-        deadband_val: ua.Double,
-        deadbandtype: ua.UInt32 = 1,
-        queuesize: int = 0,
-        attr: ua.AttributeIds = ua.AttributeIds.Value,
-    ) -> list[int | ua.StatusCode]: ...
-
-    async def deadband_monitor(
-        self,
-        var: Node | Iterable[Node],
-        deadband_val: ua.Double,
-        deadbandtype: ua.UInt32 = 1,
-        queuesize: int = 0,
-        attr: ua.AttributeIds = ua.AttributeIds.Value,
-    ) -> int | list[int | ua.StatusCode]:
+    ) -> int:
         """
-        Method to create a subscription with a Deadband Value.
-        Default deadband value type is absolute.
-        Return a handle which can be used to unsubscribe
-        :param var: Variable to which you want to subscribe
-        :param deadband_val: Absolute float value
-        :param deadbandtype: Default value is 1 (absolute), change to 2 for percentage deadband
-        :param queuesize: Wanted queue size, default is 1
-        :param attr: Attribute ID
+        Subscribe to data changes of a variable that exceed a deadband.
+        Return the handle to modify or cancel the monitored item; raise `UaStatusCodeError` if the server refuses it.
+
+        :param deadband_val: absolute value, or 0 to 100 for a percentage deadband
+        :param deadbandtype: 1 for an absolute deadband, 2 for a percentage deadband
         """
-        deadband_filter = ua.DataChangeFilter()
-        # send notification when status or value change
-        deadband_filter.Trigger = ua.DataChangeTrigger(1)
-        deadband_filter.DeadbandType = deadbandtype
-        # absolute float value or from 0 to 100 for percentage deadband
-        deadband_filter.DeadbandValue = deadband_val
-        return await self._subscribe(var, attr, deadband_filter, queuesize)
+        return await self._subscribe(var, attr, _deadband_filter(deadband_val, deadbandtype), queuesize)
+
+    async def deadband_monitor_many(
+        self,
+        variables: Sequence[Node],
+        deadband_val: float,
+        deadbandtype: int = 1,
+        queuesize: int = 0,
+        attr: ua.AttributeIds = ua.AttributeIds.Value,
+    ) -> list[int | ua.UaStatusCodeError]:
+        """
+        Subscribe to data changes of several variables that exceed a deadband, in one request.
+        Return one handle per variable, or a `UaStatusCodeError` object for a variable the server refused.
+        """
+        return await self._subscribe_many(variables, attr, _deadband_filter(deadband_val, deadbandtype), queuesize)
 
     async def set_monitoring_mode(self, monitoring: ua.MonitoringMode) -> list[ua.uatypes.StatusCode]:
         """
@@ -978,12 +917,10 @@ class Subscription:
         """
         if not isinstance(self.server, UaSession):
             raise ua.uaerrors.UaError(f"set_monitoring_mode() is not supported in {self.server}.")
-        node_handles = []
-        for mi in self._monitored_items.values():
-            node_handles.append(mi.server_handle)
+        node_handles = [mi.server_handle for mi in self._monitored_items.values() if mi.server_handle is not None]
 
         params = ua.SetMonitoringModeParameters()
-        params.SubscriptionId = self.subscription_id
+        params.SubscriptionId = self._created_subscription_id()
         params.MonitoredItemIds = node_handles
         params.MonitoringMode = monitoring
         return await self.server.set_monitoring_mode(params)
@@ -1009,3 +946,9 @@ class Subscription:
         if result[0].is_good():
             self.parameters.PublishingEnabled = publishing
         return result
+
+
+def _deadband_filter(deadband_val: float, deadbandtype: int) -> ua.DataChangeFilter:
+    return ua.DataChangeFilter(
+        Trigger=ua.DataChangeTrigger.StatusValue, DeadbandType=deadbandtype, DeadbandValue=deadband_val
+    )

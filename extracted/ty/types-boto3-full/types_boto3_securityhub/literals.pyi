@@ -27,6 +27,7 @@ __all__ = (
     "AllowedOperatorsType",
     "AssociationStatusType",
     "AssociationTypeType",
+    "AutoDeploymentModeType",
     "AutoEnableStandardsType",
     "AutomationRulesActionTypeType",
     "AutomationRulesActionTypeV2Type",
@@ -48,6 +49,8 @@ __all__ = (
     "CspmEnablementStatusType",
     "DateRangeComparisonType",
     "DateRangeUnitType",
+    "DeploymentStatusType",
+    "DeploymentTargetTypeType",
     "DescribeActionTargetsPaginatorName",
     "DescribeProductsPaginatorName",
     "DescribeProductsV2PaginatorName",
@@ -55,6 +58,7 @@ __all__ = (
     "DescribeStandardsPaginatorName",
     "DiscoveryTypeType",
     "EnablementStatusType",
+    "EncryptionKeyTypeType",
     "ExportDataTypeType",
     "ExportFailureCodeType",
     "ExportStatusType",
@@ -98,6 +102,8 @@ __all__ = (
     "ListInvitationsPaginatorName",
     "ListMembersPaginatorName",
     "ListOrganizationAdminAccountsPaginatorName",
+    "ListProviderDeploymentsPaginatorName",
+    "ListProviderTenantsPaginatorName",
     "ListSecurityControlDefinitionsPaginatorName",
     "ListStandardsControlAssociationsPaginatorName",
     "MalwareStateType",
@@ -115,6 +121,7 @@ __all__ = (
     "PaginatorName",
     "ParameterValueTypeType",
     "PartitionType",
+    "ProvisioningStatusType",
     "RecommendationStatusType",
     "RecommendationTypeType",
     "RecordStateType",
@@ -153,6 +160,7 @@ __all__ = (
     "StatusReasonCodeType",
     "StringFilterComparisonType",
     "TargetTypeType",
+    "TenantStatusType",
     "ThreatIntelIndicatorCategoryType",
     "ThreatIntelIndicatorTypeType",
     "TicketCreationModeType",
@@ -170,6 +178,7 @@ AdminStatusType = Literal["DISABLE_IN_PROGRESS", "ENABLED"]
 AllowedOperatorsType = Literal["AND", "OR"]
 AssociationStatusType = Literal["DISABLED", "ENABLED"]
 AssociationTypeType = Literal["APPLIED", "INHERITED"]
+AutoDeploymentModeType = Literal["DISABLED", "ENABLED"]
 AutoEnableStandardsType = Literal["DEFAULT", "NONE"]
 AutomationRulesActionTypeType = Literal["FINDING_FIELDS_UPDATE"]
 AutomationRulesActionTypeV2Type = Literal[
@@ -213,6 +222,19 @@ CspmEnablementStatusType = Literal[
 ]
 DateRangeComparisonType = Literal["OLDER_THAN", "WITHIN"]
 DateRangeUnitType = Literal["DAYS"]
+DeploymentStatusType = Literal[
+    "CAPABILITY_PROVISIONING_COMPLETED",
+    "CAPABILITY_PROVISIONING_FAILED",
+    "CAPABILITY_PROVISIONING_IN_PROGRESS",
+    "DELETED",
+    "DELETE_FAILED",
+    "DELETING",
+    "DEPLOYED",
+    "DEPLOYING",
+    "DEPLOY_FAILED",
+    "PENDING_DEPLOYMENT",
+]
+DeploymentTargetTypeType = Literal["ALL_ACCOUNTS", "ORGANIZATIONAL_UNITS"]
 DescribeActionTargetsPaginatorName = Literal["describe_action_targets"]
 DescribeProductsPaginatorName = Literal["describe_products"]
 DescribeProductsV2PaginatorName = Literal["describe_products_v2"]
@@ -228,6 +250,7 @@ EnablementStatusType = Literal[
     "PENDING_ENABLEMENT",
     "PENDING_UPDATE",
 ]
+EncryptionKeyTypeType = Literal["AWS_OWNED_KEY", "CUSTOMER_MANAGED_KEY"]
 ExportDataTypeType = Literal["FINDINGS"]
 ExportFailureCodeType = Literal["ACCESS_DENIED", "INTERNAL_ERROR", "RESOURCE_NOT_FOUND"]
 ExportStatusType = Literal["CANCELLED", "FAILED", "RUNNING", "SUCCEEDED"]
@@ -450,6 +473,8 @@ ListFreeTrialStatusesV2PaginatorName = Literal["list_free_trial_statuses_v2"]
 ListInvitationsPaginatorName = Literal["list_invitations"]
 ListMembersPaginatorName = Literal["list_members"]
 ListOrganizationAdminAccountsPaginatorName = Literal["list_organization_admin_accounts"]
+ListProviderDeploymentsPaginatorName = Literal["list_provider_deployments"]
+ListProviderTenantsPaginatorName = Literal["list_provider_tenants"]
 ListSecurityControlDefinitionsPaginatorName = Literal["list_security_control_definitions"]
 ListStandardsControlAssociationsPaginatorName = Literal["list_standards_control_associations"]
 MalwareStateType = Literal["OBSERVED", "REMOVAL_FAILED", "REMOVED"]
@@ -591,6 +616,7 @@ OrganizationConfigurationConfigurationTypeType = Literal["CENTRAL", "LOCAL"]
 OrganizationConfigurationStatusType = Literal["DISABLED", "ENABLED", "FAILED", "PENDING"]
 ParameterValueTypeType = Literal["CUSTOM", "DEFAULT"]
 PartitionType = Literal["AzureCloud", "aws", "aws-cn", "aws-us-gov", "aws-us-iso", "aws-us-iso-b"]
+ProvisioningStatusType = Literal["ACKNOWLEDGED", "COMPLETED", "FAILED", "IN_PROGRESS"]
 RecommendationStatusType = Literal["FAILED", "IN_PROGRESS", "SUCCEEDED"]
 RecommendationTypeType = Literal["UNUSED_PERMISSION_RECOMMENDATION"]
 RecordStateType = Literal["ACTIVE", "ARCHIVED"]
@@ -752,6 +778,12 @@ StringFilterComparisonType = Literal[
     "PREFIX_NOT_EQUALS",
 ]
 TargetTypeType = Literal["ACCOUNT", "ORGANIZATIONAL_UNIT", "ROOT"]
+TenantStatusType = Literal[
+    "DELETED",
+    "PROVIDER_PROVISIONING_COMPLETED",
+    "PROVIDER_PROVISIONING_FAILED",
+    "PROVIDER_PROVISIONING_IN_PROGRESS",
+]
 ThreatIntelIndicatorCategoryType = Literal[
     "BACKDOOR", "CARD_STEALER", "COMMAND_AND_CONTROL", "DROP_SITE", "EXPLOIT_SITE", "KEYLOGGER"
 ]
@@ -1271,6 +1303,8 @@ PaginatorName = Literal[
     "list_invitations",
     "list_members",
     "list_organization_admin_accounts",
+    "list_provider_deployments",
+    "list_provider_tenants",
     "list_security_control_definitions",
     "list_standards_control_associations",
 ]

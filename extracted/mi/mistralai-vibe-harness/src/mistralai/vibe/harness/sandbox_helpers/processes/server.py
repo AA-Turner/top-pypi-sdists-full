@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import cast
 
 from ..path_policy import native_path_spelling
+from ..process_tree import PROCESS_SERVER_PARENT_ENV
 from .backend import ProcessBackend, ProcessHandle
 
 if os.name == "nt":
@@ -81,6 +82,7 @@ _FINISHED_STDERR_TAILS = 64
 # The bundled helper has only the standard library. The client sends the daemon's stderr to
 # the `server.log` file in its state directory.
 logger = logging.getLogger(__name__)
+_STRIPPED_BASE_ENV_KEYS = frozenset({PROCESS_SERVER_TOKEN_ENV, PROCESS_SERVER_PARENT_ENV})
 
 
 class ProcessServer:
@@ -292,7 +294,18 @@ class ProcessServer:
         if "\0" in command or "\0" in cwd:
             raise ProcessProtocolError("invalid_request", "command and cwd must not contain NUL")
         env = _string_mapping(payload.get("env", {}), "env")
-        _validate_subprocess_text(command, cwd, env)
+        base_env: dict[str, str] | None = None
+        if "baseEnv" in payload:
+            if env_base == "clean":
+                raise ProcessProtocolError(
+                    "invalid_request", "baseEnv cannot be combined with envBase clean"
+                )
+            base_env = {
+                k: v
+                for k, v in _string_mapping(payload["baseEnv"], "baseEnv").items()
+                if k.upper() not in _STRIPPED_BASE_ENV_KEYS
+            }
+        _validate_subprocess_text(command, cwd, env, base_env)
         record: JsonObject = {
             "processId": process_id,
             "command": command,
@@ -344,6 +357,7 @@ class ProcessServer:
                 command_environment=command_environment,
                 cwd=cwd,
                 env=env,
+                base_env=base_env,
                 env_base=env_base,
                 stdio=stdio,
             )
@@ -1206,14 +1220,20 @@ def _string_mapping(value: object, name: str) -> dict[str, str]:
     return result
 
 
-def _validate_subprocess_text(command: str, cwd: str, env: dict[str, str]) -> None:
+def _validate_subprocess_text(
+    command: str, cwd: str, env: dict[str, str], base_env: dict[str, str] | None = None
+) -> None:
     try:
-        for value in (command, cwd, *env.keys(), *env.values()):
-            value.encode("utf-8")
+        command.encode("utf-8")
+        cwd.encode("utf-8")
+        for mapping in (env,) if base_env is None else (env, base_env):
+            for key, value in mapping.items():
+                key.encode("utf-8")
+                value.encode("utf-8")
     except UnicodeEncodeError:
         raise ProcessProtocolError(
             "invalid_request",
-            "command, cwd, and env must contain valid Unicode",
+            "command, cwd, env, and baseEnv must contain valid Unicode",
         ) from None
 
 

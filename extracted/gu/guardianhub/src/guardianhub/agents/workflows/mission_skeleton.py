@@ -31,6 +31,7 @@ from . import budget_gate
 from guardianhub.agents import eval_selection
 from guardianhub.agents import governance
 from .constants import get_activity_options
+from .utils import failure_reason, with_unfinished_steps
 from guardianhub.config.settings import settings
 from guardianhub.models.template.agent_plan import MacroPlan, MissionRequest
 from guardianhub import get_logger
@@ -492,6 +493,36 @@ class SpecialistMissionWorkflow:
         except Exception as e:
             workflow.logger.warning(f"⚠️ [SCORES] gate scores not recorded: {type(e).__name__}: {e}")
 
+    async def _tactical_audit(self, request: MissionRequest, activity_name: Any, bundle: TacticalBundle) -> Any:
+        """The safety audit's report. While its model cannot be reached it is asked again after a wait
+        (runtime_gates.audit_retry_minutes); when the time is up the failed report is returned, and held."""
+        async def ask():
+            return await workflow.execute_activity(activity_name, arg=bundle,
+                                                   **get_activity_options(ActivityRoles.TACTICAL))
+
+        audit = await ask()
+        if not runtime_gates.audit_unavailable(audit) or not workflow.patched("risk-check-retry-v1"):
+            return audit
+        started, retries = workflow.now(), 0
+
+        def waited() -> float:
+            return (workflow.now() - started).total_seconds() / 60
+
+        await self._post_timeline(request, runtime_gates.audit_wait_event(0, 0, "waiting"))
+        while runtime_gates.audit_unavailable(audit):
+            minutes = runtime_gates.audit_retry_minutes(retries, waited(), request.metadata,
+                                                        workflow.random().random())
+            if minutes is None:
+                break
+            workflow.logger.warning(f"⏳ [TACTICAL] {request.session_id}: the model is not answering; "
+                                    f"audit retry {retries + 1} in {minutes:.0f} min")
+            await workflow.sleep(timedelta(minutes=minutes))
+            retries += 1
+            audit = await ask()
+        await self._post_timeline(request, runtime_gates.audit_wait_event(
+            retries, waited(), "gave_up" if runtime_gates.audit_unavailable(audit) else "answered"))
+        return audit
+
     async def _hold_for_risk_review(self, request: MissionRequest, decision: Any, risk_score: Any,
                                     justification: Any, error_message: str):
         """Adds the RISK_REVIEW gate and waits for its approver (gate_update_signal, through consent-management's
@@ -854,18 +885,14 @@ class SpecialistMissionWorkflow:
         workflow.logger.info(
             f"🛡️ [TACTICAL] Running safety audit | Risk threshold: {runtime_gates.thresholds(request.metadata)['hold_at']}")
 
-        audit = await workflow.execute_activity(
-            mapping[ActivityRoles.TACTICAL],
-            arg=TacticalBundle(
-                proposed_plan=request.macro_plan,
-                recon_intelligence=intelligence,
-                history_intelligence=past_lessons,
-                risk_threshold=runtime_gates.thresholds(request.metadata)["hold_at"],
-                metadata=request.metadata,
-                **request.technical_context
-            ),
-            **get_activity_options(ActivityRoles.TACTICAL)
-        )
+        audit = await self._tactical_audit(request, mapping[ActivityRoles.TACTICAL], TacticalBundle(
+            proposed_plan=request.macro_plan,
+            recon_intelligence=intelligence,
+            history_intelligence=past_lessons,
+            risk_threshold=runtime_gates.thresholds(request.metadata)["hold_at"],
+            metadata=request.metadata,
+            **request.technical_context
+        ))
 
         workflow.logger.info(f"Audit report : {audit}")
 
@@ -978,7 +1005,7 @@ class SpecialistMissionWorkflow:
             )
         except Exception as e:
             workflow.logger.error(f"❌ Child Workflow '{request.effective_intervention_workflow}' failed: {str(e)}")
-            mission_outcome = TacticalExecutionReport(status="FAILED", error_message=str(e))
+            mission_outcome = {"status": "FAILED", "error": failure_reason(e), "step_reports": []}
         else:
             workflow.logger.info(
                 f"✅ [INTERVENTION] Child workflow completed | Status: {getattr(mission_outcome, 'status', mission_outcome.get('status', 'Unknown') if isinstance(mission_outcome, dict) else 'Unknown')}"
@@ -988,6 +1015,13 @@ class SpecialistMissionWorkflow:
             execution_results = mission_outcome.get("step_reports", [])
         else:
             execution_results = getattr(mission_outcome, "step_reports", [])
+
+        # An intervention that stopped early reports only the steps it finished: count the others as not attained
+        if workflow.patched("intervention-stopped-v1"):
+            stopped = (mission_outcome.get if isinstance(mission_outcome, dict)
+                       else lambda key: getattr(mission_outcome, key, None))
+            execution_results = with_unfinished_steps(execution_results, _plan_steps(request.macro_plan),
+                                                      stopped("status"), stopped("error"))
 
         # =====================================================================
         # 7. 📖 DEBRIEF: Narrative Synthesis (Avatar: Rama)

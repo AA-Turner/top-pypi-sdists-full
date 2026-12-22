@@ -195,6 +195,16 @@ class CreateSetupIntentResponse(_message.Message):
     client_secret: str
     def __init__(self, client_secret: _Optional[str] = ...) -> None: ...
 
+class CompleteSetupIntentRequest(_message.Message):
+    __slots__ = ("setup_intent_id",)
+    SETUP_INTENT_ID_FIELD_NUMBER: _ClassVar[int]
+    setup_intent_id: str
+    def __init__(self, setup_intent_id: _Optional[str] = ...) -> None: ...
+
+class CompleteSetupIntentResponse(_message.Message):
+    __slots__ = ()
+    def __init__(self) -> None: ...
+
 class SetDefaultPaymentMethodRequest(_message.Message):
     __slots__ = ("payment_method_id",)
     PAYMENT_METHOD_ID_FIELD_NUMBER: _ClassVar[int]

@@ -28,6 +28,13 @@ d = { 'settings': { 'branch': 'main',
                                       'fasttransport.errors.APIError': ('api/errors.html#apierror', 'fasttransport/errors.py'),
                                       'fasttransport.errors.APIError.with_context': ( 'api/errors.html#apierror.with_context',
                                                                                       'fasttransport/errors.py'),
+                                      'fasttransport.errors.ContextWindowExceededError': ( 'api/errors.html#contextwindowexceedederror',
+                                                                                           'fasttransport/errors.py'),
+                                      'fasttransport.errors.model_error': ('api/errors.html#model_error', 'fasttransport/errors.py'),
+                                      'fasttransport.errors.retry_model_call': ( 'api/errors.html#retry_model_call',
+                                                                                 'fasttransport/errors.py'),
+                                      'fasttransport.errors.retry_model_stream': ( 'api/errors.html#retry_model_stream',
+                                                                                   'fasttransport/errors.py'),
                                       'fasttransport.errors.api_error_from_event': ( 'api/errors.html#api_error_from_event',
                                                                                      'fasttransport/errors.py')}}}
 

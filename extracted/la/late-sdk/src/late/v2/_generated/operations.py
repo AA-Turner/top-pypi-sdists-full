@@ -3131,6 +3131,10 @@ OPERATIONS: dict[str, OperationSpec] = {
         method="GET",
         path="/creator-campaigns/{campaignId}/participants/{participantId}",
     ),
+    "updateCreatorCampaignParticipant": OperationSpec(
+        method="PATCH",
+        path="/creator-campaigns/{campaignId}/participants/{participantId}",
+    ),
     "approveCreatorCampaignParticipant": OperationSpec(
         method="POST",
         path="/creator-campaigns/{campaignId}/participants/{participantId}/approve",
@@ -3154,6 +3158,11 @@ OPERATIONS: dict[str, OperationSpec] = {
     "resendCreatorCampaignInvite": OperationSpec(
         method="POST",
         path="/creator-campaigns/{campaignId}/participants/{participantId}/resend-invite",
+        idempotency_required=True,
+    ),
+    "rotateCreatorCampaignParticipantToken": OperationSpec(
+        method="POST",
+        path="/creator-campaigns/{campaignId}/participants/{participantId}/rotate-token",
         idempotency_required=True,
     ),
     "moveCreatorCampaignParticipant": OperationSpec(
@@ -3319,6 +3328,13 @@ OPERATIONS: dict[str, OperationSpec] = {
     "startCreatorPortalConnection": OperationSpec(
         method="POST", path="/creator-portal/{token}/connections"
     ),
+    "getCreatorPortalConnection": OperationSpec(
+        method="GET", path="/creator-portal/{token}/connections/{connectionId}"
+    ),
+    "completeCreatorPortalConnection": OperationSpec(
+        method="POST",
+        path="/creator-portal/{token}/connections/{connectionId}/complete",
+    ),
     "removeCreatorPortalAccount": OperationSpec(
         method="DELETE", path="/creator-portal/{token}/accounts/{accountId}"
     ),
@@ -3442,6 +3458,12 @@ OPERATIONS: dict[str, OperationSpec] = {
     ),
     "getContentRetention": OperationSpec(method="GET", path="/content-retention"),
     "updateContentRetention": OperationSpec(method="PATCH", path="/content-retention"),
+    "getNotificationSettings": OperationSpec(
+        method="GET", path="/notification-settings"
+    ),
+    "updateNotificationSettings": OperationSpec(
+        method="PATCH", path="/notification-settings"
+    ),
     "listApiKeys": OperationSpec(method="GET", path="/api-keys", cursor="query"),
     "createApiKey": OperationSpec(method="POST", path="/api-keys"),
     "getApiKey": OperationSpec(method="GET", path="/api-keys/{keyId}"),
@@ -3538,6 +3560,12 @@ OPERATIONS: dict[str, OperationSpec] = {
     "updateWorkspaceAdChangeApproval": OperationSpec(
         method="PATCH", path="/workspaces/{workspaceId}/ad-change-approval"
     ),
+    "getWorkspaceNotificationSettings": OperationSpec(
+        method="GET", path="/workspaces/{workspaceId}/notification-settings"
+    ),
+    "updateWorkspaceNotificationSettings": OperationSpec(
+        method="PATCH", path="/workspaces/{workspaceId}/notification-settings"
+    ),
     "listPosts": OperationSpec(method="GET", path="/posts", cursor="query"),
     "createPost": OperationSpec(
         method="POST", path="/posts", idempotency_required=True
@@ -3607,6 +3635,15 @@ OPERATIONS: dict[str, OperationSpec] = {
         path="/profiles/{profileId}",
         idempotency_required=True,
         job=True,
+    ),
+    "setupProfilePayoutCard": OperationSpec(
+        method="POST", path="/profiles/{profileId}/payout-card/setup"
+    ),
+    "getProfilePayoutCard": OperationSpec(
+        method="GET", path="/profiles/{profileId}/payout-card"
+    ),
+    "deleteProfilePayoutCard": OperationSpec(
+        method="DELETE", path="/profiles/{profileId}/payout-card"
     ),
     "getProfileWorkspaceMoveOptions": OperationSpec(
         method="GET", path="/profiles/{profileId}/workspace-move-options"

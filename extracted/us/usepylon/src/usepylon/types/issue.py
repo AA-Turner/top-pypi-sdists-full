@@ -7,11 +7,12 @@ import pydantic
 from ..core.pydantic_utilities import IS_PYDANTIC_V2, UniversalBaseModel
 from .active_time_by_user import ActiveTimeByUser
 from .csat_response import CsatResponse
-from .custom_field_value import CustomFieldValue
 from .external_incident import ExternalIncident
 from .external_issue import ExternalIssue
 from .google_chat_info import GoogleChatInfo
+from .issue_ai_agent import IssueAiAgent
 from .issue_chat_widget_info import IssueChatWidgetInfo
+from .issue_custom_field_value import IssueCustomFieldValue
 from .microsoft_teams_info import MicrosoftTeamsInfo
 from .mini_account import MiniAccount
 from .mini_contact import MiniContact
@@ -24,7 +25,7 @@ from .team_sla import TeamSla
 
 
 class Issue(UniversalBaseModel):
-    account: typing.Optional[MiniAccount] = None
+    account: typing.Optional[MiniAccount] = pydantic.Field(...)
     active_time_by_user: typing.Optional[typing.List[ActiveTimeByUser]] = pydantic.Field(default=None)
     """
     Active time spent on the issue broken down per user, if any.
@@ -35,7 +36,8 @@ class Issue(UniversalBaseModel):
     The total active time spent on the issue in seconds, if any. Equals the sum of the per-user active time.
     """
 
-    assignee: typing.Optional[MiniUser] = None
+    ai_agent: typing.Optional[IssueAiAgent] = None
+    assignee: typing.Optional[MiniUser] = pydantic.Field(...)
     attachment_urls: typing.Optional[typing.List[str]] = pydantic.Field(default=None)
     """
     The attachment URLs attached to this issue, if any. Signed download URLs. Fetch with a plain GET, no Authorization header.
@@ -92,7 +94,7 @@ class Issue(UniversalBaseModel):
     The CSAT responses of the issue, if any.
     """
 
-    custom_fields: typing.Optional[typing.Dict[str, typing.Optional[CustomFieldValue]]] = pydantic.Field(default=None)
+    custom_fields: typing.Dict[str, IssueCustomFieldValue] = pydantic.Field()
     """
     Custom field values associated with the issue.
     """
@@ -117,7 +119,7 @@ class Issue(UniversalBaseModel):
     The external issues associated with the issue, if any.
     """
 
-    first_resolution_time: typing.Optional[dt.datetime] = pydantic.Field(default=None)
+    first_resolution_time: typing.Optional[dt.datetime] = pydantic.Field(...)
     """
     The time of the first resolution of the issue, if any. Frozen at the issue's first resolution and never updated on reopen/re-resolve.
     """
@@ -129,7 +131,12 @@ class Issue(UniversalBaseModel):
 
     first_response_breach_time: typing.Optional[dt.datetime] = pydantic.Field(default=None)
     """
-    The time by which the issue's first response SLA will breach, if any. Only present for issues with an active first response SLA.
+    The time at which the issue's first response SLA breaches (or breached), if any. Omitted once the SLA is met on time.
+    """
+
+    first_response_breached: typing.Optional[bool] = pydantic.Field(default=None)
+    """
+    Whether the issue's first response SLA breached, evaluated from the SLA record. Present whenever the issue has a non-canceled first response SLA (`true` if breached, `false` if met on time or still within target). Can differ from the `is_first_response_breach` search filter when an SLA policy is applied after first response.
     """
 
     first_response_resolving_user_id: typing.Optional[str] = pydantic.Field(default=None)
@@ -142,7 +149,7 @@ class Issue(UniversalBaseModel):
     The time in seconds it took for the first response to the issue, if any.
     """
 
-    first_response_time: typing.Optional[dt.datetime] = pydantic.Field(default=None)
+    first_response_time: typing.Optional[dt.datetime] = pydantic.Field(...)
     """
     The time of the first response to the issue, if any.
     """
@@ -159,9 +166,19 @@ class Issue(UniversalBaseModel):
     Whether this issue is an issue group.
     """
 
-    latest_message_time: typing.Optional[dt.datetime] = pydantic.Field(default=None)
+    latest_customer_message_time: typing.Optional[dt.datetime] = pydantic.Field(default=None)
+    """
+    The time of the latest customer message on the issue, if any.
+    """
+
+    latest_message_time: typing.Optional[dt.datetime] = pydantic.Field(...)
     """
     The time of the latest message in the issue, if any.
+    """
+
+    latest_vendor_message_time: typing.Optional[dt.datetime] = pydantic.Field(default=None)
+    """
+    The time of the latest vendor message on the issue, if any.
     """
 
     link: str = pydantic.Field()
@@ -182,7 +199,12 @@ class Issue(UniversalBaseModel):
     """
 
     parent_issue_group: typing.Optional[MiniIssue] = None
-    requester: typing.Optional[MiniContact] = None
+    reopened: bool = pydantic.Field()
+    """
+    Whether the issue has ever been reopened after being resolved.
+    """
+
+    requester: typing.Optional[MiniContact] = pydantic.Field(...)
     resolution_assignee_id_at_breach: typing.Optional[str] = pydantic.Field(default=None)
     """
     The ID of the user the issue was assigned to when its resolution SLA breached, if it breached.
@@ -190,7 +212,12 @@ class Issue(UniversalBaseModel):
 
     resolution_breach_time: typing.Optional[dt.datetime] = pydantic.Field(default=None)
     """
-    The time by which the issue's resolution SLA will breach, if any. Only present for open issues with an active resolution SLA.
+    The time at which the issue's resolution SLA breaches (or breached), if any. Omitted once the SLA is met on time.
+    """
+
+    resolution_breached: typing.Optional[bool] = pydantic.Field(default=None)
+    """
+    Whether the issue's resolution SLA breached, evaluated from the SLA record. Present whenever the issue has a non-canceled resolution SLA (`true` if breached, `false` if met on time or still within target). Can differ from the `is_resolution_breach` search filter when an SLA policy is applied after resolution.
     """
 
     resolution_resolving_user_id: typing.Optional[str] = pydantic.Field(default=None)
@@ -203,7 +230,7 @@ class Issue(UniversalBaseModel):
     The time in seconds it took for the issue to be resolved, if any.
     """
 
-    resolution_time: typing.Optional[dt.datetime] = pydantic.Field(default=None)
+    resolution_time: typing.Optional[dt.datetime] = pydantic.Field(...)
     """
     The time of the resolution of the issue, if any.
     """
@@ -226,12 +253,12 @@ class Issue(UniversalBaseModel):
     The state of the issue. Standard values are `new`, `waiting_on_you`, `waiting_on_customer`, `on_hold`, and `closed`; custom status slugs are also supported.
     """
 
-    tags: typing.Optional[typing.List[str]] = pydantic.Field(default=None)
+    tags: typing.List[str] = pydantic.Field()
     """
     Tags associated with the issue.
     """
 
-    team: typing.Optional[MiniTeam] = None
+    team: typing.Optional[MiniTeam] = pydantic.Field(...)
     team_slas: typing.Optional[typing.List[TeamSla]] = pydantic.Field(default=None)
     """
     The team-scoped SLAs on the issue, if any. One entry per team, mirroring the issue-level first response and resolution SLA fields.

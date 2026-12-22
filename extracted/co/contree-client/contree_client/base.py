@@ -50,6 +50,7 @@ from .models import (
     NetworkPolicyCIDRRule,
     NetworkPolicyDomainRule,
     NetworkPolicyListResponse,
+    NetworkPolicySNIRule,
     NetworkPolicyTag,
     OperationEvent,
     OperationResponse,
@@ -657,8 +658,6 @@ class ContreeSyncClient(ContreeClientBase, ABC):
 
         Returns policies in your namespace and the shared namespace. Deleted
         policies are excluded.
-        Reusing or restoring a policy does not change its creation time or
-        listing position.
         Each entry contains the policy UUID, creation timestamp, accessible
         tags, and a summary
         with the number of IP rules. Tags are sorted by name. Your tag takes
@@ -724,6 +723,7 @@ class ContreeSyncClient(ContreeClientBase, ABC):
         *,
         cidrs: list[NetworkPolicyCIDRRule] | EllipsisType = ...,
         domains: list[NetworkPolicyDomainRule] | EllipsisType = ...,
+        sni: list[NetworkPolicySNIRule] | EllipsisType = ...,
     ) -> NetworkPolicy:
         """Create a network policy.
 
@@ -732,20 +732,23 @@ class ContreeSyncClient(ContreeClientBase, ABC):
         new policy to change them.
         The response contains the normalized rules.
 
-        Equivalent normalized policies in the same namespace reuse the same
-        UUID, including
-        concurrent requests. The UUID is UUIDv5 derived from the namespace and
-        the normalized policy hash.
-        Submitting a deleted policy again restores it without restoring its
-        former tags.
+        If the normalized rules match an existing policy in the caller's
+        namespace, the response
+        may reuse that policy's UUID.
+        If a deleted policy is reused, it is restored without its former tags.
 
         Args:
             cidrs: CIDR permissions. Omitted or empty means no CIDR
                 permissions.
             domains: Domain permissions. Omitted or empty means no domain
                 permissions.
+            sni: Lease-provisioned TLS server-name rules that enable
+                mandatory passthrough filtering on TCP port 443; requires
+                the NetD SNI proxy.
         """
-        spec = operations.build_create_network_policy(cidrs=cidrs, domains=domains)
+        spec = operations.build_create_network_policy(
+            cidrs=cidrs, domains=domains, sni=sni
+        )
         self.log_request(spec)
         response = self.call(spec)
         self.log_response(spec, response)
@@ -1245,10 +1248,12 @@ class ContreeSyncClient(ContreeClientBase, ABC):
         command: str | None | EllipsisType = ...,
         keep_alive: bool | EllipsisType = ...,
         disposable: bool | EllipsisType = ...,
+        swap: bool | EllipsisType = ...,
+        swap_ratio: float | EllipsisType = ...,
         hostname: str | EllipsisType = ...,
         args: list[str] | None | EllipsisType = ...,
         shell: bool | EllipsisType = ...,
-        env: dict[str, str] | None | EllipsisType = ...,
+        env: dict[str, str | None] | None | EllipsisType = ...,
         preserve_env: bool | EllipsisType = ...,
         preserve_cwd: bool | EllipsisType = ...,
         cwd: str | EllipsisType = ...,
@@ -1284,6 +1289,11 @@ class ContreeSyncClient(ContreeClientBase, ABC):
             The ``env`` field overrides inherited values; null removes a
             variable and an empty string keeps it present.
 
+          * Environment names must be nonempty and contain neither ``=`` nor
+            NUL. Other names are accepted.
+          * Command, arguments, cwd, and environment values must not contain
+            NUL. Binary stdin remains supported.
+
         Args:
             command: Command to execute. With shell=true, use a shell
                 expression; otherwise, use an executable path. An omitted,
@@ -1293,7 +1303,9 @@ class ContreeSyncClient(ContreeClientBase, ABC):
                 A nonempty command is required when args are nonempty.
                 Whitespace counts as a nonempty command. Stored metadata and
                 responses normalize an omitted or null command to an empty
-                string. Example: ``/bin/app``.
+                string. NUL is rejected. Direct relative paths and relative
+                PATH entries resolve against the effective cwd. Example:
+                ``/bin/app``.
             keep_alive: Keep the instance available for subprocess requests
                 without starting a primary process. True rejects a nonempty
                 command or nonempty args. An empty command and empty args
@@ -1301,14 +1313,19 @@ class ContreeSyncClient(ContreeClientBase, ABC):
                 stored, even when the request sets false. The instance
                 timeout still limits its lifetime. Subprocess requests
                 continue to require a command.
-            disposable: Creates a disposable execution environment no any
-                state will be saved.
+            disposable: Discard root filesystem changes when the instance
+                stops. Guest fsync() does not guarantee that these writes
+                survive a host crash.
+            swap: Enable compressed RAM swap inside the guest VM.
+            swap_ratio: Logical swap capacity as a fraction of usable guest
+                RAM. Applies when swap is true.
             hostname: Hostname to set when execution. Example:
                 ``container-name``.
             args: Arguments to pass to the command if shell is false.
                 Omitted or null args normalize to an empty list. Nonempty
                 args require a nonempty command and cannot be combined with
-                keep_alive=true. Example: ``["arg1","arg2"]``.
+                keep_alive=true. NUL is rejected, including in ignored args.
+                Example: ``["arg1","arg2"]``.
             shell: Whether to run the command through a shell. If ``true``,
                 the command must be a shell expression and all values from
                 args will be ignored. If ``false``, the command field must
@@ -1320,7 +1337,10 @@ class ContreeSyncClient(ContreeClientBase, ABC):
                 Omitted keys retain their inherited values. A null value
                 removes a variable; an empty string keeps it present with an
                 empty value. Omitting env or setting the whole field to null
-                applies no overrides. Example:
+                applies no overrides. Names must be nonempty and contain
+                neither '=' nor NUL; other names are accepted. Values must
+                not contain NUL. Invalid input returns HTTP 422 before
+                metadata is saved. Example:
                 ``{"KEY1":"value1","KEY2":"value2"}``.
             preserve_env: Preserve environment variables in resulting image
                 after execution. When ``true``, the image's existing
@@ -1341,10 +1361,11 @@ class ContreeSyncClient(ContreeClientBase, ABC):
                 image.
             cwd: Path to the working directory, must be absolute or a
                 special value the empty string. It means the default working
-                directory of the image or server default will be used. If
-                field is omitted it will be set to the empty string. The
-                directory will be created automatically if it does not
-                exist. Example: ``/app``.
+                directory of the image or server default will be used. NUL
+                is rejected before metadata is saved. If field is omitted it
+                will be set to the empty string. The directory will be
+                created automatically if it does not exist. Example:
+                ``/app``.
             uid: User ID to run the process as. Example: ``0``.
             gid: Group ID to run the process as. Example: ``0``.
             timeout: Guest execution timeout in seconds, always passed to
@@ -1368,6 +1389,8 @@ class ContreeSyncClient(ContreeClientBase, ABC):
             command=command,
             keep_alive=keep_alive,
             disposable=disposable,
+            swap=swap,
+            swap_ratio=swap_ratio,
             hostname=hostname,
             args=args,
             shell=shell,
@@ -1779,7 +1802,7 @@ class ContreeSyncClient(ContreeClientBase, ABC):
         resources_limits: ProcessResourcesLimits | EllipsisType = ...,
         args: list[str] | EllipsisType = ...,
         shell: bool | EllipsisType = ...,
-        env: dict[str, str] | None | EllipsisType = ...,
+        env: dict[str, str | None] | None | EllipsisType = ...,
         cwd: str | None | EllipsisType = ...,
         uid: int | None | EllipsisType = ...,
         gid: int | None | EllipsisType = ...,
@@ -1794,15 +1817,17 @@ class ContreeSyncClient(ContreeClientBase, ABC):
         VM: this endpoint requires a running operation (EXECUTING or
         ASSIGNED) and reuses the existing VM.
 
-        The body is an ``ExecSpec`` — process-execution fields only.
-        VM-level concerns (``image``, ``hostname``,
-        ``files``, ``disposable``, ``preserve_env``) are not
-        accepted here; they were set when the parent operation was
-        created.
+        The body is an ``ExecSpec`` with process-execution fields.
+        Set VM-level fields (``image``, ``hostname``, ``files``, ``disposable``,
+        ``preserve_env``, ``swap``, ``swap_ratio``) when creating the operation.
 
         The command must be a nonempty string, including when ``shell=true``.
         Omitted, null, or empty commands and any supplied ``keep_alive`` field
         return 400 before the worker receives a spawn request.
+
+        If the command arguments or environment exceed the guest exec limit,
+        the endpoint returns HTTP 400. Pass large scripts or data through
+        stdin or a file.
 
         An omitted or null ``resources_limits.cpu`` inherits the operation's
         CPU limit. A CPU value above that limit returns 400.
@@ -1815,6 +1840,8 @@ class ContreeSyncClient(ContreeClientBase, ABC):
         accepted for a subprocess. Limits cannot be changed through this
         API. Guest root can modify limits; these limits do not
         provide security isolation between processes in one VM.
+        Set ``resources_limits.swap`` to false to disable swap for this process
+        tree. By default the tree can use swap when the operation enables it.
 
         The required permission follows the parent instance:
         ``SPAWN_DISPOSABLE`` when it was spawned with ``disposable=true``,
@@ -1832,10 +1859,12 @@ class ContreeSyncClient(ContreeClientBase, ABC):
             command: Required nonempty command for a subprocess. With
                 shell=true, use a shell expression; otherwise, use a path to
                 an executable. Subprocess requests reject the keep_alive
-                field, including false and null values. Example:
-                ``/bin/app``.
-            args: Arguments to pass to the command if shell is set to false.
-                Example: ``["arg1","arg2"]``.
+                field, including false and null values. NUL is rejected.
+                Direct relative paths and relative PATH entries resolve
+                against the effective cwd. Example: ``/bin/app``.
+            args: Arguments to pass to the command if shell is false. NUL is
+                rejected, including in ignored args. Example:
+                ``["arg1","arg2"]``.
             shell: Run command through a shell expression; args are ignored
                 when shell is true.
             env: Environment overrides for the child process. Image-defined
@@ -1843,12 +1872,20 @@ class ContreeSyncClient(ContreeClientBase, ABC):
                 Omitted keys retain their inherited values. A null value
                 removes a variable; an empty string keeps it present with an
                 empty value. Omitting env or setting the whole field to null
-                applies no overrides.
+                applies no overrides. Names must be nonempty and contain
+                neither '=' nor NUL; other names are accepted. Values must
+                not contain NUL. Invalid input returns HTTP 422 before
+                execution.
             cwd: Working directory. Omission or null inherits the keep-alive
                 instance's resolved working directory; otherwise, it uses
                 the image or server default. An explicit empty string
                 selects the image or server default even inside a keep-alive
-                instance.
+                instance. An explicit working directory longer than 4095
+                UTF-8 bytes returns HTTP 400. Invalid directory paths or
+                access denials under the subprocess's UID/GID return HTTP
+                422 with the resolved directory and reason. Internal
+                filesystem errors remain HTTP 502. NUL is rejected before
+                execution.
             uid: User ID for the subprocess. Omission or null inherits the
                 keep-alive instance's user ID, or uses zero in an ordinary
                 instance. An explicit zero overrides inheritance.
@@ -1925,15 +1962,40 @@ class ContreeSyncClient(ContreeClientBase, ABC):
     ) -> None:
         """Kill one subprocess.
 
-        Sends a signal to the process group of ``spid`` inside the
-        running instance.  Without the ``signal`` parameter the group
-        gets SIGKILL.  Termination is observable, not returned: the
+        Sends a signal to a command ``spid`` inside the running instance. The
+        default
+        SIGKILL terminates its entire command cgroup subtree, including
+        detached descendants. SIGTERM is queued to a frozen snapshot of that
+        subtree, then the previous freeze state is restored.
+        Other signals retain process-group scope and require a live command
+        handle.
+
+        A process can handle or ignore SIGTERM. Sending SIGTERM starts no
+        escalation timer while the command leader is alive. Processes created by
+        signal handlers after dispatch are outside the snapshot. A previously
+        frozen cgroup stays frozen.
+
+        When the command leader exits, including in response to SIGTERM, the
+        guest closes stdin. If the command's cgroup still has descendants, the
+        guest sends SIGTERM unless it already sent it. Descendants have up to
+        one second from the first successful TERM dispatch to exit. If that
+        deadline has passed when the leader exits, the guest sends SIGKILL
+        immediately. Otherwise it waits until the cgroup is empty or the
+        deadline
+        expires, then sends SIGKILL to any survivors. If TERM dispatch fails,
+        the guest attempts SIGKILL immediately. It drains stdout and stderr and
+        reports the leader's exit status.
+
+        Termination is observable, not returned: the leader's
         ``exit`` event lands in the event log and
         ``GET /operations/{operationId}/subprocesses/{spid}`` reports
         the terminal ``state`` (``signal`` set, ``exit_code`` -1 when killed).
 
-        Killing ``spid=1`` (the main process) effectively ends the
-        operation, like letting the command fail.
+        Killing ``spid=1`` (the main process) ends the operation. In keep-alive
+        mode, ``spid=1`` is the lifecycle root: TERM or KILL requests VM
+        shutdown,
+        which forcibly stops remaining commands. The command SIGTERM snapshot
+        behavior above does not apply to this lifecycle root.
 
         Args:
             operation_id: The ID of the operation Example:
@@ -1962,17 +2024,22 @@ class ContreeSyncClient(ContreeClientBase, ABC):
     ) -> None:
         """Write to a subprocess's stdin and/or close it.
 
-        Writes a chunk to the stdin of a live process inside the
+        Writes a chunk to a subprocess's stdin or closes it inside a
         running instance — ``spid=1`` targets the main process, ``≥2`` the
-        exec'd children.  Requires the process to have been started
-        with ``stdin.close=false``; otherwise its pipe is already at EOF
-        and the call returns 409.
+        exec'd children. Nonempty writes require an open stdin pipe:
+        start the process with ``stdin.close=false`` and do not close it
+        before writing. A nonempty write to a closed pipe returns 409.
 
         ``close=true`` (the default) signals EOF after writing ``value``;
         an empty ``value`` with ``close=true`` just closes the pipe.  A
         client that serializes its own requests gets ordered writes;
         concurrent requests to the same spid are safe but their order
         is unspecified.
+
+        The guest closes stdin when the command leader exits. While the SPID
+        remains registered, a close-only request on a closed pipe returns 204
+        and a nonempty write returns 409. Both requests return 404 after
+        cleanup.
 
         A 504 means the guest write timed out mid-call — the chunk may
         or may not have been delivered (e.g. the process stopped
@@ -2031,9 +2098,28 @@ class ContreeSyncClient(ContreeClientBase, ABC):
         With unpack omitted or false, path is the full destination filename.
         Missing parent directories are created. The file is published atomically
         after
-        transfer and SHA256 verification. The new file has mode 0644 and is
-        owned by the guest runtime user. With replace true, an existing leaf
-        symlink is replaced.
+        transfer and SHA256 verification. New files use creation mode 0644 and
+        filesystem
+        creation defaults, including the parent directory's set-group-ID and
+        default ACL.
+        With replace true, replacing an existing regular file preserves its UID,
+        GID,
+        full mode bits (07777, including set-user-ID, set-group-ID and sticky),
+        and access ACL.
+        File capabilities, other extended attributes and timestamps are not
+        copied.
+        Preserved metadata is applied before publication. If it cannot be read
+        or applied,
+        the upload fails without replacing the original file; metadata defaults
+        are not a fallback.
+        An existing leaf symlink is replaced without following it. Replacing a
+        hardlink creates
+        an independent inode; other links and existing open descriptors retain
+        the old inode.
+        Detected target changes before publication return 409. This check is not
+        an atomic
+        compare-and-swap against concurrent guest writers and does not provide a
+        filesystem snapshot.
         Directories and special files are not regular file destinations.
 
         With unpack true, path is the destination directory. Supports tar,
@@ -2044,6 +2130,8 @@ class ContreeSyncClient(ContreeClientBase, ABC):
         JSON
         request and never controls extraction.
 
+        Archive extraction and merge use the metadata policy below,
+        independently of raw file replacement.
         Extraction accepts regular files, directories, symlinks and hardlinks to
         regular files already extracted in the staging tree. Parent symlinks
         inside that tree are
@@ -2276,6 +2364,9 @@ class ContreeSyncClient(ContreeClientBase, ABC):
         upfront. Served as an attachment, ``filename`` is the path with ``/``
         replaced
         by ``_`` plus ``.tar`` (e.g. ``/bin/true`` -> ``bin_true.tar``).
+        If that encoded name exceeds the HTTP header size budget, the suggested
+        download name uses only the final path component plus ``.tar``. This
+        fallback changes only the download name; archive entries stay the same.
         Requires LIST and the permission used to start this instance.
         Contents do not enter operation events. Reads do not form a snapshot.
         Traversal skips procfs and sysfs and preserves descendant symlinks.
@@ -2422,6 +2513,9 @@ class ContreeSyncClient(ContreeClientBase, ABC):
         upfront. Served as an attachment, ``filename`` is the path with ``/``
         replaced
         by ``_`` plus ``.tar`` (e.g. ``/bin/true`` -> ``bin_true.tar``).
+        If that encoded name exceeds the HTTP header size budget, the suggested
+        download name uses only the final path component plus ``.tar``. This
+        fallback changes only the download name; archive entries stay the same.
 
         Args:
             image_uuid: The UUID of the image to inspect Example:
@@ -2529,9 +2623,12 @@ class ContreeSyncClient(ContreeClientBase, ABC):
         procfs, sysfs, devices, sockets, and FIFOs are not searched.
         Requires LIST and the permission used to start this instance.
         Searches have a 10-second budget per root and permit two concurrent
-        searches per instance. Reaching the time, depth, or result limit sets
-        ``truncated``. Context lines count towards ``max_total``. Display text
-        is
+        searches per instance. Reaching the time, depth, or total result limit
+        sets
+        ``truncated``. The per-file ``max_count`` limit does not set this flag,
+        even when
+        more matching lines remain in a file. Context lines count towards
+        ``max_total``. Display text is
         limited to 4096 bytes per line; matching can continue beyond this
         window.
 
@@ -2548,7 +2645,9 @@ class ContreeSyncClient(ContreeClientBase, ABC):
                 ``/etc``.
             glob: Glob to filter files (ripgrep -g semantics, "!" negates).
                 May be repeated. Example: ``*.conf``.
-            max_count: Maximum matches per file (hard cap 10000).
+            max_count: Maximum matches per file (hard cap 10000). Reaching
+                this limit does not set truncated, even when the file
+                contains more matches.
             max_total: Maximum total matches across all files (default 1000,
                 hard cap 10000).
             case: Case sensitivity mode.
@@ -2622,7 +2721,9 @@ class ContreeSyncClient(ContreeClientBase, ABC):
                 all paths. Defaults to the rootfs root. Example: ``/etc``.
             glob: Glob to filter files (ripgrep -g semantics, "!" negates).
                 May be repeated. Example: ``*.conf``.
-            max_count: Maximum matches per file (hard cap 10000).
+            max_count: Maximum matches per file (hard cap 10000). Reaching
+                this limit does not set truncated, even when the file
+                contains more matches.
             max_total: Maximum total matches across all files (default 1000,
                 hard cap 10000).
             case: Case sensitivity mode.
@@ -3100,8 +3201,6 @@ class ContreeAsyncClient(ContreeClientBase, ABC):
 
         Returns policies in your namespace and the shared namespace. Deleted
         policies are excluded.
-        Reusing or restoring a policy does not change its creation time or
-        listing position.
         Each entry contains the policy UUID, creation timestamp, accessible
         tags, and a summary
         with the number of IP rules. Tags are sorted by name. Your tag takes
@@ -3167,6 +3266,7 @@ class ContreeAsyncClient(ContreeClientBase, ABC):
         *,
         cidrs: list[NetworkPolicyCIDRRule] | EllipsisType = ...,
         domains: list[NetworkPolicyDomainRule] | EllipsisType = ...,
+        sni: list[NetworkPolicySNIRule] | EllipsisType = ...,
     ) -> NetworkPolicy:
         """Create a network policy.
 
@@ -3175,20 +3275,23 @@ class ContreeAsyncClient(ContreeClientBase, ABC):
         new policy to change them.
         The response contains the normalized rules.
 
-        Equivalent normalized policies in the same namespace reuse the same
-        UUID, including
-        concurrent requests. The UUID is UUIDv5 derived from the namespace and
-        the normalized policy hash.
-        Submitting a deleted policy again restores it without restoring its
-        former tags.
+        If the normalized rules match an existing policy in the caller's
+        namespace, the response
+        may reuse that policy's UUID.
+        If a deleted policy is reused, it is restored without its former tags.
 
         Args:
             cidrs: CIDR permissions. Omitted or empty means no CIDR
                 permissions.
             domains: Domain permissions. Omitted or empty means no domain
                 permissions.
+            sni: Lease-provisioned TLS server-name rules that enable
+                mandatory passthrough filtering on TCP port 443; requires
+                the NetD SNI proxy.
         """
-        spec = operations.build_create_network_policy(cidrs=cidrs, domains=domains)
+        spec = operations.build_create_network_policy(
+            cidrs=cidrs, domains=domains, sni=sni
+        )
         self.log_request(spec)
         response = await self.call(spec)
         self.log_response(spec, response)
@@ -3692,10 +3795,12 @@ class ContreeAsyncClient(ContreeClientBase, ABC):
         command: str | None | EllipsisType = ...,
         keep_alive: bool | EllipsisType = ...,
         disposable: bool | EllipsisType = ...,
+        swap: bool | EllipsisType = ...,
+        swap_ratio: float | EllipsisType = ...,
         hostname: str | EllipsisType = ...,
         args: list[str] | None | EllipsisType = ...,
         shell: bool | EllipsisType = ...,
-        env: dict[str, str] | None | EllipsisType = ...,
+        env: dict[str, str | None] | None | EllipsisType = ...,
         preserve_env: bool | EllipsisType = ...,
         preserve_cwd: bool | EllipsisType = ...,
         cwd: str | EllipsisType = ...,
@@ -3731,6 +3836,11 @@ class ContreeAsyncClient(ContreeClientBase, ABC):
             The ``env`` field overrides inherited values; null removes a
             variable and an empty string keeps it present.
 
+          * Environment names must be nonempty and contain neither ``=`` nor
+            NUL. Other names are accepted.
+          * Command, arguments, cwd, and environment values must not contain
+            NUL. Binary stdin remains supported.
+
         Args:
             command: Command to execute. With shell=true, use a shell
                 expression; otherwise, use an executable path. An omitted,
@@ -3740,7 +3850,9 @@ class ContreeAsyncClient(ContreeClientBase, ABC):
                 A nonempty command is required when args are nonempty.
                 Whitespace counts as a nonempty command. Stored metadata and
                 responses normalize an omitted or null command to an empty
-                string. Example: ``/bin/app``.
+                string. NUL is rejected. Direct relative paths and relative
+                PATH entries resolve against the effective cwd. Example:
+                ``/bin/app``.
             keep_alive: Keep the instance available for subprocess requests
                 without starting a primary process. True rejects a nonempty
                 command or nonempty args. An empty command and empty args
@@ -3748,14 +3860,19 @@ class ContreeAsyncClient(ContreeClientBase, ABC):
                 stored, even when the request sets false. The instance
                 timeout still limits its lifetime. Subprocess requests
                 continue to require a command.
-            disposable: Creates a disposable execution environment no any
-                state will be saved.
+            disposable: Discard root filesystem changes when the instance
+                stops. Guest fsync() does not guarantee that these writes
+                survive a host crash.
+            swap: Enable compressed RAM swap inside the guest VM.
+            swap_ratio: Logical swap capacity as a fraction of usable guest
+                RAM. Applies when swap is true.
             hostname: Hostname to set when execution. Example:
                 ``container-name``.
             args: Arguments to pass to the command if shell is false.
                 Omitted or null args normalize to an empty list. Nonempty
                 args require a nonempty command and cannot be combined with
-                keep_alive=true. Example: ``["arg1","arg2"]``.
+                keep_alive=true. NUL is rejected, including in ignored args.
+                Example: ``["arg1","arg2"]``.
             shell: Whether to run the command through a shell. If ``true``,
                 the command must be a shell expression and all values from
                 args will be ignored. If ``false``, the command field must
@@ -3767,7 +3884,10 @@ class ContreeAsyncClient(ContreeClientBase, ABC):
                 Omitted keys retain their inherited values. A null value
                 removes a variable; an empty string keeps it present with an
                 empty value. Omitting env or setting the whole field to null
-                applies no overrides. Example:
+                applies no overrides. Names must be nonempty and contain
+                neither '=' nor NUL; other names are accepted. Values must
+                not contain NUL. Invalid input returns HTTP 422 before
+                metadata is saved. Example:
                 ``{"KEY1":"value1","KEY2":"value2"}``.
             preserve_env: Preserve environment variables in resulting image
                 after execution. When ``true``, the image's existing
@@ -3788,10 +3908,11 @@ class ContreeAsyncClient(ContreeClientBase, ABC):
                 image.
             cwd: Path to the working directory, must be absolute or a
                 special value the empty string. It means the default working
-                directory of the image or server default will be used. If
-                field is omitted it will be set to the empty string. The
-                directory will be created automatically if it does not
-                exist. Example: ``/app``.
+                directory of the image or server default will be used. NUL
+                is rejected before metadata is saved. If field is omitted it
+                will be set to the empty string. The directory will be
+                created automatically if it does not exist. Example:
+                ``/app``.
             uid: User ID to run the process as. Example: ``0``.
             gid: Group ID to run the process as. Example: ``0``.
             timeout: Guest execution timeout in seconds, always passed to
@@ -3815,6 +3936,8 @@ class ContreeAsyncClient(ContreeClientBase, ABC):
             command=command,
             keep_alive=keep_alive,
             disposable=disposable,
+            swap=swap,
+            swap_ratio=swap_ratio,
             hostname=hostname,
             args=args,
             shell=shell,
@@ -4226,7 +4349,7 @@ class ContreeAsyncClient(ContreeClientBase, ABC):
         resources_limits: ProcessResourcesLimits | EllipsisType = ...,
         args: list[str] | EllipsisType = ...,
         shell: bool | EllipsisType = ...,
-        env: dict[str, str] | None | EllipsisType = ...,
+        env: dict[str, str | None] | None | EllipsisType = ...,
         cwd: str | None | EllipsisType = ...,
         uid: int | None | EllipsisType = ...,
         gid: int | None | EllipsisType = ...,
@@ -4241,15 +4364,17 @@ class ContreeAsyncClient(ContreeClientBase, ABC):
         VM: this endpoint requires a running operation (EXECUTING or
         ASSIGNED) and reuses the existing VM.
 
-        The body is an ``ExecSpec`` — process-execution fields only.
-        VM-level concerns (``image``, ``hostname``,
-        ``files``, ``disposable``, ``preserve_env``) are not
-        accepted here; they were set when the parent operation was
-        created.
+        The body is an ``ExecSpec`` with process-execution fields.
+        Set VM-level fields (``image``, ``hostname``, ``files``, ``disposable``,
+        ``preserve_env``, ``swap``, ``swap_ratio``) when creating the operation.
 
         The command must be a nonempty string, including when ``shell=true``.
         Omitted, null, or empty commands and any supplied ``keep_alive`` field
         return 400 before the worker receives a spawn request.
+
+        If the command arguments or environment exceed the guest exec limit,
+        the endpoint returns HTTP 400. Pass large scripts or data through
+        stdin or a file.
 
         An omitted or null ``resources_limits.cpu`` inherits the operation's
         CPU limit. A CPU value above that limit returns 400.
@@ -4262,6 +4387,8 @@ class ContreeAsyncClient(ContreeClientBase, ABC):
         accepted for a subprocess. Limits cannot be changed through this
         API. Guest root can modify limits; these limits do not
         provide security isolation between processes in one VM.
+        Set ``resources_limits.swap`` to false to disable swap for this process
+        tree. By default the tree can use swap when the operation enables it.
 
         The required permission follows the parent instance:
         ``SPAWN_DISPOSABLE`` when it was spawned with ``disposable=true``,
@@ -4279,10 +4406,12 @@ class ContreeAsyncClient(ContreeClientBase, ABC):
             command: Required nonempty command for a subprocess. With
                 shell=true, use a shell expression; otherwise, use a path to
                 an executable. Subprocess requests reject the keep_alive
-                field, including false and null values. Example:
-                ``/bin/app``.
-            args: Arguments to pass to the command if shell is set to false.
-                Example: ``["arg1","arg2"]``.
+                field, including false and null values. NUL is rejected.
+                Direct relative paths and relative PATH entries resolve
+                against the effective cwd. Example: ``/bin/app``.
+            args: Arguments to pass to the command if shell is false. NUL is
+                rejected, including in ignored args. Example:
+                ``["arg1","arg2"]``.
             shell: Run command through a shell expression; args are ignored
                 when shell is true.
             env: Environment overrides for the child process. Image-defined
@@ -4290,12 +4419,20 @@ class ContreeAsyncClient(ContreeClientBase, ABC):
                 Omitted keys retain their inherited values. A null value
                 removes a variable; an empty string keeps it present with an
                 empty value. Omitting env or setting the whole field to null
-                applies no overrides.
+                applies no overrides. Names must be nonempty and contain
+                neither '=' nor NUL; other names are accepted. Values must
+                not contain NUL. Invalid input returns HTTP 422 before
+                execution.
             cwd: Working directory. Omission or null inherits the keep-alive
                 instance's resolved working directory; otherwise, it uses
                 the image or server default. An explicit empty string
                 selects the image or server default even inside a keep-alive
-                instance.
+                instance. An explicit working directory longer than 4095
+                UTF-8 bytes returns HTTP 400. Invalid directory paths or
+                access denials under the subprocess's UID/GID return HTTP
+                422 with the resolved directory and reason. Internal
+                filesystem errors remain HTTP 502. NUL is rejected before
+                execution.
             uid: User ID for the subprocess. Omission or null inherits the
                 keep-alive instance's user ID, or uses zero in an ordinary
                 instance. An explicit zero overrides inheritance.
@@ -4374,15 +4511,40 @@ class ContreeAsyncClient(ContreeClientBase, ABC):
     ) -> None:
         """Kill one subprocess.
 
-        Sends a signal to the process group of ``spid`` inside the
-        running instance.  Without the ``signal`` parameter the group
-        gets SIGKILL.  Termination is observable, not returned: the
+        Sends a signal to a command ``spid`` inside the running instance. The
+        default
+        SIGKILL terminates its entire command cgroup subtree, including
+        detached descendants. SIGTERM is queued to a frozen snapshot of that
+        subtree, then the previous freeze state is restored.
+        Other signals retain process-group scope and require a live command
+        handle.
+
+        A process can handle or ignore SIGTERM. Sending SIGTERM starts no
+        escalation timer while the command leader is alive. Processes created by
+        signal handlers after dispatch are outside the snapshot. A previously
+        frozen cgroup stays frozen.
+
+        When the command leader exits, including in response to SIGTERM, the
+        guest closes stdin. If the command's cgroup still has descendants, the
+        guest sends SIGTERM unless it already sent it. Descendants have up to
+        one second from the first successful TERM dispatch to exit. If that
+        deadline has passed when the leader exits, the guest sends SIGKILL
+        immediately. Otherwise it waits until the cgroup is empty or the
+        deadline
+        expires, then sends SIGKILL to any survivors. If TERM dispatch fails,
+        the guest attempts SIGKILL immediately. It drains stdout and stderr and
+        reports the leader's exit status.
+
+        Termination is observable, not returned: the leader's
         ``exit`` event lands in the event log and
         ``GET /operations/{operationId}/subprocesses/{spid}`` reports
         the terminal ``state`` (``signal`` set, ``exit_code`` -1 when killed).
 
-        Killing ``spid=1`` (the main process) effectively ends the
-        operation, like letting the command fail.
+        Killing ``spid=1`` (the main process) ends the operation. In keep-alive
+        mode, ``spid=1`` is the lifecycle root: TERM or KILL requests VM
+        shutdown,
+        which forcibly stops remaining commands. The command SIGTERM snapshot
+        behavior above does not apply to this lifecycle root.
 
         Args:
             operation_id: The ID of the operation Example:
@@ -4411,17 +4573,22 @@ class ContreeAsyncClient(ContreeClientBase, ABC):
     ) -> None:
         """Write to a subprocess's stdin and/or close it.
 
-        Writes a chunk to the stdin of a live process inside the
+        Writes a chunk to a subprocess's stdin or closes it inside a
         running instance — ``spid=1`` targets the main process, ``≥2`` the
-        exec'd children.  Requires the process to have been started
-        with ``stdin.close=false``; otherwise its pipe is already at EOF
-        and the call returns 409.
+        exec'd children. Nonempty writes require an open stdin pipe:
+        start the process with ``stdin.close=false`` and do not close it
+        before writing. A nonempty write to a closed pipe returns 409.
 
         ``close=true`` (the default) signals EOF after writing ``value``;
         an empty ``value`` with ``close=true`` just closes the pipe.  A
         client that serializes its own requests gets ordered writes;
         concurrent requests to the same spid are safe but their order
         is unspecified.
+
+        The guest closes stdin when the command leader exits. While the SPID
+        remains registered, a close-only request on a closed pipe returns 204
+        and a nonempty write returns 409. Both requests return 404 after
+        cleanup.
 
         A 504 means the guest write timed out mid-call — the chunk may
         or may not have been delivered (e.g. the process stopped
@@ -4480,9 +4647,28 @@ class ContreeAsyncClient(ContreeClientBase, ABC):
         With unpack omitted or false, path is the full destination filename.
         Missing parent directories are created. The file is published atomically
         after
-        transfer and SHA256 verification. The new file has mode 0644 and is
-        owned by the guest runtime user. With replace true, an existing leaf
-        symlink is replaced.
+        transfer and SHA256 verification. New files use creation mode 0644 and
+        filesystem
+        creation defaults, including the parent directory's set-group-ID and
+        default ACL.
+        With replace true, replacing an existing regular file preserves its UID,
+        GID,
+        full mode bits (07777, including set-user-ID, set-group-ID and sticky),
+        and access ACL.
+        File capabilities, other extended attributes and timestamps are not
+        copied.
+        Preserved metadata is applied before publication. If it cannot be read
+        or applied,
+        the upload fails without replacing the original file; metadata defaults
+        are not a fallback.
+        An existing leaf symlink is replaced without following it. Replacing a
+        hardlink creates
+        an independent inode; other links and existing open descriptors retain
+        the old inode.
+        Detected target changes before publication return 409. This check is not
+        an atomic
+        compare-and-swap against concurrent guest writers and does not provide a
+        filesystem snapshot.
         Directories and special files are not regular file destinations.
 
         With unpack true, path is the destination directory. Supports tar,
@@ -4493,6 +4679,8 @@ class ContreeAsyncClient(ContreeClientBase, ABC):
         JSON
         request and never controls extraction.
 
+        Archive extraction and merge use the metadata policy below,
+        independently of raw file replacement.
         Extraction accepts regular files, directories, symlinks and hardlinks to
         regular files already extracted in the staging tree. Parent symlinks
         inside that tree are
@@ -4728,6 +4916,9 @@ class ContreeAsyncClient(ContreeClientBase, ABC):
         upfront. Served as an attachment, ``filename`` is the path with ``/``
         replaced
         by ``_`` plus ``.tar`` (e.g. ``/bin/true`` -> ``bin_true.tar``).
+        If that encoded name exceeds the HTTP header size budget, the suggested
+        download name uses only the final path component plus ``.tar``. This
+        fallback changes only the download name; archive entries stay the same.
         Requires LIST and the permission used to start this instance.
         Contents do not enter operation events. Reads do not form a snapshot.
         Traversal skips procfs and sysfs and preserves descendant symlinks.
@@ -4877,6 +5068,9 @@ class ContreeAsyncClient(ContreeClientBase, ABC):
         upfront. Served as an attachment, ``filename`` is the path with ``/``
         replaced
         by ``_`` plus ``.tar`` (e.g. ``/bin/true`` -> ``bin_true.tar``).
+        If that encoded name exceeds the HTTP header size budget, the suggested
+        download name uses only the final path component plus ``.tar``. This
+        fallback changes only the download name; archive entries stay the same.
 
         Args:
             image_uuid: The UUID of the image to inspect Example:
@@ -4986,9 +5180,12 @@ class ContreeAsyncClient(ContreeClientBase, ABC):
         procfs, sysfs, devices, sockets, and FIFOs are not searched.
         Requires LIST and the permission used to start this instance.
         Searches have a 10-second budget per root and permit two concurrent
-        searches per instance. Reaching the time, depth, or result limit sets
-        ``truncated``. Context lines count towards ``max_total``. Display text
-        is
+        searches per instance. Reaching the time, depth, or total result limit
+        sets
+        ``truncated``. The per-file ``max_count`` limit does not set this flag,
+        even when
+        more matching lines remain in a file. Context lines count towards
+        ``max_total``. Display text is
         limited to 4096 bytes per line; matching can continue beyond this
         window.
 
@@ -5005,7 +5202,9 @@ class ContreeAsyncClient(ContreeClientBase, ABC):
                 ``/etc``.
             glob: Glob to filter files (ripgrep -g semantics, "!" negates).
                 May be repeated. Example: ``*.conf``.
-            max_count: Maximum matches per file (hard cap 10000).
+            max_count: Maximum matches per file (hard cap 10000). Reaching
+                this limit does not set truncated, even when the file
+                contains more matches.
             max_total: Maximum total matches across all files (default 1000,
                 hard cap 10000).
             case: Case sensitivity mode.
@@ -5079,7 +5278,9 @@ class ContreeAsyncClient(ContreeClientBase, ABC):
                 all paths. Defaults to the rootfs root. Example: ``/etc``.
             glob: Glob to filter files (ripgrep -g semantics, "!" negates).
                 May be repeated. Example: ``*.conf``.
-            max_count: Maximum matches per file (hard cap 10000).
+            max_count: Maximum matches per file (hard cap 10000). Reaching
+                this limit does not set truncated, even when the file
+                contains more matches.
             max_total: Maximum total matches across all files (default 1000,
                 hard cap 10000).
             case: Case sensitivity mode.

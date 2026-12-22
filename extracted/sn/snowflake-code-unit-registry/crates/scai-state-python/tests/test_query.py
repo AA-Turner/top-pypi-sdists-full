@@ -6,7 +6,9 @@ unique to partial queries (exclude_unset + depythonize + matches_partial).
 
 from __future__ import annotations
 
-from snowflake_code_unit_registry import CodeUnitRegistry, FindOptions
+import pytest
+
+from snowflake_code_unit_registry import CodeUnitRegistry, ErrorCode, FindOptions, ScaiError
 from snowflake_code_unit_registry.types import (
     CloudStatus,
     CodeStatus,
@@ -181,6 +183,59 @@ def test_find_all_include_dependencies_is_noop_without_filter(registry_dir: str)
     plain = registry.find_all()
     with_flag = registry.find_all(FindOptions(include_dependencies=True))
     assert sorted(cu.id for cu in plain) == sorted(cu.id for cu in with_flag)
+
+
+def _chain_registry(registry_dir: str) -> CodeUnitRegistry:
+    """root -> mid -> leaf, plus an unrelated unit."""
+    registry = CodeUnitRegistry.init(registry_dir)
+    registry.create_batch(
+        [
+            _make_cu("root", "root", dependencies=Dependencies(dependsOn=[Dependency(id="mid")])),
+            _make_cu("mid", "mid", dependencies=Dependencies(dependsOn=[Dependency(id="leaf")])),
+            _make_cu("leaf", "leaf"),
+            _make_cu("other", "other"),
+        ]
+    )
+    return registry
+
+
+_CHAIN_OPTIONS = [
+    None,
+    FindOptions(filter="source.name = 'root'", include_dependencies=True),
+    FindOptions(filter="source.name = 'none'"),
+    FindOptions(fields=["id"]),
+]
+
+
+def test_find_each_returns_find_all_result_in_order_at_any_batch_size(registry_dir: str):
+    registry = _chain_registry(registry_dir)
+    for options in _CHAIN_OPTIONS:
+        expected = [cu.id for cu in registry.find_all(options)]
+        for batch_size in (1, 3, 1000):
+            streamed = [cu.id for cu in registry.find_each(options, batch_size=batch_size)]
+            assert streamed == expected, (options, batch_size)
+
+
+def test_find_each_rejects_a_non_positive_batch_size(registry_dir: str):
+    registry = _chain_registry(registry_dir)
+    with pytest.raises(ValueError):
+        registry.find_each(batch_size=0)
+
+
+def test_count_matches_find_all(registry_dir: str):
+    registry = _chain_registry(registry_dir)
+    for options in _CHAIN_OPTIONS:
+        assert registry.count(options) == len(registry.find_all(options)), options
+
+
+def test_count_and_find_each_raise_scai_error_on_a_bad_filter(registry_dir: str):
+    registry = _chain_registry(registry_dir)
+    bad = FindOptions(filter="objectType = ")
+    with pytest.raises(ScaiError) as counted:
+        registry.count(bad)
+    assert counted.value.error_code == ErrorCode.FILTER_ERROR
+    with pytest.raises(ScaiError):
+        list(registry.find_each(bad))
 
 
 def _make_cu(id: str, name: str, **kwargs):

@@ -42,7 +42,7 @@ class RawSurveyResponsesClient:
         """
         Returns paginated CSAT and custom survey responses associated with an issue.
 
-        **Rate limit:** 300 requests per minute
+        **Rate limit:** 600 requests per minute
 
         Parameters
         ----------
@@ -203,7 +203,7 @@ class AsyncRawSurveyResponsesClient:
         """
         Returns paginated CSAT and custom survey responses associated with an issue.
 
-        **Rate limit:** 300 requests per minute
+        **Rate limit:** 600 requests per minute
 
         Parameters
         ----------

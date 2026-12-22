@@ -26,6 +26,7 @@ dmlccore_option(USE_PARQUET "Build with Arrow Parquet" OFF)
 dmlccore_option(USE_OPENMP "Build with OpenMP" ON)
 dmlccore_option(GOOGLE_TEST "Build google tests" OFF)
 dmlccore_option(INSTALL_DOCUMENTATION "Install documentation" OFF)
+dmlccore_option(DMLC_SHARED_LIBRARY "Build a shared library" OFF)
 dmlccore_option(DMLC_FORCE_SHARED_CRT "Build with dynamic CRT on Windows (/MD)" OFF)
 dmlccore_option(DMLC_USE_SANITIZER "Use santizer flags; to specify a custom path for sanitizers, set this variable a value that's not ON or OFF" OFF)
 set(DMLC_ENABLED_SANITIZERS "address" "leak" CACHE STRING
@@ -33,6 +34,7 @@ set(DMLC_ENABLED_SANITIZERS "address" "leak" CACHE STRING
   address, leak and thread.")
 
 include(CheckCXXCompilerFlag)
+include(CheckCXXSourceCompiles)
 
 FILE(GLOB SOURCE "src/*.cc")
 FILE(GLOB_RECURSE SOURCE_INCLUDE "include/*")
@@ -53,10 +55,14 @@ if(USE_AZURE)
   list(APPEND SOURCE "src/io/azure_filesys.cc")
 endif()
 
-add_library(dmlc ${SOURCE})
-set_target_properties(dmlc PROPERTIES
-  VERSION ${PROJECT_VERSION}
-  SOVERSION ${PROJECT_VERSION_MAJOR})
+if (DMLC_SHARED_LIBRARY)
+  add_library(dmlc SHARED ${SOURCE})
+  set_target_properties(dmlc PROPERTIES
+    VERSION ${PROJECT_VERSION}
+    SOVERSION ${PROJECT_VERSION_MAJOR})
+else()
+  add_library(dmlc STATIC ${SOURCE})
+endif()
 target_compile_features(dmlc PUBLIC cxx_std_14)
 
 # Sanitizer
@@ -197,17 +203,20 @@ if(MSVC)
     MSVC_RUNTIME_LIBRARY "${DMLC_MSVC_RUNTIME_LIBRARY}")
 else()
   set(CMAKE_POSITION_INDEPENDENT_CODE ON)
-  check_cxx_compiler_flag("-msse2" SUPPORT_MSSE2)
-  if(SUPPORT_MSSE2)
-    target_compile_options(dmlc PRIVATE -msse2)
+  # -sse2 is an x86-specific flag. Avoid adding it when targeting other platforms, to supress compiler warnings.
+  check_cxx_source_compiles("
+    #if !defined(__i386__) && !defined(__x86_64__) && !defined(_M_IX86) && !defined(_M_X64)
+    #error not targeting x86
+    #endif
+    int main() { return 0; }
+  " DMLC_TARGET_ARCH_X86)
+  if(DMLC_TARGET_ARCH_X86)
+    check_cxx_compiler_flag("-msse2" SUPPORT_MSSE2)
+    if(SUPPORT_MSSE2)
+      target_compile_options(dmlc PRIVATE -msse2)
+    endif()
   endif()
   target_compile_options(dmlc PRIVATE -Wall -Wno-unknown-pragmas -fPIC)
-  if(CMAKE_BUILD_TYPE STREQUAL "DEBUG" OR CMAKE_BUILD_TYPE STREQUAL "Debug")
-    target_compile_options(dmlc PRIVATE -g -O0)
-  else()
-    target_compile_options(dmlc PRIVATE -O3)
-  endif()
-
   target_compile_definitions(dmlc PUBLIC -DDMLC_USE_CXX11=1 -DDMLC_USE_CXX14=1)
 endif()
 

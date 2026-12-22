@@ -53,7 +53,7 @@ class PinterestSearchInput(TypedDict, total=False):
     limit: NotRequired[int]
     """Page size to ask for (1-20). Some sources return their whole page of about 20 pins whatever limit says: a page is never trimmed after the call, so nextCursor continues exactly where this response ended. Range: 1 to 20."""
     pages: NotRequired[int]
-    """Omit for one page at the standard per-page price with nextCursor when available. Send pages: 1 for one final page without nextCursor. This unlocks first-page-only sources, full failover, more capacity and any lower single-page price. Send pages: 2 through 10 with a wallet balance to fetch up to that many pages in one final call without nextCursor. The call stops when results end. You pay only for billable pages returned, at the applicable per-page price including any multi-page discount. Range: 1 to 10."""
+    """Omit for one page at the standard per-page price with nextCursor when available. Send pages: 1 for one final page without nextCursor. This unlocks first-page-only sources, full failover, more capacity and any lower single-page price. Send pages: 2 through 10 with a wallet balance to fetch up to that many pages in one final call without nextCursor. The call stops when results end. You pay only for billable pages returned, at the applicable per-page price including any multi-page discount. Note: pages cannot be combined with cursor, paginationToken, page > 1, requireCursor: true or requireFields containing nextCursor. To continue from a nextCursor, omit pages. Range: 1 to 10."""
     preferLatencyUnderMs: NotRequired[int]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
     preferQuality: NotRequired[Literal["best_value", "best_quality"]]
@@ -128,7 +128,9 @@ class PinterestPinData(BaseModel):
         description="URL of the pin's original-size image; for a video pin, its cover image. Populated whenever the provider has data for the entity. Present whenever the upstream returns this record.",
     )
     is_video: bool | None = Field(
-        default=None, alias="isVideo", description="True when the pin is a video."
+        default=None,
+        alias="isVideo",
+        description="True when the pin is a video, false when it is not, or null when the source cannot tell (an Idea pin whose pages it does not report).",
     )
     likes: int | None = Field(
         default=None,
@@ -151,7 +153,7 @@ class PinterestPinData(BaseModel):
     video_url: str | None = Field(
         default=None,
         alias="videoUrl",
-        description="URL of the pin's video, or null when the pin is not a video.",
+        description="URL of the pin's video, or null when no video URL is available.",
     )
 
 
@@ -184,7 +186,7 @@ class PinterestSearchItem(BaseModel):
         description="The pin's full description text, or null when the source does not provide it.",
     )
     id: str = Field(
-        description="Usually the numeric Pinterest pin id, the number in https://www.pinterest.com/pin/<id>/, which Pinterest Pin accepts as pinId. Some results carry an opaque token starting with e1_ instead; Pinterest Pin does not accept it, and that result's url may not open the pin."
+        description="Pinterest's id for the pin. Most results carry an opaque token starting with e1_, which Pinterest gives in place of the number to visitors who are not logged in; Pinterest Pin does not accept it, and that result's url may not open the pin. An id that is all digits is the number in https://www.pinterest.com/pin/<id>/, which Pinterest Pin accepts as pinId."
     )
     image: str | None = Field(
         default=None,

@@ -162,12 +162,13 @@ from cayu.knowledge.flag_maintenance import (
     KnowledgeFlagProducer,
     KnowledgeFlagScan,
     _active_entries,
+    _active_entries_query,
 )
 from cayu.knowledge.flags import (
     KnowledgeFlag,
     NoticeWriter,
+    StoreFlags,
     _checked_knowledge_evidence_audience,
-    current_knowledge_flags,
     knowledge_flag_audience,
     knowledge_flag_key,
     knowledge_flag_reason,
@@ -193,6 +194,8 @@ from cayu.knowledge.scopes import (
     KnowledgeAccessScope,
     knowledge_review_scope,
 )
+from cayu.knowledge.search import encode_knowledge_list_cursor
+from cayu.knowledge.usage import knowledge_reader_store_id
 from cayu.notices import Notice, NoticeStore, bound_text_audience
 
 if TYPE_CHECKING:
@@ -1969,6 +1972,13 @@ class _LimitedReader:
         self._limit = limit
         self._raises = raises
 
+    async def read_store_identity(self) -> str:
+        async with self._limit:
+            identity = await knowledge_reader_store_id(self._knowledge, strict=True)
+        if identity is None:
+            raise NotImplementedError("This knowledge store has no store identity.")
+        return identity
+
     def turn(self) -> asyncio.Semaphore:
         """The turns a flag the result raises takes: a limit of its own, as wide as
         ``limit``, so a slow notice store never holds up the result's knowledge-store
@@ -2112,6 +2122,7 @@ async def _run_group(
     deadline: float | None = None,
     wait_until: float | None = None,
     turns: asyncio.Semaphore | None = None,
+    refused: list[str] | None = None,
 ) -> list[KnowledgeCheckVerdict]:
     """The verdicts of ``group`` on ``subject``, run together: slots for all of them are
     taken at once (:meth:`KnowledgeChecks._group_slots`), or none, and then each is
@@ -2161,6 +2172,9 @@ async def _run_group(
             _give_slots(checks, share, size)
             got = False
         if not got:
+            # Only the scheduled pass that passed the list hears of it.
+            if refused is not None:
+                refused.append(subject.entry.id)
             _LOG.warning(
                 "Knowledge check %s got no slot before its deadline on %s@%d.",
                 names,
@@ -2420,6 +2434,7 @@ async def _run_checks(
     deadline: float | None = None,
     wait_until: float | None = None,
     turns: asyncio.Semaphore | None = None,
+    refused: list[str] | None = None,
 ) -> list[KnowledgeCheckVerdict]:
     """Run ``to_run`` on ``subject`` together, in ``to_run``'s order: its ``UNTIL_CHANGED``
     checks as one group, each other check on its own (:func:`_run_group`). ``turns`` is
@@ -2443,6 +2458,7 @@ async def _run_checks(
                 deadline=deadline,
                 wait_until=wait_until,
                 turns=turns,
+                refused=refused,
             )
             for group in groups
         )
@@ -3090,11 +3106,13 @@ def _unchanged(
     return all(stored.get((item.kind, item.reference)) == item.fingerprint for item in basis or ())
 
 
-def _unrecorded_flag(finding: KnowledgeFlagFinding, at: datetime) -> KnowledgeFlag:
+def _unrecorded_flag(
+    finding: KnowledgeFlagFinding, at: datetime, store_id: str | None
+) -> KnowledgeFlag:
     """The flag a wrong verdict shows when there is no notice store to keep it in."""
 
     notice = Notice(
-        key=knowledge_flag_key(finding.ref, finding.reason),
+        key=knowledge_flag_key(finding.ref, finding.reason, store_id),
         occurrence=1,
         status="open",
         severity=finding.severity,
@@ -3104,7 +3122,7 @@ def _unrecorded_flag(finding: KnowledgeFlagFinding, at: datetime) -> KnowledgeFl
         updated_at=at,
         text_audience=bound_text_audience(finding.audience, finding.flag_text),
     )
-    return KnowledgeFlag(ref=finding.ref, reason=finding.reason, notice=notice)
+    return KnowledgeFlag(ref=finding.ref, reason=finding.reason, notice=notice, store_id=store_id)
 
 
 async def _raise(
@@ -3112,18 +3130,28 @@ async def _raise(
     finding: KnowledgeFlagFinding,
     at: datetime,
     knowledge: Any = None,
+    *,
+    store: object,
 ) -> KnowledgeFlag:
-    """Raise ``finding``'s flag. Given a result's ``_LimitedReader``, the raise takes
-    turns with that result's other raises, so a result with many wrong verdicts makes no
-    more notice writes at once than its ``max_concurrency``."""
+    """Raise ``finding``'s flag on the revision in the store ``store`` reads (a knowledge
+    store, or a reader that says what it wraps). Given a result's ``_LimitedReader``, the
+    raise takes turns with that result's other raises, so a result with many wrong
+    verdicts makes no more notice writes at once than its ``max_concurrency``. The
+    verdict is never lost: when the store's identity or the write fails, the flag is
+    returned unrecorded, and the use still shows it."""
 
     writer = binding.writer if binding.writer is not None else binding.notices
     if writer is None:
-        return _unrecorded_flag(finding, at)
+        # Shown only in this session: no identity is needed to keep it apart.
+        return _unrecorded_flag(finding, at, None)
     turn: contextlib.AbstractAsyncContextManager[Any] = (
         knowledge.turn() if isinstance(knowledge, _LimitedReader) else contextlib.nullcontext()
     )
+    store_id: str | None = None
     try:
+        # Strict: an identity the store can't give now must not raise a flag naming none,
+        # which every store would see.
+        store_id = await knowledge_reader_store_id(store, strict=True)
         async with turn:
             return await raise_knowledge_flag(
                 writer,
@@ -3133,6 +3161,8 @@ async def _raise(
                 text=finding.flag_text,
                 severity=finding.severity,
                 audience=finding.audience,
+                store_id=store_id,
+                reader=binding.notices,
             )
     except asyncio.CancelledError:
         raise
@@ -3143,7 +3173,7 @@ async def _raise(
             finding.ref.revision,
             type(error).__name__,
         )
-        return _unrecorded_flag(finding, at)
+        return _unrecorded_flag(finding, at, store_id)
 
 
 async def _propose(
@@ -3295,7 +3325,9 @@ async def _correction_route(
     return "propose", None
 
 
-async def _record(notices: NoticeStore, finding: KnowledgeFlagFinding) -> None:
+async def _record(
+    notices: NoticeStore, finding: KnowledgeFlagFinding, store_id: str | None
+) -> None:
     """Raise ``finding``'s flag; one that can't be raised is logged, and nothing more."""
 
     try:
@@ -3307,6 +3339,7 @@ async def _record(notices: NoticeStore, finding: KnowledgeFlagFinding) -> None:
             text=finding.flag_text,
             severity=finding.severity,
             audience=finding.audience,
+            store_id=store_id,
         )
     except asyncio.CancelledError:
         raise
@@ -3654,7 +3687,9 @@ async def _check_one_at_use(
             if verdict.outcome == "wrong":
                 news = True
                 wrong_by.add(check.id)
-                flag = await _raise(binding, _finding(check, ref, verdict), now, knowledge)
+                flag = await _raise(
+                    binding, _finding(check, ref, verdict), now, knowledge, store=knowledge
+                )
                 checks._remember(
                     session_id, check, ref, _Remembered(now, flag, basis), reader=knowledge
                 )
@@ -4023,7 +4058,7 @@ async def _record_recheck(
             # A recheck's verdict is tied to the fingerprints its use saw, as when waited.
             seen = basis if checks._fresh_for(check) == UNTIL_CHANGED else None
             if verdict.outcome == "wrong":
-                flag = await _raise(binding, _finding(check, ref, verdict), now)
+                flag = await _raise(binding, _finding(check, ref, verdict), now, store=knowledge)
                 checks._remember(
                     session_id, check, ref, _Remembered(now, flag, seen), reader=knowledge
                 )
@@ -4140,9 +4175,11 @@ async def check_knowledge_at_use(
     if binding.notices is not None:
         try:
             async with asyncio.timeout(flag_timeout_seconds):
-                existing = await current_knowledge_flags(
-                    binding.notices, wanted, statuses=("open", "acknowledged")
-                )
+                # This store's flags and unnamed ones, not another store's on the same ids.
+                # An identity the store can't give now is a failed read, not a store
+                # with none: that would hide its own flags and still say they were read.
+                store_flags = await StoreFlags.of(binding.notices, knowledge)
+                existing = await store_flags.current(wanted, statuses=("open", "acknowledged"))
         except asyncio.CancelledError:
             raise
         except Exception as error:
@@ -4250,26 +4287,32 @@ def knowledge_check_producer(
     namespace: str,
     access_scope: KnowledgeAccessScope,
     labels: dict[str, str] | None = None,
-    max_entries: int = 1000,
+    max_entries: int | None = None,
     pass_deadline_seconds: float = DEFAULT_KNOWLEDGE_CHECK_PASS_DEADLINE_SECONDS,
     id: str = "cayu.knowledge-checks",
     version: str = "1",
 ) -> KnowledgeFlagProducer:
     """A producer for ``KnowledgeFlagMaintenance`` that runs the registered checks.
 
-    Each pass reads up to ``max_entries`` active entries in ``namespace`` and ``labels``,
+    Each pass reads the active entries in ``namespace`` and ``labels``,
     runs the checks that apply to each and are due (no confirmation within their
     freshness, or a flag of their own to recheck), records a confirmation when every check
     run on a revision finds it still correct, and finds each wrong verdict as a
     ``contradiction`` with its evidence. A check that can't tell, or wasn't due, keeps the
     flags it raised on that revision; the pass resolves the others it no longer finds.
-    ``max_entries`` is any positive number the application derives, such as what is left of
-    a budget divided by one check's cost: nothing Cayu or a store imposes bounds it, the
-    pass holds that many entries in memory, and ``pass_deadline_seconds`` bounds its time.
+    With ``max_entries`` left out it reads every one, a list page at a time, so it holds
+    one page of entries (rows, each entry whole), the ones its checks are on, its
+    findings and the ids it covered, and a pass from the top to the end whose every check
+    got a slot in time is complete. A pass cut short by its deadline remembers where it stopped,
+    and the next pass of this producer goes on from there to the end, incomplete, before
+    the one after starts at the top again, so later passes reach the rest.
+    ``max_entries`` caps a pass at that many entries, any positive number the application
+    derives, such as what is left of a budget divided by one check's cost: nothing Cayu or a
+    store imposes bounds it, and the pass then holds that many entries in memory.
     Past ``max_entries`` the scan is incomplete and resolves no flag on a current, active
     revision; flags on entries that are gone or on revisions no longer current or active
-    still settle. Register the checks
-    before building it: the producer owns the reasons they own then.
+    still settle. ``pass_deadline_seconds`` bounds a pass's time either way. Register the
+    checks before building it: the producer owns the reasons they own then.
 
     Its checks take at most half the registry's slots (the scheduled share; with one slot,
     that slot, shared with checks at use), so with two or more slots checks at use always
@@ -4279,7 +4322,7 @@ def knowledge_check_producer(
     cancellation isn't waited for. No entry is started after ``pass_deadline_seconds``
     (15 minutes by default): the scan is then incomplete, so no flag on a current, active
     revision is resolved on its strength, and each pass starts at a random point so the next one reaches what this
-    one missed. Slot waits are cut at the deadline, so a pass takes at most the deadline
+    one missed (with no ``max_entries``, where the last one stopped). Slot waits are cut at the deadline, so a pass takes at most the deadline
     plus one check timeout, beyond store calls in flight, which aren't timed here, as in
     any flag pass.
     """
@@ -4288,8 +4331,8 @@ def knowledge_check_producer(
         raise TypeError("checks must be KnowledgeChecks.")
     if not isinstance(notices, NoticeStore):
         raise TypeError("notices must be a NoticeStore.")
-    if type(max_entries) is not int or max_entries < 1:
-        raise ValueError("max_entries must be a positive int.")
+    if max_entries is not None and (type(max_entries) is not int or max_entries < 1):
+        raise ValueError("max_entries must be a positive int or None.")
     reasons = checks.reasons
     if not reasons:
         raise ValueError("Register at least one check before building its producer.")
@@ -4300,7 +4343,138 @@ def knowledge_check_producer(
     scope_labels = dict(labels or {})
     reader = scoped_knowledge_reader(store, access_scope)
 
+    # Where a pass with no cap that ran out of time stopped: the list position after the
+    # last entry it started, or after the last row of the last page it read through.
+    # Kept in memory only; a new process starts from the top.
+    resume: str | None = None
+
+    async def scan_every() -> KnowledgeFlagScan:
+        nonlocal resume
+        now = checks.now()
+        loop = asyncio.get_running_loop()
+        ends = loop.time() + pass_deadline
+        limit = asyncio.Semaphore(checks._scheduled_slots.limit)
+        turns = asyncio.Semaphore(checks.max_concurrency)
+        skip = functools.partial(checks.is_exempt, trigger="scheduled")
+        # A pass that goes on from where the last one stopped reads to the end of the list
+        # and is incomplete, since it didn't read the top; the next pass starts at the top.
+        # Only a pass from the top to the end that checks everything can be complete.
+        start = resume
+        position = start
+        covered: set[str] = set()
+        findings: list[KnowledgeFlagFinding] = []
+        running: set[asyncio.Task[None]] = set()
+        # Entries a check of which got no slot in time. Only this pass's own calls are
+        # handed the list, so no other check (one at use inside a check, say) adds to it.
+        refused: list[str] = []
+
+        def left() -> float:
+            return ends - loop.time()
+
+        async def one(
+            entry: KnowledgeEntry,
+            existing: Mapping[KnowledgeRevisionRef, Mapping[str, KnowledgeFlag]],
+        ) -> None:
+            try:
+                findings.extend(
+                    await _scan_entry(
+                        checks,
+                        entry,
+                        reader,
+                        existing,
+                        now,
+                        ends,
+                        turns,
+                        notices=notices,
+                        refused=refused,
+                    )
+                )
+            finally:
+                limit.release()
+
+        async def read() -> bool:
+            """Check each entry from ``position`` to the end of the list; whether it got
+            there with time to start each entry."""
+            nonlocal position
+            while True:
+                # Below the floor no check could be started (MIN_KNOWLEDGE_CHECK_SECONDS).
+                if left() < MIN_KNOWLEDGE_CHECK_SECONDS:
+                    return False
+                result = await store.list_entries(
+                    _active_entries_query(namespace, scope_labels, position),
+                    access_scope=access_scope,
+                )
+                # An entry that moved in the list while the pass ran is checked once.
+                page = [
+                    item.entry
+                    for item in result.entries
+                    if item.entry.status == KnowledgeStatus.ACTIVE
+                    and item.entry.id not in covered
+                    and not skip(item.entry)
+                ]
+                existing = await _existing_flags(page)
+                for entry in page:
+                    await limit.acquire()
+                    if left() < MIN_KNOWLEDGE_CHECK_SECONDS:
+                        limit.release()
+                        return False
+                    # A check that raised fails the pass, as when entries are checked at once.
+                    for task in [task for task in running if task.done()]:
+                        running.discard(task)
+                        task.result()
+                    covered.add(entry.id)
+                    position = encode_knowledge_list_cursor(entry)
+                    running.add(asyncio.create_task(one(entry, existing)))
+                if not (result.truncated and result.entries):
+                    # A page cut short by its byte bound with no entry on it can't advance.
+                    return not result.truncated
+                # Read through, exempt rows included, so a later pass starts past them.
+                position = encode_knowledge_list_cursor(result.entries[-1].entry)
+
+        try:
+            reached_end = await read()
+            await asyncio.gather(*running)
+        except BaseException:
+            for task in running:
+                task.cancel()
+            await asyncio.gather(*running, return_exceptions=True)
+            raise
+        complete = start is None and reached_end and not refused
+        # A check that got no slot leaves the pass incomplete but doesn't hold its place:
+        # the position moves on as for any started entry, so a later entry is never
+        # starved by one whose checks can't all fit, and the pass from the top retries it.
+        if reached_end:
+            resume = None
+        else:
+            resume = position
+            _LOG.warning(
+                "The knowledge check pass stopped after %d entries; the next goes on from there.",
+                len(covered),
+            )
+        return KnowledgeFlagScan(
+            findings=tuple(findings), complete=complete, covered=frozenset(covered)
+        )
+
+    async def _existing_flags(
+        entries: list[KnowledgeEntry],
+    ) -> dict[KnowledgeRevisionRef, dict[str, KnowledgeFlag]]:
+        existing: dict[KnowledgeRevisionRef, dict[str, KnowledgeFlag]] = {}
+        if not entries:
+            return existing
+        store_flags = await StoreFlags.of(notices, store)
+        found_flags = await store_flags.current(
+            [KnowledgeRevisionRef(entry_id=entry.id, revision=entry.revision) for entry in entries],
+            statuses=("open", "acknowledged"),
+        )
+        for listed in found_flags.values():
+            for flag in listed:
+                if flag.reason in reasons:
+                    existing.setdefault(flag.ref, {})[flag.reason] = flag
+        return existing
+
     async def scan() -> KnowledgeFlagScan:
+        if max_entries is None:
+            return await scan_every()
         now = checks.now()
         loop = asyncio.get_running_loop()
         ends = loop.time() + pass_deadline
@@ -4315,20 +4489,10 @@ def knowledge_check_producer(
             skip=functools.partial(checks.is_exempt, trigger="scheduled"),
             ends=ends,
         )
-        existing: dict[KnowledgeRevisionRef, dict[str, KnowledgeFlag]] = {}
-        found_flags = await current_knowledge_flags(
-            notices,
-            [KnowledgeRevisionRef(entry_id=entry.id, revision=entry.revision) for entry in entries],
-            statuses=("open", "acknowledged"),
-        )
-        for listed in found_flags.values():
-            for flag in listed:
-                if flag.reason in reasons:
-                    existing.setdefault(flag.ref, {})[flag.reason] = flag
+        existing = await _existing_flags(entries)
         # As many entries at once as the scheduled share of the slots runs checks for.
         limit = asyncio.Semaphore(checks._scheduled_slots.limit)
         turns = asyncio.Semaphore(checks.max_concurrency)
-        undecided: set[tuple[KnowledgeRevisionRef, str]] = set()
         # No state is kept between passes, so each starts at a random point: entries a
         # pass ran out of time for come early in a later one.
         if entries:
@@ -4348,7 +4512,6 @@ def knowledge_check_producer(
                     ends,
                     turns,
                     notices=notices,
-                    undecided=undecided,
                 )
 
         found = await asyncio.gather(*(one(entry) for entry in entries))
@@ -4365,7 +4528,6 @@ def knowledge_check_producer(
             findings=tuple(finding for listed in found if listed for finding in listed),
             complete=complete and len(scanned) == len(entries),
             covered=frozenset(entry.id for entry in scanned),
-            undecided=frozenset(undecided),
         )
 
     return KnowledgeFlagProducer(
@@ -4388,6 +4550,7 @@ def _kept(flags: Iterable[KnowledgeFlag]) -> list[KnowledgeFlagFinding]:
             text=flag.text,
             severity=flag.notice.severity,
             audience=knowledge_flag_audience(flag),
+            keeps=True,
         )
         for flag in flags
     ]
@@ -4407,7 +4570,7 @@ async def _scan_entry(
     turns: asyncio.Semaphore | None = None,
     *,
     notices: NoticeStore | None = None,
-    undecided: set[tuple[KnowledgeRevisionRef, str]],
+    refused: list[str] | None = None,
 ) -> list[KnowledgeFlagFinding]:
     """The findings for one current revision, by the same decision as at use, except that a
     check with a flag of its own on the revision always reruns to see if the cause is gone,
@@ -4415,9 +4578,7 @@ async def _scan_entry(
     and an ``UNTIL_CHANGED`` check on a revision whose change nothing shows reruns once
     its confirmation is a day old. A correction published now raises its flag in
     ``notices`` first: the pass raises flags only on current revisions, and the flag is
-    the record of what the check found. ``undecided`` takes the revision with each reason
-    of an applicable check that gave no verdict on it: whoever flags it for one meanwhile
-    knows more than this scan."""
+    the record of what the check found."""
 
     ref = KnowledgeRevisionRef(entry_id=entry.id, revision=entry.revision)
     flagged = existing.get(ref, {})
@@ -4430,7 +4591,6 @@ async def _scan_entry(
     applicable, failed = _partition(checks, subject)
     # A check that couldn't say whether it applies keeps its flags, as if it couldn't tell.
     findings = [finding for check in failed for finding in _kept(_own_flags(check, flagged))]
-    undecided.update((ref, reason) for check in [*applicable, *failed] for reason in check.reasons)
     if not applicable:
         return findings
     windowed = checks._windowed(applicable)
@@ -4472,12 +4632,16 @@ async def _scan_entry(
         if not to_run:
             return
         verdicts = await _run_checks(
-            checks, to_run, subject, reader=reader, wait_until=wait_until, turns=turns
+            checks,
+            to_run,
+            subject,
+            reader=reader,
+            wait_until=wait_until,
+            turns=turns,
+            refused=refused,
         )
         for check, verdict in zip(to_run, verdicts, strict=True):
             ran.append((check, verdict))
-            if verdict.outcome != "cannot_tell":
-                undecided.difference_update((ref, reason) for reason in check.reasons)
             if verdict.outcome == "wrong":
                 findings.append(_finding(check, ref, verdict))
                 accepted = flagged.get(verdict.reason or "")
@@ -4495,7 +4659,11 @@ async def _scan_entry(
                 if (
                     asks(checks, check, verdict)
                     and notices is not None
-                    and await may_ask(notices, ref, flagged.values())
+                    and await may_ask(
+                        await StoreFlags.of(notices, reader),
+                        ref,
+                        flagged.values(),
+                    )
                 ):
                     findings.append(cannot_tell_finding(ref, verdict))
 
@@ -4604,8 +4772,9 @@ async def _scan_entry(
             # The pass raises flags only on current revisions: before a correction replaces
             # this one, every wrong verdict on it is recorded as its flag.
             assert notices is not None
+            store_id = await knowledge_reader_store_id(reader, strict=True)
             for finding in wrong_findings:
-                await _record(notices, finding)
+                await _record(notices, finding, store_id)
 
         await _settle_corrections(
             checks, reader, entry, wrong, now, flag=None if notices is None else record_all

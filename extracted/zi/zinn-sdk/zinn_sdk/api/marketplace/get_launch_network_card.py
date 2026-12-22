@@ -6,14 +6,24 @@ import httpx
 from ... import errors
 from ...client import AuthenticatedClient, Client
 from ...models.launch_network_card import LaunchNetworkCard
-from ...types import Response
+from ...types import UNSET, Response, Unset
 
 
-def _get_kwargs() -> dict[str, Any]:
+def _get_kwargs(
+    *,
+    locale: str | Unset = UNSET,
+) -> dict[str, Any]:
+
+    params: dict[str, Any] = {}
+
+    params["locale"] = locale
+
+    params = {k: v for k, v in params.items() if v is not UNSET and v is not None}
 
     _kwargs: dict[str, Any] = {
         "method": "get",
         "url": "/v1/launch-network",
+        "params": params,
     }
 
     return _kwargs
@@ -43,6 +53,7 @@ def _build_response(*, client: AuthenticatedClient | Client, response: httpx.Res
 def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
+    locale: str | Unset = UNSET,
 ) -> Response[LaunchNetworkCard]:
     """The launch-network card — the newest launches and one network site to launch on.
 
@@ -51,7 +62,12 @@ def sync_detailed(
     held for 900 seconds for every caller, so no customer's browser ever calls the network itself.
     `launch_on` is ONE network site, rotated by UTC day: the flagships alternate on even days and the
     rest of the network takes turns on odd days. When the directory cannot be read, `newest` is empty
-    and `launch_on` is still present, so the card is never an error. Anonymous, no tenant data.
+    and `launch_on` is still present, so the card is never an error. Anonymous, no tenant data. Each
+    `tagline` is served in `locale` once its translation is finished (the directory writes English, REG:
+    f), and in English until then.
+
+    Args:
+        locale (str | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -61,7 +77,9 @@ def sync_detailed(
         Response[LaunchNetworkCard]
     """
 
-    kwargs = _get_kwargs()
+    kwargs = _get_kwargs(
+        locale=locale,
+    )
 
     response = client.get_httpx_client().request(
         **kwargs,
@@ -73,6 +91,7 @@ def sync_detailed(
 def sync(
     *,
     client: AuthenticatedClient | Client,
+    locale: str | Unset = UNSET,
 ) -> LaunchNetworkCard | None:
     """The launch-network card — the newest launches and one network site to launch on.
 
@@ -81,7 +100,12 @@ def sync(
     held for 900 seconds for every caller, so no customer's browser ever calls the network itself.
     `launch_on` is ONE network site, rotated by UTC day: the flagships alternate on even days and the
     rest of the network takes turns on odd days. When the directory cannot be read, `newest` is empty
-    and `launch_on` is still present, so the card is never an error. Anonymous, no tenant data.
+    and `launch_on` is still present, so the card is never an error. Anonymous, no tenant data. Each
+    `tagline` is served in `locale` once its translation is finished (the directory writes English, REG:
+    f), and in English until then.
+
+    Args:
+        locale (str | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -93,12 +117,14 @@ def sync(
 
     return sync_detailed(
         client=client,
+        locale=locale,
     ).parsed
 
 
 async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
+    locale: str | Unset = UNSET,
 ) -> Response[LaunchNetworkCard]:
     """The launch-network card — the newest launches and one network site to launch on.
 
@@ -107,7 +133,12 @@ async def asyncio_detailed(
     held for 900 seconds for every caller, so no customer's browser ever calls the network itself.
     `launch_on` is ONE network site, rotated by UTC day: the flagships alternate on even days and the
     rest of the network takes turns on odd days. When the directory cannot be read, `newest` is empty
-    and `launch_on` is still present, so the card is never an error. Anonymous, no tenant data.
+    and `launch_on` is still present, so the card is never an error. Anonymous, no tenant data. Each
+    `tagline` is served in `locale` once its translation is finished (the directory writes English, REG:
+    f), and in English until then.
+
+    Args:
+        locale (str | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -117,7 +148,9 @@ async def asyncio_detailed(
         Response[LaunchNetworkCard]
     """
 
-    kwargs = _get_kwargs()
+    kwargs = _get_kwargs(
+        locale=locale,
+    )
 
     response = await client.get_async_httpx_client().request(**kwargs)
 
@@ -127,6 +160,7 @@ async def asyncio_detailed(
 async def asyncio(
     *,
     client: AuthenticatedClient | Client,
+    locale: str | Unset = UNSET,
 ) -> LaunchNetworkCard | None:
     """The launch-network card — the newest launches and one network site to launch on.
 
@@ -135,7 +169,12 @@ async def asyncio(
     held for 900 seconds for every caller, so no customer's browser ever calls the network itself.
     `launch_on` is ONE network site, rotated by UTC day: the flagships alternate on even days and the
     rest of the network takes turns on odd days. When the directory cannot be read, `newest` is empty
-    and `launch_on` is still present, so the card is never an error. Anonymous, no tenant data.
+    and `launch_on` is still present, so the card is never an error. Anonymous, no tenant data. Each
+    `tagline` is served in `locale` once its translation is finished (the directory writes English, REG:
+    f), and in English until then.
+
+    Args:
+        locale (str | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -148,5 +187,6 @@ async def asyncio(
     return (
         await asyncio_detailed(
             client=client,
+            locale=locale,
         )
     ).parsed

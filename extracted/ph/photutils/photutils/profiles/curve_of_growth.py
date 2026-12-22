@@ -10,8 +10,11 @@ import astropy.units as u
 import numpy as np
 from scipy.interpolate import PchipInterpolator
 
+from photutils.aperture import EllipticalAperture, RectangularAperture
 from photutils.aperture.core import _update_method_subpixels_docstring
 from photutils.profiles.core import ProfileBase
+from photutils.utils._repr import make_repr
+from photutils.utils._validation import validate_number
 
 __all__ = ['CurveOfGrowth', 'EllipticalCurveOfGrowth',
            'EnsquaredCurveOfGrowth']
@@ -167,10 +170,13 @@ class CurveOfGrowth(_CurveOfGrowthBase):
 
     Parameters
     ----------
-    data : 2D `~numpy.ndarray` or `~astropy.units.Quantity`
+    data : 2D `~numpy.ndarray`, `~numpy.ma.MaskedArray`, \
+            `~astropy.utils.masked.Masked`, or `~astropy.units.Quantity`
         The 2D data array. The data should be background-subtracted.
         Nonfinite values (e.g., NaN or inf) in the ``data`` or
-        ``error`` array are automatically masked.
+        ``error`` array are automatically masked. If ``data`` is a
+        `~numpy.ma.MaskedArray` or an `~astropy.utils.masked.Masked`
+        array, its mask is combined with the input ``mask``.
 
     xycen : tuple of 2 floats
         The ``(x, y)`` pixel coordinate of the source center.
@@ -201,7 +207,8 @@ class CurveOfGrowth(_CurveOfGrowthBase):
     Raises
     ------
     TypeError
-        If ``radii`` is a `~astropy.units.Quantity`.
+        If ``radii`` is a `~astropy.units.Quantity` or if ``mask`` is not
+        a boolean array.
 
     ValueError
         If ``data`` is not a 2D array, if ``radii`` is not a 1D array
@@ -226,7 +233,7 @@ class CurveOfGrowth(_CurveOfGrowthBase):
     >>> import numpy as np
     >>> from astropy.modeling.models import Gaussian2D
     >>> from photutils.centroids import centroid_2dg
-    >>> from photutils.datasets import make_noise_image
+    >>> from photutils.simulation import make_gaussian_noise
     >>> from photutils.profiles import CurveOfGrowth
 
     Create an artificial single source. Note that this image does not
@@ -236,7 +243,8 @@ class CurveOfGrowth(_CurveOfGrowthBase):
     >>> yy, xx = np.mgrid[0:100, 0:100]
     >>> data = gmodel(xx, yy)
     >>> bkg_sig = 2.1
-    >>> noise = make_noise_image(data.shape, mean=0., stddev=bkg_sig, seed=0)
+    >>> noise = make_gaussian_noise(data.shape, mean=0., sigma=bkg_sig,
+    ...                             rng=0)
     >>> data += noise
     >>> error = np.zeros_like(data) + bkg_sig
 
@@ -271,9 +279,8 @@ class CurveOfGrowth(_CurveOfGrowthBase):
         import matplotlib.pyplot as plt
         import numpy as np
         from astropy.modeling.models import Gaussian2D
-
         from photutils.centroids import centroid_2dg
-        from photutils.datasets import make_noise_image
+        from photutils.simulation import make_gaussian_noise
         from photutils.profiles import CurveOfGrowth
 
         # Create an artificial single source
@@ -281,7 +288,8 @@ class CurveOfGrowth(_CurveOfGrowthBase):
         yy, xx = np.mgrid[0:100, 0:100]
         data = gmodel(xx, yy)
         bkg_sig = 2.1
-        noise = make_noise_image(data.shape, mean=0., stddev=bkg_sig, seed=0)
+        noise = make_gaussian_noise(data.shape, mean=0., sigma=bkg_sig,
+                                    rng=0)
         data += noise
         error = np.zeros_like(data) + bkg_sig
 
@@ -304,9 +312,8 @@ class CurveOfGrowth(_CurveOfGrowthBase):
         import matplotlib.pyplot as plt
         import numpy as np
         from astropy.modeling.models import Gaussian2D
-
         from photutils.centroids import centroid_2dg
-        from photutils.datasets import make_noise_image
+        from photutils.simulation import make_gaussian_noise
         from photutils.profiles import CurveOfGrowth
 
         # Create an artificial single source
@@ -314,7 +321,8 @@ class CurveOfGrowth(_CurveOfGrowthBase):
         yy, xx = np.mgrid[0:100, 0:100]
         data = gmodel(xx, yy)
         bkg_sig = 2.1
-        noise = make_noise_image(data.shape, mean=0., stddev=bkg_sig, seed=0)
+        noise = make_gaussian_noise(data.shape, mean=0., sigma=bkg_sig,
+                                    rng=0)
         data += noise
         error = np.zeros_like(data) + bkg_sig
 
@@ -339,9 +347,8 @@ class CurveOfGrowth(_CurveOfGrowthBase):
         import numpy as np
         from astropy.modeling.models import Gaussian2D
         from astropy.visualization import simple_norm
-
         from photutils.centroids import centroid_2dg
-        from photutils.datasets import make_noise_image
+        from photutils.simulation import make_gaussian_noise
         from photutils.profiles import CurveOfGrowth
 
         # Create an artificial single source
@@ -349,7 +356,8 @@ class CurveOfGrowth(_CurveOfGrowthBase):
         yy, xx = np.mgrid[0:100, 0:100]
         data = gmodel(xx, yy)
         bkg_sig = 2.1
-        noise = make_noise_image(data.shape, mean=0., stddev=bkg_sig, seed=0)
+        noise = make_gaussian_noise(data.shape, mean=0., sigma=bkg_sig,
+                                    rng=0)
         data += noise
         error = np.zeros_like(data) + bkg_sig
 
@@ -510,10 +518,13 @@ class EnsquaredCurveOfGrowth(_CurveOfGrowthBase):
 
     Parameters
     ----------
-    data : 2D `~numpy.ndarray` or `~astropy.units.Quantity`
+    data : 2D `~numpy.ndarray`, `~numpy.ma.MaskedArray`, \
+            `~astropy.utils.masked.Masked`, or `~astropy.units.Quantity`
         The 2D data array. The data should be background-subtracted.
         Nonfinite values (e.g., NaN or inf) in the ``data`` or
-        ``error`` array are automatically masked.
+        ``error`` array are automatically masked. If ``data`` is a
+        `~numpy.ma.MaskedArray` or an `~astropy.utils.masked.Masked`
+        array, its mask is combined with the input ``mask``.
 
     xycen : tuple of 2 floats
         The ``(x, y)`` pixel coordinate of the source center.
@@ -545,7 +556,8 @@ class EnsquaredCurveOfGrowth(_CurveOfGrowthBase):
     Raises
     ------
     TypeError
-        If ``half_sizes`` is a `~astropy.units.Quantity`.
+        If ``half_sizes`` is a `~astropy.units.Quantity` or if ``mask`` is
+        not a boolean array.
 
     ValueError
         If ``data`` is not a 2D array, if ``half_sizes`` is not a 1D
@@ -570,7 +582,7 @@ class EnsquaredCurveOfGrowth(_CurveOfGrowthBase):
     >>> import numpy as np
     >>> from astropy.modeling.models import Gaussian2D
     >>> from photutils.centroids import centroid_2dg
-    >>> from photutils.datasets import make_noise_image
+    >>> from photutils.simulation import make_gaussian_noise
     >>> from photutils.profiles import EnsquaredCurveOfGrowth
 
     Create an artificial single source. Note that this image does not
@@ -580,7 +592,8 @@ class EnsquaredCurveOfGrowth(_CurveOfGrowthBase):
     >>> yy, xx = np.mgrid[0:100, 0:100]
     >>> data = gmodel(xx, yy)
     >>> bkg_sig = 2.1
-    >>> noise = make_noise_image(data.shape, mean=0., stddev=bkg_sig, seed=0)
+    >>> noise = make_gaussian_noise(data.shape, mean=0., sigma=bkg_sig,
+    ...                             rng=0)
     >>> data += noise
     >>> error = np.zeros_like(data) + bkg_sig
 
@@ -616,9 +629,8 @@ class EnsquaredCurveOfGrowth(_CurveOfGrowthBase):
         import matplotlib.pyplot as plt
         import numpy as np
         from astropy.modeling.models import Gaussian2D
-
         from photutils.centroids import centroid_2dg
-        from photutils.datasets import make_noise_image
+        from photutils.simulation import make_gaussian_noise
         from photutils.profiles import EnsquaredCurveOfGrowth
 
         # Create an artificial single source
@@ -626,7 +638,8 @@ class EnsquaredCurveOfGrowth(_CurveOfGrowthBase):
         yy, xx = np.mgrid[0:100, 0:100]
         data = gmodel(xx, yy)
         bkg_sig = 2.1
-        noise = make_noise_image(data.shape, mean=0., stddev=bkg_sig, seed=0)
+        noise = make_gaussian_noise(data.shape, mean=0., sigma=bkg_sig,
+                                    rng=0)
         data += noise
         error = np.zeros_like(data) + bkg_sig
 
@@ -651,9 +664,8 @@ class EnsquaredCurveOfGrowth(_CurveOfGrowthBase):
         import numpy as np
         from astropy.modeling.models import Gaussian2D
         from astropy.visualization import simple_norm
-
         from photutils.centroids import centroid_2dg
-        from photutils.datasets import make_noise_image
+        from photutils.simulation import make_gaussian_noise
         from photutils.profiles import EnsquaredCurveOfGrowth
 
         # Create an artificial single source
@@ -661,7 +673,8 @@ class EnsquaredCurveOfGrowth(_CurveOfGrowthBase):
         yy, xx = np.mgrid[0:100, 0:100]
         data = gmodel(xx, yy)
         bkg_sig = 2.1
-        noise = make_noise_image(data.shape, mean=0., stddev=bkg_sig, seed=0)
+        noise = make_gaussian_noise(data.shape, mean=0., sigma=bkg_sig,
+                                    rng=0)
         data += noise
         error = np.zeros_like(data) + bkg_sig
 
@@ -703,12 +716,10 @@ class EnsquaredCurveOfGrowth(_CurveOfGrowthBase):
         self.half_sizes = self.radii
 
     def __repr__(self):
-        cls_name = self.__class__.__name__
-        n_half_sizes = len(self.half_sizes)
-        normalized = self.normalization_value != 1.0
-        return (f'{cls_name}(xycen={self.xycen}, '
-                f'n_half_sizes={n_half_sizes}, '
-                f'normalized={normalized})')
+        overrides = {'n_half_sizes': len(self.half_sizes),
+                     'normalized': self.normalization_value != 1.0}
+        return make_repr(self, ('xycen', 'n_half_sizes', 'normalized'),
+                         overrides=overrides, brackets=True)
 
     @cached_property
     def half_size(self):
@@ -742,8 +753,6 @@ class EnsquaredCurveOfGrowth(_CurveOfGrowthBase):
         A list of `~photutils.aperture.RectangularAperture` objects used
         to measure the profile.
         """
-        from photutils.aperture import RectangularAperture
-
         return [RectangularAperture(self.xycen, 2 * hs, 2 * hs)
                 for hs in self.half_sizes]
 
@@ -854,10 +863,13 @@ class EllipticalCurveOfGrowth(_CurveOfGrowthBase):
 
     Parameters
     ----------
-    data : 2D `~numpy.ndarray` or `~astropy.units.Quantity`
+    data : 2D `~numpy.ndarray`, `~numpy.ma.MaskedArray`, \
+            `~astropy.utils.masked.Masked`, or `~astropy.units.Quantity`
         The 2D data array. The data should be background-subtracted.
         Nonfinite values (e.g., NaN or inf) in the ``data`` or
-        ``error`` array are automatically masked.
+        ``error`` array are automatically masked. If ``data`` is a
+        `~numpy.ma.MaskedArray` or an `~astropy.utils.masked.Masked`
+        array, its mask is combined with the input ``mask``.
 
     xycen : tuple of 2 floats
         The ``(x, y)`` pixel coordinate of the source center.
@@ -898,7 +910,8 @@ class EllipticalCurveOfGrowth(_CurveOfGrowthBase):
     Raises
     ------
     TypeError
-        If ``radii`` is a `~astropy.units.Quantity`.
+        If ``radii`` is a `~astropy.units.Quantity` or if ``mask`` is not
+        a boolean array.
 
     ValueError
         If ``data`` is not a 2D array, if ``radii`` is not a 1D array
@@ -924,7 +937,7 @@ class EllipticalCurveOfGrowth(_CurveOfGrowthBase):
     >>> import numpy as np
     >>> from astropy.modeling.models import Gaussian2D
     >>> from photutils.centroids import centroid_2dg
-    >>> from photutils.datasets import make_noise_image
+    >>> from photutils.simulation import make_gaussian_noise
     >>> from photutils.profiles import EllipticalCurveOfGrowth
 
     Create an artificial elliptical source. Note that this image does
@@ -934,7 +947,8 @@ class EllipticalCurveOfGrowth(_CurveOfGrowthBase):
     >>> yy, xx = np.mgrid[0:100, 0:100]
     >>> data = gmodel(xx, yy)
     >>> bkg_sig = 2.1
-    >>> noise = make_noise_image(data.shape, mean=0., stddev=bkg_sig, seed=0)
+    >>> noise = make_gaussian_noise(data.shape, mean=0., sigma=bkg_sig,
+    ...                             rng=0)
     >>> data += noise
     >>> error = np.zeros_like(data) + bkg_sig
 
@@ -980,9 +994,8 @@ class EllipticalCurveOfGrowth(_CurveOfGrowthBase):
         import matplotlib.pyplot as plt
         import numpy as np
         from astropy.modeling.models import Gaussian2D
-
         from photutils.centroids import centroid_2dg
-        from photutils.datasets import make_noise_image
+        from photutils.simulation import make_gaussian_noise
         from photutils.profiles import EllipticalCurveOfGrowth
 
         # Create an artificial elliptical source
@@ -990,7 +1003,8 @@ class EllipticalCurveOfGrowth(_CurveOfGrowthBase):
         yy, xx = np.mgrid[0:100, 0:100]
         data = gmodel(xx, yy)
         bkg_sig = 2.1
-        noise = make_noise_image(data.shape, mean=0., stddev=bkg_sig, seed=0)
+        noise = make_gaussian_noise(data.shape, mean=0., sigma=bkg_sig,
+                                    rng=0)
         data += noise
         error = np.zeros_like(data) + bkg_sig
 
@@ -1016,9 +1030,8 @@ class EllipticalCurveOfGrowth(_CurveOfGrowthBase):
         import numpy as np
         from astropy.modeling.models import Gaussian2D
         from astropy.visualization import simple_norm
-
         from photutils.centroids import centroid_2dg
-        from photutils.datasets import make_noise_image
+        from photutils.simulation import make_gaussian_noise
         from photutils.profiles import EllipticalCurveOfGrowth
 
         # Create an artificial elliptical source
@@ -1026,7 +1039,8 @@ class EllipticalCurveOfGrowth(_CurveOfGrowthBase):
         yy, xx = np.mgrid[0:100, 0:100]
         data = gmodel(xx, yy)
         bkg_sig = 2.1
-        noise = make_noise_image(data.shape, mean=0., stddev=bkg_sig, seed=0)
+        noise = make_gaussian_noise(data.shape, mean=0., sigma=bkg_sig,
+                                    rng=0)
         data += noise
         error = np.zeros_like(data) + bkg_sig
 
@@ -1057,9 +1071,7 @@ class EllipticalCurveOfGrowth(_CurveOfGrowthBase):
             msg = 'radii must be > 0'
             raise ValueError(msg)
 
-        if not 0 < axis_ratio <= 1:
-            msg = 'axis_ratio must be in the range 0 < axis_ratio <= 1'
-            raise ValueError(msg)
+        validate_number(axis_ratio, 'axis_ratio', maximum=1)
 
         self.axis_ratio = axis_ratio
         self.theta = theta
@@ -1068,12 +1080,10 @@ class EllipticalCurveOfGrowth(_CurveOfGrowthBase):
                          method=method, subpixels=subpixels)
 
     def __repr__(self):
-        cls_name = self.__class__.__name__
-        n_radii = len(self.radii)
-        normalized = self.normalization_value != 1.0
-        return (f'{cls_name}(xycen={self.xycen}, n_radii={n_radii}, '
-                f'axis_ratio={self.axis_ratio}, theta={self.theta}, '
-                f'normalized={normalized})')
+        params = ('xycen', 'n_radii', 'axis_ratio', 'theta', 'normalized')
+        overrides = {'n_radii': len(self.radii),
+                     'normalized': self.normalization_value != 1.0}
+        return make_repr(self, params, overrides=overrides, brackets=True)
 
     @cached_property
     def radius(self):
@@ -1095,8 +1105,6 @@ class EllipticalCurveOfGrowth(_CurveOfGrowthBase):
         A list of `~photutils.aperture.EllipticalAperture` objects used
         to measure the profile.
         """
-        from photutils.aperture import EllipticalAperture
-
         return [EllipticalAperture(self.xycen, a, a * self.axis_ratio,
                                    theta=self.theta)
                 for a in self.radii]

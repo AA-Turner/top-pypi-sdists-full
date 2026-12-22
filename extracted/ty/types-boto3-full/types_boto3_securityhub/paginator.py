@@ -40,6 +40,8 @@ Usage::
         ListInvitationsPaginator,
         ListMembersPaginator,
         ListOrganizationAdminAccountsPaginator,
+        ListProviderDeploymentsPaginator,
+        ListProviderTenantsPaginator,
         ListSecurityControlDefinitionsPaginator,
         ListStandardsControlAssociationsPaginator,
     )
@@ -75,6 +77,8 @@ Usage::
     list_invitations_paginator: ListInvitationsPaginator = client.get_paginator("list_invitations")
     list_members_paginator: ListMembersPaginator = client.get_paginator("list_members")
     list_organization_admin_accounts_paginator: ListOrganizationAdminAccountsPaginator = client.get_paginator("list_organization_admin_accounts")
+    list_provider_deployments_paginator: ListProviderDeploymentsPaginator = client.get_paginator("list_provider_deployments")
+    list_provider_tenants_paginator: ListProviderTenantsPaginator = client.get_paginator("list_provider_tenants")
     list_security_control_definitions_paginator: ListSecurityControlDefinitionsPaginator = client.get_paginator("list_security_control_definitions")
     list_standards_control_associations_paginator: ListStandardsControlAssociationsPaginator = client.get_paginator("list_standards_control_associations")
     ```
@@ -144,6 +148,10 @@ from .type_defs import (
     ListMembersResponseTypeDef,
     ListOrganizationAdminAccountsRequestPaginateTypeDef,
     ListOrganizationAdminAccountsResponseTypeDef,
+    ListProviderDeploymentsRequestPaginateTypeDef,
+    ListProviderDeploymentsResponseTypeDef,
+    ListProviderTenantsRequestPaginateTypeDef,
+    ListProviderTenantsResponseTypeDef,
     ListSecurityControlDefinitionsRequestPaginateTypeDef,
     ListSecurityControlDefinitionsResponseTypeDef,
     ListStandardsControlAssociationsRequestPaginateTypeDef,
@@ -185,6 +193,8 @@ __all__ = (
     "ListInvitationsPaginator",
     "ListMembersPaginator",
     "ListOrganizationAdminAccountsPaginator",
+    "ListProviderDeploymentsPaginator",
+    "ListProviderTenantsPaginator",
     "ListSecurityControlDefinitionsPaginator",
     "ListStandardsControlAssociationsPaginator",
 )
@@ -785,6 +795,48 @@ class ListOrganizationAdminAccountsPaginator(_ListOrganizationAdminAccountsPagin
         """
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/securityhub/paginator/ListOrganizationAdminAccounts.html#SecurityHub.Paginator.ListOrganizationAdminAccounts.paginate)
         [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_securityhub/paginators/#listorganizationadminaccountspaginator)
+        """
+
+
+if TYPE_CHECKING:
+    _ListProviderDeploymentsPaginatorBase = Paginator[ListProviderDeploymentsResponseTypeDef]
+else:
+    _ListProviderDeploymentsPaginatorBase = Paginator  # type: ignore[assignment]
+
+
+class ListProviderDeploymentsPaginator(_ListProviderDeploymentsPaginatorBase):
+    """
+    [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/securityhub/paginator/ListProviderDeployments.html#SecurityHub.Paginator.ListProviderDeployments)
+    [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_securityhub/paginators/#listproviderdeploymentspaginator)
+    """
+
+    def paginate(  # type: ignore[override]
+        self, **kwargs: Unpack[ListProviderDeploymentsRequestPaginateTypeDef]
+    ) -> PageIterator[ListProviderDeploymentsResponseTypeDef]:
+        """
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/securityhub/paginator/ListProviderDeployments.html#SecurityHub.Paginator.ListProviderDeployments.paginate)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_securityhub/paginators/#listproviderdeploymentspaginator)
+        """
+
+
+if TYPE_CHECKING:
+    _ListProviderTenantsPaginatorBase = Paginator[ListProviderTenantsResponseTypeDef]
+else:
+    _ListProviderTenantsPaginatorBase = Paginator  # type: ignore[assignment]
+
+
+class ListProviderTenantsPaginator(_ListProviderTenantsPaginatorBase):
+    """
+    [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/securityhub/paginator/ListProviderTenants.html#SecurityHub.Paginator.ListProviderTenants)
+    [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_securityhub/paginators/#listprovidertenantspaginator)
+    """
+
+    def paginate(  # type: ignore[override]
+        self, **kwargs: Unpack[ListProviderTenantsRequestPaginateTypeDef]
+    ) -> PageIterator[ListProviderTenantsResponseTypeDef]:
+        """
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/securityhub/paginator/ListProviderTenants.html#SecurityHub.Paginator.ListProviderTenants.paginate)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_securityhub/paginators/#listprovidertenantspaginator)
         """
 
 

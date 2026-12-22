@@ -2,6 +2,7 @@ import asyncio
 import gc
 import os
 import socket
+import ssl
 import warnings
 import weakref
 
@@ -16,6 +17,7 @@ from pytestshellutils.utils import ports
 import salt.channel.server
 import salt.exceptions
 import salt.transport.tcp
+import salt.utils.asynchronous
 import salt.utils.platform
 from tests.support.mock import AsyncMock, MagicMock, PropertyMock, patch
 
@@ -109,6 +111,134 @@ def test_get_socket():
 
     socket = salt.transport.tcp._get_socket({"ipv6": False})
     assert int(socket.family) == 2
+
+
+def _run_publisher_with_fake_socket(server, payload=lambda *args, **kwargs: None):
+    """
+    Drive ``PublishServer.publisher()`` with the socket machinery mocked out,
+    returning the sockets created through ``salt.transport.tcp.socket.socket``.
+    """
+    created_sockets = []
+
+    def fake_socket(family, *args, **kwargs):
+        sock = MagicMock()
+        sock.family = family
+        created_sockets.append(sock)
+        return sock
+
+    io_loop = tornado.ioloop.IOLoop()
+
+    async def run():
+        with patch("salt.transport.tcp.socket.socket", side_effect=fake_socket):
+            with patch("salt.transport.tcp.PubServer"), patch(
+                "salt.transport.tcp.TCPPuller"
+            ):
+                await server.publisher(payload, io_loop=io_loop)
+
+    try:
+        io_loop.run_sync(run, timeout=5)
+    finally:
+        io_loop.close()
+    return created_sockets
+
+
+def test_publish_server_publisher_binds_stripped_ipv6(tmp_path):
+    """
+    PublishServer.publisher() normalizes a bracketed IPv6 pub_host before
+    binding. The master startup brackets IPv6 ``interface`` values for
+    ZeroMQ URIs (salt/cli/daemons.py); without normalization the TCP
+    publisher crashes with gaierror and the publish port never opens.
+
+    Regression test for https://github.com/saltstack/salt/issues/66567
+    """
+    opts = {"ipv6": True, "publish_port": 4506, "sock_dir": str(tmp_path)}
+    server = salt.transport.tcp.PublishServer(
+        opts, pub_host="[::1]", pub_port=4512, pull_path=str(tmp_path / "pull.ipc")
+    )
+
+    created_sockets = _run_publisher_with_fake_socket(server)
+
+    assert created_sockets[0].family == socket.AF_INET6
+    created_sockets[0].bind.assert_called_once_with(("::1", 4512))
+
+
+def test_publish_server_publisher_binds_ipv4_with_ipv6_flag(tmp_path):
+    """
+    With ``ipv6: True`` but an IPv4 ``interface`` (for example the default
+    0.0.0.0), the publisher must bind an AF_INET socket to the actual
+    address instead of crashing with gaierror on an AF_INET6 socket.
+
+    Regression test for https://github.com/saltstack/salt/issues/66567
+    """
+    opts = {"ipv6": True, "publish_port": 4506, "sock_dir": str(tmp_path)}
+    server = salt.transport.tcp.PublishServer(
+        opts, pub_host="127.0.0.1", pub_port=4512, pull_path=str(tmp_path / "pull.ipc")
+    )
+
+    created_sockets = _run_publisher_with_fake_socket(server)
+
+    assert created_sockets[0].family == socket.AF_INET
+    created_sockets[0].bind.assert_called_once_with(("127.0.0.1", 4512))
+
+
+def test_get_socket_with_host_derives_family_from_address():
+    """
+    When a host is given, the socket family follows the actual address,
+    not the ``ipv6`` config flag - an IPv4 literal must not end up on an
+    AF_INET6 socket, and bracketed ZeroMQ-style IPv6 literals are
+    normalized. Regression test for
+    https://github.com/saltstack/salt/issues/66567
+    """
+    sock = salt.transport.tcp._get_socket({"ipv6": True}, "0.0.0.0")
+    assert sock.family == socket.AF_INET
+    sock.close()
+
+    sock = salt.transport.tcp._get_socket({"ipv6": True}, "[::]")
+    assert sock.family == socket.AF_INET6
+    sock.close()
+
+    sock = salt.transport.tcp._get_socket({"ipv6": False}, "::1")
+    assert sock.family == socket.AF_INET6
+    sock.close()
+
+
+def test_get_socket_with_hostname_does_not_raise():
+    """
+    Non-literal hosts (hostnames) are resolved by name instead of raising
+    in ip_bracket, preserving the pre-existing contract for callers that
+    pass resolvable names.
+    """
+    sock = salt.transport.tcp._get_socket({"ipv6": True}, "localhost")
+    assert sock.family in (socket.AF_INET, socket.AF_INET6)
+    sock.close()
+
+    # Unresolvable non-literal: _socket_family falls back to the
+    # colon heuristic (no ":" here) -> AF_INET, mirroring prior
+    # flag-independent behavior for unknown names.
+    sock = salt.transport.tcp._get_socket({"ipv6": True}, "nonexistent.invalid")
+    assert sock.family == socket.AF_INET
+    sock.close()
+
+
+def test_req_server_bind_pattern_matches_family_and_address():
+    """
+    The request-server / load-balancer binds (Unix pre-fork and Windows
+    post-fork share this exact pattern) must produce a socket whose
+    family matches the normalized bind address for both the bracketed
+    IPv6 wildcard the master startup produces and an IPv4 interface used
+    together with ``ipv6: True``.
+    """
+    opts = {"ipv6": True, "interface": "[::]", "ret_port": 4505}
+    sock = salt.transport.tcp._get_socket(opts, opts["interface"])
+    assert sock.family == socket.AF_INET6
+    assert salt.transport.tcp._get_bind_addr(opts, "ret_port") == ("::", 4505)
+    sock.close()
+
+    opts = {"ipv6": True, "interface": "0.0.0.0", "ret_port": 4505}
+    sock = salt.transport.tcp._get_socket(opts, opts["interface"])
+    assert sock.family == socket.AF_INET
+    assert salt.transport.tcp._get_bind_addr(opts, "ret_port") == ("0.0.0.0", 4505)
+    sock.close()
 
 
 def test_get_bind_addr():
@@ -391,6 +521,50 @@ async def test_tcppubserverpublisher_close_resolves_connecting_future_69187(io_l
                 let_connect_finish.set()
                 # Give the io_loop a chance to drain the _connect task.
                 await asyncio.sleep(0.05)
+
+
+async def test_tcppubserverpublisher_close_retrieves_done_connect_future(io_loop):
+    """
+    Regression test for #71064 (transport half).
+
+    When ``_connect()`` fails it calls
+    ``self._connecting_future.set_exception(e)`` (see
+    ``test_tcppubserverpublisher_close_during_connect_no_attribute_error_69187``).
+    That exception is only ever read back by a *subsequent* ``connect()``
+    call.  ``close()`` nulled ``_connecting_future`` without reading a
+    completed future's exception, so the dropped future reported
+    "Future exception was never retrieved" when asyncio GC'd it.
+
+    ``close()`` must consume a completed future's exception (and must not
+    trip over a cancelled one) before dropping it.
+    """
+    publisher = salt.transport.tcp._TCPPubServerPublisher(
+        host="127.0.0.1", port=4511, path=None, io_loop=io_loop
+    )
+    future = tornado.concurrent.Future()
+    future.set_exception(tornado.iostream.StreamClosedError("Stream is closed"))
+    publisher._connecting_future = future
+
+    publisher.close()
+
+    # ``_log_traceback`` is the flag asyncio checks at GC to decide whether
+    # a finished future's exception was ever retrieved; reading
+    # ``.exception()`` clears it.
+    assert future._log_traceback is False
+    assert publisher._connecting_future is None
+
+    # A cancelled connecting future must not break ``close()`` either.
+    publisher2 = salt.transport.tcp._TCPPubServerPublisher(
+        host="127.0.0.1", port=4511, path=None, io_loop=io_loop
+    )
+    cancelled = tornado.concurrent.Future()
+    cancelled.cancel()
+    publisher2._connecting_future = cancelled
+
+    publisher2.close()
+
+    assert cancelled.cancelled()
+    assert publisher2._connecting_future is None
 
 
 @pytest.mark.usefixtures("_squash_exepected_message_client_warning")
@@ -801,6 +975,40 @@ async def test_presence_removed_on_stream_closed():
             await server.publish_payload(package, None)
 
             server.remove_presence_callback.assert_called_with(client)
+
+
+@pytest.mark.parametrize(
+    "topics",
+    [
+        ["child-one"],
+        ["child-one", "child-two"],
+        ["controller", "child-one"],
+        ["other"],
+        ["child-one", "other", "child-two"],
+        None,
+        [],
+    ],
+)
+async def test_publish_child_topics_to_deltaproxy(master_opts, io_loop, topics):
+    """A shared DeltaProxy subscriber receives each publication once (#70711)."""
+    server = salt.transport.tcp.PubServer(master_opts, io_loop=io_loop)
+    controller = salt.transport.tcp.Subscriber(MagicMock(), "controller")
+    controller.id_ = "controller"
+    controller.deltaproxy = True
+    other = salt.transport.tcp.Subscriber(MagicMock(), "other")
+    other.id_ = "other"
+    server.clients = {controller, other}
+    try:
+        with patch.object(server, "_submit_write", return_value=True) as write:
+            await server.publish_payload(b"job", topics, raw_payload=b"framed-job")
+        expected = [controller]
+        if not topics or "other" in topics:
+            expected.append(other)
+        assert write.call_count == len(expected)
+        for client in expected:
+            write.assert_any_call(client, b"framed-job", [])
+    finally:
+        server.close()
 
 
 async def test_tcp_pub_client_decode_dict(minion_opts, io_loop, tmp_path):
@@ -1299,6 +1507,177 @@ async def test_publish_server_close_closes_cached_publishers(master_opts):
     finally:
         key_a.close()
         key_b.close()
+
+
+def test_pub_server_close_falls_back_when_sync_wrapper_close_raises(master_opts):
+    """
+    When ``SyncWrapper.close()`` raises (typical trigger:
+    ``RuntimeError: Event loop is closed`` from
+    ``asyncio.all_tasks()`` / ``run_until_complete()`` on a closed loop
+    during minion daemon-restart retry cycles), ``PublishServer.close``
+    must not silently orphan ``self.pub_sock``.  It must log the
+    exception with a traceback and best-effort close the wrapped
+    ``_TCPPubServerPublisher`` directly, so the socket FD and
+    ``msgpack.Unpacker`` buffer are released before the reference is
+    dropped -- otherwise the inner publisher's ``__del__`` fires at GC
+    and emits the "unclosed publisher client" ``ResourceWarning``
+    without a corresponding outer warning (the outer ``_closing`` was
+    already flipped to True on entry), producing the
+    two-warnings-without-outer signature seen on minion logs.
+    """
+    server = salt.transport.tcp.PublishServer(
+        dict(master_opts),
+        pub_host="127.0.0.1",
+        pub_port=5151,
+        pull_host="127.0.0.1",
+        pull_port=5152,
+    )
+
+    inner = MagicMock(spec=salt.transport.tcp._TCPPubServerPublisher)
+    inner._closing = False
+    inner.close = MagicMock()
+
+    # ``PublishServer.close`` invokes the unbound
+    # ``SyncWrapper.close`` classmethod on ``self.pub_sock``, so a
+    # plain ``MagicMock(spec=SyncWrapper)`` with an overridden
+    # ``.close`` isn't invoked -- we must patch the class-level
+    # ``close`` to intercept the call.
+    fake_sock = MagicMock(spec=salt.utils.asynchronous.SyncWrapper)
+    fake_sock.obj = inner
+    server.pub_sock = fake_sock
+
+    with patch("salt.transport.tcp.log") as mock_log, patch.object(
+        salt.utils.asynchronous.SyncWrapper,
+        "close",
+        side_effect=RuntimeError("Event loop is closed"),
+    ):
+        server.close()
+
+    # Fallback direct close on the wrapped _TCPPubServerPublisher must
+    # have run.
+    inner.close.assert_called_once_with()
+
+    # Reference must still have been cleared even though the outer
+    # SyncWrapper.close raised.
+    assert server.pub_sock is None
+
+    # The raising exception must have been logged with a traceback so
+    # operators can see why the fallback path fired.  Accept either
+    # ``log.error(..., exc_info=True)`` or ``log.exception(...)`` --
+    # Python's ``logger.exception`` is exactly ``logger.error`` with
+    # ``exc_info=True`` baked in, so the two are functionally equivalent
+    # for recording the stack alongside the message.  Salt #70998's
+    # drive-by cleanup on tcp.py switched this from the former to the
+    # latter; the test was written against the former.
+    error_logged_with_traceback = mock_log.error.called and (
+        mock_log.error.call_args.kwargs.get("exc_info") is True
+    )
+    exception_logged = mock_log.exception.called
+    assert error_logged_with_traceback or exception_logged, (
+        "Expected log.error(..., exc_info=True) or log.exception(...) "
+        "to record the SyncWrapper.close failure with a traceback"
+    )
+
+
+def test_pub_server_close_no_fallback_on_success(master_opts):
+    """
+    When ``SyncWrapper.close()`` succeeds, the fallback direct close on
+    the wrapped ``_TCPPubServerPublisher`` MUST NOT run -- it's only a
+    safety net for the failing branch.  Regression guard so future
+    edits don't accidentally double-close the inner publisher.
+    """
+    server = salt.transport.tcp.PublishServer(
+        dict(master_opts),
+        pub_host="127.0.0.1",
+        pub_port=5151,
+        pull_host="127.0.0.1",
+        pull_port=5152,
+    )
+
+    inner = MagicMock(spec=salt.transport.tcp._TCPPubServerPublisher)
+    inner._closing = False
+    inner.close = MagicMock()
+
+    fake_sock = MagicMock(spec=salt.utils.asynchronous.SyncWrapper)
+    fake_sock.obj = inner
+    server.pub_sock = fake_sock
+
+    with patch.object(salt.utils.asynchronous.SyncWrapper, "close") as patched_close:
+        server.close()
+
+    patched_close.assert_called_once_with(fake_sock)
+    inner.close.assert_not_called()
+    assert server.pub_sock is None
+
+
+def test_pub_server_close_fallback_survives_inner_exception(master_opts):
+    """
+    If both ``SyncWrapper.close()`` AND the fallback direct
+    ``_TCPPubServerPublisher.close()`` raise, ``PublishServer.close``
+    must still clear ``self.pub_sock`` and not propagate the
+    exception out to the caller.
+    """
+    server = salt.transport.tcp.PublishServer(
+        dict(master_opts),
+        pub_host="127.0.0.1",
+        pub_port=5151,
+        pull_host="127.0.0.1",
+        pull_port=5152,
+    )
+
+    inner = MagicMock(spec=salt.transport.tcp._TCPPubServerPublisher)
+    inner._closing = False
+    inner.close = MagicMock(side_effect=RuntimeError("inner also broken"))
+
+    fake_sock = MagicMock(spec=salt.utils.asynchronous.SyncWrapper)
+    fake_sock.obj = inner
+    server.pub_sock = fake_sock
+
+    with patch.object(
+        salt.utils.asynchronous.SyncWrapper,
+        "close",
+        side_effect=RuntimeError("Event loop is closed"),
+    ):
+        # Must not raise.
+        server.close()
+
+    inner.close.assert_called_once_with()
+    assert server.pub_sock is None
+
+
+def test_pub_server_close_cached_publisher_logs_on_error(master_opts):
+    """
+    The ``_async_pub_by_loop`` walk in ``PublishServer.close`` must
+    surface failures via ``log.exception`` rather than swallowing them
+    silently.  Regression guard for the sibling anti-pattern the
+    ``pub_sock`` branch had.
+    """
+    server = salt.transport.tcp.PublishServer(
+        dict(master_opts),
+        pub_host="127.0.0.1",
+        pub_port=5151,
+        pull_host="127.0.0.1",
+        pull_port=5152,
+    )
+
+    broken_pub = MagicMock(spec=salt.transport.tcp._TCPPubServerPublisher)
+    broken_pub.close = MagicMock(side_effect=RuntimeError("nope"))
+
+    server._async_pub_by_loop = weakref.WeakKeyDictionary()
+    key = asyncio.new_event_loop()
+    try:
+        server._async_pub_by_loop[key] = (broken_pub, MagicMock())
+
+        with patch("salt.transport.tcp.log") as mock_log:
+            server.close()
+
+        broken_pub.close.assert_called_once_with()
+        # Cache map dropped regardless of the failure.
+        assert server._async_pub_by_loop is None
+        # Failure surfaced via log.exception (not swallowed).
+        assert mock_log.exception.called
+    finally:
+        key.close()
 
 
 async def test_pub_server_paths_no_perms(master_opts, io_loop):
@@ -1838,6 +2217,147 @@ def test_pub_server_apply_write_buffer_cap_helper(master_opts, io_loop):
     stream2 = Stream2()
     server2._apply_write_buffer_cap(stream2)
     assert stream2.max_write_buffer_size == "sentinel"
+
+
+# ---------------------------------------------------------------------------
+# Issue #70771: ``PubServer._validate_ssl_and_add_client`` closed every TLS
+# subscriber that did not present a client certificate, even when the
+# server's SSL context did not require one (``ssl.cert_reqs: CERT_NONE``).
+# ``SSLSocket.getpeercert()`` is falsy whenever the peer sent no cert,
+# regardless of the context's ``verify_mode``, so the ``if not cert:``
+# guard dropped every server-only-TLS subscriber.  The guard now only
+# rejects a cert-less peer when the context requires a certificate.
+# ---------------------------------------------------------------------------
+
+
+async def test_pub_server_ssl_cert_none_accepts_certless_subscriber(
+    master_opts, io_loop
+):
+    """
+    With ``cert_reqs: CERT_NONE`` the master uses server-only TLS: minions
+    verify the master's certificate and present none of their own.  The
+    publish server must accept those subscribers.  See issue #70771.
+    """
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.verify_mode = ssl.CERT_NONE
+    server = salt.transport.tcp.PubServer(master_opts, io_loop=io_loop, ssl=context)
+
+    class Stream:
+        def __init__(self):
+            self.socket = MagicMock()
+            # ``handle_stream`` runs while the TLS handshake is still in
+            # flight (ValueError); by the time the deferred validation runs
+            # the handshake is done and the peer sent no certificate.
+            self.socket.getpeercert.side_effect = [
+                ValueError("SSL handshake not done yet"),
+                None,
+            ]
+            self._closed = False
+
+        def set_close_callback(self, cb):
+            pass
+
+        def close(self):
+            self._closed = True
+
+        def closed(self):
+            return self._closed
+
+    stream = Stream()
+    try:
+        with patch.object(server, "_stream_read", AsyncMock()):
+            server.handle_stream(stream, ("127.0.0.1", 12345))
+            # ``handle_stream`` defers to ``_validate_ssl_and_add_client``
+            # via ``io_loop.create_task``; let the scheduled task run.
+            await asyncio.sleep(0.1)
+
+            assert not stream.closed()
+            assert len(server.clients) == 1
+    finally:
+        server.close()
+
+
+async def test_pub_server_ssl_cert_required_rejects_certless_subscriber(
+    master_opts, io_loop
+):
+    """
+    With ``cert_reqs: CERT_REQUIRED`` a TLS subscriber that completes the
+    handshake without presenting a client certificate must still be
+    rejected by the deferred validation guard.
+    """
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.verify_mode = ssl.CERT_REQUIRED
+    server = salt.transport.tcp.PubServer(master_opts, io_loop=io_loop, ssl=context)
+
+    class Stream:
+        def __init__(self):
+            self.socket = MagicMock()
+            self.socket.getpeercert.side_effect = [
+                ValueError("SSL handshake not done yet"),
+                None,
+            ]
+            self._closed = False
+
+        def set_close_callback(self, cb):
+            pass
+
+        def close(self):
+            self._closed = True
+
+        def closed(self):
+            return self._closed
+
+    stream = Stream()
+    try:
+        with patch.object(server, "_stream_read", AsyncMock()):
+            server.handle_stream(stream, ("127.0.0.1", 12345))
+            await asyncio.sleep(0.1)
+
+            assert stream.closed()
+            assert not server.clients
+    finally:
+        server.close()
+
+
+async def test_pub_server_ssl_cert_optional_accepts_subscriber_with_cert(
+    master_opts, io_loop
+):
+    """
+    A TLS subscriber presenting a client certificate is accepted regardless
+    of ``verify_mode`` (control case using ``CERT_OPTIONAL``).
+    """
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.verify_mode = ssl.CERT_OPTIONAL
+    server = salt.transport.tcp.PubServer(master_opts, io_loop=io_loop, ssl=context)
+
+    class Stream:
+        def __init__(self):
+            self.socket = MagicMock()
+            self.socket.getpeercert.side_effect = [
+                ValueError("SSL handshake not done yet"),
+                {"subject": ((("commonName", "minion1"),),)},
+            ]
+            self._closed = False
+
+        def set_close_callback(self, cb):
+            pass
+
+        def close(self):
+            self._closed = True
+
+        def closed(self):
+            return self._closed
+
+    stream = Stream()
+    try:
+        with patch.object(server, "_stream_read", AsyncMock()):
+            server.handle_stream(stream, ("127.0.0.1", 12345))
+            await asyncio.sleep(0.1)
+
+            assert not stream.closed()
+            assert len(server.clients) == 1
+    finally:
+        server.close()
 
 
 # ---------------------------------------------------------------------------
@@ -2745,3 +3265,45 @@ def test_tcp_pubserver_publisher_close_removes_partial_fd(io_loop):
     )
     # And the stream itself must be closed.
     fake_stream.close.assert_called()
+
+
+@pytest.mark.parametrize(
+    "host,resolved,expected",
+    [
+        ("peer.example.test", socket.AF_INET6, socket.AF_INET6),
+        ("peer.example.test", socket.AF_INET, socket.AF_INET),
+        # Literals must keep working.
+        ("2001:db8::1", socket.AF_INET6, socket.AF_INET6),
+        ("192.0.2.1", socket.AF_INET, socket.AF_INET),
+    ],
+)
+def test_socket_family_follows_resolution(host, resolved, expected):
+    """
+    Regression test for issue #70559.
+
+    ``_socket_family`` must take the address family from the resolver if possible.
+    """
+    addrinfo = [(resolved, socket.SOCK_STREAM, 6, "", ("", 0))]
+    with patch("socket.getaddrinfo", return_value=addrinfo) as getaddrinfo:
+        assert salt.transport.tcp._socket_family(host) == expected
+    assert getaddrinfo.call_args.args[0] == host
+
+
+@pytest.mark.parametrize(
+    "host,expected",
+    [
+        ("2001:db8::1", socket.AF_INET6),
+        ("peer.example.test", socket.AF_INET),
+        ("", socket.AF_INET),
+        (None, socket.AF_INET),
+    ],
+)
+def test_socket_family_falls_back_when_unresolvable(host, expected):
+    """
+    Regression test for issue #70559.
+
+    If the host doesn't resolve, fall back to the heuristic approach: if the
+    host contains colon, attempt to connect via IPv6.
+    """
+    with patch("socket.getaddrinfo", side_effect=socket.gaierror):
+        assert salt.transport.tcp._socket_family(host) == expected

@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use uuid::Uuid;
 
-use crate::runs::models::{RunChange, RunOutcome, RunReasonCode};
+use crate::runs::models::{RunChange, RunReasonCode};
 use crate::snapshots::main::publication::verify_execution::verify_execution;
 use crate::snapshots::models::SnapshotInput;
 use crate::worker::_helpers::control_grace::control_grace;
@@ -14,6 +14,7 @@ use crate::worker::constants::{
 };
 use crate::worker::errors::WorkerError;
 use crate::worker::models::{WorkerClient, WorkerSession};
+use dagnet_server::runs::models::RunOutcome;
 use dagnet_store::store::errors::ControlError;
 use dagnet_worker::worker::constants::{OUTAGE_FIRST_WAIT, OUTAGE_LONGEST_WAIT};
 use dagnet_worker::worker::main::spoken::spoken;
@@ -99,7 +100,7 @@ async fn refuse(client: &WorkerClient, error: &WorkerError, tag: &[u8]) {
     {
         return;
     }
-    let event_id = Uuid::new_v5(&client.claim_id, tag);
+    let event_id = Uuid::new_v5(&client.0.identity().1, tag);
     let (reason, reason_code) = match error {
         WorkerError::Verification(ControlError::Invalid(detail)) => (
             format!(

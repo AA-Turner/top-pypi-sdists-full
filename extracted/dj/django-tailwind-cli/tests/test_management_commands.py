@@ -27,6 +27,7 @@ from django_tailwind_cli.management.commands._source_css import (
     AUTO_SOURCE_COMMENT,
     DAISY_UI_SOURCE_CSS,
     DEFAULT_SOURCE_CSS,
+    build_source_css_content,
     ensure_source_css,
 )
 from tests.helpers import install_fake_cli, write_fake_cli
@@ -61,8 +62,11 @@ class TestFastCommands:
         call_command("tailwind", "build")
 
         assert c.src_css.exists()
-        expected_content = DAISY_UI_SOURCE_CSS if use_daisy_ui else DEFAULT_SOURCE_CSS
-        assert expected_content == c.src_css.read_text()
+        assert c.src_css.read_text() == build_source_css_content(
+            use_daisy_ui=use_daisy_ui,
+            inject_external_apps=False,
+            daisy_ui_plugin_dir="./.django_tailwind_cli" if use_daisy_ui else None,
+        )
 
     def test_download_cli_basic(self):
         """Test basic CLI download functionality."""
@@ -291,9 +295,6 @@ class TestProcessManagementCommands:
         mock_manager_instance.start_concurrent_processes.return_value = None
         self.mock_process_manager.return_value = mock_manager_instance
 
-        # Mock importlib checks for django-extensions
-        self.mock_find_spec = mocker.patch("importlib.util.find_spec")
-
     def _spawned_server(self) -> list[str]:
         """Return the server command the spawned subprocess runs, with its arguments."""
         _, server_cmd = self.mock_process_manager.return_value.start_concurrent_processes.call_args.args
@@ -315,10 +316,8 @@ class TestProcessManagementCommands:
         self.mock_process_manager.assert_not_called()
 
     @pytest.mark.timeout(3)  # Short timeout since these should be fast
-    def test_runserver_without_django_extensions(self, capsys: CaptureFixture[str]):
-        """Test runserver when django-extensions is not available."""
-        self.mock_find_spec.return_value = None  # django-extensions not found
-
+    def test_runserver_starts_without_a_deprecation_warning(self, capsys: CaptureFixture[str]):
+        """Only --force-default-runserver prints one."""
         call_command("tailwind", "runserver")
 
         # Verify ProcessManager was called
@@ -328,25 +327,8 @@ class TestProcessManagementCommands:
         assert "deprecated" not in capsys.readouterr().err
 
     @pytest.mark.timeout(3)
-    def test_runserver_with_django_extensions(self):
-        """Test runserver when django-extensions is available."""
-
-        # Mock both django-extensions and werkzeug as available
-        def mock_find_spec(name: str) -> object | None:
-            return Mock() if name in ["django_extensions", "werkzeug"] else None
-
-        self.mock_find_spec.side_effect = mock_find_spec
-
-        call_command("tailwind", "runserver")
-
-        # Should still use ProcessManager
-        self.mock_process_manager.assert_called_once()
-
-    @pytest.mark.timeout(3)
     def test_runserver_with_custom_port(self):
         """Test runserver with custom port."""
-        self.mock_find_spec.return_value = None
-
         call_command("tailwind", "runserver", "8080")
 
         # Verify the command was processed
@@ -355,8 +337,6 @@ class TestProcessManagementCommands:
     @pytest.mark.timeout(3)
     def test_runserver_forwards_unknown_flags_in_argv_order(self):
         """Unknown flags and positional args are forwarded verbatim to the underlying command."""
-        self.mock_find_spec.return_value = None  # plain runserver branch
-
         call_command("tailwind", "runserver", "8080", "--noreload", "--nothreading")
 
         mock_instance = self.mock_process_manager.return_value
@@ -377,27 +357,13 @@ class TestProcessManagementCommands:
 
     @pytest.mark.timeout(3)
     @pytest.mark.usefixtures("django_extensions_installed")
-    def test_runserver_picks_runserver_plus_when_extensions_installed(self):
-        """With django_extensions in INSTALLED_APPS and werkzeug available, runserver_plus is selected."""
+    def test_runserver_is_the_default_with_django_extensions_installed(self):
+        """Only the option or the setting selects runserver_plus."""
         call_command("tailwind", "runserver")
 
-        assert self._spawned_server()[0] == "runserver_plus"
+        assert self._spawned_server() == ["runserver"]
 
     @pytest.mark.timeout(3)
-    def test_runserver_needs_django_extensions_in_installed_apps(self):
-        """django-extensions in the environment alone does not register runserver_plus."""
-
-        def mock_find_spec(name: str) -> object | None:
-            return Mock() if name in ["django_extensions", "werkzeug"] else None
-
-        self.mock_find_spec.side_effect = mock_find_spec
-
-        call_command("tailwind", "runserver")
-
-        assert self._spawned_server()[0] == "runserver"
-
-    @pytest.mark.timeout(3)
-    @pytest.mark.usefixtures("django_extensions_installed")
     def test_runserver_respects_force_default_runserver(self, capsys: CaptureFixture[str]):
         """--force-default-runserver pins the command to plain runserver, and says it is deprecated."""
         call_command("tailwind", "runserver", "--force-default-runserver")
@@ -407,11 +373,10 @@ class TestProcessManagementCommands:
         err = capsys.readouterr().err
         assert "--force-default-runserver is deprecated" in err
         assert "--server-command runserver" in err
-        assert "4.12.0" in err
+        assert "no effect" not in err
 
     @pytest.mark.timeout(3)
-    @pytest.mark.usefixtures("django_extensions_installed")
-    @pytest.mark.parametrize("setting", ["runserver", "fake_devserver"])
+    @pytest.mark.parametrize("setting", ["runserver", "runserver_plus", "fake_devserver"])
     def test_force_default_runserver_overrides_the_setting(self, settings: LazySettings, setting: str):
         """The flag is the deprecated spelling of --server-command runserver, which wins over the setting."""
         settings.TAILWIND_CLI_SERVER_COMMAND = setting
@@ -421,7 +386,6 @@ class TestProcessManagementCommands:
         assert self._spawned_server() == ["runserver"]
 
     @pytest.mark.timeout(3)
-    @pytest.mark.usefixtures("django_extensions_installed")
     def test_force_default_runserver_agrees_with_server_command_runserver(self):
         """Both ask for runserver, so a script that keeps the old flag still starts the server."""
         call_command("tailwind", "runserver", "--force-default-runserver", "--server-command", "runserver")
@@ -429,9 +393,8 @@ class TestProcessManagementCommands:
         assert self._spawned_server() == ["runserver"]
 
     @pytest.mark.timeout(3)
-    @pytest.mark.usefixtures("django_extensions_installed")
     def test_runserver_runs_the_server_command_given_on_the_command_line(self):
-        """--server-command names the command the server subprocess runs, ahead of autodetection."""
+        """--server-command names the command the server subprocess runs."""
         call_command("tailwind", "runserver", "--server-command", "fake_devserver", "8080", "--watch", "src")
 
         assert self._spawned_server() == ["fake_devserver", "8080", "--watch", "src"]
@@ -449,7 +412,6 @@ class TestProcessManagementCommands:
     def test_runserver_server_command_option_overrides_the_setting(self, settings: LazySettings):
         """The command line wins over TAILWIND_CLI_SERVER_COMMAND."""
         settings.TAILWIND_CLI_SERVER_COMMAND = "fake_devserver"
-        self.mock_find_spec.return_value = None
 
         call_command("tailwind", "runserver", "--server-command", "runserver")
 
@@ -472,10 +434,10 @@ class TestProcessManagementCommands:
 
     @pytest.mark.timeout(3)
     def test_runserver_rejects_an_empty_server_command_setting(self, settings: LazySettings):
-        """An empty TAILWIND_CLI_SERVER_COMMAND is a mistake, not a request for autodetection."""
+        """An empty TAILWIND_CLI_SERVER_COMMAND is a mistake, not a request for the default."""
         settings.TAILWIND_CLI_SERVER_COMMAND = ""
 
-        with pytest.raises(CommandError, match="TAILWIND_CLI_SERVER_COMMAND"):
+        with pytest.raises(CommandError, match="TAILWIND_CLI_SERVER_COMMAND must not be empty.*start runserver"):
             call_command("tailwind", "runserver")
 
         self.mock_process_manager.assert_not_called()
@@ -987,6 +949,7 @@ class TestSourceCssOverwriteWarning:
         """Enabling DaisyUI rewrites the file — nothing was edited, so nothing needs keeping."""
         self._write(tmp_path, DEFAULT_SOURCE_CSS)
         settings.TAILWIND_CLI_USE_DAISY_UI = True
+        settings.TAILWIND_CLI_DAISY_UI_SOURCE = "extra"
 
         ensure_source_css()
 
@@ -999,6 +962,7 @@ class TestSourceCssOverwriteWarning:
         """Switching DaisyUI on rewrites the file, but nothing was lost."""
         self._write(tmp_path, DEFAULT_SOURCE_CSS)
         settings.TAILWIND_CLI_USE_DAISY_UI = True
+        settings.TAILWIND_CLI_DAISY_UI_SOURCE = "extra"
 
         ensure_source_css()
         captured = capsys.readouterr()
@@ -1212,34 +1176,29 @@ class TestCustomCliPathVersionMismatch:
         with pytest.warns(UserWarning, match="4.1.3.*4.0.0"):
             call_command("tailwind", "build")
 
-    def test_download_cli_says_what_it_replaces(self, mocker: MockerFixture, capsys: CaptureFixture[str]):
-        """Asking for a download explicitly does overwrite — but not without saying so."""
-        mocker.patch(
-            "django_tailwind_cli.utils.http.download_with_progress",
-            side_effect=partial(write_fake_cli, content=b"official-cli"),
-        )
+    def test_download_cli_keeps_the_binary(self, mocker: MockerFixture, capsys: CaptureFixture[str]):
+        download = mocker.patch("django_tailwind_cli.utils.http.download_with_progress")
 
         call_command("tailwind", "download_cli")
         captured = capsys.readouterr()
 
+        download.assert_not_called()
+        assert self.binary.read_bytes() == b"fake-cli-binary"
         assert str(self.binary) in captured.out
-        assert "not downloaded by django-tailwind-cli" in captured.out
-        assert self.binary.read_bytes() == b"official-cli"
+        assert "Point TAILWIND_CLI_PATH at a directory" in captured.out
 
-    def test_download_cli_does_not_claim_the_binary_is_kept(
-        self, settings: LazySettings, mocker: MockerFixture, recwarn: pytest.WarningsRecorder
-    ):
-        """The mismatch warning says the file is left as it is — not true when we are replacing it."""
+    def test_download_cli_warns_about_the_version(self, settings: LazySettings, mocker: MockerFixture):
         settings.TAILWIND_CLI_VERSION = "4.1.3"
         self._detect(mocker, "4.0.0")
-        mocker.patch(
-            "django_tailwind_cli.utils.http.download_with_progress",
-            side_effect=partial(write_fake_cli, content=b"official-cli"),
-        )
 
-        call_command("tailwind", "download_cli")
+        with pytest.warns(UserWarning, match="4.1.3.*4.0.0"):
+            call_command("tailwind", "download_cli")
 
-        assert [w for w in recwarn.list if "reports version" in str(w.message)] == []
+    def test_remove_cli_keeps_the_binary(self, capsys: CaptureFixture[str]):
+        call_command("tailwind", "remove_cli")
+
+        assert self.binary.exists()
+        assert "Refusing to remove" in capsys.readouterr().out
 
     def test_a_matching_binary_version_is_quiet(
         self, settings: LazySettings, mocker: MockerFixture, recwarn: pytest.WarningsRecorder
@@ -1318,7 +1277,8 @@ class TestDaisyUiPluginDownload:
         assert self.download.call_count == 2
         assert "/v5.9.0/" in self.download.call_args_list[0].args[0]
 
-    def test_download_cli_downloads_the_plugin_again(self):
+    def test_download_cli_downloads_the_plugin_again(self, settings: LazySettings):
+        del settings.TAILWIND_CLI_PATH  # download_cli only replaces a binary in the managed directory
         call_command("tailwind", "build")
         self.download.reset_mock()
 
@@ -1416,7 +1376,10 @@ class TestDaisyUiPluginSourceCss:
             f'@plugin "{plugin_dir}/daisyui.mjs";\n'
         )
 
-    def test_loads_the_plugin_by_a_relative_path(self, tmp_path: Path):
+    def test_loads_the_plugin_by_a_relative_path(self, settings: LazySettings, tmp_path: Path):
+        """The plugin is the default source."""
+        del settings.TAILWIND_CLI_DAISY_UI_SOURCE
+
         ensure_source_css()
 
         assert self._src_css(tmp_path).read_text() == self._plugin_css(".")
@@ -1428,6 +1391,14 @@ class TestDaisyUiPluginSourceCss:
         ensure_source_css()
 
         assert (tmp_path / "src/styles/main.css").read_text() == self._plugin_css("../../.django_tailwind_cli")
+
+    def test_a_source_css_in_base_dir_gets_a_leading_dot_slash(self, settings: LazySettings, tmp_path: Path):
+        """The CLI fails on `.django_tailwind_cli/daisyui.mjs` with "Can't resolve"."""
+        settings.TAILWIND_CLI_SRC_CSS = "main.css"
+
+        ensure_source_css()
+
+        assert (tmp_path / "main.css").read_text() == self._plugin_css("./.django_tailwind_cli")
 
     @pytest.mark.parametrize("previous", [DEFAULT_SOURCE_CSS, DAISY_UI_SOURCE_CSS])
     def test_switching_to_the_plugin_is_not_a_hand_edit(self, tmp_path: Path, previous: str):
@@ -1500,6 +1471,44 @@ class TestDaisyUiPluginWithSystemBinary:
         call_command("tailwind", "download_cli")
 
         assert self.download.call_count == 2
+
+
+class TestDaisyUiPluginWithAnOwnBinary:
+    """The bundles are downloaded for an executable at TAILWIND_CLI_PATH, and the executable stays."""
+
+    @pytest.fixture(autouse=True)
+    def own_binary(
+        self,
+        tmp_project: Path,
+        stub_subprocess_run: Mock,  # noqa: ARG002  (requested for its side effect)
+        settings: LazySettings,
+        mocker: MockerFixture,
+    ):
+        self.binary = install_fake_cli(tmp_project / "bin" / "my-tailwindcss")
+        self.content = self.binary.read_bytes()
+        settings.TAILWIND_CLI_PATH = str(self.binary)
+        settings.TAILWIND_CLI_USE_DAISY_UI = True
+        settings.TAILWIND_CLI_DAISY_UI_VERSION = "5.8.2"
+        mocker.patch("django_tailwind_cli.config.detect_binary_version", return_value=None)
+        self.download = mocker.patch(
+            "django_tailwind_cli.utils.http.download_with_progress", side_effect=write_fake_cli
+        )
+
+    def test_download_cli_downloads_only_the_bundles(self, settings: LazySettings):
+        settings.TAILWIND_CLI_AUTOMATIC_DOWNLOAD = False
+
+        call_command("tailwind", "download_cli")
+
+        assert self.download.call_count == 2
+        assert self.binary.read_bytes() == self.content
+
+    def test_the_automatic_download_keeps_the_binary(self, settings: LazySettings):
+        settings.TAILWIND_CLI_AUTOMATIC_DOWNLOAD = True
+
+        call_command("tailwind", "build")
+
+        assert self.download.call_count == 2
+        assert self.binary.read_bytes() == self.content
 
 
 class TestReleaseLookupPerProcess:

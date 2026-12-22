@@ -25,7 +25,7 @@ from cayu.connections._tool_catalog import (
     RunTargetUnavailable,
     ToolDescriptor,
 )
-from cayu.connections.client import ConnectionCallError
+from cayu.connections.client import _REFUSED_ONLY_FOR_A_CALL, ConnectionCallError
 from cayu.connections.slots import (
     CONNECTION_SLOT_PATTERN,
     MAX_CONNECTION_SLOT_DESCRIPTION_LENGTH,
@@ -243,6 +243,10 @@ class ConnectorPackageTool(Tool):
                     "restart to use its new version.",
                     self.name,
                 )
+            if write and error.sent is None and error.code in _REFUSED_ONLY_FOR_A_CALL:
+                # Cloud refused one of the run's own calls and didn't say whether an earlier
+                # one went out: it may have.
+                return _common.ambiguous_write_result(error.code, str(error), _CHECK)
             return _common.call_error_result(error, self.slot, _ADVICE, write=write, check=_CHECK)
         return _result(answer, write=write)
 

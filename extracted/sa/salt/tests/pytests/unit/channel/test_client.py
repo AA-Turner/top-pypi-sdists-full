@@ -7,6 +7,7 @@ import salt.channel.client
 import salt.crypt
 import salt.exceptions
 import salt.payload
+from tests.support.mock import AsyncMock, MagicMock
 
 
 def test_async_methods():
@@ -57,6 +58,76 @@ def test_async_pub_channel_key_overwritten_by_bad_data(minion_opts, tmp_path):
         salt.channel.client.AsyncPubChannel.factory(minion_opts, crypt="aes")
 
 
+class _StubPubTransport:
+    """Transport stub that records the port passed to ``connect``."""
+
+    ttype = "zeromq"
+
+    def __init__(self):
+        self.connected_port = None
+
+    async def connect(self, port, connect_callback, disconnect_callback):
+        self.connected_port = port
+
+
+class _StubPubAuth:
+    """Auth stub with a pre-populated ``creds['publish_port']``."""
+
+    def __init__(self, publish_port):
+        self.authenticated = True
+        self.creds = {"publish_port": publish_port}
+
+    async def authenticate(self):  # pragma: no cover - not exercised
+        return None
+
+
+@pytest.mark.asyncio
+async def test_async_pub_channel_connect_uses_master_reported_publish_port_at_default():
+    """
+    Regression test: when the minion has the *default* ``publish_port`` (4505),
+    ``AsyncPubChannel.connect()`` must use the master-reported ``publish_port``
+    from ``self.auth.creds`` and not the minion-side value.
+
+    Prior to the fix the fallback-detection default was ``4506`` (the ret port),
+    so a minion with the real default ``publish_port: 4505`` always looked like
+    an "explicit override" and the master-reported port was ignored.
+    """
+    channel = object.__new__(salt.channel.client.AsyncPubChannel)
+    channel.opts = {"publish_port": 4505}
+    channel.auth = _StubPubAuth(publish_port=44505)
+    transport = _StubPubTransport()
+    channel.transport = transport
+    channel.connect_callback = None
+    channel.disconnect_callback = None
+
+    await channel.connect()
+
+    assert transport.connected_port == 44505
+
+
+@pytest.mark.asyncio
+async def test_async_pub_channel_connect_respects_explicit_override():
+    """
+    Regression test: when the operator sets ``publish_port`` to something other
+    than the default (4505), ``AsyncPubChannel.connect()`` must use the minion-
+    side value and ignore the master-reported one. This keeps the "explicit
+    override wins" semantic intact after fixing the wrong default.
+    """
+    channel = object.__new__(salt.channel.client.AsyncPubChannel)
+    # 4506 is deliberate here: it is a valid non-default override the operator
+    # could pick (and was the buggy sentinel before the fix).
+    channel.opts = {"publish_port": 4506}
+    channel.auth = _StubPubAuth(publish_port=44505)
+    transport = _StubPubTransport()
+    channel.transport = transport
+    channel.connect_callback = None
+    channel.disconnect_callback = None
+
+    await channel.connect()
+
+    assert transport.connected_port == 4506
+
+
 @pytest.mark.asyncio
 async def test_async_pub_channel_decode_payload_drops_undecrypted_payload():
     """
@@ -83,6 +154,23 @@ async def test_async_pub_channel_decode_payload_drops_undecrypted_payload():
     payload = {"enc": "aes", "load": b"ciphertext"}
 
     assert await channel._decode_payload(payload) is None
+
+
+@pytest.mark.parametrize("metaproxy", ["proxy", "deltaproxy"])
+async def test_send_id_identifies_deltaproxy(metaproxy):
+    """The publisher must know which subscribers dispatch jobs to children."""
+    channel = object.__new__(salt.channel.client.AsyncPubChannel)
+    channel.opts = {"id": "controller", "metaproxy": metaproxy}
+    channel.auth = MagicMock()
+    channel.auth.authenticated = True
+    channel.auth.crypticle.dumps.return_value = b"encrypted"
+    channel.transport = MagicMock()
+    channel.transport.send = AsyncMock()
+    await channel.send_id(b"token", False)
+    load = channel.auth.crypticle.dumps.call_args.args[0]
+    assert load["id"] == "controller"
+    assert load["tok"] == b"token"
+    assert load.get("deltaproxy", False) is (metaproxy == "deltaproxy")
 
 
 class _StubTransport:
@@ -112,6 +200,9 @@ class _StubAuth:
 
     def gen_token(self, clear_tok):  # pragma: no cover - unused
         return b""
+
+    def get_keys(self):  # pragma: no cover - the pillar path asks for these
+        return None
 
     @tornado.gen.coroutine
     def authenticate(self):  # pragma: no cover - unused
@@ -282,3 +373,148 @@ def test_do_transfer_serialized_by_lock(minion_opts, tmp_path):
     ], events
     assert r1 == {"n": 1}
     assert r2 == {"n": 2}
+
+
+@pytest.mark.parametrize(
+    "payload,expected",
+    [
+        ({"enc": "clear", "load": {"ret": False, "cluster_retry": True}}, True),
+        ({"enc": "clear", "load": {"ret": False}}, False),
+        ({"enc": "aes", "load": {"cluster_retry": True}}, False),
+        ({"enc": "clear", "load": "not-a-dict"}, False),
+        ({}, False),
+        (b"\x81\xa3enc", False),
+        (None, False),
+    ],
+)
+def test_cluster_retry_predicate(payload, expected):
+    """
+    Regression test for issue #70563.
+
+    ``_cluster_retry`` must recognise the deferral and nothing else.
+    """
+    assert bool(salt.channel.client._cluster_retry(payload)) is expected
+
+
+def test_crypted_transfer_waits_out_cluster_retry(minion_opts, tmp_path):
+    """
+    Regression test for issue #70563.
+
+    A ``cluster_retry`` deferral must be retried, not decrypted.
+    """
+    key = salt.crypt.Crypticle.generate_key_string()
+    master = salt.crypt.Crypticle(minion_opts, key)
+    minion = salt.crypt.Crypticle(minion_opts, key)
+
+    # Retry immediately so the test does not sit on the real 10s default.
+    minion_opts["acceptance_wait_time"] = 0
+
+    class _DeferringTransport(_StubTransport):
+        def __init__(self):
+            super().__init__([])
+            self.call = 0
+
+        @tornado.gen.coroutine
+        def send(self, payload, timeout=None):
+            self.call += 1
+            if self.call == 1:
+                raise tornado.gen.Return(
+                    {"enc": "clear", "load": {"ret": False, "cluster_retry": True}}
+                )
+            outer = (
+                salt.payload.loads(payload) if isinstance(payload, bytes) else payload
+            )
+            decrypted = master.loads(outer["load"])
+            raise tornado.gen.Return(
+                master.dumps({"ret": "real-reply"}, nonce=decrypted["nonce"])
+            )
+
+    transport = _DeferringTransport()
+    channel = _make_channel(
+        minion_opts, tmp_path, transport, _StubAuth(minion_opts, minion)
+    )
+
+    io_loop = tornado.ioloop.IOLoop()
+    try:
+        result = io_loop.run_sync(
+            lambda: channel._crypted_transfer({"cmd": "test"}, timeout=30)
+        )
+    finally:
+        io_loop.close(all_fds=True)
+
+    assert result == {"ret": "real-reply"}
+    assert transport.call == 2, "the deferral must cost one extra round trip"
+
+
+def test_crypted_transfer_cluster_retry_is_bounded(minion_opts, tmp_path):
+    """
+    Regression test for issue #70563.
+
+    The wait is bounded by the timeout the caller already accepted. If a master
+    never becomes ready, the minion must raise an ``AuthenticationError``.
+    """
+    key = salt.crypt.Crypticle.generate_key_string()
+    minion = salt.crypt.Crypticle(minion_opts, key)
+    minion_opts["acceptance_wait_time"] = 0
+
+    class _AlwaysDeferringTransport(_StubTransport):
+        @tornado.gen.coroutine
+        def send(self, payload, timeout=None):
+            self.sent.append(payload)
+            raise tornado.gen.Return(
+                {"enc": "clear", "load": {"ret": False, "cluster_retry": True}}
+            )
+
+    transport = _AlwaysDeferringTransport([])
+    channel = _make_channel(
+        minion_opts, tmp_path, transport, _StubAuth(minion_opts, minion)
+    )
+
+    io_loop = tornado.ioloop.IOLoop()
+    try:
+        with pytest.raises(
+            salt.crypt.AuthenticationError, match="cluster is not ready"
+        ):
+            io_loop.run_sync(
+                lambda: channel._crypted_transfer({"cmd": "test"}, timeout=0)
+            )
+    finally:
+        io_loop.close(all_fds=True)
+
+    assert transport.sent, "the request must be attempted at least once"
+
+
+def test_pillar_path_says_why_the_cluster_deferred(minion_opts, tmp_path):
+    """
+    Regression test for issue #70563.
+
+    ``crypted_transfer_decode_dictentry`` must also raise an ``AuthenticationError``
+    when the master defers a pillar fetch with an informative message.
+    """
+    key = salt.crypt.Crypticle.generate_key_string()
+    minion = salt.crypt.Crypticle(minion_opts, key)
+
+    class _DeferringTransport(_StubTransport):
+        @tornado.gen.coroutine
+        def send(self, payload, timeout=None):
+            self.sent.append(payload)
+            raise tornado.gen.Return(
+                {"enc": "clear", "load": {"ret": False, "cluster_retry": True}}
+            )
+
+    channel = _make_channel(
+        minion_opts, tmp_path, _DeferringTransport([]), _StubAuth(minion_opts, minion)
+    )
+
+    io_loop = tornado.ioloop.IOLoop()
+    try:
+        with pytest.raises(
+            salt.crypt.AuthenticationError, match=r"\(cluster not ready\)"
+        ):
+            io_loop.run_sync(
+                lambda: channel.crypted_transfer_decode_dictentry(  # pylint: disable=E1121,E1123
+                    {"cmd": "_pillar"}, dictkey="pillar", timeout=4, tries=1
+                )
+            )
+    finally:
+        io_loop.close(all_fds=True)

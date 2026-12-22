@@ -1,5 +1,6 @@
 //! Reset and re-evaluation advance the cursor exactly even when every tick already exists.
 
+use dagnet_server::scheduler::main::list_trigger_events::list_trigger_events;
 use uuid::Uuid;
 
 use crate::authorization::tests::location_helpers::create_location;
@@ -10,10 +11,10 @@ use crate::control_store::tests::store_helpers::{close_test_store, open_test_sto
 use crate::control_store::tests::store_test_types::Backend;
 use crate::declarations::_helpers::operator_change::change_trigger_in;
 use crate::declarations::main::{
-    triggers::change_trigger::change_trigger, triggers::list_trigger_events::list_trigger_events,
-    triggers::list_triggers::list_triggers,
+    triggers::change_trigger::change_trigger, triggers::list_triggers::list_triggers,
 };
-use crate::declarations::models::{TriggerChange, TriggerChangeRequest};
+use dagnet_server::scheduler::models::{TriggerChange, TriggerChangeRequest};
+
 use crate::scheduler::main::_evaluate_trigger::evaluate_trigger;
 use crate::scheduler::tests::contracts::ticks::helpers::{calendar_time, snapshot};
 use crate::scheduler::tests::contracts::ticks::test_types::TriggerControlsTestCase;
@@ -149,7 +150,7 @@ fn given_reset_existing_ticks_when_re_evaluated_then_cursor_and_due_time_are_exa
                 .expect("causally latest paused trigger");
             assert_eq!(
                 expected[0].status,
-                crate::declarations::models::TriggerStatus::Paused
+                dagnet_server::scheduler::models::TriggerStatus::Paused
             );
             assert_eq!(
                 list_trigger_events(store, id, 100)

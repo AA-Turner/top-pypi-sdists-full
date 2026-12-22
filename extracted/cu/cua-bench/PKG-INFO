@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: cua-bench
-Version: 0.4.44
+Version: 0.4.47
 Summary: Run computer-use benchmark datasets on sandboxes
 Project-URL: Homepage, https://github.com/trycua/cua
 Project-URL: Documentation, https://docs.trycua.com
@@ -22,8 +22,7 @@ Classifier: Topic :: Scientific/Engineering :: Artificial Intelligence
 Requires-Python: <3.14,>=3.12
 Requires-Dist: aiohttp>=3.14.4
 Requires-Dist: beautifulsoup4>=4.14.2
-Requires-Dist: cua-agent
-Requires-Dist: cua-sandbox<0.12.0,>=0.8.0
+Requires-Dist: cua-sandbox<0.12.0,>=0.9.1
 Requires-Dist: datasets>=3.0.0
 Requires-Dist: html5lib>=1.1
 Requires-Dist: jinja2>=3.1.0
@@ -33,10 +32,8 @@ Requires-Dist: rich>=14.2.0
 Requires-Dist: tqdm>=4.66.0
 Provides-Extra: agents
 Requires-Dist: anthropic>=0.26.0; extra == 'agents'
-Requires-Dist: cua-agent>=0.8.0; extra == 'agents'
 Provides-Extra: all
 Requires-Dist: anthropic>=0.26.0; extra == 'all'
-Requires-Dist: cua-agent>=0.8.0; extra == 'all'
 Requires-Dist: opentelemetry-api>=1.45.2; extra == 'all'
 Requires-Dist: opentelemetry-exporter-otlp-proto-http>=1.45.2; extra == 'all'
 Requires-Dist: opentelemetry-sdk>=1.45.2; extra == 'all'

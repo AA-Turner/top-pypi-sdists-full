@@ -34,6 +34,7 @@ __all__ = [
     "corr_cholesky",
     "corr_matrix",
     "dependent",
+    "extended_real",
     "greater_than",
     "greater_than_eq",
     "integer_interval",
@@ -57,6 +58,7 @@ __all__ = [
     "real_matrix",
     "scaled_unit_lower_cholesky",
     "simplex",
+    "softmax_logits",
     "sphere",
     "softplus_lower_cholesky",
     "softplus_positive",
@@ -65,6 +67,7 @@ __all__ = [
     "Constraint",
 ]
 
+from functools import reduce
 import math
 from typing import ClassVar, Generic, Optional, Sequence, cast
 
@@ -77,6 +80,18 @@ from jax.typing import ArrayLike
 
 from numpyro._typing import NonScalarArray, NumLike, NumLikeT
 from numpyro.distributions.util import array_equiv
+from numpyro.util import not_jax_tracer
+
+
+def _array_namespace(*args: object):
+    """
+    Return :mod:`jax.numpy` if any of ``args`` is a JAX array or tracer and
+    :mod:`numpy` otherwise.
+
+    A constraint check has to run in JAX as soon as the value *or* one of the
+    constraint's bounds is traced: NumPy cannot consume a tracer.
+    """
+    return jnp if any(isinstance(arg, jax.Array) for arg in args) else np
 
 
 class Constraint(Generic[NumLikeT]):
@@ -121,6 +136,55 @@ class Constraint(Generic[NumLikeT]):
 
     def __eq__(self, other: object) -> bool:
         return bool(self.eq(other, static=True))
+
+    def _bounds_within(
+        self, other: "Constraint", strict: bool = False
+    ) -> Optional[bool]:
+        """
+        Compares the bounds of this constraint with the bounds of `other`.
+
+        Returns `True` if the closure of the feasible set of this constraint is
+        contained in the closure of the feasible set of `other`, `False` if it is
+        not, and `None` if this cannot be decided, e.g. for constraints that are
+        not intervals of the real line. End points and integrality are ignored,
+        so `nonnegative` is within `positive`, but a continuous constraint is
+        never reported as within a discrete one.
+
+        :param strict: Raise a `RuntimeError` instead of returning `None` when
+            the bounds are traced inside jitted code.
+        """
+        if self == other:
+            return True
+        if isinstance(other, _IndependentConstraint):
+            other = other.base_constraint
+        bounds = self._interval_bounds()
+        other_bounds = other._interval_bounds()
+        if bounds is None or other_bounds is None:
+            return None
+        if other.is_discrete and not self.is_discrete:
+            return None
+        if not all(not_jax_tracer(b) for b in bounds + other_bounds):
+            if strict:
+                raise RuntimeError(
+                    "Cannot compare constraint bounds inside jitted code."
+                )
+            return None
+        lower, upper = bounds
+        other_lower, other_upper = other_bounds
+        try:
+            return not bool(
+                np.any(np.less(lower, other_lower))
+                or np.any(np.greater(upper, other_upper))
+            )
+        except ValueError:  # bounds with incompatible shapes
+            return None
+
+    def _interval_bounds(self) -> Optional[tuple[NumLike, NumLike]]:
+        """
+        Returns the `(lower, upper)` bounds if the feasible set is an interval
+        of the real line (whether or not the end points are included), else `None`.
+        """
+        return None
 
     @classmethod
     def tree_unflatten(cls, aux_data, params):
@@ -304,7 +368,7 @@ class _GreaterThan(Constraint[NumLike]):
         self.lower_bound = lower_bound
 
     def __call__(self, x: NumLike) -> ArrayLike:
-        xp = jnp if isinstance(x, jax.Array) else np
+        xp = _array_namespace(x, self.lower_bound)
         return xp.greater(x, self.lower_bound)
 
     def __repr__(self) -> str:
@@ -314,6 +378,9 @@ class _GreaterThan(Constraint[NumLike]):
 
     def feasible_like(self, prototype: NumLike) -> NumLike:
         return jnp.broadcast_to(self.lower_bound + 1, jnp.shape(prototype))
+
+    def _interval_bounds(self) -> tuple[NumLike, NumLike]:
+        return self.lower_bound, np.inf
 
     def tree_flatten(self):
         return (self.lower_bound,), (("lower_bound",), dict())
@@ -326,7 +393,7 @@ class _GreaterThan(Constraint[NumLike]):
 
 class _GreaterThanEq(_GreaterThan):
     def __call__(self, x: NumLike) -> ArrayLike:
-        xp = jnp if isinstance(x, jax.Array) else np
+        xp = _array_namespace(x, self.lower_bound)
         return xp.greater_equal(x, self.lower_bound)
 
     def eq(self, other: object, static: bool = False) -> ArrayLike:
@@ -414,6 +481,9 @@ class _IndependentConstraint(Constraint[NumLikeT]):
     def feasible_like(self, prototype: NumLikeT) -> NumLikeT:
         return self.base_constraint.feasible_like(prototype)
 
+    def _bounds_within(self, other: Constraint, strict: bool = False) -> Optional[bool]:
+        return self.base_constraint._bounds_within(other, strict=strict)
+
     def tree_flatten(self):
         return (self.base_constraint,), (
             ("base_constraint",),
@@ -432,6 +502,10 @@ class _Cat(Constraint[NonScalarArray]):
     """
     Applies a sequence of constraints to slices along a dimension, in a way
     compatible with :func:`jax.numpy.concatenate`.
+
+    The output has ``ndim(x) - max(c.event_dim)`` dimensions. Checks for slices
+    along an event dimension are combined with logical AND; checks for batch
+    slices are concatenated.
 
     :param cseq: Sequence of constraints to apply to consecutive slices.
     :param int dim: Dimension along which to slice.
@@ -491,10 +565,22 @@ class _Cat(Constraint[NonScalarArray]):
         return values
 
     def __call__(self, x: NonScalarArray) -> ArrayLike:
-        checks = [
-            constraint(value) for constraint, value in zip(self.cseq, self._slices(x))
-        ]
-        return jnp.concatenate(checks, axis=self.dim)
+        event_dim = self.event_dim
+        checks = []
+        for constraint, value in zip(self.cseq, self._slices(x)):
+            check = constraint(value)
+            if constraint.event_dim < event_dim:
+                check = jnp.all(
+                    check, axis=tuple(range(constraint.event_dim - event_dim, 0))
+                )
+            checks.append(check)
+        dim = self.dim
+        if dim >= 0:
+            dim -= jnp.ndim(x)
+        dim += event_dim
+        if dim < 0:
+            return jnp.concatenate(checks, axis=dim)
+        return reduce(jnp.logical_and, checks)
 
     def feasible_like(self, prototype: NonScalarArray) -> NonScalarArray:
         values = [
@@ -546,7 +632,7 @@ class _LessThan(Constraint[NumLike]):
         self.upper_bound = upper_bound
 
     def __call__(self, x: NumLike) -> ArrayLike:
-        xp = jnp if isinstance(x, jax.Array) else np
+        xp = _array_namespace(x, self.upper_bound)
         return xp.less(x, self.upper_bound)
 
     def __repr__(self) -> str:
@@ -556,6 +642,9 @@ class _LessThan(Constraint[NumLike]):
 
     def feasible_like(self, prototype: NumLike) -> NumLike:
         return jnp.broadcast_to(self.upper_bound - 1, jnp.shape(prototype))
+
+    def _interval_bounds(self) -> tuple[NumLike, NumLike]:
+        return -np.inf, self.upper_bound
 
     def tree_flatten(self):
         return (self.upper_bound,), (("upper_bound",), dict())
@@ -568,7 +657,7 @@ class _LessThan(Constraint[NumLike]):
 
 class _LessThanEq(_LessThan):
     def __call__(self, x: NumLike) -> ArrayLike:
-        xp = jnp if isinstance(x, jax.Array) else np
+        xp = _array_namespace(x, self.upper_bound)
         return xp.less_equal(x, self.upper_bound)
 
     def eq(self, other: object, static: bool = False) -> ArrayLike:
@@ -585,7 +674,7 @@ class _IntegerInterval(Constraint[NumLike]):
         self.upper_bound = upper_bound
 
     def __call__(self, x: NumLike) -> ArrayLike:
-        xp = jnp if isinstance(x, jax.Array) else np
+        xp = _array_namespace(x, self.lower_bound, self.upper_bound)
         return (
             xp.greater_equal(x, self.lower_bound)
             & xp.less_equal(x, self.upper_bound)
@@ -601,6 +690,9 @@ class _IntegerInterval(Constraint[NumLike]):
 
     def feasible_like(self, prototype: NumLike) -> NumLike:
         return jnp.broadcast_to(self.lower_bound, jnp.shape(prototype))
+
+    def _interval_bounds(self) -> tuple[NumLike, NumLike]:
+        return self.lower_bound, self.upper_bound
 
     def tree_flatten(self):
         return (self.lower_bound, self.upper_bound), (
@@ -623,7 +715,7 @@ class _IntegerGreaterThan(Constraint[NumLike]):
         self.lower_bound = lower_bound
 
     def __call__(self, x: NumLike) -> ArrayLike:
-        xp = jnp if isinstance(x, jax.Array) else np
+        xp = _array_namespace(x, self.lower_bound)
         return (xp.mod(x, 1) == 0) & xp.greater_equal(x, self.lower_bound)
 
     def __repr__(self) -> str:
@@ -633,6 +725,9 @@ class _IntegerGreaterThan(Constraint[NumLike]):
 
     def feasible_like(self, prototype: NumLike) -> NumLike:
         return jnp.broadcast_to(self.lower_bound, jnp.shape(prototype))
+
+    def _interval_bounds(self) -> tuple[NumLike, NumLike]:
+        return self.lower_bound, np.inf
 
     def tree_flatten(self):
         return (self.lower_bound,), (("lower_bound",), dict())
@@ -671,7 +766,7 @@ class _Interval(Constraint[NumLike]):
         self.upper_bound = upper_bound
 
     def __call__(self, x: NumLike) -> ArrayLike:
-        xp = jnp if isinstance(x, jax.Array) else np
+        xp = _array_namespace(x, self.lower_bound, self.upper_bound)
         return xp.greater_equal(x, self.lower_bound) & xp.less_equal(
             x, self.upper_bound
         )
@@ -687,6 +782,9 @@ class _Interval(Constraint[NumLike]):
         return jnp.broadcast_to(
             (self.lower_bound + self.upper_bound) / 2, jnp.shape(prototype)
         )
+
+    def _interval_bounds(self) -> tuple[NumLike, NumLike]:
+        return self.lower_bound, self.upper_bound
 
     def eq(self, other: object, static: bool = False) -> ArrayLike:
         if not isinstance(other, _Interval):
@@ -726,7 +824,7 @@ class _UnitInterval(_Interval, _SingletonConstraint[NumLike]):
 
 class _OpenInterval(_Interval):
     def __call__(self, x: NumLike) -> ArrayLike:
-        xp = jnp if isinstance(x, jax.Array) else np
+        xp = _array_namespace(x, self.lower_bound, self.upper_bound)
         return xp.greater(x, self.lower_bound) & xp.less(x, self.upper_bound)
 
     def __repr__(self) -> str:
@@ -759,7 +857,7 @@ class _Multinomial(Constraint[NonScalarArray]):
         self.upper_bound = upper_bound
 
     def __call__(self, x: NonScalarArray) -> ArrayLike:
-        xp = jnp if isinstance(x, jax.Array) else np
+        xp = _array_namespace(x, self.upper_bound)
         return (x >= 0).all(axis=-1) & xp.equal(x.sum(axis=-1), self.upper_bound)
 
     def feasible_like(self, prototype: NonScalarArray) -> NonScalarArray:
@@ -828,7 +926,7 @@ class _PositiveDefiniteCirculantVector(_SingletonConstraint[NonScalarArray]):
         xp = np if isinstance(x, (np.ndarray, np.generic)) else jnp
         tol = 10 * xp.finfo(x.dtype).eps
         rfft = xp.fft.rfft(x)
-        return (xp.abs(rfft.imag) < tol) & (rfft.real > -tol)
+        return xp.all((xp.abs(rfft.imag) < tol) & (rfft.real > -tol), axis=-1)
 
     def feasible_like(self, prototype: NonScalarArray) -> NonScalarArray:
         return jnp.zeros_like(prototype).at[..., 0].set(1.0)
@@ -890,6 +988,28 @@ class _Real(_SingletonConstraint[NumLike]):
     def feasible_like(self, prototype: NumLike) -> NumLike:
         return jnp.zeros_like(prototype)
 
+    def _interval_bounds(self) -> tuple[NumLike, NumLike]:
+        return -np.inf, np.inf
+
+
+class _ExtendedReal(_SingletonConstraint[NumLike]):
+    """
+    The extended real line ``[-inf, inf]``: every value except NaN.
+
+    For parameters whose link function has a limit at infinity, such as the logits of
+    a Bernoulli (``sigmoid(-inf) == 0``) or the bound of a truncated distribution. Not
+    a valid support: it has no bijector.
+    """
+
+    def __call__(self, x: NumLike) -> ArrayLike:
+        return x == x
+
+    def feasible_like(self, prototype: NumLike) -> NumLike:
+        return jnp.zeros_like(prototype)
+
+    def _interval_bounds(self) -> tuple[NumLike, NumLike]:
+        return -np.inf, np.inf
+
 
 class _Simplex(_SingletonConstraint[NonScalarArray]):
     event_dim = 1
@@ -900,6 +1020,28 @@ class _Simplex(_SingletonConstraint[NonScalarArray]):
 
     def feasible_like(self, prototype: NonScalarArray) -> NonScalarArray:
         return jnp.full_like(prototype, 1 / prototype.shape[-1])
+
+
+class _SoftmaxLogits(_SingletonConstraint[NonScalarArray]):
+    """
+    Vectors whose softmax is well defined: no NaN, no ``+inf`` (the normalizer would be
+    ``inf - inf``) and at least one finite entry (an all ``-inf`` vector has no
+    normalizer). A ``-inf`` entry is a zero-probability category, the logit-space
+    counterpart of a zero on the :data:`simplex`. Not a valid support: it has no
+    bijector.
+    """
+
+    event_dim = 1
+
+    def __call__(self, x: NonScalarArray) -> ArrayLike:
+        xp = jnp if isinstance(x, jax.Array) else np
+        # NaN propagates through the max and then fails both comparisons; an empty
+        # vector reduces to the initial -inf and is rejected.
+        max_logit = xp.max(x, axis=-1, initial=-float("inf"))
+        return (max_logit > -float("inf")) & (max_logit < float("inf"))
+
+    def feasible_like(self, prototype: NonScalarArray) -> NonScalarArray:
+        return jnp.zeros_like(prototype)
 
 
 class _SoftplusPositive(_SingletonConstraint[NumLike], _GreaterThan):
@@ -985,6 +1127,7 @@ complex = _Complex()
 corr_cholesky = _CorrCholesky()
 corr_matrix = _CorrMatrix()
 dependent: _Dependent = _Dependent()
+extended_real = _ExtendedReal()
 greater_than = _GreaterThan
 greater_than_eq = _GreaterThanEq
 less_than = _LessThan
@@ -1010,6 +1153,7 @@ real = _Real()
 real_vector = _RealVector()
 real_matrix = _RealMatrix()
 simplex = _Simplex()
+softmax_logits = _SoftmaxLogits()
 softplus_lower_cholesky = _SoftplusLowerCholesky()
 softplus_positive = _SoftplusPositive()
 sphere = _Sphere()

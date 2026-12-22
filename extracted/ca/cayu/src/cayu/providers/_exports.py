@@ -7,6 +7,11 @@ EXPORTS: dict[str, tuple[str, str]] = {
     "AnthropicProtocolError": ("cayu.providers.anthropic", "AnthropicProtocolError"),
     "AnthropicProvider": ("cayu.providers.anthropic", "AnthropicProvider"),
     "AnthropicTransport": ("cayu.providers.anthropic", "AnthropicTransport"),
+    "AnthropicWebSearch": ("cayu.providers.hosted", "AnthropicWebSearch"),
+    "AnthropicWebSearchLocation": (
+        "cayu.providers.hosted",
+        "AnthropicWebSearchLocation",
+    ),
     "AuxiliaryInferenceUnsupportedError": (
         "cayu.providers.base",
         "AuxiliaryInferenceUnsupportedError",
@@ -41,6 +46,7 @@ EXPORTS: dict[str, tuple[str, str]] = {
     "GatewayPricesUnavailable": ("cayu.providers.gateway", "GatewayPricesUnavailable"),
     "GatewayProvider": ("cayu.providers.gateway", "GatewayProvider"),
     "GatewayTransport": ("cayu.providers.gateway", "GatewayTransport"),
+    "HostedTool": ("cayu.providers.hosted", "HostedTool"),
     "HostedToolCapabilityError": ("cayu.providers.hosted", "HostedToolCapabilityError"),
     "HttpxAnthropicTransport": ("cayu.providers.anthropic", "HttpxAnthropicTransport"),
     "HttpxChatCompletionsTransport": (
@@ -217,6 +223,8 @@ PUBLIC_NAMES = [
     "AnthropicProtocolError",
     "AnthropicProvider",
     "AnthropicTransport",
+    "AnthropicWebSearch",
+    "AnthropicWebSearchLocation",
     "AuxiliaryInferenceUnsupportedError",
     "BedrockAPIError",
     "BedrockContextOverflowError",
@@ -239,6 +247,7 @@ PUBLIC_NAMES = [
     "GatewayPricesUnavailable",
     "GatewayProvider",
     "GatewayTransport",
+    "HostedTool",
     "HostedToolCapabilityError",
     "HttpxAnthropicTransport",
     "HttpxChatCompletionsTransport",

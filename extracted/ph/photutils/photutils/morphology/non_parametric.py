@@ -6,6 +6,9 @@ Tools for measuring nonparametric morphologies of sources.
 import numpy as np
 
 from photutils.utils._deprecation import deprecated_positional_kwargs
+from photutils.utils._misc import split_masked_array
+from photutils.utils._validation import (mask_nonfinite, validate_array,
+                                         validate_mask)
 
 __all__ = ['gini']
 
@@ -45,10 +48,11 @@ def gini(data, mask=None):
     is left to the user.
 
     Negative pixel values are used via their absolute value. Invalid
-    values (NaN and inf) in the input are automatically excluded from
-    the calculation. If only a single finite pixel remains after
-    filtering, the Gini coefficient is 0.0. If no finite, unmasked
-    pixels remain, NaN is returned.
+    values (NaN and inf) in the input are automatically masked, and an
+    `~astropy.utils.exceptions.AstropyUserWarning` is emitted if any
+    of them is not already masked. If only a single unmasked pixel
+    remains, the Gini coefficient is 0.0. If no unmasked pixels remain,
+    NaN is returned.
 
     Parameters
     ----------
@@ -56,8 +60,9 @@ def gini(data, mask=None):
         The data array or object that can be converted to an array. The
         array may have any dimensionality (e.g., a 1D array or a 2D
         image), with its values treated as a flattened set. If ``data``
-        is a `~numpy.ma.MaskedArray`, its mask is combined with the
-        input ``mask``.
+        is a `~numpy.ma.MaskedArray` or an
+        `~astropy.utils.masked.Masked` array, its mask is combined with
+        the input ``mask``.
 
     mask : array_like (bool), optional
         A boolean mask with the same shape as ``data`` where `True`
@@ -72,29 +77,26 @@ def gini(data, mask=None):
 
     Raises
     ------
+    TypeError
+        If ``mask`` is provided and is not a boolean array.
+
     ValueError
         If ``mask`` is provided and does not have the same shape as
         ``data``.
     """
-    data_mask = None
-    if isinstance(data, np.ma.MaskedArray):
-        data_mask = np.ma.getmaskarray(data)
-        data = data.data
+    data, data_mask = split_masked_array(data, None)
     data = np.asarray(data)
+    mask = validate_array(validate_mask(mask), 'mask', ndim=data.ndim,
+                          shape=data.shape)
     if mask is not None:
-        mask = np.asarray(mask, dtype=bool)
-        if mask.shape != data.shape:
-            msg = 'mask must have the same shape as data'
-            raise ValueError(msg)
         if data_mask is not None:
             mask = mask | data_mask
     else:
         mask = data_mask
 
+    mask = mask_nonfinite(data, mask=mask)
     values = np.ravel(data) if mask is None else np.ravel(data[~mask])
-
-    # Exclude invalid values (NaN, inf)
-    values = np.abs(values[np.isfinite(values)])
+    values = np.abs(values)
     n_pixels = values.size
     if n_pixels == 0:
         return np.nan

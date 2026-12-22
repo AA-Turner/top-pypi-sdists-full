@@ -155,6 +155,11 @@ class SessionStorage:
         """Page root Sessions newest first."""
         return list_catalog(records, params, owner)
 
+    async def saved_root(self, session_id: str) -> Session | None:
+        """The catalog entry of a saved root that ``list_roots`` lists and this manager does not
+        hold, or ``None``."""
+        return None
+
 
 class SavedSessions(SessionStorage):
     """The root Sessions saved under one journal directory, read from their files.
@@ -206,15 +211,7 @@ class SavedSessions(SessionStorage):
 
         An older entry that cannot be decoded refuses the read, as the whole read does.
         """
-        journal = await asyncio.to_thread(saved_journal, self._journal_factory, session_id)
-        if journal is None:
-            return None, None
-        await asyncio.to_thread(refuse_saved_by_newer_build, journal.path, session_id)
-        if resident_history_bytes is None:
-            return await load_saved_snapshot(journal.path, session_id), None
-        return await load_saved_resident_snapshot(
-            journal.path, session_id, resident_history_bytes, check_cold=True, pin=True
-        )
+        return await read_saved_files(self._journal_factory, session_id, resident_history_bytes)
 
     async def read_fence(
         self, session_id: str, *, check_journal: bool = True
@@ -347,6 +344,30 @@ class SavedSessions(SessionStorage):
             if len(listed) > params.page.limit
             else None,
         )
+
+    async def saved_root(self, session_id: str) -> Session | None:
+        """The catalog entry of ``session_id`` when ``list_roots`` would list it from its saved
+        files: a root that ``session_ids`` names and whose entry can be read. Unreadable files
+        give ``None``, as the listing leaves them out."""
+        return await asyncio.to_thread(self._read_root_entry, session_id)
+
+    def _read_root_entry(self, session_id: str) -> Session | None:
+        try:
+            if session_id not in set(self._policy.session_ids()):
+                return None
+        except OSError as error:
+            logger.warning("local_saved_sessions_unlistable", error=str(error))
+            return None
+        journal = saved_journal(self._journal_factory, session_id)
+        if journal is None:
+            return None
+        try:
+            entry, _cached = read_session_summary(journal.path, session_id)
+        except (OSError, SessionControlPlaneError):
+            return None
+        if entry is None or entry.parent_session_id is not None:
+            return None
+        return entry
 
     def _read_entries(self, held: set[str]) -> dict[str, Session]:
         """The catalog entries of the saved Sessions not in ``held``, read in one worker thread."""
@@ -606,6 +627,31 @@ def read_saved_children(
         except ValueError:
             continue
     return children
+
+
+async def read_saved_files(
+    journal_factory: Callable[[str], SessionJournal],
+    session_id: str,
+    resident_history_bytes: int | None,
+) -> tuple[LocalSessionSnapshot | None, ColdHistory | None]:
+    """The read model saved for ``session_id``, read without its lock, or ``None`` when no
+    Session is saved under ``journal_factory``.
+
+    With ``resident_history_bytes``, it holds only the newest history entries within that
+    budget, and the older entries stay in the file, read from the file this read took: the
+    caller retires them when it is done. ``None`` reads the whole history. A Session that a newer
+    build saved is refused with ``STORE_REQUIRES_NEWER_READER``; damaged files with
+    ``SESSION_UNREADABLE``.
+    """
+    journal = await asyncio.to_thread(saved_journal, journal_factory, session_id)
+    if journal is None:
+        return None, None
+    await asyncio.to_thread(refuse_saved_by_newer_build, journal.path, session_id)
+    if resident_history_bytes is None:
+        return await load_saved_snapshot(journal.path, session_id), None
+    return await load_saved_resident_snapshot(
+        journal.path, session_id, resident_history_bytes, check_cold=True, pin=True
+    )
 
 
 def saved_journal(
@@ -874,6 +920,7 @@ __all__ = [
     "inspect_unloaded_children",
     "load_saved_journal",
     "read_saved_children",
+    "read_saved_files",
     "read_session_summary",
     "saved_journal",
     "saved_running_turn_id",

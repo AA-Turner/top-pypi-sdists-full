@@ -22,6 +22,7 @@
 #include <map>
 #include <string>
 #include <utility>
+#include <vector>
 #include <algorithm>
 
 #include "XrdSys/XrdSysPthread.hh"
@@ -139,6 +140,125 @@ namespace XrdCl
       bool GetDefaultStringValue( const std::string &key, std::string &value );
 
       //------------------------------------------------------------------------
+      //! The settings of the plug-in files in client.plugins.d which load
+      //! one library: one map for each file, in the order in which the
+      //! plug-in manager reads the files
+      //------------------------------------------------------------------------
+      using PluginConfigs = std::vector<std::map<std::string, std::string>>;
+
+      //------------------------------------------------------------------------
+      //! Normalize a configuration key for case-insensitive lookup.
+      //! The key is lowercased and a leading "xrd_" prefix is removed.
+      //! @param key : configuration key to normalize
+      //! @return    : normalized key suitable for map lookup
+      //------------------------------------------------------------------------
+      static std::string UnifyKey( std::string key );
+
+      //------------------------------------------------------------------------
+      //! The value of a setting for the log. The value of a secret setting,
+      //! for example a token, is "REDACTED", as obfuscateAuth writes it.
+      //! The secret settings are BearerToken and HttpHeaders, which can hold
+      //! an Authorization header, under their names and the names of their
+      //! shell variables, in any case.
+      //! @param key   : name of the setting, or of its shell variable
+      //! @param value : value of the setting
+      //! @return      : @a value, or "REDACTED" for a secret setting
+      //------------------------------------------------------------------------
+      static std::string LogValue( const std::string &key,
+                                   const std::string &value );
+
+      //------------------------------------------------------------------------
+      //! Look up a value in a plug-in configuration map.
+      //! Keys are matched case-insensitively after applying UnifyKey().
+      //! @param pluginConfig : settings from a client.plugins.d entry
+      //! @param key          : configuration key to look up
+      //! @return             : value associated with @a key, or an empty
+      //!                       string if no matching entry exists
+      //------------------------------------------------------------------------
+      static std::string GetPluginConfigValue(
+          const std::map<std::string, std::string> &pluginConfig,
+          const std::string                         &key );
+
+      //------------------------------------------------------------------------
+      //! Resolve a string setting.
+      //!
+      //! The value comes from the first of these sources which gives a
+      //! non-empty value:
+      //!   1. the shell variable @a shellKey,
+      //!   2. the plug-in files,
+      //!   3. an entry already stored under @a key, for example by
+      //!      PutString,
+      //!   4. @a defaultValue.
+      //! As for the other settings of XrdCl, the shell and the files
+      //! supersede a value set in the code. A shell, plug-in, or default
+      //! value is stored under @a key.
+      //! @param key           : environment key to store the resolved value
+      //!                        under
+      //! @param shellKey      : shell environment variable to import from;
+      //!                        may be empty to skip shell lookup
+      //! @param pluginConfigs : optional settings of the plug-in files;
+      //!                        may be null. The first file which gives
+      //!                        the setting with a non-empty value
+      //!                        decides it. A file can name the setting
+      //!                        @a key or @a shellKey, in any case. When
+      //!                        one file gives it under several names,
+      //!                        the first name in byte order wins and a
+      //!                        warning is logged
+      //! @param value         : output parameter, receives the resolved
+      //!                        value
+      //! @param defaultValue  : fallback value when no earlier source
+      //!                        provides a setting
+      //! @return              : true if @a value came from an existing
+      //!                        entry, the shell, or a plug-in file, false
+      //!                        if @a defaultValue was used
+      //------------------------------------------------------------------------
+      bool ResolveString( const std::string   &key,
+                          const std::string   &shellKey,
+                          const PluginConfigs *pluginConfigs,
+                          std::string         &value,
+                          const std::string   &defaultValue = "" );
+
+      //------------------------------------------------------------------------
+      //! Resolve an integer setting.
+      //!
+      //! The value comes from the first of these sources which gives a
+      //! value:
+      //!   1. the shell variable @a shellKey,
+      //!   2. the plug-in files,
+      //!   3. an entry already stored under @a key, also zero, for
+      //!      example by PutInt, or a string entry with an integer, for
+      //!      example of client.conf,
+      //!   4. @a defaultValue.
+      //! As for the other settings of XrdCl, the shell and the files
+      //! supersede a value set in the code. A shell, plug-in, or default
+      //! value is stored under @a key.
+      //! @param key           : environment key to store the resolved value
+      //!                        under
+      //! @param shellKey      : shell environment variable to import from;
+      //!                        may be empty to skip shell lookup
+      //! @param pluginConfigs : optional settings of the plug-in files;
+      //!                        may be null. The first file which gives
+      //!                        the setting with a non-empty value
+      //!                        decides it. A file can name the setting
+      //!                        @a key or @a shellKey, in any case. When
+      //!                        one file gives it under several names,
+      //!                        the first name in byte order wins and a
+      //!                        warning is logged
+      //! @param value         : output parameter, receives the resolved
+      //!                        value
+      //! @param defaultValue  : fallback value when no earlier source
+      //!                        provides a setting
+      //! @return              : true if @a value came from an existing
+      //!                        entry, the shell, or a plug-in file, false
+      //!                        if @a defaultValue was used
+      //------------------------------------------------------------------------
+      bool ResolveInt( const std::string   &key,
+                       const std::string   &shellKey,
+                       const PluginConfigs *pluginConfigs,
+                       int                 &value,
+                       int                  defaultValue = 0 );
+
+      //------------------------------------------------------------------------
       // Lock the environment for writing
       //------------------------------------------------------------------------
       void WriteLock()
@@ -174,27 +294,6 @@ namespace XrdCl
       }
 
     private:
-
-      //------------------------------------------------------------------------
-      // Unify the key, make sure it is not case sensitive and strip it of
-      // the XRD_ prefix if necessary
-      //------------------------------------------------------------------------
-      inline std::string UnifyKey( std::string key )
-      {
-        //----------------------------------------------------------------------
-        // Make the key lower case
-        //----------------------------------------------------------------------
-        std::transform( key.begin(), key.end(), key.begin(), ::tolower );
-
-        //----------------------------------------------------------------------
-        // Strip the `xrd_` prefix if necessary
-        //----------------------------------------------------------------------
-        static const char prefix[] = "xrd_";
-        if( key.compare( 0, sizeof( prefix ) - 1, prefix ) == 0 )
-          key = key.substr( sizeof( prefix ) - 1 );
-
-        return key;
-      }
 
       std::string GetEnv( const std::string &key );
       typedef std::map<std::string, std::pair<std::string, bool> > StringMap;

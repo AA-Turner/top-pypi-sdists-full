@@ -11,6 +11,7 @@ import numpy as np
 import pytest
 from astropy.modeling.models import Gaussian1D
 from astropy.utils.exceptions import AstropyUserWarning
+from astropy.utils.masked import Masked
 from numpy.testing import assert_allclose, assert_array_equal
 
 from photutils.centroids._utils import _gaussian1d_moments, _gaussian2d_moments
@@ -110,7 +111,7 @@ def test_invalid_shapes():
 
     data = np.zeros((4, 4))
     mask = np.zeros((2, 2), dtype=bool)
-    match = 'data and mask must have the same shape'
+    match = 'mask must have the same shape as data'
     with pytest.raises(ValueError, match=match):
         centroid_1dg(data, mask=mask)
     with pytest.raises(ValueError, match=match):
@@ -127,7 +128,7 @@ def test_invalid_error_shape():
     for invalid error shapes.
     """
     error = np.zeros((2, 2), dtype=bool)
-    match = 'data and error must have the same shape'
+    match = 'error must have the same shape as data'
     with pytest.raises(ValueError, match=match):
         centroid_1dg(np.zeros((4, 4)), error=error)
     with pytest.raises(ValueError, match=match):
@@ -304,33 +305,75 @@ def test_no_input_mutation():
     mask_orig = mask.copy()
     error_orig = error.copy()
 
-    centroid_1dg(data, error=error, mask=mask)
+    match = 'Input error contains nonfinite values'
+    with pytest.warns(AstropyUserWarning, match=match):
+        centroid_1dg(data, error=error, mask=mask)
     assert_array_equal(mask, mask_orig)
     assert_array_equal(error, error_orig)
 
-    centroid_2dg(data, error=error, mask=mask)
+    with pytest.warns(AstropyUserWarning, match=match):
+        centroid_2dg(data, error=error, mask=mask)
     assert_array_equal(mask, mask_orig)
     assert_array_equal(error, error_orig)
 
 
-def test_masked_array_input():
+@pytest.mark.parametrize('centroid_func', [centroid_1dg, centroid_2dg])
+@pytest.mark.parametrize('value', [np.nan, np.inf])
+def test_nonfinite_error(centroid_func, value):
     """
-    Test that MaskedArray inputs to centroid_1dg and centroid_2dg give
+    Test that nonfinite error values are masked with a separate warning
+    that names ``error``, and that no warning is emitted if they are
+    already masked.
+    """
+    data = make_gaussian_source((50, 50), 2.4, 25.0, 25.0, 5.0, 5.0, 0.0)
+    error = np.sqrt(np.abs(data)) + 0.1
+    mask = np.zeros(data.shape, dtype=bool)
+    mask[15, 15] = True
+    expected = centroid_func(data, error=error, mask=mask)
+
+    error[15, 15] = value
+    match = 'Input error contains nonfinite values'
+    with pytest.warns(AstropyUserWarning, match=match) as record:
+        result = centroid_func(data, error=error)
+    assert len(record) == 1
+    assert_allclose(result, expected)
+
+    # No warning is emitted if the nonfinite error value is masked
+    result = centroid_func(data, error=error, mask=mask)
+    assert_allclose(result, expected)
+
+    # Nonfinite data and error at the same pixel give only the data
+    # warning
+    data[15, 15] = np.nan
+    with pytest.warns(AstropyUserWarning, match='Input data') as record:
+        result = centroid_func(data, error=error)
+    assert len(record) == 1
+    assert_allclose(result, expected)
+
+
+@pytest.mark.parametrize('masked_cls', [np.ma.MaskedArray, Masked])
+def test_masked_array_input(masked_cls):
+    """
+    Test that masked array inputs to centroid_1dg and centroid_2dg give
     the same results as equivalent plain array and mask inputs.
     """
     data = make_gaussian_source((50, 50), 2.4, 25.0, 25.0, 5.0, 5.0, 0.0)
 
+    # A masked outlier on the wing of the source, which shifts the
+    # centroids if it is not masked
     mask = np.zeros(data.shape, dtype=bool)
-    mask[10, 10] = True
+    mask[22, 28] = True
+    data[mask] = 100.0
 
     # Plain array with mask keyword
     xc1, yc1 = centroid_1dg(data, mask=mask)
     xc2, yc2 = centroid_2dg(data, mask=mask)
 
-    # MaskedArray (no mask keyword)
-    masked_data = np.ma.array(data, mask=mask)
+    # Masked array (no mask keyword)
+    masked_data = masked_cls(data, mask=mask)
     xc1_ma, yc1_ma = centroid_1dg(masked_data)
     xc2_ma, yc2_ma = centroid_2dg(masked_data)
 
     assert_allclose([xc1_ma, yc1_ma], [xc1, yc1])
     assert_allclose([xc2_ma, yc2_ma], [xc2, yc2])
+    assert_allclose([xc2_ma, yc2_ma], [25.0, 25.0], atol=0.01)

@@ -59,6 +59,7 @@ class ImageGenerationProviderPreferencesOptionsTypedDict(TypedDict):
     ai21: NotRequired[Dict[str, Any]]
     aion_labs: NotRequired[Dict[str, Any]]
     akashml: NotRequired[Dict[str, Any]]
+    alchemy: NotRequired[Dict[str, Any]]
     alibaba: NotRequired[Dict[str, Any]]
     amazon_bedrock: NotRequired[Dict[str, Any]]
     amazon_bedrock_claude_on_aws: NotRequired[Dict[str, Any]]
@@ -237,6 +238,8 @@ class ImageGenerationProviderPreferencesOptions(BaseModel):
     ] = None
 
     akashml: Optional[Dict[str, Any]] = None
+
+    alchemy: Optional[Dict[str, Any]] = None
 
     alibaba: Optional[Dict[str, Any]] = None
 
@@ -632,6 +635,7 @@ class ImageGenerationProviderPreferencesOptions(BaseModel):
                 "ai21",
                 "aion-labs",
                 "akashml",
+                "alchemy",
                 "alibaba",
                 "amazon-bedrock",
                 "amazon-bedrock/claude-on-aws",
@@ -826,13 +830,13 @@ ImageGenerationProviderPreferencesSortTypedDict = TypeAliasType(
     "ImageGenerationProviderPreferencesSortTypedDict",
     Union[ProviderSortConfigTypedDict, ProviderSort],
 )
-r"""The sorting strategy to use for this request, if \"order\" is not specified. When set, no load balancing is performed."""
+r"""The sorting strategy to use for this request, if \"order\" is not specified. With partition \"none\", no load balancing is performed; otherwise \"price\", \"latency\" and \"throughput\" keep load balancing but prioritize the endpoints that do best on that attribute."""
 
 
 ImageGenerationProviderPreferencesSort = TypeAliasType(
     "ImageGenerationProviderPreferencesSort", Union[ProviderSortConfig, ProviderSort]
 )
-r"""The sorting strategy to use for this request, if \"order\" is not specified. When set, no load balancing is performed."""
+r"""The sorting strategy to use for this request, if \"order\" is not specified. With partition \"none\", no load balancing is performed; otherwise \"price\", \"latency\" and \"throughput\" keep load balancing but prioritize the endpoints that do best on that attribute."""
 
 
 class ImageGenerationProviderPreferencesTypedDict(TypedDict):
@@ -860,7 +864,7 @@ class ImageGenerationProviderPreferencesTypedDict(TypedDict):
     order: NotRequired[Nullable[List[ImageGenerationProviderPreferencesOrderTypedDict]]]
     r"""An ordered list of provider slugs. The router will attempt to use the first provider in the subset of this list that supports your requested model, and fall back to the next if it is unavailable. If no providers are available, the request will fail with an error message."""
     sort: NotRequired[Nullable[ImageGenerationProviderPreferencesSortTypedDict]]
-    r"""The sorting strategy to use for this request, if \"order\" is not specified. When set, no load balancing is performed."""
+    r"""The sorting strategy to use for this request, if \"order\" is not specified. With partition \"none\", no load balancing is performed; otherwise \"price\", \"latency\" and \"throughput\" keep load balancing but prioritize the endpoints that do best on that attribute."""
     zdr: NotRequired[Nullable[bool]]
     r"""Whether to restrict routing to only ZDR (Zero Data Retention) endpoints. When true, only endpoints that do not retain prompts will be used."""
 
@@ -894,7 +898,7 @@ class ImageGenerationProviderPreferences(BaseModel):
     r"""An ordered list of provider slugs. The router will attempt to use the first provider in the subset of this list that supports your requested model, and fall back to the next if it is unavailable. If no providers are available, the request will fail with an error message."""
 
     sort: OptionalNullable[ImageGenerationProviderPreferencesSort] = UNSET
-    r"""The sorting strategy to use for this request, if \"order\" is not specified. When set, no load balancing is performed."""
+    r"""The sorting strategy to use for this request, if \"order\" is not specified. With partition \"none\", no load balancing is performed; otherwise \"price\", \"latency\" and \"throughput\" keep load balancing but prioritize the endpoints that do best on that attribute."""
 
     zdr: OptionalNullable[bool] = UNSET
     r"""Whether to restrict routing to only ZDR (Zero Data Retention) endpoints. When true, only endpoints that do not retain prompts will be used."""

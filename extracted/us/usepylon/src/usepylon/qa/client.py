@@ -8,6 +8,7 @@ from ..core.client_wrapper import AsyncClientWrapper, SyncClientWrapper
 from .raw_client import AsyncRawQaClient, RawQaClient
 
 if typing.TYPE_CHECKING:
+    from .grades.client import AsyncGradesClient, GradesClient
     from .scores.client import AsyncScoresClient, ScoresClient
 
 
@@ -15,6 +16,7 @@ class QaClient:
     def __init__(self, *, client_wrapper: SyncClientWrapper):
         self._raw_client = RawQaClient(client_wrapper=client_wrapper)
         self._client_wrapper = client_wrapper
+        self._grades: typing.Optional[GradesClient] = None
         self._scores: typing.Optional[ScoresClient] = None
 
     @property
@@ -29,6 +31,14 @@ class QaClient:
         return self._raw_client
 
     @property
+    def grades(self):
+        if self._grades is None:
+            from .grades.client import GradesClient  # noqa: E402
+
+            self._grades = GradesClient(client_wrapper=self._client_wrapper)
+        return self._grades
+
+    @property
     def scores(self):
         if self._scores is None:
             from .scores.client import ScoresClient  # noqa: E402
@@ -41,6 +51,7 @@ class AsyncQaClient:
     def __init__(self, *, client_wrapper: AsyncClientWrapper):
         self._raw_client = AsyncRawQaClient(client_wrapper=client_wrapper)
         self._client_wrapper = client_wrapper
+        self._grades: typing.Optional[AsyncGradesClient] = None
         self._scores: typing.Optional[AsyncScoresClient] = None
 
     @property
@@ -53,6 +64,14 @@ class AsyncQaClient:
         AsyncRawQaClient
         """
         return self._raw_client
+
+    @property
+    def grades(self):
+        if self._grades is None:
+            from .grades.client import AsyncGradesClient  # noqa: E402
+
+            self._grades = AsyncGradesClient(client_wrapper=self._client_wrapper)
+        return self._grades
 
     @property
     def scores(self):

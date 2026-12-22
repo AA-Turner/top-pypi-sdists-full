@@ -11,12 +11,17 @@ import astropy.units as u
 import numpy as np
 from astropy.utils.exceptions import AstropyUserWarning
 
+from photutils.aperture import CircularAperture
 from photutils.aperture._common import validate_mask_method
 from photutils.aperture.core import _update_method_subpixels_docstring
 from photutils.aperture.photometry import AperturePhotometry
 from photutils.utils._deprecation import deprecated_positional_kwargs
+from photutils.utils._misc import deepcopy_instance, split_masked_array
 from photutils.utils._quantity_helpers import process_quantities
+from photutils.utils._repr import make_repr
 from photutils.utils._stats import nanmax, nansum
+from photutils.utils._validation import (mask_nonfinite, validate_array,
+                                         validate_choice)
 
 __all__ = ['ProfileBase']
 
@@ -29,10 +34,13 @@ class ProfileBase(metaclass=abc.ABCMeta):
 
     Parameters
     ----------
-    data : 2D `~numpy.ndarray` or `~astropy.units.Quantity`
+    data : 2D `~numpy.ndarray`, `~numpy.ma.MaskedArray`, \
+            `~astropy.utils.masked.Masked`, or `~astropy.units.Quantity`
         The 2D data array. The data should be background-subtracted.
         Nonfinite values (e.g., NaN or inf) in the ``data`` or
-        ``error`` array are automatically masked.
+        ``error`` array are automatically masked. If ``data`` is a
+        `~numpy.ma.MaskedArray` or an `~astropy.utils.masked.Masked`
+        array, its mask is combined with the input ``mask``.
 
     xycen : tuple of 2 floats
         The ``(x, y)`` pixel coordinate of the source center.
@@ -63,7 +71,8 @@ class ProfileBase(metaclass=abc.ABCMeta):
     Raises
     ------
     TypeError
-        If ``radii`` is a `~astropy.units.Quantity`.
+        If ``radii`` is a `~astropy.units.Quantity` or if ``mask`` is not
+        a boolean array.
 
     ValueError
         If ``data`` is not a 2D array, if ``radii`` is not a 1D array
@@ -92,18 +101,15 @@ class ProfileBase(metaclass=abc.ABCMeta):
     def __init__(self, data, xycen, radii, *, error=None, mask=None,
                  method='exact', subpixels=5):
 
+        data, mask = split_masked_array(data, mask)
         (data, error), unit = process_quantities((data, error),
                                                  ('data', 'error'))
 
-        if np.ndim(data) != 2:
-            msg = 'data must be a 2D array'
-            raise ValueError(msg)
+        validate_array(data, 'data')
 
         validate_mask_method(method, subpixels, method_name='method')
 
-        if error is not None and error.shape != data.shape:
-            msg = 'error must have the same shape as data'
-            raise ValueError(msg)
+        validate_array(error, 'error', shape=data.shape)
 
         self.data = data
         self.unit = unit
@@ -122,6 +128,10 @@ class ProfileBase(metaclass=abc.ABCMeta):
         # store, making the class safe for concurrent reads during
         # normalization changes.
         self.normalization_value = 1.0
+
+    def __deepcopy__(self, memo):
+        # Other threads may add cached properties while the copy runs
+        return deepcopy_instance(self, memo)
 
     def _validate_radii(self, radii):
         """
@@ -152,25 +162,14 @@ class ProfileBase(metaclass=abc.ABCMeta):
         Compute the mask array, automatically masking nonfinite data or
         error values.
         """
-        badmask = ~np.isfinite(data)
+        validate_array(mask, 'mask', shape=data.shape)
+        mask = mask_nonfinite(data, mask=mask)
         if error is not None:
-            badmask |= ~np.isfinite(error)
-        if mask is not None:
-            if mask.shape != data.shape:
-                msg = 'mask must have the same shape as data'
-                raise ValueError(msg)
-            # Keep only nonfinite values not already masked by the user
-            badmask &= ~mask
-            combined_mask = mask | badmask  # all masked pixels
-        else:
-            combined_mask = badmask
+            mask = mask_nonfinite(error, mask=mask, name='error')
+        if mask is None:
+            mask = np.zeros(data.shape, dtype=bool)
 
-        if np.any(badmask):
-            msg = ('Input data contains nonfinite values (e.g., NaN '
-                   'or inf) that were automatically masked.')
-            warnings.warn(msg, AstropyUserWarning)
-
-        return combined_mask
+        return mask
 
     @property
     @abc.abstractmethod
@@ -229,8 +228,6 @@ class ProfileBase(metaclass=abc.ABCMeta):
 
         The first element may be `None`.
         """
-        from photutils.aperture import CircularAperture
-
         apertures = []
         for radius in self.radii:
             if radius <= 0.0:
@@ -337,13 +334,8 @@ class ProfileBase(metaclass=abc.ABCMeta):
             nonfinite. In that case, the current normalization is left
             unchanged.
         """
-        if method == 'max':
-            func = nanmax
-        elif method == 'sum':
-            func = nansum
-        else:
-            msg = "invalid method, must be 'max' or 'sum'"
-            raise ValueError(msg)
+        validate_choice(method, 'method', ('max', 'sum'))
+        func = nanmax if method == 'max' else nansum
 
         with warnings.catch_warnings():
             warnings.simplefilter('ignore', RuntimeWarning)
@@ -367,11 +359,10 @@ class ProfileBase(metaclass=abc.ABCMeta):
         self.normalization_value = 1.0
 
     def __repr__(self):
-        cls_name = self.__class__.__name__
-        n_radii = len(self.radii)
-        normalized = self.normalization_value != 1.0
-        return (f'{cls_name}(xycen={self.xycen}, n_radii={n_radii}, '
-                f'normalized={normalized})')
+        overrides = {'n_radii': len(self.radii),
+                     'normalized': self.normalization_value != 1.0}
+        return make_repr(self, ('xycen', 'n_radii', 'normalized'),
+                         overrides=overrides, brackets=True)
 
     @deprecated_positional_kwargs(since='3.0', until='4.0')
     def plot(self, ax=None, **kwargs):
@@ -392,9 +383,10 @@ class ProfileBase(metaclass=abc.ABCMeta):
         lines : list of `~matplotlib.lines.Line2D`
             A list of lines representing the plotted data.
         """
-        import matplotlib.pyplot as plt
-
         if ax is None:
+            # matplotlib is an optional dependency
+            import matplotlib.pyplot as plt
+
             ax = plt.gca()
 
         profile = self.profile
@@ -447,9 +439,10 @@ class ProfileBase(metaclass=abc.ABCMeta):
             warnings.warn(msg, AstropyUserWarning)
             return None
 
-        import matplotlib.pyplot as plt
-
         if ax is None:
+            # matplotlib is an optional dependency
+            import matplotlib.pyplot as plt
+
             ax = plt.gca()
 
         # Set default fill_between facecolor.

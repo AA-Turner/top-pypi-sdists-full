@@ -37,7 +37,7 @@ class CollectionsClient:
         """
         Returns all collections for the specified knowledge base.
 
-        **Rate limit:** 120 requests per minute
+        **Rate limit:** 240 requests per minute
 
         Parameters
         ----------
@@ -80,7 +80,7 @@ class CollectionsClient:
         """
         Creates a new collection within a knowledge base.
 
-        **Rate limit:** 30 requests per minute
+        **Rate limit:** 45 requests per minute
 
         Parameters
         ----------
@@ -138,7 +138,7 @@ class CollectionsClient:
         """
         Returns a single collection by ID within the specified knowledge base.
 
-        **Rate limit:** 120 requests per minute
+        **Rate limit:** 240 requests per minute
 
         Parameters
         ----------
@@ -224,7 +224,7 @@ class CollectionsClient:
         """
         Updates an existing collection. Only provided fields are modified.
 
-        **Rate limit:** 30 requests per minute
+        **Rate limit:** 45 requests per minute
 
         Parameters
         ----------
@@ -298,7 +298,7 @@ class AsyncCollectionsClient:
         """
         Returns all collections for the specified knowledge base.
 
-        **Rate limit:** 120 requests per minute
+        **Rate limit:** 240 requests per minute
 
         Parameters
         ----------
@@ -349,7 +349,7 @@ class AsyncCollectionsClient:
         """
         Creates a new collection within a knowledge base.
 
-        **Rate limit:** 30 requests per minute
+        **Rate limit:** 45 requests per minute
 
         Parameters
         ----------
@@ -415,7 +415,7 @@ class AsyncCollectionsClient:
         """
         Returns a single collection by ID within the specified knowledge base.
 
-        **Rate limit:** 120 requests per minute
+        **Rate limit:** 240 requests per minute
 
         Parameters
         ----------
@@ -517,7 +517,7 @@ class AsyncCollectionsClient:
         """
         Updates an existing collection. Only provided fields are modified.
 
-        **Rate limit:** 30 requests per minute
+        **Rate limit:** 45 requests per minute
 
         Parameters
         ----------

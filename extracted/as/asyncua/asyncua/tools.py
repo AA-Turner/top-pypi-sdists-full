@@ -9,7 +9,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 try:
-    from IPython import embed  # type: ignore
+    from IPython import embed
 except ImportError:
     import code
 
@@ -98,13 +98,15 @@ def parse_args(parser: argparse.ArgumentParser, requirenodeid: bool = False) -> 
 
 
 async def get_node(client: Client, args: argparse.Namespace) -> Node:
-    node = client.get_node(args.nodeid)
+    node = client.get_node_from_string(args.nodeid)
     if args.path:
         path = args.path.split(",")
         if node.nodeid == ua.NodeId(84, 0) and path[0] == "0:Root":
             # let user specify root if not node given
             path = path[1:]
-        node = await node.get_child(path)
+        node = await node.get_child(
+            ua.RelativePath.from_browse_names([ua.QualifiedName.from_string(element) for element in path])
+        )
     return node
 
 
@@ -181,7 +183,7 @@ def _arg_to_variant(
         val = ptype(val)
     if varianttype:
         return ua.Variant(val, varianttype)
-    return ua.Variant(val)
+    return ua.Variant.from_python(val)
 
 
 def _val_to_variant(val: str, args: argparse.Namespace) -> ua.Variant:
@@ -361,12 +363,16 @@ async def _uals() -> None:
     sys.exit(0)
 
 
+def _text(text: ua.LocalizedText) -> str:
+    return text.Text or ""
+
+
 async def _lsprint_0(node: Node, depth: int, indent: str = "") -> None:
     if not indent:
         print("{0:30} {1:25}".format("DisplayName", "NodeId"))
         print("")
     for desc in await node.get_children_descriptions():
-        print("{0}{1:30} {2:25}".format(indent, desc.DisplayName.to_string(), desc.NodeId.to_string()))
+        print("{0}{1:30} {2:25}".format(indent, _text(desc.DisplayName), desc.NodeId.to_string()))
         if depth:
             await _lsprint_0(Node(node.session, desc.NodeId), depth - 1, indent + "  ")
 
@@ -393,7 +399,7 @@ async def _lsprint_1(node: Node, depth: int, indent: str = "") -> None:
             print(
                 "{0}{1:30} {2!s:25} {3!s:25}, {4!s:3}".format(
                     indent,
-                    desc.DisplayName.to_string(),
+                    _text(desc.DisplayName),
                     desc.NodeId.to_string(),
                     desc.BrowseName.to_string(),
                     val,
@@ -403,7 +409,7 @@ async def _lsprint_1(node: Node, depth: int, indent: str = "") -> None:
             print(
                 "{0}{1:30} {2!s:25} {3!s:25}".format(
                     indent,
-                    desc.DisplayName.to_string(),
+                    _text(desc.DisplayName),
                     desc.NodeId.to_string(),
                     desc.BrowseName.to_string(),
                 )
@@ -456,7 +462,7 @@ async def _lsprint_long(pnode: Node, depth: int, indent: str = "") -> None:
             print(
                 "{0}{1:30} {2:25} {3:25} {4:10} {5!s:30} {6!s:25}".format(
                     indent,
-                    name.to_string(),
+                    _text(name),
                     node.nodeid.to_string(),
                     bname.to_string(),
                     dtype.to_string(),
@@ -465,9 +471,7 @@ async def _lsprint_long(pnode: Node, depth: int, indent: str = "") -> None:
                 )
             )
         else:
-            print(
-                "{0}{1:30} {2:25} {3:25}".format(indent, name.to_string(), bname.to_string(), node.nodeid.to_string())
-            )
+            print("{0}{1:30} {2:25} {3:25}".format(indent, _text(name), node.nodeid.to_string(), bname.to_string()))
         if depth:
             await _lsprint_long(node, depth - 1, indent + "  ")
 
@@ -505,7 +509,7 @@ async def _uasubscribe() -> None:
             if args.eventtype == "datachange":
                 await sub.subscribe_data_change(node)
             else:
-                await sub.subscribe_events(node)
+                await sub.subscribe_events(node.nodeid)
             print("Type Ctr-C to exit")
             async for event in sub:
                 print(event)
@@ -517,7 +521,7 @@ def application_to_strings(app: Any) -> list[tuple[str, Any]]:
     result = [("Application URI", app.ApplicationUri)]
     optionals = [
         ("Product URI", app.ProductUri),
-        ("Application Name", app.ApplicationName.to_string()),
+        ("Application Name", _text(app.ApplicationName)),
         ("Application Type", str(app.ApplicationType)),
         ("Gateway Server URI", app.GatewayServerUri),
         ("Discovery Profile URI", app.DiscoveryProfileUri),
@@ -532,11 +536,11 @@ def application_to_strings(app: Any) -> list[tuple[str, Any]]:
 
 
 def cert_to_string(der: bytes | None) -> str:
-    if not der:
-        return "[no certificate]"
     from .crypto import uacrypto
 
     cert = uacrypto.x509_from_der(der)
+    if cert is None:
+        return "[no certificate]"
     return uacrypto.x509_to_string(cert)
 
 
@@ -671,8 +675,8 @@ async def _uaserver() -> None:
             idx,
             "MyMethod",
             multiply,
-            [ua.VariantType.Double, ua.VariantType.Int64],
-            [ua.VariantType.Double],
+            [ua.Argument.scalar(ua.NodeIds.Double), ua.Argument.scalar(ua.NodeIds.Int64)],
+            [ua.Argument.scalar(ua.NodeIds.Double)],
         )
 
     try:
@@ -731,10 +735,11 @@ async def _uadiscover() -> None:
     try:
         if args.network:
             print(f"Performing discovery at {args.url}\n")
-            for i, server in enumerate(await client.connect_and_find_servers_on_network(), start=1):
+            result = await client.connect_and_find_servers_on_network()
+            for i, server_on_network in enumerate(result.Servers, start=1):
                 print(f"Server {i}:")
-                # for (n, v) in application_to_strings(server):
-                # print('  {}: {}'.format(n, v))
+                print(f"  Server Name: {server_on_network.ServerName}")
+                print(f"  Discovery URL: {server_on_network.DiscoveryUrl}")
                 print("")
 
         print(f"Performing discovery at {args.url}\n")
@@ -896,21 +901,20 @@ async def _uacall() -> None:
     try:
         node = await get_node(client, args)
         if args.value is None:
-            val = ()  # empty tuple
+            val = []
         else:
-            val = args.value.split(",")
-            val = [_val_to_variant(v, args) for v in val]
-
-        method_id = None
+            val = [_val_to_variant(v, args) for v in args.value.split(",")]
 
         if args.method is not None:
-            method_id = args.method
+            method = await node.get_child(
+                ua.RelativePath.from_browse_names([ua.QualifiedName.from_string(args.method)])
+            )
         else:
             methods = await node.get_methods()
             if len(methods) == 0:
                 raise ValueError("No methods in selected node and no method given")
-            method_id = methods[0]
-        result = await node.call_method(method_id, *val)
+            method = methods[0]
+        result = await node.call_method_with_variants(method.nodeid, val)
         print(f"resulting result_variants={result}")
     except Exception as e:
         print(e)
@@ -947,6 +951,6 @@ async def _uageneratestructs() -> None:
     try:
         node = await get_node(client, args)
         generators, _ = await client.load_type_definitions([node])
-        generators[0].save_to_file(args.output_path, True)  # type: ignore[attr-defined]
+        generators[0].save_to_file(args.output_path, True)
     finally:
         await client.disconnect()

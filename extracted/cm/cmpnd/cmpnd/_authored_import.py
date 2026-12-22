@@ -305,8 +305,10 @@ def _check(request: dict[str, Any]) -> dict[str, Any]:
         program, kind = _program(module, str(manifest["entrypoint"]))
         _refuse_bundled_credentials(built, module.__name__)
         facts = _program_facts(program, kind, authored_limits)
-        if isinstance(program, named_programs.Program):
-            facts["routes"] = [route._manifest() for route in program.routes]
+        routes = (
+            program.routes if isinstance(program, named_programs.Program) else getattr(program, "_cmpnd_routes", ())
+        )
+        facts["routes"] = [route._manifest() for route in routes]
         bindings = dict(getattr(module, "lms", None) or {})
         default_lm = packaging._extract_lm_object(program)
         if default_lm is not None:

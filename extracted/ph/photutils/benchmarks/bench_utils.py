@@ -6,9 +6,8 @@ Benchmarks for the photutils.utils subpackage.
 The benchmarks cover the scaling of ``ImageDepth`` with the number
 of apertures (including the nonoverlapping mode and concurrent
 calls from multiple threads), ``ShepardIDWInterpolator`` construction
-and evaluation, cutout generation, ``calc_total_error``, the
-NaN-ignoring statistics functions, and random-coordinate generation
-with a minimum separation.
+and evaluation, cutout generation, ``calc_total_error``, and the
+NaN-ignoring statistics functions.
 
 Run ``python benchmarks/bench_utils.py --help`` to see the available
 options.
@@ -27,7 +26,6 @@ from bench_helpers import (add_memory_argument, format_sweep_cells, make_image,
 
 from photutils.utils import (CutoutImage, ImageDepth, ShepardIDWInterpolator,
                              calc_total_error)
-from photutils.utils._coords import make_random_xycoords
 from photutils.utils._stats import (nanmax, nanmean, nanmedian, nanmin, nanstd,
                                     nansum, nanvar)
 from photutils.utils.cutouts import _make_cutouts
@@ -90,7 +88,7 @@ def make_depth(n_apertures, *, overlap=True):
         The ImageDepth instance.
     """
     return ImageDepth(APER_RADIUS, n_sigma=5.0, n_apertures=n_apertures,
-                      n_iters=2, mask_pad=2, overlap=overlap, seed=0,
+                      n_iters=2, mask_pad=2, overlap=overlap, rng=0,
                       progress_bar=False)
 
 
@@ -373,7 +371,7 @@ def bench_total_error(*, sizes=(500, 1000, 2000), n_iter=3, repeats=3):
         gain_image = np.full(data.shape, 2.0)
         times = []
         for gain in (2.0, gain_image):
-            def run(data=data, bkg_error=bkg_error, gain=gain):
+            def run(*, data=data, bkg_error=bkg_error, gain=gain):
                 for _ in range(n_iter):
                     calc_total_error(data, bkg_error, gain)
 
@@ -417,7 +415,7 @@ def bench_nan_stats(*, size=2000, n_iter=3, repeats=3):
     for name, func in funcs:
         times = []
         for arr in (data, data32):
-            def run(func=func, arr=arr):
+            def run(*, func=func, arr=arr):
                 for _ in range(n_iter):
                     func(arr)
 
@@ -425,42 +423,6 @@ def bench_nan_stats(*, size=2000, n_iter=3, repeats=3):
         print(f'{name:>12}'
               f'{f"{times[0] * 1e3:.2f}ms":>12}'
               f'{f"{times[1] * 1e3:.2f}ms":>12}')
-
-
-def bench_random_coords(*, size=1000, n_coords_list=(1_000, 10_000),
-                        min_separations=(0.0, 5.0), repeats=3):
-    """
-    Benchmark make_random_xycoords with and without a minimum
-    separation.
-
-    Parameters
-    ----------
-    size : int, optional
-        The coordinate range; coordinates span ``(0, size)`` in x
-        and y.
-
-    n_coords_list : tuple of int, optional
-        The numbers of coordinates to generate.
-
-    min_separations : tuple of float, optional
-        The minimum separations to apply.
-
-    repeats : int, optional
-        The number of repeats for each timing (best time is kept).
-    """
-    print('\n== make_random_xycoords (per-call time) ==')
-    header = f'{"n_coords":>12}'
-    header += ''.join(f'{f"min_sep={ms:g}":>16}' for ms in min_separations)
-    print(header)
-    for n_coords in n_coords_list:
-        cells = [f'{n_coords:>12}']
-        for min_separation in min_separations:
-            bench = partial(make_random_xycoords, n_coords, (0, size),
-                            (0, size), min_separation=min_separation,
-                            seed=0)
-            t_call = time_best(bench, repeats=repeats)
-            cells.append(f'{f"{t_call * 1e3:.2f}ms":>16}')
-        print(''.join(cells))
 
 
 def main():
@@ -483,7 +445,7 @@ def main():
     parser.add_argument('--which', default='all',
                         choices=['all', 'image-depth', 'depth-threads',
                                  'idw', 'cutouts', 'total-error',
-                                 'nan-stats', 'random-coords'],
+                                 'nan-stats'],
                         help='which benchmark to run '
                              '(default: %(default)s)')
     add_memory_argument(parser)
@@ -505,8 +467,6 @@ def main():
         bench_total_error(repeats=args.repeats)
     if args.which in ('all', 'nan-stats'):
         bench_nan_stats(repeats=args.repeats)
-    if args.which in ('all', 'random-coords'):
-        bench_random_coords(repeats=args.repeats)
 
 
 if __name__ == '__main__':

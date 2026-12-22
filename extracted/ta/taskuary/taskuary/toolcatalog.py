@@ -27,6 +27,8 @@ PURPOSE = {
                                  'the person, chat or group as they said it (never the channel word), '
                                  'or an address; drafted in their voice for their Send, never sent from here) | '
                                  'goal (an outcome with a date, its steps tasks) | dashboard (a page of numbers kept up to date), `text`. '
+                                 'A general agent\'s task takes `dual`: true (two agents on it, each checking the other\'s work - Dual mode) and '
+                                 '`yolo`: true (Run without asking - its cards pressed for him, but what sends to people or pays) when he asked for them. '
                                  # "generate an image for me" was drawn by the chat's own brain and said "created", with nothing shown (TQ-1251)
                                  'MAKING something - a picture, a flyer, a document, a spreadsheet - is a general agent\'s job. '
                                  # ...and a job on a clock or a report is the agent's to set up with its own tools (F1, the walks 2026-11-18)
@@ -514,7 +516,7 @@ BUCKETS = (
 
 
 # what a tool takes, when its registry entry cannot say it: a tool that needs one of several, or takes its words as `text`
-HINTS = {'task.create_from_text': 'kind, text, channel?, to?', 'report.route': 'line, how, to?', 'pipe.remove': 'select, learn?','agents.stop': 'refs|all', 'page.open': 'page, query?', 'pipe.block': 'select, how?', 'pipe.mine': 'select', 'rule.change': 'about, how?', 'hub.vote': 'post, up?', 'memory.remember': 'note, subject, about?, signature?, doc?', 'memory.wrong': 'key, how?', 'button.light': 'button, ref?, note?', 'app.repair': 'name, how', 'issue.draft': 'kind, trying, happened', 'pipe.clear': 'select, scope?', 'pipe.defer': 'select, until', 'pipe.close': 'select', 'hub.publish': 'title, body, topic?, kind?, why_earned?', 'task.update': 'priority|title|assignee|due', 'reply': 'text', 'redraft': 'text', 'regular_agent': 'text, new?', 'coding_agent': 'text, as?, new?',
+HINTS = {'task.create_from_text': 'kind, text, channel?, to?, dual?, yolo?', 'report.route': 'line, how, to?', 'pipe.remove': 'select, learn?','agents.stop': 'refs|all', 'page.open': 'page, query?', 'pipe.block': 'select, how?', 'pipe.mine': 'select', 'rule.change': 'about, how?', 'hub.vote': 'post, up?', 'memory.remember': 'note, subject, about?, signature?, doc?', 'memory.wrong': 'key, how?', 'button.light': 'button, ref?, note?', 'app.repair': 'name, how', 'issue.draft': 'kind, trying, happened', 'pipe.clear': 'select, scope?', 'pipe.defer': 'select, until', 'pipe.close': 'select', 'hub.publish': 'title, body, topic?, kind?, why_earned?', 'task.update': 'priority|title|assignee|due', 'reply': 'text', 'redraft': 'text', 'regular_agent': 'text, new?', 'coding_agent': 'text, as?, new?',
          'answer_agent': 'text', 'remember': 'text, subject, about?', 'setup': 'text', 'task.handoff': 'who, note?', 'task.share': 'who, about?', 'task.complete': 'note?',
          'dispatch.prepare': 'kind, instructions?', 'task.check': 'item, done?, note?', 'task.checklist': 'add?, items?, emails?, drop?', 'task.watch': 'what?', 'task.defer': 'until', 'meeting.new': 'who?, about?, when?, minutes?'}
 
@@ -575,6 +577,8 @@ READS = {
     'asks.list':        ("what the owner asked you to do (the work they handed over in this chat, on the phone or with New) and where "
                          'each stands - `status`: open (the default) | all; `limit`. YOUR OPEN ASKS in the turn already shows the newest'),
     'message.read':     'one message in full - who, when, its task and the whole text. `mid`: the m-number timeline.search printed',
+    'chat.history':     ('Live Teams chats and watched messaging rooms, including older unsynced messages. Filter by query, sender, '
+                         'subject (chat title), connector_id and inclusive YYYY-MM-DD since/until. Continue with page alone.'),
     # ...AND THE MAILBOX ITSELF, by the one read every road takes (mailboxread; the owner, 2026-12-02: "one mailbox read tool ... for every agent")
     'mailbox.read':     ("the connected mailboxes themselves, not the saved history - `folder`: inbox | sent | all | a folder's name (none: inbox and "
                          "sent); `since`/`until`: YYYY-MM-DD; `who`: the other side; `words`; `page`: the token the last answer gave. A page at a "
@@ -687,7 +691,7 @@ def valid(kind: str, params: dict) -> str:
         need = {'app.find': ('query',), 'task.read': ('ref', 'id'), 'report.read': ('title', 'source_id'), 'timeline.search': (),
                 'reports.list': (), 'settings.list': (), 'setting.read': ('key', 'label'),
                 'connections.list': (), 'connection.read': ('name', 'connector_id'), 'agents.list': (),
-                'knowledge.search': ('query',), 'tasks.list': (), 'asks.list': (), 'message.read': ('mid', 'id'), 'mailbox.read': (),
+                'knowledge.search': ('query',), 'tasks.list': (), 'asks.list': (), 'message.read': ('mid', 'id'), 'mailbox.read': (), 'chat.history': (),
                 'sender.read': ('who', 'sender'), 'docs.search': ('query', 'section'), 'agents.now': (), 'approvals.list': (), 'pipe.list': (), 'pipe.read': (),
                 'calendar.read': (), 'activity.list': (), 'errors.list': (), 'memory.list': (), 'memory.about': ('who',), 'rules.list': (), 'missed.check': (), 'app.health': (),
                 'repos.list': (), 'tools.list': (), 'tools.describe': ('kind',), 'deleted.list': (), 'outputs.find': ()}[kind]

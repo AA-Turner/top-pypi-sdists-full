@@ -29,7 +29,19 @@ AUDIT_LOG_OUTCOME_OK: AuditLogOutcome
 AUDIT_LOG_OUTCOME_ERROR: AuditLogOutcome
 
 class AuditLog(_message.Message):
-    __slots__ = ("agent", "description", "endpoint", "at", "trace_id", "code", "request", "response", "ip", "error")
+    __slots__ = (
+        "agent",
+        "description",
+        "endpoint",
+        "at",
+        "trace_id",
+        "code",
+        "request",
+        "response",
+        "ip",
+        "error",
+        "id",
+    )
     class RequestEntry(_message.Message):
         __slots__ = ("key", "value")
         KEY_FIELD_NUMBER: _ClassVar[int]
@@ -60,6 +72,7 @@ class AuditLog(_message.Message):
     RESPONSE_FIELD_NUMBER: _ClassVar[int]
     IP_FIELD_NUMBER: _ClassVar[int]
     ERROR_FIELD_NUMBER: _ClassVar[int]
+    ID_FIELD_NUMBER: _ClassVar[int]
     agent: _agent_pb2.Agent
     description: str
     endpoint: str
@@ -70,6 +83,7 @@ class AuditLog(_message.Message):
     response: _containers.MessageMap[str, _struct_pb2.Value]
     ip: str
     error: str
+    id: int
     def __init__(
         self,
         agent: _Optional[_Union[_agent_pb2.Agent, _Mapping]] = ...,
@@ -82,6 +96,7 @@ class AuditLog(_message.Message):
         response: _Optional[_Mapping[str, _struct_pb2.Value]] = ...,
         ip: _Optional[str] = ...,
         error: _Optional[str] = ...,
+        id: _Optional[int] = ...,
     ) -> None: ...
 
 class GetAuditLogsRequest(_message.Message):
@@ -95,6 +110,8 @@ class GetAuditLogsRequest(_message.Message):
         "timestamp_upper_bound_exclusive",
         "agent_id_filter",
         "outcome_filters",
+        "ip_filter",
+        "id_filter",
     )
     START_TIME_FIELD_NUMBER: _ClassVar[int]
     END_TIME_FIELD_NUMBER: _ClassVar[int]
@@ -105,6 +122,8 @@ class GetAuditLogsRequest(_message.Message):
     TIMESTAMP_UPPER_BOUND_EXCLUSIVE_FIELD_NUMBER: _ClassVar[int]
     AGENT_ID_FILTER_FIELD_NUMBER: _ClassVar[int]
     OUTCOME_FILTERS_FIELD_NUMBER: _ClassVar[int]
+    IP_FILTER_FIELD_NUMBER: _ClassVar[int]
+    ID_FILTER_FIELD_NUMBER: _ClassVar[int]
     start_time: _timestamp_pb2.Timestamp
     end_time: _timestamp_pb2.Timestamp
     endpoint_filter: _containers.RepeatedScalarFieldContainer[str]
@@ -114,6 +133,8 @@ class GetAuditLogsRequest(_message.Message):
     timestamp_upper_bound_exclusive: _timestamp_pb2.Timestamp
     agent_id_filter: str
     outcome_filters: _containers.RepeatedScalarFieldContainer[AuditLogOutcome]
+    ip_filter: str
+    id_filter: int
     def __init__(
         self,
         start_time: _Optional[_Union[_timestamp_pb2.Timestamp, _Mapping]] = ...,
@@ -125,6 +146,8 @@ class GetAuditLogsRequest(_message.Message):
         timestamp_upper_bound_exclusive: _Optional[_Union[_timestamp_pb2.Timestamp, _Mapping]] = ...,
         agent_id_filter: _Optional[str] = ...,
         outcome_filters: _Optional[_Iterable[_Union[AuditLogOutcome, str]]] = ...,
+        ip_filter: _Optional[str] = ...,
+        id_filter: _Optional[int] = ...,
     ) -> None: ...
 
 class GetAuditLogsResponse(_message.Message):
@@ -148,6 +171,8 @@ class GetTeamAuditLogsRequest(_message.Message):
         "timestamp_upper_bound_exclusive",
         "agent_id_filter",
         "outcome_filters",
+        "ip_filter",
+        "id_filter",
     )
     START_TIME_FIELD_NUMBER: _ClassVar[int]
     END_TIME_FIELD_NUMBER: _ClassVar[int]
@@ -158,6 +183,8 @@ class GetTeamAuditLogsRequest(_message.Message):
     TIMESTAMP_UPPER_BOUND_EXCLUSIVE_FIELD_NUMBER: _ClassVar[int]
     AGENT_ID_FILTER_FIELD_NUMBER: _ClassVar[int]
     OUTCOME_FILTERS_FIELD_NUMBER: _ClassVar[int]
+    IP_FILTER_FIELD_NUMBER: _ClassVar[int]
+    ID_FILTER_FIELD_NUMBER: _ClassVar[int]
     start_time: _timestamp_pb2.Timestamp
     end_time: _timestamp_pb2.Timestamp
     endpoint_filter: _containers.RepeatedScalarFieldContainer[str]
@@ -167,6 +194,8 @@ class GetTeamAuditLogsRequest(_message.Message):
     timestamp_upper_bound_exclusive: _timestamp_pb2.Timestamp
     agent_id_filter: str
     outcome_filters: _containers.RepeatedScalarFieldContainer[AuditLogOutcome]
+    ip_filter: str
+    id_filter: int
     def __init__(
         self,
         start_time: _Optional[_Union[_timestamp_pb2.Timestamp, _Mapping]] = ...,
@@ -178,6 +207,8 @@ class GetTeamAuditLogsRequest(_message.Message):
         timestamp_upper_bound_exclusive: _Optional[_Union[_timestamp_pb2.Timestamp, _Mapping]] = ...,
         agent_id_filter: _Optional[str] = ...,
         outcome_filters: _Optional[_Iterable[_Union[AuditLogOutcome, str]]] = ...,
+        ip_filter: _Optional[str] = ...,
+        id_filter: _Optional[int] = ...,
     ) -> None: ...
 
 class GetTeamAuditLogsResponse(_message.Message):

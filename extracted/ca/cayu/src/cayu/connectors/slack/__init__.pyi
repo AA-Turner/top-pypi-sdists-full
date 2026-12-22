@@ -13,11 +13,13 @@ from cayu.connectors.slack.posts import (
 from cayu.connectors.slack.posts import PostedOnce as PostedOnce
 from cayu.connectors.slack.posts import PostedThread as PostedThread
 from cayu.connectors.slack.posts import PostOutcome as PostOutcome
+from cayu.connectors.slack.posts import SlackDeadlineReached as SlackDeadlineReached
 from cayu.connectors.slack.posts import SlackPost as SlackPost
 from cayu.connectors.slack.posts import SlackPostUnknown as SlackPostUnknown
 from cayu.connectors.slack.posts import find_post as find_post
 from cayu.connectors.slack.posts import post_once as post_once
 from cayu.connectors.slack.posts import post_thread_once as post_thread_once
+from cayu.connectors.slack.posts import resolve_channel as resolve_channel
 from cayu.connectors.slack.toolkit import DEFAULT_PAGE_SIZE as DEFAULT_PAGE_SIZE
 from cayu.connectors.slack.toolkit import DEFAULT_SLOT as DEFAULT_SLOT
 from cayu.connectors.slack.toolkit import MAX_MESSAGE_CHARACTERS as MAX_MESSAGE_CHARACTERS

@@ -48,7 +48,7 @@ class FeatureRequestsClient:
         """
         Creates a new feature request. When should_auto_fetch_evidence is true, supporting evidence is automatically gathered and used to generate the description.
 
-        **Rate limit:** 120 requests per minute
+        **Rate limit:** 180 requests per minute
 
         Parameters
         ----------
@@ -208,7 +208,7 @@ class FeatureRequestsClient:
         """
         Returns a single feature request by ID. Optionally includes evidence items when fetch_evidence is true.
 
-        **Rate limit:** 300 requests per minute
+        **Rate limit:** 600 requests per minute
 
         Parameters
         ----------
@@ -286,7 +286,7 @@ class FeatureRequestsClient:
         """
         Updates an existing feature request. Only provided fields are modified.
 
-        **Rate limit:** 120 requests per minute
+        **Rate limit:** 180 requests per minute
 
         Parameters
         ----------
@@ -334,7 +334,7 @@ class FeatureRequestsClient:
         """
         Creates a manual evidence record linking a customer account to a feature request. Repeated requests create separate evidence records.
 
-        **Rate limit:** 120 requests per minute
+        **Rate limit:** 180 requests per minute
 
         Parameters
         ----------
@@ -441,7 +441,7 @@ class FeatureRequestsClient:
         """
         Toggles portal visibility for a set of accounts on a feature request. Idempotent — adding already-visible accounts or removing already-hidden accounts is a no-op. Note: visibility only takes effect when the Feature Requests tab is enabled in portal settings.
 
-        **Rate limit:** 120 requests per minute
+        **Rate limit:** 180 requests per minute
 
         Parameters
         ----------
@@ -507,7 +507,7 @@ class AsyncFeatureRequestsClient:
         """
         Creates a new feature request. When should_auto_fetch_evidence is true, supporting evidence is automatically gathered and used to generate the description.
 
-        **Rate limit:** 120 requests per minute
+        **Rate limit:** 180 requests per minute
 
         Parameters
         ----------
@@ -692,7 +692,7 @@ class AsyncFeatureRequestsClient:
         """
         Returns a single feature request by ID. Optionally includes evidence items when fetch_evidence is true.
 
-        **Rate limit:** 300 requests per minute
+        **Rate limit:** 600 requests per minute
 
         Parameters
         ----------
@@ -786,7 +786,7 @@ class AsyncFeatureRequestsClient:
         """
         Updates an existing feature request. Only provided fields are modified.
 
-        **Rate limit:** 120 requests per minute
+        **Rate limit:** 180 requests per minute
 
         Parameters
         ----------
@@ -842,7 +842,7 @@ class AsyncFeatureRequestsClient:
         """
         Creates a manual evidence record linking a customer account to a feature request. Repeated requests create separate evidence records.
 
-        **Rate limit:** 120 requests per minute
+        **Rate limit:** 180 requests per minute
 
         Parameters
         ----------
@@ -965,7 +965,7 @@ class AsyncFeatureRequestsClient:
         """
         Toggles portal visibility for a set of accounts on a feature request. Idempotent — adding already-visible accounts or removing already-hidden accounts is a no-op. Note: visibility only takes effect when the Feature Requests tab is enabled in portal settings.
 
-        **Rate limit:** 120 requests per minute
+        **Rate limit:** 180 requests per minute
 
         Parameters
         ----------

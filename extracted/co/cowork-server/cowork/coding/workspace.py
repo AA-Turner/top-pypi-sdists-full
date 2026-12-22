@@ -12,8 +12,9 @@ import subprocess
 import sys
 import tempfile
 import threading
-from collections.abc import Callable
-from contextlib import ExitStack
+import uuid
+from collections.abc import Callable, Iterator
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import IO, TYPE_CHECKING
@@ -169,6 +170,37 @@ class ApplyPlan:
             raise ValueError("a local-copy handoff plan cannot contain a Git patch")
 
 
+@contextmanager
+def _shared_scratch(parent: Path) -> Iterator[Path]:
+    """A scratch folder that keeps its parent's access.
+
+    A sandboxed Git read runs under another Windows account, which cannot
+    open a ``tempfile`` folder. Give such a read an index or object store
+    from here, never from ``tempfile``.
+    """
+    parent.mkdir(parents=True, exist_ok=True)
+    scratch = parent / f"tmp-{uuid.uuid4().hex}"
+    scratch.mkdir()
+    try:
+        yield scratch
+    finally:
+        _remove_scratch(scratch)
+
+
+def _remove_scratch(path: Path) -> None:
+    def retry_writable(function, failed: str, _exc: BaseException) -> None:
+        # Git marks object files read-only, and Windows refuses to delete them.
+        os.chmod(failed, stat.S_IMODE(os.lstat(failed).st_mode) | stat.S_IWUSR)
+        function(failed)
+
+    try:
+        shutil.rmtree(path, onexc=retry_writable)
+    except OSError:
+        # A leftover folder costs disk space only; it must not fail the Git
+        # operation that used it.
+        logger.warning("Could not remove Git scratch folder %s", path, exc_info=True)
+
+
 def _truncate_at_file_boundary(patch: Path, limit: int) -> int:
     """Cut a combined patch at the last whole-file diff that fits in ``limit`` bytes; return the kept size."""
     with patch.open("rb") as handle:
@@ -196,7 +228,7 @@ def _platform_config_args() -> tuple[str, ...]:
 _NO_FILTER_COMMANDS = {
     "config", "rev-parse", "var", "init", "symbolic-ref", "check-ref-format", "update-ref", "for-each-ref",
     "show-ref", "merge-base", "rev-list", "branch", "remote", "ls-remote", "write-tree", "commit-tree",
-    "stripspace", "check-attr", "pack-objects", "unpack-objects",
+    "stripspace", "check-attr", "pack-objects", "unpack-objects", "--version",
 }
 _FILTER_KEY = re.compile(r"^filter\..+\.(clean|smudge|process)$")
 
@@ -239,6 +271,27 @@ def _host_safety_args(args: tuple[str, ...]) -> tuple[str, ...]:
         return ()
     # An fsmonitor setting names a program, which may live in the checkout.
     return ("-c", f"core.hooksPath={os.devnull}", "-c", "core.fsmonitor=false")
+
+
+def _git_executable() -> str:
+    if sys.platform != "win32" or shutil.which("git"):
+        return "git"
+    # A new installer updates the registry PATH, not the running app's copy.
+    # Recheck standard Git for Windows locations while Git is missing, and put
+    # the one found on this process's PATH: that also reaches sandboxed steps
+    # that run a plain "git", and every process started afterwards.
+    locations = [
+        (os.environ.get("ProgramFiles"), Path("Git/cmd")),
+        (os.environ.get("ProgramFiles(x86)"), Path("Git/cmd")),
+        (os.environ.get("LOCALAPPDATA"), Path("Programs/Git/cmd")),
+    ]
+    for parent, relative in locations:
+        if parent:
+            folder = Path(parent) / relative
+            if folder.is_absolute() and (folder / "git.exe").is_file():
+                os.environ["PATH"] = os.pathsep.join(filter(None, [str(folder), os.environ.get("PATH")]))
+                break
+    return "git"
 
 
 class GitRunner:
@@ -348,7 +401,7 @@ class GitRunner:
                 # A read keeps the repository's filters, so a required one
                 # still converts content. It runs them inside the sandbox.
                 drivers = ()
-            argv = ["git", *_platform_config_args(), *_host_safety_args(args), *drivers, *args]
+            argv = [_git_executable(), *_platform_config_args(), *_host_safety_args(args), *drivers, *args]
             with ExitStack() as resources:
                 output = subprocess.PIPE
                 if sandboxed_read:
@@ -383,28 +436,52 @@ class GitRunner:
                             break
                     common = self.run(working_directory, "rev-parse", "--git-common-dir", check=False, environment=environment)
                     storage = self.filter_storage(working_directory, (working_directory / common.stdout.strip()).resolve()) if common.returncode == 0 else []
+                    if sys.platform == "win32":
+                        # The runner starts under a different account whose search
+                        # path may not find Git. A Git installed under the user's
+                        # profile may still be unreadable to that account.
+                        executable = shutil.which("git.exe")
+                        if executable and os.path.isabs(executable):
+                            argv[0] = executable
                     argv = check_sandbox.sandboxed_argv(argv, policy, (), storage=storage)
-                result = subprocess.run(
-                    argv,
-                    cwd=str(working_directory),  # lgtm[py/path-injection]
-                    env=child_environment,
-                    input=input_text,
-                    stdin=stdin,
-                    text=True,
-                    encoding="utf-8",
-                    errors="replace",
-                    stdout=output,
-                    stderr=subprocess.PIPE,
-                    check=False,
-                    timeout=timeout,
-                    shell=False,
-                )
+
+                def run_once(remaining: float) -> subprocess.CompletedProcess[str]:
+                    return subprocess.run(
+                        argv,
+                        cwd=str(working_directory),  # lgtm[py/path-injection]
+                        env=child_environment,
+                        input=input_text,
+                        stdin=stdin,
+                        text=True,
+                        encoding="utf-8",
+                        errors="replace",
+                        stdout=output,
+                        stderr=subprocess.PIPE,
+                        check=False,
+                        timeout=remaining,
+                        shell=False,
+                    )
+
+                if sandboxed_read and sys.platform == "win32" and output == subprocess.PIPE and stdin is None:
+                    result = check_sandbox.run_windows_read(working_directory, timeout, run_once)
+                else:
+                    result = run_once(timeout)
         except FileNotFoundError as exc:
             raise GitUnavailableError("Git is not installed or is not available on PATH") from exc
         except (OSError, subprocess.TimeoutExpired) as exc:
             raise WorkspaceError(f"Git could not run: {exc}") from exc
         if check and result.returncode != 0:
             detail = (result.stderr or result.stdout or "Git command failed").strip()
+            if (
+                sandboxed_read
+                and sys.platform == "win32"
+                and check_sandbox.is_runner_directory_error(result)
+            ):
+                raise WorkspaceError(
+                    "Windows sandbox could not start in this folder (error 267). "
+                    "Check that the folder is available locally and retry. "
+                    "If it persists, try another local folder or ask your administrator to check folder access."
+                )
             raise WorkspaceError(detail[:4_000])
         return result
 
@@ -418,6 +495,7 @@ class WorkspaceManager:
         self.worktrees_root = root / "workspaces"
         self.legacy_worktrees_root = root / "worktrees"
         self.snapshots_root = root / "snapshots"
+        self.scratch_root = root / "scratch"
         self.git = git or GitRunner()
         if getattr(self.git, "sandbox_home", None) is None:
             self.git.sandbox_home = root / "check-sandbox"
@@ -524,8 +602,8 @@ class WorkspaceManager:
         # write-tree may update the index cache. Take one coherent snapshot and
         # only give Git the copy, leaving the user's staging area byte-identical.
         index = root / self.git.run(root, "rev-parse", "--git-path", "index").stdout.strip()
-        with tempfile.TemporaryDirectory(prefix="cowork-staged-") as temporary:
-            snapshot = Path(temporary) / "index"
+        with _shared_scratch(self.scratch_root) as temporary:
+            snapshot = temporary / "index"
             try:
                 shutil.copyfile(index, snapshot)
             except FileNotFoundError:
@@ -1731,8 +1809,8 @@ class WorkspaceManager:
         snapshot_dir = self.snapshots_root / session_id
         snapshot_dir.mkdir(parents=True, exist_ok=True)
         snapshot = snapshot_dir / filename
-        with tempfile.TemporaryDirectory(dir=snapshot_dir) as temporary:
-            private = Path(temporary) / "index"
+        with _shared_scratch(snapshot_dir) as temporary:
+            private = temporary / "index"
             index_path = self.git.run(workspace, "rev-parse", "--path-format=absolute", "--git-path", "index")
             index = Path(index_path.stdout.rstrip("\r\n"))
             if index.is_file():
@@ -1748,7 +1826,7 @@ class WorkspaceManager:
                     workspace, "add", "-N", "--pathspec-from-file=-", "--pathspec-file-nul",
                     input_text=untracked, environment={**environment, "GIT_LITERAL_PATHSPECS": "1"},
                 )
-            patch = Path(temporary) / "snapshot.patch"
+            patch = temporary / "snapshot.patch"
             self.git.run(
                 workspace, "diff", "--no-ext-diff", "--no-textconv", "--binary", f"--output={patch.resolve()}", base_revision,
                 environment=environment,

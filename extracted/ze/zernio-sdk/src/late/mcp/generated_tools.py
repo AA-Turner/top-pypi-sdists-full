@@ -7131,7 +7131,7 @@ def register_generated_tools(mcp, _get_client):
     ) -> str:
         """Apply for ad accounts by Zernio
 
-        Applies for ad accounts by Zernio: Meta and Google ad accounts Zernio opens and pays for, funded from your balance, with a fee on media spend (`feeBps`).
+        Applies for ad accounts by Zernio: Meta and Google ad accounts Zernio opens and pays for, funded from your balance. Media spend is passed through at the amount the platforms bill, with no Zernio spend fee.
 
         One application per business: an agency, or a platform for its customers, applies once for each business it advertises for. Each is verified on its own; one Zernio approved opens more ad accounts without applying again.
 
@@ -7139,7 +7139,7 @@ def register_generated_tools(mcp, _get_client):
 
         The contact email must be on the website's domain to approve automatically. A clean application (tax id confirmed, contact email proven, unrestricted industry) is approved at once; any other waits for Zernio's review (`pending`).
 
-        Ad accounts by Zernio are paid from the usage balance, so the workspace must be on usage-based billing. Send `switchBilling: true` to switch a per-seat ...
+        Ad accounts by Zernio are paid from the usage balance, so the workspace must be on usage-based billing. ...
 
         Platforms: meta, google
 
@@ -7160,7 +7160,7 @@ def register_generated_tools(mcp, _get_client):
             brand_name: The brand or trading name the ads and the website show, when it differs from the legal name.
             applying_for: `own` for your own business, `client` when you apply for a client's business (an agency or freelancer).
             client_note: Required with `applyingFor: client`: how you work with that client, in a sentence.
-            accept_fee: Must be true: accepts the Zernio fee on media spend. (required)
+            accept_fee: Must be true to confirm that ad spend is charged to your balance at the amount the ad platforms bill. (required)
             switch_billing: True to switch a per-seat workspace to usage-based billing in the same request."""
         client = _get_client()
         try:
@@ -10172,7 +10172,7 @@ def register_generated_tools(mcp, _get_client):
             status: (required)
             platform: (required)
             account_id: A Zernio Meta Ads or Facebook connection id (also accepted in the query). Changes the status of a campaign created in Ads Manager that Zernio has not synced, by numeric Meta id. Ignored when Zernio has the campaign. It echoes the requested status; `stage: true` answers 400.
-            stage: Send true to stage this change instead of applying it. Nothing is written to the ad network; the response is `202` with the staged change and its diff. Apply it with POST /v1/ads/changes/{changeId}/confirm. Meta, Google, TikTok, X, Snapchat and Reddit; cannot be combined with `validateOnly` or `dryRun`.
+            stage: Send true to stage this change instead of applying it. Nothing is written to the ad network; the response is `202` with the staged change and its diff. Apply it with POST /v1/ads/changes/{changeId}/confirm. Meta, Google, TikTok, X, Snapchat, Reddit, LinkedIn, Pinterest and Microsoft; cannot be combined with `validateOnly` or `dryRun`.
             idempotency_key: Optional key you choose (e.g. a UUID), one per logical action, up to 255 characters. Sent as the Idempotency-Key header. If this call times out or the chat stops, retry with the same key: within 24 hours you get the original result instead of a second copy, or 409 while the first call is still processing (retry shortly). Use a new key for a new action."""
         client = _get_client()
         try:
@@ -10464,7 +10464,7 @@ def register_generated_tools(mcp, _get_client):
 
             Args:
                 campaign_id: Platform campaign ID (required)
-                stage: Send true to stage this change instead of applying it. Nothing is written to the ad network; the response is `202` with the staged change and its diff. Apply it with POST /v1/ads/changes/{changeId}/confirm. Meta, Google, TikTok, X, Snapchat and Reddit; cannot be combined with `validateOnly` or `dryRun`.
+                stage: Send true to stage this change instead of applying it. Nothing is written to the ad network; the response is `202` with the staged change and its diff. Apply it with POST /v1/ads/changes/{changeId}/confirm. Meta, Google, TikTok, X, Snapchat, Reddit, LinkedIn, Pinterest and Microsoft; cannot be combined with `validateOnly` or `dryRun`.
                 platform: Required: platform campaign IDs are not globally unique. (required)
                 account_id: **Meta only.** Zernio SocialAccount id owning the ad account. Needed only for an EMPTY campaign (zero ads); ignored otherwise.
                 bid_strategy: **Meta, Google and AppLovin.**
@@ -11454,6 +11454,7 @@ def register_generated_tools(mcp, _get_client):
             "twitter",
             "openai",
             "reddit",
+            "microsoft",
             "snapchat",
             "apple",
         ],
@@ -11508,7 +11509,7 @@ def register_generated_tools(mcp, _get_client):
             - Sending `valueRulesApplied: false` TOGETHER with `valueRuleSetId` returns 400 `mutually_exclusive_fields`.
             - Eligibility: only ad sets on ...
 
-            Platforms (the platform parameter takes): facebook, instagram, tiktok, linkedin, pinterest, google, twitter, openai, reddit, snapchat, apple
+            Platforms (the platform parameter takes): facebook, instagram, tiktok, linkedin, pinterest, google, twitter, openai, reddit, microsoft, snapchat, apple
 
             Args:
                 ad_set_id: Platform ad set ID (required)
@@ -11523,7 +11524,7 @@ def register_generated_tools(mcp, _get_client):
         - Cannot be combined with `stage` (400 `mutually_exclusive_fields`). Counts toward the Meta ad account write guard.
 
         - Idempotency-Key storage is bypassed, so the real update can reuse the key.
-                stage: Send true to stage this change instead of applying it. Nothing is written to the ad network; the response is `202` with the staged change and its diff. Apply it with POST /v1/ads/changes/{changeId}/confirm. Meta, Google, TikTok, X, Snapchat and Reddit; cannot be combined with `validateOnly` or `dryRun`.
+                stage: Send true to stage this change instead of applying it. Nothing is written to the ad network; the response is `202` with the staged change and its diff. Apply it with POST /v1/ads/changes/{changeId}/confirm. Meta, Google, TikTok, X, Snapchat, Reddit, LinkedIn, Pinterest and Microsoft; cannot be combined with `validateOnly` or `dryRun`.
                 platform: (required)
                 budget: Omit if not updating budget Object with keys: amount (number); type (one of: daily, lifetime)
                 status: Writes the ad set's own on/off switch (Meta: `configured_status`; X: the line item's `entity_status` ACTIVE / PAUSED), whatever delivery status its ads report. Omit if not toggling delivery state.
@@ -11778,7 +11779,7 @@ def register_generated_tools(mcp, _get_client):
             status: (required)
             platform: (required)
             account_id: A Zernio Meta Ads or Facebook connection id (also accepted in the query). Changes the status of an ad set created in Ads Manager that Zernio has not synced, by numeric Meta id. Ignored when Zernio has the ad set. It echoes the requested status; `stage: true` answers 400.
-            stage: Send true to stage this change instead of applying it. Nothing is written to the ad network; the response is `202` with the staged change and its diff. Apply it with POST /v1/ads/changes/{changeId}/confirm. Meta, Google, TikTok, X, Snapchat and Reddit; cannot be combined with `validateOnly` or `dryRun`.
+            stage: Send true to stage this change instead of applying it. Nothing is written to the ad network; the response is `202` with the staged change and its diff. Apply it with POST /v1/ads/changes/{changeId}/confirm. Meta, Google, TikTok, X, Snapchat, Reddit, LinkedIn, Pinterest and Microsoft; cannot be combined with `validateOnly` or `dryRun`.
             idempotency_key: Optional key you choose (e.g. a UUID), one per logical action, up to 255 characters. Sent as the Idempotency-Key header. If this call times out or the chat stops, retry with the same key: within 24 hours you get the original result instead of a second copy, or 409 while the first call is still processing (retry shortly). Use a new key for a new action."""
         client = _get_client()
         try:
@@ -12263,7 +12264,7 @@ def register_generated_tools(mcp, _get_client):
         - Idempotency-Key storage is bypassed, so the real update can reuse the key.
 
         - A `creative` other than `existingCreativeId` is a 400: a dry run returns no creative id to link to the ad. Check a new creative with POST /v1/ads/creatives and `validateOnly`, create it, then send its id as `creative.existingCreativeId`.
-                stage: Send true to stage this change instead of applying it. Nothing is written to the ad network; the response is `202` with the staged change and its diff. Apply it with POST /v1/ads/changes/{changeId}/confirm. Meta, Google, TikTok (not ad `targeting`), X, Snapchat and Reddit; cannot be combined with `validateOnly` or `dryRun`.
+                stage: Send true to stage this change instead of applying it. Nothing is written; the response is `202` with the staged change and its diff. Apply it with POST /v1/ads/changes/{changeId}/confirm. Meta, Google, TikTok, X, Snapchat, Reddit, LinkedIn, Pinterest and Microsoft; cannot be combined with `validateOnly` or `dryRun`.
                 headlines: Google Search and Display only. Replaces the complete headline list. Search takes 3-15, Display 1-5 and rejects pinnedField; the count is checked once the ad's channel is known. No padding or truncation on update. Each item is an object with keys: text (string, required) - 30 characters at most as Google counts them: a {KeyWord:default}, {LOCATION(City):default} or {CUSTOMIZER.name:default} tag counts its default text, an ...; pinnedField (one of: HEADLINE_1, HEADLINE_2, HEADLINE_3) - Optional fixed headline position. Omit to leave the asset unpinned.
                 descriptions: Google Search and Display only. Replaces the complete description list. Search takes 2-4, Display 1-5 and rejects pinnedField. No padding or truncation on update. Each item is an object with keys: text (string, required) - 90 characters at most as Google counts them: a {KeyWord:default}, {LOCATION(City):default} or {CUSTOMIZER.name:default} tag counts its default text, an ...; pinnedField (one of: DESCRIPTION_1, DESCRIPTION_2) - Optional fixed description position. Omit to leave the asset unpinned.
                 final_urls: Google Search and Display only. Replaces final URLs. Omitted lists stay unchanged. For Performance Max use assetGroup.finalUrl.
@@ -12393,7 +12394,7 @@ def register_generated_tools(mcp, _get_client):
             ad_id: Zernio `_id` (hex), Meta `platformAdId` (numeric), or one of the creative's effective story/media IDs. (required)
             status: (required)
             account_id: A Zernio Meta Ads or Facebook connection id (also accepted in the query). Changes the status of an ad created in Ads Manager that Zernio has not synced, by numeric Meta id. Ignored when Zernio has the ad. It echoes the requested status; `stage: true` answers 400.
-            stage: Send true to stage this change instead of applying it. Nothing is written to the ad network; the response is `202` with the staged change and its diff. Apply it with POST /v1/ads/changes/{changeId}/confirm. Meta, Google, TikTok, X, Snapchat and Reddit; cannot be combined with `validateOnly` or `dryRun`.
+            stage: Send true to stage this change instead of applying it. Nothing is written to the ad network; the response is `202` with the staged change and its diff. Apply it with POST /v1/ads/changes/{changeId}/confirm. Meta, Google, TikTok, X, Snapchat, Reddit, LinkedIn, Pinterest and Microsoft; cannot be combined with `validateOnly` or `dryRun`.
             idempotency_key: Optional key you choose (e.g. a UUID), one per logical action, up to 255 characters. Sent as the Idempotency-Key header. If this call times out or the chat stops, retry with the same key: within 24 hours you get the original result instead of a second copy, or 409 while the first call is still processing (retry shortly). Use a new key for a new action."""
         client = _get_client()
         try:
@@ -46523,7 +46524,9 @@ def register_generated_tools(mcp, _get_client):
         hosts this catalog on graph.facebook.com only, so accounts connected
         with classic Instagram Login receive a 400
         (`instagram_audio_requires_facebook_login`) and must be reconnected
-        choosing the Facebook option.
+        through Facebook Login.
+
+        To reconnect, call `GET /v1/connect/instagram` with `loginMethod=facebook_login` and `reconnectAccountId`, or use \"Switch to Facebook Login\" in the account's menu on the dashboard's Connections.
 
         Args:
             account_id: The ID of the Instagram account (required)
@@ -46594,8 +46597,10 @@ def register_generated_tools(mcp, _get_client):
         serves business discovery on graph.facebook.com only, so accounts
         connected with classic Instagram Login receive a 400
         (`instagram_business_discovery_requires_facebook_login`) and must be
-        reconnected choosing the Facebook option. Any one such account can look
+        reconnected through Facebook Login. Any one such account can look
         up any public Business or Creator handle.
+
+        To reconnect, call `GET /v1/connect/instagram` with `loginMethod=facebook_login` and `reconnectAccountId`, or use \"Switch to Facebook Login\" in the account's menu on the dashboard's Connections.
 
         `likeCount` is null when the owner hides like counts.
 
@@ -46636,20 +46641,16 @@ def register_generated_tools(mcp, _get_client):
         serves hashtag search on graph.facebook.com only, so accounts
         connected with classic Instagram Login receive a 400
         (`instagram_hashtag_search_requires_facebook_login`) and must be
-        reconnected choosing the Facebook option.
+        reconnected through Facebook Login.
+
+        To reconnect, call `GET /v1/connect/instagram` with `loginMethod=facebook_login` and `reconnectAccountId`, or use \"Switch to Facebook Login\" in the account's menu on the dashboard's Connections.
 
         **Weekly limit:** Meta lets one Instagram account search at most 30
         unique hashtags in a rolling 7 days.
 
         - Searching a hashtag again inside the window does not count twice.
         - `recentlySearchedCount` shows how much of the budget is used.
-        - Past the limit the request answers 429
-          `instagram_hashtag_search_limit_reached` until older searches leave
-          the window.
-        - Another connected account has its own budget.
-
-        `recentMedia` only holds media published in the last 24 hours. Meta
-        returns ...
+        - Past the limit the request answers 429 ...
 
         Args:
             account_id: The ID of a connected Instagram account (Facebook Login). (required)
@@ -46686,7 +46687,9 @@ def register_generated_tools(mcp, _get_client):
         serves this edge on graph.facebook.com only, so accounts connected with
         classic Instagram Login receive a 400
         (`instagram_collaborators_require_facebook_login`) and must be
-        reconnected choosing the Facebook option.
+        reconnected through Facebook Login.
+
+        To reconnect, call `GET /v1/connect/instagram` with `loginMethod=facebook_login` and `reconnectAccountId`, or use \"Switch to Facebook Login\" in the account's menu on the dashboard's Connections.
 
         Meta returns at most 5 collaborators and only those who allow
         collaborator tagging. A post without collaborators returns an empty list.
@@ -46724,7 +46727,9 @@ def register_generated_tools(mcp, _get_client):
 
         The Instagram account must be connected via **Facebook Login**. Meta documents the live_media edge on graph.facebook.com only.
 
-        Accounts connected with classic Instagram Login receive a 400 (`instagram_live_media_requires_facebook_login`) and must be reconnected choosing the Facebook option.
+        Accounts connected with classic Instagram Login receive a 400 (`instagram_live_media_requires_facebook_login`) and must be reconnected through Facebook Login.
+
+        To reconnect, call `GET /v1/connect/instagram` with `loginMethod=facebook_login` and `reconnectAccountId`, or use \"Switch to Facebook Login\" in the account's menu on the dashboard's Connections.
 
         Args:
             account_id: The ID of a connected Instagram account (Facebook Login). (required)"""
@@ -46760,7 +46765,9 @@ def register_generated_tools(mcp, _get_client):
         does not give Instagram Login access to tagging, so accounts connected
         with classic Instagram Login receive a 400
         (`instagram_tagged_media_requires_facebook_login`) and must be
-        reconnected choosing the Facebook option.
+        reconnected through Facebook Login.
+
+        To reconnect, call `GET /v1/connect/instagram` with `loginMethod=facebook_login` and `reconnectAccountId`, or use \"Switch to Facebook Login\" in the account's menu on the dashboard's Connections.
 
         Args:
             account_id: The ID of a connected Instagram account (Facebook Login). (required)
@@ -46859,7 +46866,9 @@ def register_generated_tools(mcp, _get_client):
         serves mentions on graph.facebook.com only, so accounts connected with
         classic Instagram Login receive a 400
         (`instagram_mentions_require_facebook_login`) and must be reconnected
-        choosing the Facebook option.
+        through Facebook Login.
+
+        To reconnect, call `GET /v1/connect/instagram` with `loginMethod=facebook_login` and `reconnectAccountId`, or use \"Switch to Facebook Login\" in the account's menu on the dashboard's Connections.
 
         Args:
             account_id: The ID of a connected Instagram account (Facebook Login). (required)
@@ -46894,7 +46903,9 @@ def register_generated_tools(mcp, _get_client):
 
         The Instagram account must be connected via **Facebook Login**. Meta serves mentions on graph.facebook.com only.
 
-        Accounts connected with classic Instagram Login receive a 400 (`instagram_mentions_require_facebook_login`) and must be reconnected choosing the Facebook option.
+        Accounts connected with classic Instagram Login receive a 400 (`instagram_mentions_require_facebook_login`) and must be reconnected through Facebook Login.
+
+        To reconnect, call `GET /v1/connect/instagram` with `loginMethod=facebook_login` and `reconnectAccountId`, or use \"Switch to Facebook Login\" in the account's menu on the dashboard's Connections.
 
         Args:
             account_id: The ID of a connected Instagram account (Facebook Login). (required)
@@ -55427,7 +55438,7 @@ def register_generated_tools(mcp, _get_client):
 
         Each entry has the limit, what is used in its window and what remains. Spend entries are in billed USD, the unit `maxDailyCallSpendUsd` uses.
 
-        A null `limit` (and `remaining`) means the profile sets no limit there; only the team limits apply. Past any limit an outbound call returns 429 `call_limit_reached` and a forward to a phone goes to voicemail. A profile-scoped API key can read its own profile.
+        A null `limit` (and `remaining`) means the profile sets no limit there; only the team limits apply. Past any limit an outbound call or a transfer to a phone returns 429 `call_limit_reached`, and a forward to a phone goes to voicemail. A profile-scoped API key can read its own profile.
 
         Args:
             profile_id: (required)"""
@@ -59731,28 +59742,34 @@ def register_generated_tools(mcp, _get_client):
             openWorldHint=True,
         )
     )
-    def treasury_create_payment_method_setup_link(make_default: bool = True) -> str:
+    def treasury_create_payment_method_setup_link(
+        make_default: bool = True,
+        success_url: str | None = None,
+        cancel_url: str | None = None,
+    ) -> str:
         """Get a link to add a card
 
         Opens a Stripe-hosted page where a person saves a card on the billing owner's account. Charges nothing. Hand `url` to the person: an agent or script must never fill in a card form itself, and Stripe may ask a person on that page to prove they are human.
 
         - The link is valid until `expiresAt` (about 30 minutes).
-        - After saving, Stripe sends the person to the Billing page of the dashboard. They need not sign in there.
+        - After saving, Stripe sends the person to `successUrl` (or the Billing page of the dashboard by default), and to `cancelUrl` (or the Billing page) if they cancel. They need not sign in there.
         - Zernio saves the card within seconds of the save, whether or not the person comes back.
         - The card becomes the default unless `makeDefault` is false. A card that pays a bill already owed always becomes the default.
 
         Read where the link stands with `GET /v1/billing/payment-methods/setup-link/{sessionId}`, then see the card in `GET /v1/billing/payment-methods`.
 
-        A workspace paid from its payer's own wallet saves the card on that wallet, next to the payer's other cards, and leaves the wallet's default card as it is.
-
-        An account that owes the $10 card check ...
+        A workspace paid from its payer's own wallet saves the card on that wallet, next to the payer's other cards, and leaves the ...
 
         Args:
-            make_default: Make the new card the default one. False keeps the current default and saves the new card as a backup."""
+            make_default: Make the new card the default one. False keeps the current default and saves the new card as a backup.
+            success_url: HTTPS URL where Stripe sends the person after saving a card. Defaults to the Zernio Billing page. Supports Stripe's `{CHECKOUT_SESSION_ID}` placeholder.
+            cancel_url: HTTPS URL where Stripe sends the person if they cancel without saving a card. Defaults to the Zernio Billing page."""
         client = _get_client()
         try:
             response = client.treasury.create_payment_method_setup_link(
-                make_default=make_default
+                make_default=make_default,
+                success_url=success_url,
+                cancel_url=cancel_url,
             )
             return _format_response(response)
         except Exception as e:

@@ -18,26 +18,6 @@ class LusciousExtractor(Extractor):
     cookies_domain = ".luscious.net"
     root = "https://members.luscious.net"
 
-    def _request_graphql(self, opname, variables):
-        data = {
-            "id"           : "1",
-            "operationName": opname,
-            "query"        : self.utils("graphql", opname),
-            "variables"    : variables,
-        }
-        response = self.request(
-            f"{self.root}/graphql/nobatch/?operationName={opname}",
-            method="POST", json=data, fatal=False,
-        )
-
-        if response.status_code >= 400:
-            self.log.debug("Server response: %s", response.text)
-            raise self.exc.AbortExtraction(
-                f"GraphQL query failed "
-                f"('{response.status_code} {response.reason}')")
-
-        return response.json()["data"]
-
 
 class LusciousAlbumExtractor(LusciousExtractor):
     """Extractor for image albums from luscious.net"""
@@ -46,7 +26,7 @@ class LusciousAlbumExtractor(LusciousExtractor):
     directory_fmt = ("{category}", "{album[id]} {album[title]}")
     archive_fmt = "{album[id]}_{id}"
     pattern = (r"(?:https?://)?(?:www\.|members\.)?luscious\.net"
-               r"/(?:albums|pictures/c/[^/?#]+/album)/(?:[^/?#]*_)?(\d+)")
+               r"/(?:albums|pictures/(?:c/[^/?#]+/)?album)/(?:[^/?#]*_)?(\d+)")
     example = "https://luscious.net/albums/TITLE_12345/"
 
     def _init(self):
@@ -89,13 +69,8 @@ class LusciousAlbumExtractor(LusciousExtractor):
             yield Message.Url, url, text.nameext_from_url(url, image)
 
     def metadata(self):
-        variables = {
-            "id": self.album_id,
-        }
-
-        album = self._request_graphql("AlbumGet", variables)["album"]["get"]
-        if "errors" in album:
-            raise self.exc.NotFoundError("album")
+        url = f"{self.root}/api/v1/album/get?id={self.album_id}"
+        album = self.request_json(url, notfound="album")
 
         album["audiences"] = [item["title"] for item in album["audiences"]]
         album["genres"] = [item["title"] for item in album["genres"]]
@@ -112,52 +87,65 @@ class LusciousAlbumExtractor(LusciousExtractor):
         return album
 
     def images(self):
-        opname = "PictureListInsideAlbum"
-        variables = {
-            "input": {
-                "filters": [{
-                    "name" : "album_id",
-                    "value": self.album_id,
-                }],
-                "display": "position",
-                "page"   : 1,
-            },
+        url = self.root + "/api/v1/picture/list_in_album"
+        body = {
+            "display": "position",
+            "filters": [{
+                "name" : "album_id",
+                "value": self.album_id,
+            }],
+            "items_per_page": "50",
+            "page": 1,
         }
 
         while True:
-            data = self._request_graphql(
-                opname, variables)["picture"]["list_in_album"]
+            data = self.request_json(url, method="POST", json=body)
             yield from data["items"]
 
             if not data["info"]["has_next_page"]:
                 break
-            variables["input"]["page"] += 1
+            body["page"] += 1
 
 
 class LusciousSearchExtractor(LusciousExtractor):
     """Extractor for album searches on luscious.net"""
     subcategory = "search"
     pattern = (r"(?:https?://)?(?:www\.|members\.)?luscious\.net"
-               r"/albums/list/?(?:\?([^#]+))?")
+               r"/albums/list(?:/([^?#]+))?/?(?:\?([^#]+))?")
     example = "https://luscious.net/albums/list/?tagged=TAG"
 
     def items(self):
-        query = text.parse_query(self.groups[0])
+        path, qs = self.groups
+
+        query = {}
+        if path:
+            key = None
+            key_map = {
+                "languages": "language_ids",
+                "audiences": "audience_ids",
+            }
+            for item in path.split("/"):
+                if key is None:
+                    key = key_map.get(item, item)
+                else:
+                    query[key] = text.unquote(item)
+                    key = None
+        if qs:
+            query.update(text.parse_query(qs))
+
         display = query.pop("display", "date_newest")
         page = query.pop("page", None)
 
-        opname = "AlbumList"
-        variables = {
-            "input": {
-                "display": display,
-                "filters": [{"name": n, "value": v} for n, v in query.items()],
-                "page": text.parse_int(page, 1),
-            },
+        url = self.root + "/api/v1/album/list"
+        body = {
+            "display": display,
+            "filters": [{"name": n, "value": v} for n, v in query.items()],
+            "items_per_page": "30",
+            "page": text.parse_int(page, 1),
         }
 
         while True:
-            data = self._request_graphql(
-                opname, variables)["album"]["list"]
+            data = self.request_json(url, method="POST", json=body)
 
             for album in data["items"]:
                 album["url"] = self.root + album["url"]
@@ -166,4 +154,4 @@ class LusciousSearchExtractor(LusciousExtractor):
 
             if not data["info"]["has_next_page"]:
                 break
-            variables["input"]["page"] += 1
+            body["page"] += 1

@@ -213,27 +213,28 @@ class StructGenerator:
         return False
 
     def _make_model(self, root: ET.Element) -> None:
-        enums = {}
+        enums: dict[str, int] = {}
         for child in root:
             if child.tag.endswith("EnumeratedType"):
-                intenum = EnumType(child.get("Name"))
+                enum_name = child.attrib["Name"]
+                intenum = EnumType(enum_name)
                 for xmlfield in child:
                     if xmlfield.tag.endswith("EnumeratedValue"):
-                        name = xmlfield.get("Name")
+                        name = xmlfield.attrib["Name"]
                         value = xmlfield.get("Value")
                         enumvalue = EnumeratedValue(name, value)
                         intenum.fields.append(enumvalue)
-                        enums[child.get("Name")] = enumvalue.Value
+                        enums[enum_name] = enumvalue.Value
                 self.model.append(intenum)
 
         for child in root:
             if child.tag.endswith("StructuredType"):
-                struct = Struct(child.get("Name"))
+                struct = Struct(child.attrib["Name"])
                 array = False
                 # these lines can be reduced in >= Python3.8 with root.iterfind("{*}Field") and similar
                 for xmlfield in child:
                     if xmlfield.tag.endswith("Field"):
-                        name = xmlfield.get("Name")
+                        name = xmlfield.attrib["Name"]
                         _clean_name = clean_name(name)
                         if self._is_array_field(name):
                             array = True
@@ -323,7 +324,7 @@ async def load_type_definitions(
             if desc.BrowseName != ua.QualifiedName("Opc.Ua"):
                 nodes.append(server.get_node(desc.NodeId))
 
-    structs_dict = {}
+    structs_dict: dict[str, Any] = {}
     generators = []
     for node in nodes:
         xml = await node.read_value()
@@ -344,7 +345,7 @@ async def load_type_definitions(
         for ndesc in await node.get_children_descriptions():
             ndesc_node = server.get_node(ndesc.NodeId)
             ref_desc_list = await ndesc_node.get_references(
-                refs=ua.ObjectIds.HasDescription, direction=ua.BrowseDirection.Inverse
+                refs=ua.NodeIds.HasDescription, direction=ua.BrowseDirection.Inverse
             )
             if ref_desc_list:  # some server put extra things here
                 name = clean_name(ndesc.BrowseName.Name)
@@ -385,14 +386,14 @@ async def load_enums(server: Any, env: dict[str, Any] | None = None, force: bool
     """
     model = []
 
-    for desc in await server.nodes.enum_data_type.get_children_descriptions(refs=ua.ObjectIds.HasSubtype):
+    for desc in await server.nodes.enum_data_type.get_children_descriptions(refs=ua.NodeIds.HasSubtype):
         enum_name = desc.BrowseName.Name
         enum_node = server.get_node(desc.NodeId)
         if not force and hasattr(ua, enum_name):
             _logger.debug("Enum type %s is already in ua namespace, ignoring", enum_name)
             continue
         c = None
-        for child_desc in await enum_node.get_children_descriptions(refs=ua.ObjectIds.HasProperty):
+        for child_desc in await enum_node.get_children_descriptions(refs=ua.NodeIds.HasProperty):
             child_node = server.get_node(child_desc.NodeId)
             if child_desc.BrowseName.Name == "EnumStrings":
                 c = await _get_enum_strings(enum_name, child_node)

@@ -2,20 +2,21 @@
 
 use uuid::Uuid;
 
-use crate::authorization::main::decisions::authorize_listed_nodes::authorize_listed_nodes;
-use crate::authorization::models::DefaultRole;
 use crate::declarations::_helpers::documents::decode_declarations;
 use crate::declarations::_helpers::job_detail::{
     cursor_type, declared_job, declared_settings, snapshot_relations,
 };
 use crate::declarations::main::definitions::frozen_definitions::frozen_definitions;
 use crate::declarations::main::jobs::published_job::published_job;
-use crate::declarations::models::{JobDetailRecord, ServerPoolCaps};
+use crate::declarations::models::JobDetailRecord;
 use crate::runs::main::listings::reads_variable_values::reads_variable_values;
 use crate::snapshots::constants::DECLARATIONS_DOCUMENT;
 use crate::snapshots::main::reads::read_snapshot_documents::read_snapshot_documents;
 use crate::snapshots::main::reads::read_snapshot_nodes::read_snapshot_nodes;
 use dagnet_auth::credentials::models::AuditContext;
+use dagnet_server::access::main::authorize_listed_nodes::authorize_listed_nodes;
+use dagnet_server::api::models::DefaultRole;
+use dagnet_server::declarations::models::ServerPoolCaps;
 use dagnet_store::store::errors::ControlError;
 use dagnet_store::store::main::begin::begin;
 use dagnet_store::store::main::commit::commit;
@@ -28,7 +29,7 @@ pub async fn read_person_job(
     (location_id, target, job_key): (Uuid, &str, &str),
     (default_role, caps): (DefaultRole, &ServerPoolCaps),
 ) -> Result<Option<JobDetailRecord>, ControlError> {
-    let (transaction, _, current) = authorize_listed_nodes(
+    let (transaction, _, current) = authorize_listed_nodes::<crate::authorization::models::Action>(
         begin(store, TransactionMode::Read).await?,
         (context, credentials),
         (location_id, target),

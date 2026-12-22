@@ -1,10 +1,11 @@
 """Prepare MCP catalogs and route their tools through a Host port."""
 
 import asyncio
+import difflib
 import hashlib
 import warnings
 from collections import Counter
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping, Sequence, Set
 from dataclasses import dataclass
 from typing import ClassVar, Literal, Protocol, runtime_checkable
 
@@ -15,7 +16,10 @@ from ...errors import ToolNameCollisionError
 from ...logging import bound_log_ids, get_logger
 from ...model import RuntimeModel
 from ..callables import CapabilityCallableAdapter
-from ..identifiers import normalize_core_tool_identifier, normalize_source_identifier
+from ..identifiers import (
+    direct_tool_name,
+    normalize_core_tool_identifier,
+)
 from ..mcp_annotations import (
     McpAppMetadata,
     mcp_app_metadata_from_tool,
@@ -46,6 +50,7 @@ from ..models import (
     McpToolCallResult,
     McpToolCallSucceeded,
     McpToolCatalog,
+    ModelAccess,
     ProvidedToolDefinition,
     ProvidedToolExecutionRoute,
     ProvidedToolInvocation,
@@ -403,6 +408,17 @@ async def prepare_mcp_sources(
         listed = {tool.name for tool in catalog.tools}
         if not saved and (missing := [name for name in only or () if name not in listed]):
             notices.append(_declared_tools_not_found_notice(source, missing))
+        # A name the source does not mount (unlisted, disabled or outside enabled_tools) changes
+        # nothing, so it is named whatever the reason.
+        mounted = {tool.name for tool in enabled}
+        if not saved and (
+            unknown := [name for name in source.tool_model_access if name not in mounted]
+        ):
+            notices.append(
+                _tool_model_access_not_found_notice(
+                    source, unknown, sorted(tool.name for tool in available), listed
+                )
+            )
         snapshots.append(
             McpSourceSnapshot(source=source, tools=available, instructions=catalog.instructions)
         )
@@ -411,7 +427,9 @@ async def prepare_mcp_sources(
         # Only a source that puts searchable tools in its group owns that group's guidance:
         # a source with none would otherwise describe a group another source fills, and Core
         # lists a described group with no programmatic tools as not callable.
-        if catalog.instructions is not None and source.model_access != "direct" and visible_tools:
+        if catalog.instructions is not None and any(
+            tool.model_access != "direct" for tool in visible_tools
+        ):
             group_descriptions[normalize_core_tool_identifier(source.namespace)] = (
                 catalog.instructions
             )
@@ -720,14 +738,56 @@ def _declared_tools_not_found_notice(
     needs them does not fail unexplained."""
 
     names = ", ".join(f"{name!r}" for name in tool_names)
-    message = f"{source.name} does not list the tools {names} that a plugin of this session needs."
+    return _tools_not_found_notice(
+        source,
+        f"{source.name} does not list the tools {names} that a plugin of this session needs.",
+        "You cannot call them: tell the user the plugin may need an update. "
+        f"The other {source.name} tools it declares work.",
+    )
+
+
+def _tool_model_access_not_found_notice(
+    source: McpSourceConfiguration,
+    tool_names: Sequence[str],
+    available: Sequence[str],
+    listed: Set[str],
+) -> CapabilitySourceNotice:
+    """Name the tools a source's `tool_model_access` sets that it does not mount, so a misspelled or
+    renamed tool does not silently stay out of the model's tool list. A name the server does not
+    list comes with the available tool whose name is close; one it lists is left out of the source
+    on purpose, so no other tool is suggested. Past a few such names, no hint is computed."""
+
+    names = ", ".join(f"{name!r}" for name in tool_names)
+    unlisted = [name for name in tool_names if name not in listed]
+    close = {
+        name: matches[0]
+        for name in (unlisted if len(unlisted) <= _MAX_CLOSE_NAME_HINTS else ())
+        if (matches := difflib.get_close_matches(name, available, n=1))
+    }
+    if len(tool_names) == 1 and close:
+        hint = f" (did you mean {next(iter(close.values()))!r}?)"
+    elif close:
+        hint = " (did you mean " + ", ".join(f"{m!r} for {n!r}" for n, m in close.items()) + "?)"
+    else:
+        hint = ""
+    noun = "tool" if len(tool_names) == 1 else "tools"
+    return _tools_not_found_notice(
+        source,
+        f"{source.name} does not mount the {noun} {names} that its tool_model_access names{hint}.",
+        f"The other {source.name} tools work.",
+    )
+
+
+_MAX_CLOSE_NAME_HINTS = 10
+
+
+def _tools_not_found_notice(
+    source: McpSourceConfiguration, message: str, context: str
+) -> CapabilitySourceNotice:
     return CapabilitySourceNotice(
         source_id=source.id,
         public_message=message,
-        context_message=(
-            f"{message} You cannot call them: tell the user the plugin may need an update. "
-            f"The other {source.name} tools it declares work."
-        ),
+        context_message=f"{message} {context}",
         reason=DECLARED_TOOLS_NOT_FOUND,
     )
 
@@ -870,7 +930,7 @@ def _build_provided_tools(
             description=tool.description,
             input_schema=tool.input_schema,
             output_schema=tool.output_schema,
-            model_access=source.model_access,
+            model_access=_tool_model_access(source, tool.name),
             direct_name=_direct_name(source, tool.name, suffix),
             binding=CapabilityBindingReference(id=mcp_tool_binding_id(source.id, tool.name)),
             running_annotations={
@@ -885,6 +945,12 @@ def _build_provided_tools(
         )
         for tool, (core_name, suffix) in zip(tools, _disambiguate_tool_names(tools), strict=True)
     ]
+
+
+def _tool_model_access(source: McpSourceConfiguration, remote_tool_name: str) -> ModelAccess:
+    """How the model reaches one tool: its `tool_model_access` entry, else the source's."""
+
+    return source.tool_model_access.get(remote_tool_name, source.model_access)
 
 
 def _disambiguate_tool_names(tools: Sequence[McpRemoteToolDefinition]) -> list[tuple[str, str]]:
@@ -917,14 +983,9 @@ def _direct_name(
     # same-named tools from different sources distinct. Only the model-visible name
     # carries it: the stable ID stays `<namespace>.<core tool name>` in every mode,
     # so a permission rule or hook keeps matching when the model access changes.
-    if source.model_access == "programmatic":
+    if _tool_model_access(source, remote_tool_name) == "programmatic":
         return None
-    return (
-        normalize_core_tool_identifier(
-            f"{normalize_source_identifier(source.name)}_{remote_tool_name}"
-        )
-        + suffix
-    )
+    return direct_tool_name(source.name, remote_tool_name) + suffix
 
 
 def _model_visible_tools(
@@ -943,13 +1004,18 @@ def _mcp_app_metadata(
     tool: McpRemoteToolDefinition,
 ) -> McpAppMetadata | None:
     connector_id: str | None = None
+    mount_ref: str | None = None
     if isinstance(source, McpHostSourceConfiguration):
         connector_id = source.mcp_app_connector_id
     elif isinstance(source, McpStdioSourceConfiguration) and source.plugin is not None:
         # A plugin's server has no connector: its source id, `plugin:<name>:<server>`, names the
-        # server a host reads the View's `ui://` resource from.
+        # server, and the mount reference the plugin version, a host reads the View's `ui://`
+        # resource from.
         connector_id = source.id
-    return mcp_app_metadata_from_tool(meta=tool.meta, connector_id=connector_id)
+        mount_ref = source.plugin.mount_ref
+    return mcp_app_metadata_from_tool(
+        meta=tool.meta, connector_id=connector_id, mount_ref=mount_ref
+    )
 
 
 def _source_integration(
@@ -1034,7 +1100,8 @@ def _validate_direct_model_access(
                     tool,
                     origins,
                     f"direct tool {direct_name!r}",
-                    "give one source another name or make its model_access 'programmatic'",
+                    "give one source another name, or make one tool programmatic with "
+                    "model_access or tool_model_access",
                 )
             )
         direct_owners[direct_name] = tool

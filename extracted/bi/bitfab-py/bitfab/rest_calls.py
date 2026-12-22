@@ -13,7 +13,7 @@ from requests.structures import CaseInsensitiveDict
 
 from bitfab import patch_points, service_calls, transports, whole_objects
 from bitfab.recorded_states import update_recorded_state
-from bitfab.sandbox import current_session, fail_replay_item
+from bitfab.sandbox import fail_replay_item
 
 DROPPED_HEADERS = ("content-length", "content-type", "transfer-encoding")
 REASONS = {200: "OK", 201: "Created", 204: "No Content", 404: "Not Found"}
@@ -121,11 +121,7 @@ def call_from_params(service: RestService, params: dict[str, Any]) -> RestCall:
 
 
 def sandbox_on(service: RestService) -> bool:
-    if not service_calls.sandbox_on(service.sandbox_name):
-        return False
-    if service_calls.replaying_without_context():
-        raise service_calls.held_back_without_context(f"A {service.sandbox_name} call")
-    return True
+    return service_calls.sandbox_on(service.sandbox_name)
 
 
 def refuse(error: Exception) -> NoReturn:
@@ -150,7 +146,7 @@ def _should_record(service: RestService) -> bool:
 
 
 def run_in_sandbox(service: RestService, call: RestCall) -> dict[str, Any]:
-    session = current_session()
+    session = service_calls.active_session()
     client = getattr(session, "client", None)
     name = span_name(service, call.operation)
     if client is None:

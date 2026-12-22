@@ -7,24 +7,28 @@ import os
 import socket
 import time
 from collections.abc import Awaitable, Callable, Coroutine, Iterable, Sequence
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, TypeVar, cast
+from typing import Any, TypeVar
 from urllib.parse import ParseResult, unquote, urlparse
 
 from cryptography import x509
+from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.hazmat.primitives.asymmetric.types import PrivateKeyTypes
 from cryptography.x509.oid import ExtendedKeyUsageOID
 
 import asyncua
 from asyncua import ua
+from asyncua.ua.ua_binary import Primitives
 
+from ..common.events import get_default_filter_from_event_type, get_filter_from_event_type
 from ..common.manage_nodes import delete_nodes
 from ..common.node import Node
 from ..common.shortcuts import Shortcuts
-from ..common.structures import load_enums, load_type_definitions
+from ..common.structures import StructGenerator, load_enums, load_type_definitions
 from ..common.structures104 import load_data_type_definitions
 from ..common.subscription import Subscription, SubscriptionHandler
-from ..common.ua_utils import copy_dataclass_attr, value_to_datavalue
+from ..common.ua_utils import copy_dataclass_attr, require_nodeid, require_type
 from ..common.utils import ServiceError, create_nonce
 from ..common.xmlexporter import XmlExporter
 from ..common.xmlimporter import XmlImporter
@@ -51,6 +55,12 @@ _T = TypeVar("_T")
 _supervisor_owns_requests: contextvars.ContextVar[bool] = contextvars.ContextVar(
     "asyncua.supervisor_owns_requests", default=False
 )
+
+
+def _value_or_error(datavalue: ua.DataValue) -> Any:
+    if datavalue.StatusCode is not None and not datavalue.StatusCode.is_good():
+        return ua.UaStatusCodeError(datavalue.StatusCode.value)
+    return datavalue.to_python()
 
 
 def _first_cert_from_chain(der: bytes) -> bytes:
@@ -119,18 +129,19 @@ class Client:
         self.application_uri = "urn:example.org:FreeOpcUa:opcua-asyncio"
         self.product_uri = "urn:freeopcua.github.io:client"
         self.server_uri: str | None = None
-        self.security_policy = security_policies.SecurityPolicyNone()
+        self.security_policy: security_policies.SecurityPolicy = security_policies.SecurityPolicyNone()
         self.secure_channel_id = None
         self.secure_channel_timeout = 3600000  # 1 hour
-        self.session_timeout = 3600000  # 1 hour
+        self.session_timeout: float = 3600000  # 1 hour
         self.connection_lost_callback: Callable[[Exception], Coroutine[Any, Any, None]] | None = None
         self._policy_ids: list[ua.UserTokenPolicy] = []
         self.uaclient: UaClient = UaClient(timeout)
+        self._request_timeout = timeout
         self.uaclient.pre_request_hook = self._wait_until_ready
         self.user_certificate: x509.Certificate | None = None
         self.user_private_key: PrivateKeyTypes | None = None
         self.user_certificate_chain: list[x509.Certificate] = []
-        self._server_nonce = None
+        self._server_nonce: bytes | None = None
         self._session_counter = 1
         self.nodes: Shortcuts = Shortcuts(self.uaclient.session)
         self.max_messagesize = 0  # No limits
@@ -211,7 +222,8 @@ class Client:
         _logger.info("find_endpoint %r %r %r", endpoints, security_mode, policy_uri)
         for ep in endpoints:
             if (
-                ep.EndpointUrl.startswith(ua.OPC_TCP_SCHEME)
+                ep.EndpointUrl is not None
+                and ep.EndpointUrl.startswith(ua.OPC_TCP_SCHEME)
                 and ep.SecurityMode == security_mode
                 and ep.SecurityPolicyUri == policy_uri
             ):
@@ -283,7 +295,7 @@ class Client:
         certificate: str | uacrypto.CertProperties | bytes | Path,
         private_key: str | uacrypto.CertProperties | bytes | Path,
         private_key_password: str | bytes | None = None,
-        server_certificate: str | uacrypto.CertProperties | bytes | None = None,
+        server_certificate: str | uacrypto.CertProperties | bytes | Path | None = None,
         mode: ua.MessageSecurityMode = ua.MessageSecurityMode.SignAndEncrypt,
         certificate_chain: Sequence[str | uacrypto.CertProperties | bytes | Path] | None = None,
     ) -> None:
@@ -298,9 +310,15 @@ class Client:
             self.uaclient.security_policy = new_policy
             endpoints = await self.connect_and_get_server_endpoints()
             endpoint = Client.find_endpoint(endpoints, mode, policy.URI)
-            server_certificate = uacrypto.x509_from_der(_first_cert_from_chain(endpoint.ServerCertificate))
-        elif not isinstance(server_certificate, uacrypto.CertProperties):
-            server_certificate = uacrypto.CertProperties(server_certificate)
+            if endpoint.ServerCertificate is None:
+                raise ua.UaError(f"The server endpoint for {policy.URI} has no certificate")
+            server_cert: uacrypto.CertProperties | x509.Certificate | None = uacrypto.x509_from_der(
+                _first_cert_from_chain(endpoint.ServerCertificate)
+            )
+        elif isinstance(server_certificate, uacrypto.CertProperties):
+            server_cert = server_certificate
+        else:
+            server_cert = uacrypto.CertProperties(server_certificate)
         if not isinstance(certificate, uacrypto.CertProperties):
             certificate = uacrypto.CertProperties(certificate)
         certificate_chain = certificate_chain or []
@@ -310,14 +328,14 @@ class Client:
         ]
         if not isinstance(private_key, uacrypto.CertProperties):
             private_key = uacrypto.CertProperties(private_key, password=private_key_password)
-        return await self._set_security(policy, certificate, private_key, server_certificate, mode, chain)
+        return await self._set_security(policy, certificate, private_key, server_cert, mode, chain)
 
     async def _set_security(
         self,
         policy: type[security_policies.SecurityPolicy],
         certificate: uacrypto.CertProperties,
         private_key: uacrypto.CertProperties,
-        server_cert: uacrypto.CertProperties,
+        server_cert: uacrypto.CertProperties | x509.Certificate | None,
         mode: ua.MessageSecurityMode = ua.MessageSecurityMode.SignAndEncrypt,
         certificate_chain: Sequence[uacrypto.CertProperties] | None = None,
     ) -> None:
@@ -664,7 +682,10 @@ class Client:
         connect to socket defined in url
         """
 
-        await self.uaclient.connect_socket(self.server_url.hostname, self.server_url.port)
+        host, port = self.server_url.hostname, self.server_url.port
+        if host is None or port is None:
+            raise ua.UaError(f"Server url {self.server_url.geturl()} needs a host and a port")
+        await self.uaclient.connect_socket(host, port)
 
     def disconnect_socket(self) -> None:
         if self.uaclient:
@@ -718,14 +739,14 @@ class Client:
         serv = ua.RegisteredServer()
         serv.ServerUri = server.get_application_uri()
         serv.ProductUri = server.product_uri
-        serv.DiscoveryUrls = [cast(ua.String, server.endpoint.geturl())]
+        serv.DiscoveryUrls = [server.endpoint.geturl()]
         serv.ServerType = server.application_type
         serv.ServerNames = [ua.LocalizedText(server.name)]
         serv.IsOnline = True
         if discovery_configuration:
             params = ua.RegisterServer2Parameters()
             params.Server = serv
-            params.DiscoveryConfiguration = discovery_configuration
+            params.DiscoveryConfiguration = [discovery_configuration]
             await self.uaclient.register_server2(params)
         await self.uaclient.register_server(serv)
 
@@ -739,14 +760,14 @@ class Client:
         serv = ua.RegisteredServer()
         serv.ServerUri = server.get_application_uri()
         serv.ProductUri = server.product_uri
-        serv.DiscoveryUrls = [cast(ua.String, server.endpoint.geturl())]
+        serv.DiscoveryUrls = [server.endpoint.geturl()]
         serv.ServerType = server.application_type
         serv.ServerNames = [ua.LocalizedText(server.name)]
         serv.IsOnline = False
         if discovery_configuration:
             params = ua.RegisterServer2Parameters()
             params.Server = serv
-            params.DiscoveryConfiguration = discovery_configuration
+            params.DiscoveryConfiguration = [discovery_configuration]
             await self.uaclient.unregister_server2(params)
         await self.uaclient.unregister_server(serv)
 
@@ -799,10 +820,10 @@ class Client:
             data = nonce
         else:
             data = self.security_policy.host_certificate + nonce
-        self.security_policy.asymmetric_cryptography.verify(data, response.ServerSignature.Signature)
+        self.security_policy.asymmetric_cryptography.verify(data, response.ServerSignature.Signature or b"")
         self._server_nonce = response.ServerNonce
         server_certificate = None
-        if response.ServerCertificate is not None:
+        if response.ServerCertificate:
             server_certificate = _first_cert_from_chain(response.ServerCertificate)
         if not self.security_policy.peer_certificate:
             self.security_policy.peer_certificate = server_certificate
@@ -814,7 +835,7 @@ class Client:
             try:
                 await self.certificate_validator(x509.load_der_x509_certificate(server_certificate), ep.Server)
             except ServiceError as exp:
-                status = ua.StatusCode(exp.code)
+                status = ua.StatusCode(ua.UInt32(exp.code))
                 _logger.error("create_session fault response: %s (%s)", status.doc, status.name)
                 raise ua.UaStatusCodeError(exp.code) from exp
 
@@ -923,7 +944,7 @@ class Client:
 
     async def _inform_subscriptions_lost(self) -> None:
         try:
-            await self.uaclient.inform_subscriptions(ua.StatusCode(ua.StatusCodes.BadShutdown))
+            await self.uaclient.inform_subscriptions(ua.StatusCode.BadShutdown)
         except Exception:
             _logger.debug("inform_subscriptions raised during loss handling", exc_info=True)
 
@@ -962,7 +983,7 @@ class Client:
             except TimeoutError:
                 pass
         if self.uaclient.state is UaClientState.CONNECTED:
-            probe_timeout = min(self.session_timeout / 1000 / 2, self._watchdog_intervall)
+            probe_timeout = min(self.session_timeout / 1000 / 2, self._request_timeout)
             await asyncio.wait_for(self.nodes.server_state.read_value(), timeout=probe_timeout)
 
     async def _fire_connection_lost_callback(self, exc: Exception) -> None:
@@ -1149,7 +1170,7 @@ class Client:
         else:
             params.ClientSignature.Algorithm = security_policies.SecurityPolicyBasic256Sha256.AsymmetricSignatureURI
         params.ClientSignature.Signature = self.security_policy.asymmetric_cryptography.signature(challenge)
-        params.LocaleIds = self._locale
+        params.LocaleIds = list(self._locale)
         if not username and not (user_certificate and self.user_private_key):
             self._add_anonymous_auth(params)
         elif user_certificate:
@@ -1171,6 +1192,9 @@ class Client:
         challenge: bytes,
         certificate_chain: list[x509.Certificate] | None = None,
     ) -> None:
+        private_key = self.user_private_key
+        if not isinstance(private_key, rsa.RSAPrivateKey):
+            raise ua.UaError("Certificate authentication needs an RSA user private key, see load_private_key()")
         params.UserIdentityToken = ua.X509IdentityToken()
         params.UserIdentityToken.CertificateData = uacrypto.der_from_x509(certificate)
         certificate_chain = certificate_chain or []
@@ -1179,7 +1203,7 @@ class Client:
         # specs part 4, 5.6.3.1: the data to sign is created by appending
         # the last serverNonce to the serverCertificate
         policy = self.server_policy(ua.UserTokenType.Certificate)
-        sig, alg = security_policies.sign_asymmetric(self.user_private_key, challenge, policy.SecurityPolicyUri)
+        sig, alg = security_policies.sign_asymmetric(private_key, challenge, policy.SecurityPolicyUri)
         params.UserIdentityToken.PolicyId = policy.PolicyId
         params.UserTokenSignature.Algorithm = alg
         params.UserTokenSignature.Signature = sig
@@ -1204,13 +1228,16 @@ class Client:
         params.UserIdentityToken.PolicyId = policy.PolicyId
 
     def _encrypt_password(self, password: str, policy_uri: str) -> tuple[bytes, str]:
-        pubkey = uacrypto.x509_from_der(self.security_policy.peer_certificate).public_key()
+        server_cert = uacrypto.x509_from_der(self.security_policy.peer_certificate)
+        if server_cert is None:
+            raise ua.UaError("Encrypting the password needs the server certificate of a secure channel")
+        pubkey = uacrypto._rsa_public_key(server_cert)
         # see specs part 4, 7.36.3: if the token is encrypted, password
         # shall be converted to UTF-8 and serialized with server nonce
         passwd = password.encode("utf8")
         if self._server_nonce is not None:
             passwd += self._server_nonce
-        etoken = ua.ua_binary.Primitives.Bytes.pack(passwd)
+        etoken = Primitives.Bytes.pack(passwd)
         data, uri = security_policies.encrypt_asymmetric(pubkey, etoken, policy_uri)
         return data, uri
 
@@ -1241,24 +1268,27 @@ class Client:
             pass
 
     def get_root_node(self) -> Node:
-        return self.get_node(ua.TwoByteNodeId(ua.ObjectIds.RootFolder))
+        return self.get_node(ua.NodeIds.RootFolder)
 
     def get_objects_node(self) -> Node:
         _logger.info("get_objects_node")
-        return self.get_node(ua.TwoByteNodeId(ua.ObjectIds.ObjectsFolder))
+        return self.get_node(ua.NodeIds.ObjectsFolder)
 
     def get_server_node(self) -> Node:
-        return self.get_node(ua.FourByteNodeId(ua.ObjectIds.Server))
+        return self.get_node(ua.NodeIds.Server)
 
-    def get_node(self, nodeid: Node | ua.NodeId | str | int) -> Node:
-        """
-        Get node using NodeId object or a string representing a NodeId.
-        """
+    def get_node(self, nodeid: ua.NodeId) -> Node:
         return Node(self.uaclient.session, nodeid)
+
+    def get_node_from_string(self, nodeid: str) -> Node:
+        """
+        Get the node of a NodeId string such as "ns=2;i=3".
+        """
+        return self.get_node(ua.NodeId.from_string(nodeid))
 
     async def create_subscription(
         self,
-        period: ua.CreateSubscriptionParameters | float,
+        period: float,
         handler: SubscriptionHandler | None = None,
         publishing: bool = True,
         *,
@@ -1281,21 +1311,34 @@ class Client:
 
           `queue_maxsize` bounds the internal buffer.
 
-        :param period: Either a publishing interval in milliseconds or a
-            `CreateSubscriptionParameters` instance.
+        :param period: Publishing interval in milliseconds.
         :param handler: Optional callback handler. If None, iterator mode.
         :param queue_maxsize: Iterator-mode queue bound (default 1000).
         """
-        if isinstance(period, ua.CreateSubscriptionParameters):
-            params = period
-        else:
-            params = ua.CreateSubscriptionParameters()
-            params.RequestedPublishingInterval = period
-            params.RequestedLifetimeCount = 10000
-            params.RequestedMaxKeepAliveCount = self.get_keepalive_count(period)
-            params.MaxNotificationsPerPublish = 10000
-            params.PublishingEnabled = publishing
-            params.Priority = 0
+        if not isinstance(period, int | float):
+            raise TypeError(
+                f"period must be a number of milliseconds, got {type(period).__name__}: "
+                "use create_subscription_with_params for ua.CreateSubscriptionParameters"
+            )
+        params = ua.CreateSubscriptionParameters()
+        params.RequestedPublishingInterval = period
+        params.RequestedLifetimeCount = 10000
+        params.RequestedMaxKeepAliveCount = self.get_keepalive_count(period)
+        params.MaxNotificationsPerPublish = 10000
+        params.PublishingEnabled = publishing
+        params.Priority = 0
+        return await self.create_subscription_with_params(params, handler, queue_maxsize=queue_maxsize)
+
+    async def create_subscription_with_params(
+        self,
+        params: ua.CreateSubscriptionParameters,
+        handler: SubscriptionHandler | None = None,
+        *,
+        queue_maxsize: int = 1000,
+    ) -> Subscription:
+        """
+        Create a subscription with explicit parameters; see create_subscription for the handler and iterator modes.
+        """
         subscription = Subscription(
             self.uaclient.session,
             params,
@@ -1305,10 +1348,29 @@ class Client:
         results = await subscription.init()
         new_params = self.get_subscription_revised_params(params, results)
         if new_params:
-            results = await subscription.update(new_params)
-            _logger.info("Result from subscription update: %s", results)
+            update_results = await subscription.update(new_params)
+            _logger.info("Result from subscription update: %s", update_results)
         self._subscriptions.append(subscription)
         return subscription
+
+    async def get_event_filter(
+        self, evtypes: Sequence[ua.NodeId], where_clause_generation: bool = True
+    ) -> ua.EventFilter:
+        """
+        Build an event filter selecting every field of the event types, as `events.get_filter_from_event_type`.
+        """
+        nodes = [self.get_node(evtype) for evtype in evtypes]
+        return await get_filter_from_event_type(nodes, where_clause_generation)
+
+    async def get_default_event_filter(
+        self, evtypes: Sequence[ua.NodeId], where_clause_generation: bool = True
+    ) -> ua.EventFilter:
+        """
+        Build an event filter selecting the default fields of the event types,
+        as `events.get_default_filter_from_event_type`.
+        """
+        nodes = [self.get_node(evtype) for evtype in evtypes]
+        return await get_default_filter_from_event_type(nodes, where_clause_generation)
 
     def get_subscription_revised_params(
         self,
@@ -1345,7 +1407,7 @@ class Client:
         """
         Deletes the provided list of subscription_ids
         """
-        return await self.uaclient.delete_subscriptions(subscription_ids)
+        return await self.uaclient.delete_subscriptions(list(subscription_ids))
 
     def get_keepalive_count(self, period: float) -> int:
         """
@@ -1362,7 +1424,7 @@ class Client:
         return int((self.session_timeout / period) * 0.75)
 
     async def get_namespace_array(self) -> list[str]:
-        ns_node = self.get_node(ua.NodeId(ua.ObjectIds.Server_NamespaceArray))
+        ns_node = self.get_node(ua.NodeIds.Server_NamespaceArray)
         return await ns_node.read_value()
 
     async def get_namespace_index(self, uri: str) -> int:
@@ -1371,22 +1433,27 @@ class Client:
         return uries.index(uri)
 
     async def delete_nodes(
-        self, nodes: Iterable[Node], recursive: bool = False
+        self, nodes: Sequence[Node], recursive: bool = False
     ) -> tuple[list[Node], list[ua.StatusCode]]:
         return await delete_nodes(self.uaclient.session, nodes, recursive)
 
     async def import_xml(
-        self,
-        path: str | None = None,
-        xmlstring: str | None = None,
-        strict_mode: bool = True,
-        auto_load_definitions: bool = True,
+        self, path: str | Path, strict_mode: bool = True, auto_load_definitions: bool = True
     ) -> list[ua.NodeId]:
         """
-        Import nodes defined in xml
+        Import the nodes of an XML nodeset file and return their NodeIds.
         """
         importer = XmlImporter(self, strict_mode=strict_mode, auto_load_definitions=auto_load_definitions)
-        return await importer.import_xml(path, xmlstring)
+        return await importer.import_xml(path)
+
+    async def import_xml_string(
+        self, xml: str, strict_mode: bool = True, auto_load_definitions: bool = True
+    ) -> list[ua.NodeId]:
+        """
+        Import the nodes of an XML nodeset text and return their NodeIds.
+        """
+        importer = XmlImporter(self, strict_mode=strict_mode, auto_load_definitions=auto_load_definitions)
+        return await importer.import_xml_string(xml)
 
     async def export_xml(self, nodes: Iterable[Node], path: str, export_values: bool = False) -> None:
         """
@@ -1402,7 +1469,7 @@ class Client:
         Register a new namespace. Nodes should in custom namespace, not 0.
         This method is mainly implemented for symmetry with server
         """
-        ns_node = self.get_node(ua.NodeId(ua.ObjectIds.Server_NamespaceArray))
+        ns_node = self.get_node(ua.NodeIds.Server_NamespaceArray)
         uries = await ns_node.read_value()
         if uri in uries:
             return uries.index(uri)
@@ -1410,7 +1477,9 @@ class Client:
         await ns_node.write_value(uries)
         return len(uries) - 1
 
-    async def load_type_definitions(self, nodes: Iterable[Node] | None = None) -> Any:
+    async def load_type_definitions(
+        self, nodes: list[Node] | None = None
+    ) -> tuple[list[StructGenerator], dict[str, Any]]:
         """
         Load custom types (custom structures/extension objects) definition from server
         Generate Python classes for custom structures/extension objects defined in server
@@ -1422,7 +1491,7 @@ class Client:
 
     async def load_data_type_definitions(
         self, node: Node | None = None, overwrite_existing: bool = False
-    ) -> dict[str, type]:
+    ) -> dict[str, type[Any]]:
         """
         Load custom structures, enums and option sets from the server.
 
@@ -1438,7 +1507,7 @@ class Client:
         """
         return await load_data_type_definitions(self, node, overwrite_existing=overwrite_existing)
 
-    async def load_enums(self) -> dict[str, type]:
+    async def load_enums(self) -> dict[str, type[Any]]:
         """
         generate Python enums for custom enums on server.
         This enums will be available in ua module
@@ -1446,12 +1515,13 @@ class Client:
         _logger.warning("Deprecated since spec 1.04, call load_data_type_definitions")
         return await load_enums(self)
 
-    async def register_nodes(self, nodes: Iterable[Node]) -> list[Node]:
+    async def register_nodes(self, nodes: Sequence[Node]) -> list[Node]:
         """
         Register nodes for faster read and write access (if supported by server)
         Rmw: This call modifies the nodeid of the nodes, the original nodeid is
         available as node.basenodeid
         """
+        require_type(nodes, Sequence, "nodes", "pass a list or tuple of nodes")
         nodeids = [node.nodeid for node in nodes]
         nodeids = await self.uaclient.register_nodes(nodeids)
         for node, nodeid in zip(nodes, nodeids):
@@ -1459,10 +1529,11 @@ class Client:
             node.nodeid = nodeid
         return list(nodes)
 
-    async def unregister_nodes(self, nodes: Iterable[Node]) -> None:
+    async def unregister_nodes(self, nodes: Sequence[Node]) -> None:
         """
         Unregister nodes
         """
+        require_type(nodes, Sequence, "nodes", "pass a list or tuple of nodes")
         nodeids = [node.nodeid for node in nodes]
         await self.uaclient.unregister_nodes(nodeids)
         for node in nodes:
@@ -1472,7 +1543,7 @@ class Client:
             node.basenodeid = None
 
     async def read_attributes(
-        self, nodes: Iterable[Node], attr: ua.AttributeIds = ua.AttributeIds.Value
+        self, nodes: Sequence[Node], attr: ua.AttributeIds = ua.AttributeIds.Value
     ) -> list[ua.DataValue]:
         """
         Read the attributes of multiple nodes.
@@ -1480,35 +1551,51 @@ class Client:
         nodeids = [node.nodeid for node in nodes]
         return await self.uaclient.read_attributes(nodeids, attr)
 
-    async def read_values(self, nodes: Iterable[Node]) -> list[Any]:
+    async def read_values(self, nodes: Sequence[Node]) -> list[Any]:
         """
         Read the value of multiple nodes in one ua call.
+        An item is the value, or a `UaStatusCodeError` object where that read failed.
         """
         res = await self.read_attributes(nodes, attr=ua.AttributeIds.Value)
-        return [r.Value.Value if r.Value is not None else None for r in res]
+        return [_value_or_error(dv) for dv in res]
 
-    async def write_values(
-        self, nodes: Iterable[Node], values: Iterable[Any], raise_on_partial_error: bool = True
-    ) -> list[ua.StatusCode]:
+    async def write_values(self, nodes: Sequence[Node], values: Iterable[Any]) -> None:
         """
-        Write values to multiple nodes in one ua call
+        Write values to multiple nodes in one ua call; raise `UaStatusCodeError` if any write failed.
+        """
+        for result in await self.try_write_values(nodes, values):
+            result.check()
+
+    async def try_write_values(self, nodes: Sequence[Node], values: Iterable[Any]) -> list[ua.StatusCode]:
+        """
+        Write values to multiple nodes in one ua call and return the status of each write.
+        """
+        dvs = [ua.DataValue.from_python(val, source_timestamp=datetime.now(UTC)) for val in values]
+        return await self.try_write_data_values(nodes, dvs)
+
+    async def write_data_values(self, nodes: Sequence[Node], values: Sequence[ua.DataValue]) -> None:
+        """
+        Write DataValues as given to multiple nodes in one ua call; raise `UaStatusCodeError` if any write failed.
+        """
+        for result in await self.try_write_data_values(nodes, values):
+            result.check()
+
+    async def try_write_data_values(self, nodes: Sequence[Node], values: Sequence[ua.DataValue]) -> list[ua.StatusCode]:
+        """
+        Write DataValues as given to multiple nodes in one ua call and return the status of each write.
         """
         nodeids = [node.nodeid for node in nodes]
-        dvs = [value_to_datavalue(val) for val in values]
-        results = await self.uaclient.write_attributes(nodeids, dvs, ua.AttributeIds.Value)
-        if raise_on_partial_error:
-            for result in results:
-                result.check()
-        return results
+        return await self.uaclient.write_attributes(nodeids, list(values), ua.AttributeIds.Value)
 
     get_values = read_values  # legacy compatibility
     set_values = write_values  # legacy compatibility
 
-    async def browse_nodes(self, nodes: Iterable[Node]) -> list[tuple[Node, ua.BrowseResult]]:
+    async def browse_nodes(self, nodes: Sequence[Node]) -> list[tuple[Node, ua.BrowseResult]]:
         """
         Browses multiple nodes in one ua call
         returns a List of Tuples(Node, BrowseResult)
         """
+        require_type(nodes, Sequence, "nodes", "pass a list or tuple of nodes")
         nodestobrowse = []
         for node in nodes:
             desc = ua.BrowseDescription()
@@ -1536,17 +1623,10 @@ class Client:
             result.ContinuationPoint = next_results[0].ContinuationPoint
 
     async def translate_browsepaths(
-        self, starting_node: ua.NodeId, relative_paths: Iterable[ua.RelativePath | str]
+        self, starting_node: ua.NodeId, relative_paths: Sequence[ua.RelativePath]
     ) -> list[ua.BrowsePathResult]:
-        bpaths = []
-        for p in relative_paths:
-            try:
-                rpath = ua.RelativePath.from_string(p) if isinstance(p, str) else p
-            except ValueError as e:
-                raise ua.UaStringParsingError(f"Failed to parse one of RelativePath: {p}") from e
-            bpath = ua.BrowsePath()
-            bpath.StartingNode = starting_node
-            bpath.RelativePath = rpath
-            bpaths.append(bpath)
-
+        require_nodeid(starting_node, "starting_node")
+        for path in relative_paths:
+            require_type(path, ua.RelativePath, "relative path", "use ua.RelativePath.from_string(text)")
+        bpaths = [ua.BrowsePath(StartingNode=starting_node, RelativePath=path) for path in relative_paths]
         return await self.uaclient.translate_browsepaths_to_nodeids(bpaths)

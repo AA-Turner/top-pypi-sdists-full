@@ -11,6 +11,7 @@ import numpy as np
 import pytest
 from astropy.modeling.models import Gaussian2D
 from astropy.utils.exceptions import AstropyUserWarning
+from astropy.utils.masked import Masked
 from numpy.testing import assert_allclose, assert_array_equal
 
 from photutils.centroids.core import (CentroidQuadratic, centroid_com,
@@ -18,8 +19,9 @@ from photutils.centroids.core import (CentroidQuadratic, centroid_com,
                                       centroid_symmetry)
 from photutils.centroids.gaussian import centroid_1dg, centroid_2dg
 from photutils.centroids.tests.helpers import make_gaussian_source
-from photutils.datasets import make_4gaussians_image, make_noise_image
 from photutils.psf import CircularGaussianPRF
+from photutils.simulation import make_gaussian_noise
+from photutils.tests.helpers import make_4gaussians_image
 from photutils.utils.exceptions import PhotutilsDeprecationWarning
 
 
@@ -130,7 +132,7 @@ def test_centroid_com_invalid_inputs():
     """
     data = np.zeros((4, 4))
     mask = np.zeros((2, 2), dtype=bool)
-    match = 'data and mask must have the same shape'
+    match = 'mask must have the same shape as data'
     with pytest.raises(ValueError, match=match):
         centroid_com(data, mask=mask)
 
@@ -148,23 +150,25 @@ def test_centroid_com_zero_sum(ndim):
         assert np.isnan(cen_)
 
 
-def test_centroid_com_masked_array():
+@pytest.mark.parametrize('masked_cls', [np.ma.MaskedArray, Masked])
+def test_centroid_com_masked_array(masked_cls):
     """
-    Test centroid_com with a MaskedArray input.
+    Test centroid_com with a masked array input.
     """
-    data = np.ma.array([[1.0, 1.0, 1.0],
-                        [1.0, 100.0, 1.0],
-                        [10.0, 1.0, 1.0]],
-                       mask=[[0, 0, 0],
-                             [0, 1, 0],
-                             [0, 0, 0]])
+    values = np.array([[1.0, 1.0, 1.0],
+                       [1.0, 100.0, 1.0],
+                       [10.0, 1.0, 1.0]])
+    mask = np.array([[0, 0, 0],
+                     [0, 1, 0],
+                     [0, 0, 0]], dtype=bool)
+    data = masked_cls(values, mask=mask)
 
     # If mask is respected, peak (1, 1) is ignored and centroid will be
     # pulled towards (0, 0).
     xc1, yc1 = centroid_com(data)
 
     # Compare with explicit mask
-    xc2, yc2 = centroid_com(data.data, mask=data.mask)
+    xc2, yc2 = centroid_com(values, mask=mask)
     assert xc1 == xc2
     assert yc1 == yc2
 
@@ -174,8 +178,7 @@ def test_centroid_com_masked_array():
     # Now both (1, 1) and (0, 0) are masked.
     xc3, yc3 = centroid_com(data, mask=mask_arg)
 
-    full_mask = data.mask | mask_arg
-    xc4, yc4 = centroid_com(data.data, mask=full_mask)
+    xc4, yc4 = centroid_com(values, mask=mask | mask_arg)
     assert xc3 == xc4
     assert yc3 == yc4
 
@@ -198,6 +201,22 @@ def test_centroid_hard_masked_array(centroid_func):
     hard = centroid_func(np.ma.MaskedArray(data, mask=mask, hard_mask=True))
     assert_allclose(soft, expected)
     assert_allclose(hard, expected)
+
+
+@pytest.mark.parametrize('dtype', [int, float])
+@pytest.mark.parametrize('centroid_func', [centroid_com, centroid_symmetry,
+                                           centroid_quadratic,
+                                           CentroidQuadratic(),
+                                           centroid_1dg, centroid_2dg])
+def test_centroid_non_bool_mask(centroid_func, dtype):
+    """
+    Test that a nonboolean mask raises an error.
+    """
+    data = make_gaussian_source((21, 21), 10.0, 10.3, 9.8, 2.0, 2.0, 0)
+    mask = np.zeros(data.shape, dtype=dtype)
+    match = 'mask must be a boolean array'
+    with pytest.raises(TypeError, match=match):
+        centroid_func(data, mask=mask)
 
 
 def test_centroid_com_mutation():
@@ -567,25 +586,31 @@ def test_centroid_symmetry_constant(value):
     assert np.all(np.isnan(centroid_symmetry(data, mask=mask)))
 
 
-@pytest.mark.parametrize('radius', [-1, 0.5, 5, 20, np.nan, np.inf])
-def test_centroid_symmetry_invalid_radius(radius):
+@pytest.mark.parametrize(('radius', 'match'), [
+    (-1, 'radius must be a finite positive number'),
+    (np.nan, 'radius must be a finite positive number'),
+    (np.inf, 'radius must be a finite positive number'),
+    (0.5, 'radius must be at least 1'),
+    (5, 'radius must be at least 1'),
+    (20, 'radius must be at least 1'),
+])
+def test_centroid_symmetry_invalid_radius(radius, match):
     """
     Test centroid_symmetry with an invalid radius.
     """
     data = np.ones((11, 11))
-    match = 'radius must be at least 1'
     with pytest.raises(ValueError, match=match):
         centroid_symmetry(data, radius=radius)
 
 
 @pytest.mark.parametrize('radius', ['3', np.array([3, 3]), 3 * u.pix,
-                                    3 + 0j])
+                                    3 + 0j, True])
 def test_centroid_symmetry_invalid_radius_type(radius):
     """
     Test centroid_symmetry with a radius that is not a real number.
     """
     data = np.ones((11, 11))
-    match = 'radius must be a real number or None'
+    match = 'radius must be a real number'
     with pytest.raises(TypeError, match=match):
         centroid_symmetry(data, radius=radius)
 
@@ -599,7 +624,7 @@ def test_centroid_symmetry_invalid_inputs():
     with pytest.raises(ValueError, match=match):
         centroid_symmetry(np.ones(11))
 
-    match = 'data and mask must have the same shape'
+    match = 'mask must have the same shape as data'
     with pytest.raises(ValueError, match=match):
         centroid_symmetry(data, mask=np.zeros((3, 3), dtype=bool))
 
@@ -732,7 +757,7 @@ def test_centroid_quadratic_nan():
     Test centroid_quadratic with NaN values.
     """
     data = make_gaussian_source((100, 100), 42.1, 47.8, 52.4, 4.7, 4.7, 0)
-    error = make_noise_image(data.shape, mean=0., stddev=2.4, seed=123)
+    error = make_gaussian_noise(data.shape, mean=0., sigma=2.4, rng=123)
     data += error
 
     data[50, 50] = np.nan
@@ -807,9 +832,10 @@ def test_centroid_quadratic_all_masked():
         centroid_quadratic(data)
 
 
-def test_centroid_quadratic_masked_array():
+@pytest.mark.parametrize('masked_cls', [np.ma.MaskedArray, Masked])
+def test_centroid_quadratic_masked_array(masked_cls):
     """
-    Test that a MaskedArray input to centroid_quadratic gives the same
+    Test that a masked array input to centroid_quadratic gives the same
     result as equivalent plain array and mask inputs.
     """
     xc_ref = 24.7
@@ -819,7 +845,7 @@ def test_centroid_quadratic_masked_array():
     mask[25, 25] = True
 
     xc1, yc1 = centroid_quadratic(data, mask=mask)
-    xc2, yc2 = centroid_quadratic(np.ma.array(data, mask=mask))
+    xc2, yc2 = centroid_quadratic(masked_cls(data, mask=mask))
     assert_allclose((xc1, yc1), (xc2, yc2))
     assert_allclose((xc1, yc1), (xc_ref, yc_ref), atol=0.03)
 
@@ -867,7 +893,7 @@ def test_centroid_quadratic_invalid_inputs():
     with pytest.raises(ValueError, match=match):
         centroid_quadratic(data, fit_boxsize=(2, 2))
 
-    match = 'data and mask must have the same shape'
+    match = 'mask must have the same shape as data'
     with pytest.raises(ValueError, match=match):
         centroid_quadratic(data, mask=mask)
 
@@ -1233,7 +1259,7 @@ class TestCentroidSources:
         shape does not match the data shape.
         """
         data = np.ones((50, 50))
-        match = 'error and data must have the same shape'
+        match = 'error must have the same shape as data'
         with pytest.raises(ValueError, match=match):
             centroid_sources(data, 25, 25, box_size=11,
                              centroid_func=centroid_1dg, error=np.ones((5, 5)))
@@ -1275,9 +1301,32 @@ class TestCentroidSources:
         """
         data = np.ones((50, 50))
         mask = np.zeros((30, 30), dtype=bool)
-        match = 'mask and data must have the same shape'
+        match = 'mask must have the same shape as data'
         with pytest.raises(ValueError, match=match):
             centroid_sources(data, 25, 25, box_size=11, mask=mask)
+
+    @pytest.mark.parametrize('dtype', [int, float])
+    def test_mask_non_bool(self, dtype):
+        """
+        Test that a nonboolean mask raises an error.
+        """
+        data = np.ones((50, 50))
+        mask = np.zeros(data.shape, dtype=dtype)
+        match = 'mask must be a boolean array'
+        with pytest.raises(TypeError, match=match):
+            centroid_sources(data, 25, 25, box_size=11, mask=mask)
+
+    def test_mask_list(self):
+        """
+        Test that a list of bools is used as a boolean mask.
+        """
+        data = make_gaussian_source((50, 50), 10.0, 25.3, 24.8, 2.0, 2.0, 0)
+        mask = np.zeros(data.shape, dtype=bool)
+        mask[20:23, 20:23] = True
+        expected = centroid_sources(data, 25, 25, box_size=11, mask=mask)
+        result = centroid_sources(data, 25, 25, box_size=11,
+                                  mask=mask.tolist())
+        assert_allclose(result, expected)
 
     def test_xypeak_multiple_sources(self):
         """
@@ -1475,7 +1524,7 @@ class TestCentroidQuadraticClass:
         """
         centroid_func = CentroidQuadratic()
         cls_str = str(centroid_func)
-        cls_name = 'photutils.centroids.core.CentroidQuadratic'
+        cls_name = 'photutils.centroids.CentroidQuadratic'
         expected = f'<{cls_name}>\nfit_boxsize: 5'
         assert cls_str == expected
 

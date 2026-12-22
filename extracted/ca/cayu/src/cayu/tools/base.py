@@ -3,7 +3,7 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from enum import StrEnum
 from hashlib import sha256
 from math import isfinite
@@ -1251,6 +1251,42 @@ class ToolContext(BaseModel):
     _runtime_knowledge_publication_scope: KnowledgePublicationScope | None = PrivateAttr(
         default=None
     )
+    #: An ``UnreportedKnowledgeReads`` the runtime binds for a call that has a store.
+    _runtime_knowledge_reads: Any = PrivateAttr(default=None)
+
+    def __getattribute__(self, name: str) -> Any:
+        if name == "knowledge_store":
+            private = object.__getattribute__(self, "__pydantic_private__")
+            reads = None if private is None else private.get("_runtime_knowledge_reads")
+            if reads is not None:
+                reads.reach()
+        return super().__getattribute__(name)
+
+    def _bind_runtime_knowledge_reads(self, reads: Any) -> None:
+        """Have ``reads.reach()`` called each time the tool takes ``knowledge_store``."""
+
+        if self._runtime_knowledge_reads is not None:
+            raise RuntimeError("Runtime knowledge reads are already bound.")
+        self._runtime_knowledge_reads = reads
+
+    def reported_knowledge_store(self) -> Any:
+        """The knowledge store, for a tool that records every kept revision it shows with
+        ``record_knowledge_lookup(..., shown=..., store=...)``, as Cayu's knowledge tools
+        do. A tool that takes ``knowledge_store`` instead leaves a ``knowledge.lookup``
+        marked ``unreported`` for the call, so a reader of what the session was shown knows
+        it may be missing revisions. Overriding a Cayu tool's ``run`` and reading
+        ``knowledge_store`` is watched the same way, whatever the tool it extends does."""
+
+        return self.__dict__["knowledge_store"]
+
+    async def _record_knowledge_reads(self) -> None:
+        """Record that the tool took the store without recording what it showed, if it did.
+
+        The runtime calls it once the tool's body has ended, so a failure here is the call's.
+        """
+
+        if self._runtime_knowledge_reads is not None:
+            await self._runtime_knowledge_reads.record(self.__dict__["knowledge_store"])
 
     @property
     def inference(self) -> InferenceInvoker | None:
@@ -1277,10 +1313,15 @@ class ToolContext(BaseModel):
             raise RuntimeError("Runtime clock is already bound.")
         self._runtime_clock = clock
 
-    def _runtime_now(self) -> datetime | None:
-        """The application's trusted clock for this call; ``None`` outside the runtime."""
+    def now(self) -> datetime:
+        """The current time in UTC, from the application's clock.
 
-        return None if self._runtime_clock is None else self._runtime_clock()
+        Use it instead of ``datetime.now()``: an application built with
+        ``CayuApp(clock=...)``, such as a scripted eval, then gives a tool the same
+        time on every run. Outside the runtime it is the wall clock.
+        """
+
+        return datetime.now(UTC) if self._runtime_clock is None else self._runtime_clock()
 
     def _bind_runtime_inference(self, inference: InferenceInvoker) -> None:
         if self._runtime_inference is not None:

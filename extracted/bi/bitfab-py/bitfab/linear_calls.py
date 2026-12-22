@@ -29,7 +29,6 @@ from bitfab.linear_sandbox import (
 from bitfab.linear_whole import run_reads, run_reads_async, whole_issue_reads
 from bitfab.recorded_states import update_recorded_state
 from bitfab.redaction import redact_fields
-from bitfab.sandbox import current_session
 
 PATCHED_MARKER = "_bitfab_linear_patched"
 LINEAR_API_HOST = "api.linear.app"
@@ -51,8 +50,6 @@ def _answers_during_replay(raw_host: str | None, path: str) -> bool:
     host = service_calls.normal_host(raw_host)
     if not _is_linear_domain(host):
         return False
-    if service_calls.replaying_without_context():
-        raise service_calls.held_back_without_context(f"A request to {host}{path}")
     if not service_calls.sandbox_on(LINEAR_SANDBOX_NAME):
         return False
     if not _is_linear_host(host) or path.rstrip("/") != GRAPHQL_PATH:
@@ -98,7 +95,7 @@ def _refused(where: str) -> LinearCallRefusedError:
 
 
 def run_linear_call(params: dict[str, Any]) -> Any:
-    session = current_session()
+    session = service_calls.active_session()
     client = getattr(session, "client", None)
     name = operation_span_name(params)
     if client is None:

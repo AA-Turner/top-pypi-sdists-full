@@ -63,6 +63,7 @@ use crate::files_source::models::BatchFooters;
 use crate::files_source::models::DataFile;
 use crate::files_source::models::{FilesRead, FilesTable, SourceFormat, TextChecks};
 use crate::kept_tables::main::adopts::adopts;
+use crate::load_cancel::main::quiet_interrupts::quiet_interrupts;
 use crate::load_naming::main::metadata_name::metadata_name;
 use crate::load_naming::main::name_lines::name_lines;
 use crate::load_naming::models::{Compat, MetadataRole};
@@ -874,7 +875,7 @@ impl Publisher {
     pub(crate) async fn finish(&mut self, state: Option<String>) -> Result<u64, LoaderError> {
         self.stopped()?;
         self.finish_pieces().await?;
-        self.flush_batch().await?;
+        self.flush_now().await?;
         if state.is_some() {
             self.state = state;
         }
@@ -940,8 +941,9 @@ impl Publisher {
         Ok(self.committed_rows)
     }
 
-    /// Drop the staging table and its swap table, and the staged files of a batch that did not load; best effort, after success or failure.
+    /// Drop the staging table and its swap table, and the staged files of a batch that did not load; best effort, after success or failure, and never interrupted by a cancel.
     pub(crate) async fn close(&mut self) {
+        quiet_interrupts();
         self.spool = None;
         if let Some(children) = &mut self.children {
             Box::pin(children.close()).await;
@@ -1017,8 +1019,14 @@ impl Publisher {
         self.writer.reopen_rows();
     }
 
-    /// Load the batch where it goes: `COPY` its staged files (straight into the table, committing, or into the staging table) and remove them; DuckDB commits a straight batch's transaction. Then start the next batch.
+    /// Load the batch where it goes, unless the load has stopped (see `flush_now`).
     pub(crate) async fn flush_batch(&mut self) -> Result<(), LoaderError> {
+        self.stopped()?;
+        self.flush_now().await
+    }
+
+    /// Load the batch where it goes: `COPY` its staged files (straight into the table, committing, or into the staging table) and remove them; DuckDB commits a straight batch's transaction. Then start the next batch. `finish` calls this directly: it checks `stopped` once before removing a marker, so a stop that arrives later cannot fail a table whose last commit, or the mark's removal, has already run.
+    async fn flush_now(&mut self) -> Result<(), LoaderError> {
         self.write_pending().await?;
         match self.spool.is_some() {
             true if self.batch_rows == 0 => return Ok(()),
@@ -1166,17 +1174,6 @@ impl Publisher {
         }
         read_source(reader, &table, part, async |batch| stage(self, batch).await).await?;
         Ok(())
-    }
-
-    /// Note what a direct batch did; a batch that is not yet committed waits for `cut`.
-    pub(crate) fn note_direct(&mut self, loaded: &DirectLoaded) {
-        match loaded {
-            DirectLoaded::Committed(rows) => {
-                self.count_commit(*rows);
-                self.settled_files.append(&mut self.fed_files);
-            }
-            DirectLoaded::Staged(rows) => self.waiting_rows += rows,
-        }
     }
 
     /// Apply the write strategy to the waiting rows in one transaction, with a logged table's record and the emptying of the staging table for the next batches.

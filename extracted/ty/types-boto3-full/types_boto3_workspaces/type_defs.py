@@ -79,6 +79,7 @@ from .literals import (
     RunningModeType,
     SamlStatusEnumType,
     SessionConnectionStateType,
+    SnapshotPropertyNameType,
     StandbyWorkspaceRelationshipTypeType,
     StorageConnectorStatusEnumType,
     StreamingExperiencePreferredProtocolEnumType,
@@ -322,6 +323,7 @@ __all__ = (
     "ImportCustomWorkspaceImageResultTypeDef",
     "ImportWorkspaceImageRequestTypeDef",
     "ImportWorkspaceImageResultTypeDef",
+    "InstalledApplicationsDifferenceTypeDef",
     "IosClientBrandingAttributesTypeDef",
     "IosImportClientBrandingAttributesTypeDef",
     "IpRuleItemTypeDef",
@@ -392,6 +394,9 @@ __all__ = (
     "RootStorageTypeDef",
     "SamlPropertiesTypeDef",
     "SelfservicePermissionsTypeDef",
+    "SnapshotPropertiesTypeDef",
+    "SnapshotPropertyDifferenceDetailsTypeDef",
+    "SnapshotPropertyDifferenceTypeDef",
     "SnapshotTypeDef",
     "StandbyWorkspaceOutputTypeDef",
     "StandbyWorkspaceTypeDef",
@@ -418,6 +423,7 @@ __all__ = (
     "TerminateWorkspacesRequestTypeDef",
     "TerminateWorkspacesResultTypeDef",
     "TimeoutSettingsTypeDef",
+    "TimestampTypeDef",
     "UpdateAgenticConnectorActivationStatusRequestTypeDef",
     "UpdateAgenticConnectorActivationStatusResultTypeDef",
     "UpdateConnectClientAddInRequestTypeDef",
@@ -431,6 +437,7 @@ __all__ = (
     "UserSettingTypeDef",
     "UserStorageTypeDef",
     "WorkSpaceApplicationDeploymentTypeDef",
+    "WorkSpaceApplicationSummaryTypeDef",
     "WorkSpaceApplicationTypeDef",
     "WorkspaceAccessPropertiesOutputTypeDef",
     "WorkspaceAccessPropertiesTypeDef",
@@ -1130,10 +1137,6 @@ class DescribeWorkspaceSnapshotsRequestTypeDef(TypedDict):
     WorkspaceId: str
 
 
-class SnapshotTypeDef(TypedDict):
-    SnapshotTime: NotRequired[datetime]
-
-
 class DescribeWorkspacesConnectionStatusRequestTypeDef(TypedDict):
     WorkspaceIds: NotRequired[Sequence[str]]
     NextToken: NotRequired[str]
@@ -1239,6 +1242,11 @@ class GlobalAcceleratorForWorkSpaceTypeDef(TypedDict):
 class IDCConfigTypeDef(TypedDict):
     InstanceArn: NotRequired[str]
     ApplicationArn: NotRequired[str]
+
+
+class WorkSpaceApplicationSummaryTypeDef(TypedDict):
+    ApplicationId: str
+    DisplayName: NotRequired[str]
 
 
 class ListAccountLinksRequestTypeDef(TypedDict):
@@ -1367,8 +1375,7 @@ class RebootRequestTypeDef(TypedDict):
     WorkspaceId: str
 
 
-class RebuildRequestTypeDef(TypedDict):
-    WorkspaceId: str
+TimestampTypeDef = Union[datetime, str]
 
 
 class RejectAccountLinkInvitationRequestTypeDef(TypedDict):
@@ -1385,10 +1392,6 @@ RelatedWorkspacePropertiesTypeDef = TypedDict(
         "Type": NotRequired[StandbyWorkspaceRelationshipTypeType],
     },
 )
-
-
-class RestoreWorkspaceRequestTypeDef(TypedDict):
-    WorkspaceId: str
 
 
 class RevokeIpRulesRequestTypeDef(TypedDict):
@@ -2175,12 +2178,6 @@ class DescribeWorkspaceImagePermissionsResultTypeDef(TypedDict):
     NextToken: NotRequired[str]
 
 
-class DescribeWorkspaceSnapshotsResultTypeDef(TypedDict):
-    RebuildSnapshots: list[SnapshotTypeDef]
-    RestoreSnapshots: list[SnapshotTypeDef]
-    ResponseMetadata: ResponseMetadataTypeDef
-
-
 class DescribeWorkspacesConnectionStatusResultTypeDef(TypedDict):
     WorkspacesConnectionStatus: list[WorkspaceConnectionStatusTypeDef]
     ResponseMetadata: ResponseMetadataTypeDef
@@ -2243,6 +2240,10 @@ class WorkspacePropertiesTypeDef(TypedDict):
     NestedVirtualizationEnabled: NotRequired[bool]
 
 
+class InstalledApplicationsDifferenceTypeDef(TypedDict):
+    RemovedApplications: NotRequired[list[WorkSpaceApplicationSummaryTypeDef]]
+
+
 class ListSupportedModelsResultTypeDef(TypedDict):
     ModelSummaries: list[ModelSummaryTypeDef]
     ResponseMetadata: ResponseMetadataTypeDef
@@ -2303,8 +2304,14 @@ class RebootWorkspacesRequestTypeDef(TypedDict):
     RebootWorkspaceRequests: Sequence[RebootRequestTypeDef]
 
 
-class RebuildWorkspacesRequestTypeDef(TypedDict):
-    RebuildWorkspaceRequests: Sequence[RebuildRequestTypeDef]
+class RebuildRequestTypeDef(TypedDict):
+    WorkspaceId: str
+    SelectedSnapshotTimestamp: NotRequired[TimestampTypeDef]
+
+
+class RestoreWorkspaceRequestTypeDef(TypedDict):
+    WorkspaceId: str
+    SelectedSnapshotTimestamp: NotRequired[TimestampTypeDef]
 
 
 class StartWorkspacesRequestTypeDef(TypedDict):
@@ -2531,10 +2538,18 @@ WorkspacePropertiesUnionTypeDef = Union[
 ]
 
 
+class SnapshotPropertyDifferenceDetailsTypeDef(TypedDict):
+    InstalledApplications: NotRequired[InstalledApplicationsDifferenceTypeDef]
+
+
 class DescribeWorkspacesPoolSessionsResultTypeDef(TypedDict):
     Sessions: list[WorkspacesPoolSessionTypeDef]
     ResponseMetadata: ResponseMetadataTypeDef
     NextToken: NotRequired[str]
+
+
+class RebuildWorkspacesRequestTypeDef(TypedDict):
+    RebuildWorkspaceRequests: Sequence[RebuildRequestTypeDef]
 
 
 StreamingPropertiesUnionTypeDef = Union[
@@ -2650,6 +2665,11 @@ class WorkspaceRequestTypeDef(TypedDict):
     AgenticPersonaConfigurationId: NotRequired[str]
 
 
+class SnapshotPropertyDifferenceTypeDef(TypedDict):
+    PropertyName: NotRequired[SnapshotPropertyNameType]
+    Details: NotRequired[SnapshotPropertyDifferenceDetailsTypeDef]
+
+
 class ModifyStreamingPropertiesRequestTypeDef(TypedDict):
     ResourceId: str
     StreamingProperties: NotRequired[StreamingPropertiesUnionTypeDef]
@@ -2675,5 +2695,21 @@ class CreateWorkspacesResultTypeDef(TypedDict):
 WorkspaceRequestUnionTypeDef = Union[WorkspaceRequestTypeDef, WorkspaceRequestOutputTypeDef]
 
 
+class SnapshotPropertiesTypeDef(TypedDict):
+    PropertyDifferences: NotRequired[list[SnapshotPropertyDifferenceTypeDef]]
+
+
 class CreateWorkspacesRequestTypeDef(TypedDict):
     Workspaces: Sequence[WorkspaceRequestUnionTypeDef]
+
+
+class SnapshotTypeDef(TypedDict):
+    SnapshotTime: NotRequired[datetime]
+    ExpirationTime: NotRequired[datetime]
+    SnapshotProperties: NotRequired[SnapshotPropertiesTypeDef]
+
+
+class DescribeWorkspaceSnapshotsResultTypeDef(TypedDict):
+    RebuildSnapshots: list[SnapshotTypeDef]
+    RestoreSnapshots: list[SnapshotTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef

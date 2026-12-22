@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: pyro-ppl
-Version: 1.9.2
+Version: 1.9.3
 Summary: A Python library for probabilistic modeling and inference
 Author: Uber AI Labs
 License-Expression: Apache-2.0

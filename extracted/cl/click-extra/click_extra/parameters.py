@@ -30,11 +30,12 @@ from click import ParamType, echo, style
 from click._utils import UNSET
 from click.core import ParameterSource, _format_deprecated_suffix
 
-from .param_tools import param_spellings
+from .param_tools import _CLICK_HAS_MAKE_PARSER, param_spellings
 from .types import EnumChoice
 
 TYPE_CHECKING = False
 if TYPE_CHECKING:
+    from collections.abc import Mapping
     from typing import Any
 
     from click.parser import _OptionParser
@@ -60,7 +61,7 @@ class _ParameterMixin:
 
     # Attributes provided by the `click.Parameter` subclass this mixin is always
     # combined with. Declared here so the methods below can reference them without
-    # mypy flagging them as undefined on the standalone mixin.
+    # ty flagging them as undefined on the standalone mixin.
     multiple: bool
     nargs: int
     deprecated: bool | str
@@ -97,15 +98,15 @@ class _ParameterMixin:
             ).format(
                 param_type=self.param_type_name,
                 name=(
-                    self.spec  # type: ignore[attr-defined]
+                    self.spec  # ty: ignore[missing-attribute]
                     if _CLICK_HAS_PARAMETER_SPEC
-                    else self.human_readable_name  # type: ignore[attr-defined]
+                    else self.human_readable_name  # ty: ignore[missing-attribute]
                 ),
                 extra_message=_format_deprecated_suffix(self.deprecated),
             )
             echo(style(message, fg="red"), err=True)
 
-        return super().process_value(ctx, value)  # type: ignore[misc]
+        return super().process_value(ctx, value)  # ty: ignore[missing-attribute]
 
     def get_default(self, ctx: click.Context, call: bool = True):
         """Override `click.Parameter.get_default()` to support `EnumChoice` types.
@@ -121,7 +122,7 @@ class _ParameterMixin:
         iterable`` check on the default-value path.
         ```
         """
-        default_value = super().get_default(ctx, call)  # type: ignore[misc]
+        default_value = super().get_default(ctx, call)  # ty: ignore[missing-attribute]
 
         if (
             isinstance(self.type, EnumChoice)
@@ -259,11 +260,52 @@ class ExtraOption(Option):
         (`ctx.resilient_parsing`). See
         `click_extra.logging._hold_invocation_handler` for the other rules, and
         for how the handler leaves.
+
+        Click `9.0` removes the parser and calls this method no more: see
+        {meth}`handle_parse_result`.
         """
         super().add_to_parser(parser, ctx)
-        if not ctx.resilient_parsing:
-            # Imported here to avoid a circular import with the logging module,
-            # which imports from this one.
-            from .logging import _hold_invocation_handler
+        _lend_run_handler(ctx)
 
-            _hold_invocation_handler(ctx)
+    def handle_parse_result(
+        self,
+        ctx: click.Context,
+        opts: Mapping[str, Any],
+        args: list[str],
+    ) -> tuple[Any, list[str]]:
+        """Give the `root` logger its handler for the run, then process the option.
+
+        From Click `9.0` on, Click parses in `Command.parse_args` itself and calls
+        no {meth}`add_to_parser`, so the handler comes with the first of these
+        options that Click processes, on a command of any class. Below that
+        release, {meth}`add_to_parser` gave the handler already, and this method
+        only processes the option.
+
+        On a {class}`~click_extra.commands.Command`, the handler is in place before
+        Click processes any parameter, whatever the release of Click.
+
+        ```{note}
+        On a command of another class, like a plain `click.command`, Click `9.0`
+        calls no hook on the parameters before it processes them. An eager option
+        that is not one of Click Extra and that the user typed first is so
+        processed before the handler is in place: a record its callback emits is
+        not printed.
+        ```
+        """
+        if not _CLICK_HAS_MAKE_PARSER:
+            _lend_run_handler(ctx)
+        return super().handle_parse_result(ctx, opts, args)
+
+
+def _lend_run_handler(ctx: click.Context) -> None:
+    """Give the `root` logger the handler of Click Extra for the run of `ctx`.
+
+    Nothing is attached while Click only completes or inspects a command line
+    (`ctx.resilient_parsing`). See `click_extra.logging._hold_invocation_handler`.
+    """
+    if not ctx.resilient_parsing:
+        # Imported here to avoid a circular import with the logging module,
+        # which imports from this one.
+        from .logging import _hold_invocation_handler
+
+        _hold_invocation_handler(ctx)

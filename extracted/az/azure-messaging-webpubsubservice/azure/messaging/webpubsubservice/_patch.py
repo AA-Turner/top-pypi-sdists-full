@@ -35,7 +35,7 @@ from azure.core.pipeline.policies import SansIOHTTPPolicy, ProxyPolicy
 from azure.core.credentials import AzureKeyCredential
 
 from ._client import WebPubSubServiceClient as WebPubSubServiceClientGenerated
-from ._operations._patch import _UTC_TZ
+from ._operations._patch import _UTC_TZ, _validate_path_parameter
 from ._models import GroupMember
 
 
@@ -43,6 +43,7 @@ if TYPE_CHECKING:
     # pylint: disable=unused-import,ungrouped-imports
 
     from azure.core.credentials import TokenCredential
+    from azure.core.credentials_async import AsyncTokenCredential
 
 
 def _parse_connection_string(connection_string: str, **kwargs: Any) -> Any:
@@ -143,7 +144,14 @@ class ApiManagementProxy(ProxyPolicy):
 class WebPubSubServiceClientBase:
     """Base class for init"""
 
-    def __init__(self, endpoint: str, hub: str, credential, **kwargs) -> None:
+    def __init__(
+        self,
+        endpoint: str,
+        hub: str,
+        credential: Union["TokenCredential", "AsyncTokenCredential", AzureKeyCredential],
+        **kwargs: Any,
+    ) -> None:
+        _validate_path_parameter("hub", hub)
         if kwargs.get("port") and endpoint:
             endpoint = endpoint.rstrip("/") + ":{}".format(kwargs.pop("port"))
         kwargs["origin_endpoint"] = endpoint

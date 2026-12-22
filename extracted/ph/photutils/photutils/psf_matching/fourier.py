@@ -11,6 +11,7 @@ from photutils.psf_matching.utils import (_apply_window_to_fourier,
                                           _normalize_kernel,
                                           _validate_kernel_inputs)
 from photutils.utils._deprecation import deprecated
+from photutils.utils._validation import validate_array, validate_number
 
 __all__ = ['create_matching_kernel', 'make_kernel', 'make_wiener_kernel']
 
@@ -62,9 +63,7 @@ def _build_penalty_array(penalty):
                '2D array.')
         raise ValueError(msg) from exc
 
-    if penalty_array.ndim != 2:
-        msg = 'penalty array must be 2D.'
-        raise ValueError(msg)
+    validate_array(penalty_array, 'penalty')
 
     if (penalty_array.shape[0] % 2 == 0 or penalty_array.shape[1] % 2 == 0):
         msg = (f'penalty array must have odd dimensions, got shape '
@@ -444,10 +443,7 @@ array_like, optional
     source_psf, target_psf = _validate_kernel_inputs(
         source_psf, target_psf, window)
 
-    # The negated comparison also rejects NaN
-    if not regularization > 0:
-        msg = 'regularization must be a positive number.'
-        raise ValueError(msg)
+    validate_number(regularization, 'regularization')
 
     penalty_array = _build_penalty_array(penalty)
 

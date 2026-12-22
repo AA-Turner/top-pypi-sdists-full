@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: searoute
-Version: 1.7.0
+Version: 1.7.1
 Summary: A python package for generating the shortest sea route between two points on Earth.
 Author-email: Gent Halili <genthalili@users.noreply.github.com>
 License-Expression: Apache-2.0

@@ -21,7 +21,12 @@ from typing import TYPE_CHECKING, Any, Literal, cast
 from pydantic import ValidationError
 
 from cayu._validation import MAX_DURABLE_JSON_INTEGER
-from cayu.budgets.base import BudgetLimit, BudgetPolicy, BudgetWindow
+from cayu.budgets.base import (
+    BudgetLimit,
+    BudgetPolicy,
+    BudgetWindow,
+    _effective_budget_limits,
+)
 from cayu.configuration import MAX_STEPS, CayuConfig, CayuConfigSource, cayu_config_data
 from cayu.context.thinking import ThinkingConfig
 from cayu.execution_profiles import (
@@ -254,10 +259,11 @@ def budget_ceiling_settings() -> tuple[ManagedSetting, ...]:
             label=f"Most the Agent may spend per {period} (USD)",
             description=(
                 f"The most the whole Agent may spend in one calendar {period} (UTC), in US "
-                "dollars estimated from usage with Cayu's default price book. It is added to "
+                "dollars estimated from usage with Cayu's default price book and, for models "
+                "served through the Cayu Gateway, the Gateway's own prices. It is added to "
                 "any budget the Agent's code sets, so the code can't spend past it, and runs "
-                "on models that book doesn't price are refused while it is set. Applies when "
-                "the service restarts. When Not set, there is no ceiling."
+                "on models without a price are refused while it is set. Applies when the "
+                "service restarts. When Not set, there is no ceiling."
             ),
         )
         for name, period in BUDGET_CEILINGS.items()
@@ -361,6 +367,13 @@ def managed_budget_policy(
     if policy is None and not limits:
         return None, refused
     return BudgetPolicy(limits=tuple(limits)), refused
+
+
+def _serve_gateway_prices(app: CayuApp, policy: BudgetPolicy | None) -> None:
+    if policy is not None:
+        app._policy_prices.cover(
+            _effective_budget_limits(policy.limits, identity_namespace="app_policy")
+        )
 
 
 class ManagedSettingsEntrances:
@@ -531,9 +544,13 @@ class ManagedSettingsEntrances:
         return apply(self._config)
 
     def _managed_budget(self: CayuApp, policy: BudgetPolicy | None) -> BudgetPolicy | None:
-        """Record the code's budget policy and apply Cloud's restart amounts to it."""
+        """Record the code's budget policy and apply Cloud's restart amounts to it.
+
+        The policy's limits that take the Gateways' prices get them (``PolicyPrices``).
+        """
 
         if self._managed_settings_controller is None:
+            _serve_gateway_prices(self, policy)
             return policy
         self._managed_code_budget = (policy,)
         managed, refused = managed_budget_policy(policy, self._managed_values(restart=True))
@@ -543,6 +560,7 @@ class ManagedSettingsEntrances:
                 **refused,
             }
         )
+        _serve_gateway_prices(self, managed)
         return managed
 
     def managed_setting_value(self: CayuApp, key: str) -> Any:

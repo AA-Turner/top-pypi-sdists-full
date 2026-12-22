@@ -3,10 +3,13 @@
 Tests for the core module.
 """
 
+import inspect
+
 import astropy.units as u
 import numpy as np
 import pytest
 from astropy.stats import SigmaClip
+from astropy.utils.masked import Masked
 from numpy.testing import assert_allclose, assert_equal
 
 from photutils.background.core import (BiweightLocationBackground,
@@ -15,7 +18,7 @@ from photutils.background.core import (BiweightLocationBackground,
                                        MedianBackground, MMMBackground,
                                        ModeEstimatorBackground,
                                        SExtractorBackground, StdBackgroundRMS)
-from photutils.datasets import make_noise_image
+from photutils.simulation import make_gaussian_noise
 from photutils.utils._stats import nanmean
 
 # Parametrize lists for background estimator classes
@@ -49,8 +52,8 @@ def test_data(bkg_value, std_value):
     """
     Create test data with Gaussian noise.
     """
-    return make_noise_image((100, 100), distribution='gaussian',
-                            mean=bkg_value, stddev=std_value, seed=0)
+    return make_gaussian_noise((100, 100), mean=bkg_value, sigma=std_value,
+                               rng=0)
 
 
 @pytest.fixture
@@ -188,14 +191,17 @@ class TestBackgroundEstimators:
         assert val.shape == (10000,)
 
     @pytest.mark.parametrize('bkg_class', BACKGROUND_CLASSES)
-    def test_masked_arrays(self, bkg_class, test_data, bkg_value):
+    @pytest.mark.parametrize('masked_cls', [np.ma.MaskedArray, Masked])
+    def test_masked_arrays(self, bkg_class, test_data, bkg_value, masked_cls):
         """
         Test masked array handling with masked parameter.
         """
         bkg = bkg_class(sigma_clip=None)
         mask = np.zeros(test_data.shape, dtype=bool)
         mask[0, 0:10] = True
-        data = np.ma.MaskedArray(test_data, mask=mask)
+        values = test_data.copy()
+        values[mask] = 1.0e4
+        data = masked_cls(values, mask=mask)
 
         # Test masked array with masked=True with axis
         bkgval1 = bkg(data, masked=True, axis=1)
@@ -209,6 +215,9 @@ class TestBackgroundEstimators:
         assert not np.ma.isMaskedArray(bkgval2)
         assert_allclose(nanmean(bkgval2), bkg_value, atol=0.004)
 
+        # The masked values of the first row are excluded
+        assert_allclose(bkgval2[0], bkg.calc_background(values[0, 10:]))
+
     @pytest.mark.parametrize('bkg_class', BACKGROUND_CLASSES)
     def test_units(self, bkg_class, sigma_clip):
         """
@@ -220,14 +229,47 @@ class TestBackgroundEstimators:
         assert isinstance(bkgval, u.Quantity)
 
     @pytest.mark.parametrize('bkg_class', BACKGROUND_CLASSES)
+    @pytest.mark.parametrize('sigma_clip', [None, SigmaClip(sigma=3.0)])
+    @pytest.mark.parametrize('axis', [None, 1])
+    def test_astropy_masked(self, bkg_class, sigma_clip, axis, test_data):
+        """
+        Test that an astropy Masked input gives the same result as the
+        equivalent MaskedArray input, and that the unit of a masked
+        Quantity input is kept.
+        """
+        mask = np.zeros(test_data.shape, dtype=bool)
+        mask[0, 0:10] = True
+        data = test_data.copy()
+        data[mask] = 1.0e6
+        estimator = bkg_class(sigma_clip=sigma_clip)
+        func = estimator.calc_background
+        expected = func(np.ma.MaskedArray(data, mask=mask), axis=axis)
+        result = func(Masked(data, mask=mask), axis=axis)
+        assert_allclose(result, expected)
+
+        result = func(Masked(data << u.Jy, mask=mask), axis=axis)
+        assert result.unit == u.Jy
+        assert_allclose(result.value, expected)
+
+    @pytest.mark.parametrize('bkg_class', BACKGROUND_CLASSES)
     def test_repr(self, bkg_class):
         """
         Test string representation.
         """
         bkg = bkg_class()
-        bkg_repr = repr(bkg)
-        assert bkg_repr == str(bkg)
-        assert bkg_repr.startswith(f'{bkg.__class__.__name__}')
+        assert repr(bkg).startswith(f'{bkg.__class__.__name__}(')
+        header = f'<photutils.background.{bkg.__class__.__name__}>\n'
+        assert str(bkg).startswith(header)
+
+    def test_repr_mmm(self):
+        """
+        Test that the repr of MMMBackground shows only its constructor
+        parameter.
+        """
+        bkg = MMMBackground(sigma_clip=None)
+        assert repr(bkg) == 'MMMBackground(sigma_clip=None)'
+        expected = '<photutils.background.MMMBackground>\nsigma_clip: None'
+        assert str(bkg) == expected
 
     @pytest.mark.parametrize('bkg_class', BACKGROUND_CLASSES)
     def test_invalid_sigma_clip(self, bkg_class):
@@ -289,6 +331,61 @@ class TestBackgroundEdgeCases:
         bkg = bkg_class(sigma_clip=None)
         result = bkg.calc_background(data)
         assert np.isnan(result)
+
+    @pytest.mark.parametrize('estimator_class',
+                             BACKGROUND_CLASSES + BACKGROUND_RMS_CLASSES)
+    @pytest.mark.parametrize('masked_cls', [np.ma.MaskedArray, Masked])
+    @pytest.mark.parametrize('dtype', [np.bool_, np.int16, np.int64,
+                                       np.float32])
+    def test_masked_array_dtypes(self, estimator_class, masked_cls, dtype):
+        """
+        Test that masked array inputs of bool, integer, or float32 type
+        without sigma clipping give the same result, with the same
+        dtype, as a plain array with NaN at the masked values.
+        """
+        rng = np.random.default_rng(0)
+        values = rng.integers(0, 100, (20, 20)).astype(dtype)
+        mask = np.zeros(values.shape, dtype=bool)
+        mask[0, :5] = True
+        values[mask] = 1  # a value that every dtype can hold
+        plain = values.astype(np.result_type(dtype, 1.0))
+        plain[mask] = np.nan
+
+        estimator = estimator_class(sigma_clip=None)
+        expected = estimator(plain, axis=1)
+        result = estimator(masked_cls(values, mask=mask), axis=1)
+        assert result.dtype == expected.dtype
+        assert_allclose(result, expected)
+
+    @pytest.mark.parametrize('estimator_class',
+                             BACKGROUND_CLASSES + BACKGROUND_RMS_CLASSES)
+    @pytest.mark.parametrize('masked_input', [False, True])
+    def test_masked_result_units(self, estimator_class, masked_input):
+        """
+        Test that a masked array result keeps the unit of a Quantity
+        input.
+        """
+        rng = np.random.default_rng(0)
+        values = rng.normal(5.0, 1.0, (10, 20))
+        values[3] = np.nan  # gives a NaN result for row 3
+        data = values << u.Jy
+        if masked_input:
+            data = Masked(data, mask=np.zeros(data.shape, dtype=bool))
+        estimator = estimator_class(sigma_clip=None)
+        expected = estimator(values, axis=1, masked=True)
+        result = estimator(data, axis=1, masked=True)
+        assert isinstance(result, Masked)
+        assert result.unit == u.Jy
+        assert_equal(result.mask, np.ma.getmaskarray(expected))
+        assert result.mask[3]
+        assert_allclose(result.unmasked.value, expected.data, equal_nan=True)
+
+        # A scalar result is not masked
+        result = estimator(data, masked=True)
+        assert not isinstance(result, (Masked, np.ma.MaskedArray))
+        assert isinstance(result, u.Quantity)
+        assert result.isscalar
+        assert result.unit == u.Jy
 
     def test_sigma_clipping_effect(self):
         """
@@ -372,6 +469,24 @@ class TestSpecificEstimators:
                     - mean_factor * np.mean(data))
         assert_allclose(result, expected)
 
+    @pytest.mark.parametrize('kwargs', [{'median_factor': np.nan},
+                                        {'median_factor': -1.0},
+                                        {'mean_factor': np.nan},
+                                        {'mean_factor': -1.0}])
+    def test_mode_estimator_invalid_factors(self, kwargs):
+        name = next(iter(kwargs))
+        match = f'{name} must be a finite nonnegative number'
+        with pytest.raises(ValueError, match=match):
+            ModeEstimatorBackground(**kwargs)
+
+    @pytest.mark.parametrize('cls', [BiweightLocationBackground,
+                                     BiweightScaleBackgroundRMS])
+    @pytest.mark.parametrize('c', [0.0, -6.0, np.nan, np.inf])
+    def test_biweight_invalid_c(self, cls, c):
+        match = 'c must be a finite positive number'
+        with pytest.raises(ValueError, match=match):
+            cls(c=c)
+
     def test_biweight_location_constant_data(self):
         """
         Test BiweightLocationBackground with constant data.
@@ -425,7 +540,8 @@ class TestSpecificEstimators:
     @pytest.mark.parametrize('cls', [BiweightLocationBackground,
                                      BiweightScaleBackgroundRMS])
     @pytest.mark.parametrize('m_value', [40.0, 40, np.float64(40.0),
-                                         np.array(40.0)])
+                                         np.array(40.0)],
+                             ids=['float', 'int', 'np_float64', 'array_0d'])
     @pytest.mark.parametrize('axis', [None, 0, 1, -1, (0, 2), (0, 1, 2)])
     def test_biweight_scalar_location(self, cls, m_value, axis):
         """
@@ -539,14 +655,17 @@ class TestBackgroundRMSEstimators:
         assert val.shape == (10000,)
 
     @pytest.mark.parametrize('rms_class', BACKGROUND_RMS_CLASSES)
-    def test_masked_arrays(self, rms_class, test_data, std_value):
+    @pytest.mark.parametrize('masked_cls', [np.ma.MaskedArray, Masked])
+    def test_masked_arrays(self, rms_class, test_data, std_value, masked_cls):
         """
         Test masked array handling with masked parameter.
         """
         bkgrms = rms_class(sigma_clip=None)
         mask = np.zeros(test_data.shape, dtype=bool)
         mask[0, 0:10] = True
-        data = np.ma.MaskedArray(test_data, mask=mask)
+        values = test_data.copy()
+        values[mask] = 1.0e4
+        data = masked_cls(values, mask=mask)
 
         # Test masked array with masked=True with axis
         rms1 = bkgrms(data, masked=True, axis=1)
@@ -560,6 +679,9 @@ class TestBackgroundRMSEstimators:
         assert not np.ma.isMaskedArray(rms3)
         assert_allclose(nanmean(rms3), std_value, atol=0.04)
 
+        # The masked values of the first row are excluded
+        assert_allclose(rms3[0], bkgrms.calc_background_rms(values[0, 10:]))
+
     @pytest.mark.parametrize('rms_class', BACKGROUND_RMS_CLASSES)
     def test_units(self, rms_class, sigma_clip):
         """
@@ -571,14 +693,37 @@ class TestBackgroundRMSEstimators:
         assert isinstance(rmsval, u.Quantity)
 
     @pytest.mark.parametrize('rms_class', BACKGROUND_RMS_CLASSES)
+    @pytest.mark.parametrize('sigma_clip', [None, SigmaClip(sigma=3.0)])
+    @pytest.mark.parametrize('axis', [None, 1])
+    def test_astropy_masked(self, rms_class, sigma_clip, axis, test_data):
+        """
+        Test that an astropy Masked input gives the same result as the
+        equivalent MaskedArray input, and that the unit of a masked
+        Quantity input is kept.
+        """
+        mask = np.zeros(test_data.shape, dtype=bool)
+        mask[0, 0:10] = True
+        data = test_data.copy()
+        data[mask] = 1.0e6
+        estimator = rms_class(sigma_clip=sigma_clip)
+        func = estimator.calc_background_rms
+        expected = func(np.ma.MaskedArray(data, mask=mask), axis=axis)
+        result = func(Masked(data, mask=mask), axis=axis)
+        assert_allclose(result, expected)
+
+        result = func(Masked(data << u.Jy, mask=mask), axis=axis)
+        assert result.unit == u.Jy
+        assert_allclose(result.value, expected)
+
+    @pytest.mark.parametrize('rms_class', BACKGROUND_RMS_CLASSES)
     def test_repr(self, rms_class):
         """
         Test string representation.
         """
         bkgrms = rms_class()
-        rms_repr = repr(bkgrms)
-        assert rms_repr == str(bkgrms)
-        assert rms_repr.startswith(f'{bkgrms.__class__.__name__}')
+        assert repr(bkgrms).startswith(f'{bkgrms.__class__.__name__}(')
+        header = f'<photutils.background.{bkgrms.__class__.__name__}>\n'
+        assert str(bkgrms).startswith(header)
 
     @pytest.mark.parametrize('rms_class', BACKGROUND_RMS_CLASSES)
     def test_invalid_sigma_clip(self, rms_class):
@@ -752,3 +897,18 @@ class TestFastFlatClip:
         bkg1 = MeanBackground(sigma_clip=sigma_clip)
         bkg2 = MeanBackground(sigma_clip=SigmaClip(sigma=2.5, maxiters=10))
         assert_allclose(bkg1(self.data), bkg2(self.data), rtol=1e-12)
+
+
+@pytest.mark.parametrize('estimator_class',
+                         BACKGROUND_CLASSES + BACKGROUND_RMS_CLASSES)
+def test_sigma_clip_docstring(estimator_class):
+    """
+    Test that the shared ``sigma_clip`` parameter description is
+    inserted into the class docstring with the indentation of the
+    parameter section.
+    """
+    doc = inspect.getdoc(estimator_class)
+    assert '<sigma_clip_param>' not in doc
+    expected = ('sigma_clip : `~astropy.stats.SigmaClip` or `None`, '
+                'optional\n    A `~astropy.stats.SigmaClip` object')
+    assert expected in doc

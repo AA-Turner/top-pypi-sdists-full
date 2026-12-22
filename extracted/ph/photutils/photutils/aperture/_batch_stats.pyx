@@ -32,14 +32,17 @@ import numpy as np
 
 from photutils.aperture._batch_photometry import N_FLAG_COLS
 
+from photutils.aperture._batch_fill cimport check_n_params
 from photutils.aperture._batch_overlap cimport (
-    _CIRCLE, _CIRCULAR_ANNULUS, _ELLIPSE, _ELLIPTICAL_ANNULUS, _POLYGON,
-    _RECTANGLE, _RECTANGULAR_ANNULUS, _SEG_CORRECTED, _SEG_NEIGHBOR,
-    _SEG_UNCORRECTED, _circle_pixel_frac, _circular_annulus_pixel_frac,
-    _classify_seg_pixel, _ellipse_pixel_frac, _elliptical_annulus_pixel_frac,
+    _CIRCLE, _CIRCULAR_ANNULUS, _ELLIPSE, _ELLIPTICAL_ANNULUS, _PILL,
+    _PILL_ANNULUS, _POLYGON, _RECTANGLE, _RECTANGULAR_ANNULUS, _SEG_CORRECTED,
+    _SEG_NEIGHBOR, _SEG_UNCORRECTED, _circle_pixel_frac,
+    _circular_annulus_pixel_frac, _classify_seg_pixel, _ellipse_pixel_frac,
+    _elliptical_annulus_pixel_frac, _pill_annulus_pixel_frac, _pill_pixel_frac,
     _polygon_pixel_frac, _presize_packed_offsets, _rect_pixel_frac,
     _rectangular_annulus_pixel_frac, _resolve_seg_pixel, _round_half_away,
     _seg_method_active, _source_grid_setup, real_t, seg_t)
+from photutils.geometry._pill_overlap cimport pill_annulus_params
 from photutils.geometry._polygon_overlap cimport (convex_edge_normals,
                                                   polygon_work_partition,
                                                   polygon_work_size)
@@ -490,7 +493,7 @@ def batch_aperture_gather(const real_t[:, ::1] data,
                           const unsigned char[:, ::1] mask,
                           const double[:, ::1] positions, int shape_code,
                           const double[::1] params, double ext_x,
-                          double ext_y, double off_x, double off_y,
+                          double ext_y, double off_x, double off_y, *,
                           const double[::1] local_bkg=None,
                           const seg_t[:, ::1] segmentation=None,
                           const Py_ssize_t[::1] labels=None,
@@ -597,28 +600,37 @@ def batch_aperture_gather(const real_t[:, ::1] data,
 
         * ``FLAG_COL_N_PIXELS``: the number of nonzero-fraction pixels
           inside the data
+
         * ``FLAG_COL_MASKED``: the number of those pixels that are
           input-masked
+
         * ``FLAG_COL_NONFINITE_DATA``: the number of those pixels
           excluded as nonfinite data (by ``mask_nonfinite`` or by mask
           bit 2) that are not input-masked. Nonfinite values gathered
           when ``mask_nonfinite`` is zero are not counted
+
         * ``FLAG_COL_NONFINITE_ERROR``: always zero (this function does
           not read error values)
+
         * ``FLAG_COL_SEG``: the number of those unmasked pixels that
           lie on a neighboring source (for method 3, on any labeled
           source) and were excluded or corrected by the segmentation
           masking. Background pixels excluded by method 2 are not
           counted
+
         * ``FLAG_COL_UNCORRECTED``: the number of those unmasked pixels
           that could not be corrected by the segmentation masking
+
         * ``FLAG_COL_VALID``: the number of gathered pixels, equal to
           ``counts`` (unmasked, not excluded by the segmentation
           masking, and finite when ``mask_nonfinite`` is nonzero)
+
         * ``FLAG_COL_BBOX_CLIPPED``: a 0/1 indicator of whether the
           bounding box is clipped by a data edge
+
         * ``FLAG_COL_SEG_MASKED``: the number of those masked pixels
           that lie on a neighboring source
+
         * ``FLAG_COL_UNCORRECTED_MASKED``: the number of those masked
           pixels whose mirror pixel was also unavailable
 
@@ -659,6 +671,13 @@ def batch_aperture_gather(const real_t[:, ::1] data,
     cdef double theta = 0.0, cos_theta = 1.0, sin_theta = 0.0
     cdef double hw_in = 0.0, hh_in = 0.0, hw_out = 0.0, hh_out = 0.0
     cdef double bdx_in = 0.0, bdy_in = 0.0, bdx_out = 0.0, bdy_out = 0.0
+    cdef double half_straight = 0.0, radius = 0.0, radius_in = 0.0
+
+    # The per-pixel loop selects the pill and the pill annulus by these
+    # flags, not by their shape codes (see ``_batch_photometry``).
+    cdef bint is_pill = 0
+    cdef bint is_pill_annulus = 0
+
     cdef double poly_x_in[4]
     cdef double poly_y_in[4]
     cdef double poly_x_out[4]
@@ -684,6 +703,7 @@ def batch_aperture_gather(const real_t[:, ::1] data,
     cdef double *pedge_ny = NULL
     cdef double *pedge_c = NULL
 
+    check_n_params(shape_code, params)
     if shape_code == _CIRCLE:
         r_out = params[0]
     elif shape_code == _CIRCULAR_ANNULUS:
@@ -726,6 +746,24 @@ def batch_aperture_gather(const real_t[:, ::1] data,
                           poly_y_in)
             bdx_in = hw_in * fabs(cos_theta) + hh_in * fabs(sin_theta)
             bdy_in = hw_in * fabs(sin_theta) + hh_in * fabs(cos_theta)
+    elif shape_code == _PILL:
+        is_pill = 1
+        half_straight = 0.5 * (params[0] - params[1])
+        radius = 0.5 * params[1]
+        theta = params[2]
+        cos_theta = cos(theta)
+        sin_theta = sin(theta)
+    elif shape_code == _PILL_ANNULUS:
+        # The values come from the function that
+        # ``pill_annulus_overlap_grid`` uses for the mask-based code
+        # path, so a pixel center on a pill boundary gets the same
+        # result in both code paths.
+        is_pill_annulus = 1
+        pill_annulus_params(params[0], params[1], params[2],
+                            &half_straight, &radius_in, &radius)
+        theta = params[3]
+        cos_theta = cos(theta)
+        sin_theta = sin(theta)
     elif shape_code == _POLYGON:
         n_poly = params.shape[0] // 2
         if n_poly < 3 or 2 * n_poly != params.shape[0]:
@@ -851,6 +889,16 @@ def batch_aperture_gather(const real_t[:, ::1] data,
                             bdx_in, bdy_in, bdx_out, bdy_out, poly_x_in,
                             poly_y_in, poly_x_out, poly_y_out, buf_a_x,
                             buf_a_y, buf_b_x, buf_b_y, 0, 1)
+                    elif is_pill:
+                        cfrac = _pill_pixel_frac(
+                            pxmin, pymin, dx, dy, pixel_radius,
+                            half_straight, radius, cos_theta, sin_theta,
+                            0, 1)
+                    elif is_pill_annulus:
+                        cfrac = _pill_annulus_pixel_frac(
+                            pxmin, pymin, dx, dy, pixel_radius,
+                            half_straight, radius_in, radius, cos_theta,
+                            sin_theta, 0, 1)
                     else:
                         cfrac = _polygon_pixel_frac(
                             pxmin, pymin, dx, dy, pixel_radius, poly_x,

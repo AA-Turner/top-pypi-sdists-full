@@ -24,28 +24,6 @@ fn config_with_skills() -> HarnessConfig {
     config
 }
 
-fn tool_call_completion(
-    action_id: &str,
-    call_id: &str,
-    tool_name: &str,
-    arguments: Value,
-) -> Value {
-    json!({
-        "type": "completion_succeeded",
-        "action_id": action_id,
-        "result": {
-            "parts": [{
-                "type": "tool_call",
-                "id": call_id,
-                "name": tool_name,
-                "arguments_json": arguments.to_string(),
-            }],
-            "finish_reason": "tool_call",
-            "usage": {"input_tokens": 0, "output_tokens": 20, "total_tokens": 20, "cached_input_tokens": 0, "cache_write_tokens": 0, "reasoning_tokens": 0},
-        },
-    })
-}
-
 fn reconfigure(changes: Value) -> Value {
     json!({
         "type": "reconfigure",
@@ -114,7 +92,7 @@ fn direct_skill_route_preserves_prompt_catalog_and_restore() {
     // Do
     let pending = accepted_value(session.apply(input(
         2,
-        tool_call_completion(
+        single_tool_call_completion(
             &completion_action_id,
             "call-direct-skill",
             "skill",
@@ -297,7 +275,7 @@ fn skill_loading_is_direct_only() {
     // Do
     let result = accepted_value(session.apply(input(
         2,
-        tool_call_completion(
+        single_tool_call_completion(
             &completion_action_id,
             "call-search-skill",
             "search_tool_functions",
@@ -408,7 +386,7 @@ fn skill_reconfiguration_updates_caches_and_rejects_atomically() {
     let after_rejection_completion_id = dispatched_action_id(&after_rejection_started).to_string();
     let after_rejection_pending = accepted_value(session.apply(input(
         7,
-        tool_call_completion(
+        single_tool_call_completion(
             &after_rejection_completion_id,
             "call-review-after-rejection",
             "skill",
@@ -632,7 +610,7 @@ fn unknown_direct_skill_is_a_recoverable_tool_result() {
     // Do
     let result = accepted_value(session.apply(input(
         2,
-        tool_call_completion(
+        single_tool_call_completion(
             &completion_action_id,
             "call-unknown-skill",
             "skill",
@@ -679,7 +657,7 @@ fn wrong_skill_argument_key_is_a_recoverable_tool_result() {
     // Do
     let result = accepted_value(session.apply(input(
         2,
-        tool_call_completion(
+        single_tool_call_completion(
             &completion_action_id,
             "call-wrong-skill-key",
             "skill",
@@ -740,7 +718,7 @@ fn restore_uses_the_current_skill_prompt_catalog_and_validation() {
     let refreshed_action = &refreshed["transition"]["next"]["directives"][0]["action"];
     let invalid = accepted_value(restored.apply(input(
         2,
-        tool_call_completion(
+        single_tool_call_completion(
             &completion_action_id,
             "call-stale-skill",
             "skill",

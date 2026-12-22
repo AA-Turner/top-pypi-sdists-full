@@ -5,11 +5,13 @@ Tests for the _moments module.
 
 import warnings
 
+import astropy.units as u
 import numpy as np
 import pytest
 from astropy.wcs import WCS
 from numpy.testing import assert_allclose, assert_equal
 
+from photutils.simulation import make_gwcs
 from photutils.utils._moments import (PIXEL_VARIANCE, PSD_RTOL,
                                       centroid_from_moments,
                                       covariance_determinant,
@@ -20,11 +22,13 @@ from photutils.utils._moments import (PIXEL_VARIANCE, PSD_RTOL,
                                       floor_covariance_eigvals, image_moments,
                                       inertia_tensor_from_moments,
                                       is_invalid_covariance,
+                                      is_invalid_xy_covariance,
                                       is_singular_covariance, major_axis_angle,
                                       orientation_from_covariance,
                                       pixel_to_sky_covariance,
                                       regularize_covariance,
                                       sky_orientation_from_covariance)
+from photutils.utils._optional_deps import HAS_GWCS
 
 
 @pytest.fixture(autouse=True)
@@ -72,11 +76,16 @@ def covariances():
     Raw ``(N, 2, 2)`` covariance matrices covering the shape cases.
 
     0. Resolved axis-aligned ellipse (det 4, min eigenvalue 1).
+
     1. Point-like, all zeros (det 0, min eigenvalue 0).
+
     2. Rank-1 degenerate along x (det 0, min eigenvalue 0).
+
     3. Elongated with one unresolved axis (det 0.2, min eigenvalue
        0.05, which is below 1/12 while det is above (1/12)**2).
+
     4. Not positive semidefinite (det -3, min eigenvalue -1).
+
     5. Partially nonfinite.
     """
     return np.array([[[4.0, 0.0], [0.0, 1.0]],
@@ -485,6 +494,104 @@ class TestIsInvalidCovariance:
         reg = regularize_covariance(covar, determinant=det)
         assert 0 < np.count_nonzero(invalid) < len(det)
         assert_equal(np.isnan(reg).all(axis=(1, 2)), invalid)
+
+
+class TestIsInvalidXYCovariance:
+    """
+    Tests for is_invalid_xy_covariance.
+    """
+
+    def test_bound(self):
+        """
+        Test that only a covariance beyond the bound is flagged.
+
+        A covariance at the bound (a correlation of +1 or -1) is valid,
+        as is one that exceeds the bound by less than the tolerance.
+        """
+        x_err = np.full(7, 0.1)
+        y_err = np.full(7, 0.2)
+        bound = 0.1 * 0.2
+        xy_cov = np.array([0.0, 0.5 * bound, bound, -bound,
+                           bound * (1.0 + 0.5 * PSD_RTOL), 1.1 * bound,
+                           -1.1 * bound])
+        mask = is_invalid_xy_covariance(x_err, y_err, xy_cov)
+        assert mask.dtype == bool
+        assert_equal(mask, [False, False, False, False, False, True, True])
+
+    def test_zero_error(self):
+        """
+        Test that a zero error allows only a covariance at the level of
+        the rounding of the other variance.
+        """
+        x_err = np.array([0.0, 0.0, 0.0])
+        y_err = np.array([0.2, 0.2, 0.2])
+        xy_cov = np.array([0.0, 1.0e-9, 1.0e-6])
+        mask = is_invalid_xy_covariance(x_err, y_err, xy_cov)
+        assert_equal(mask, [False, False, True])
+
+    def test_rtol(self):
+        """
+        Test that the tolerance of the bound can be relaxed for values
+        of lower precision.
+        """
+        x_err = np.full(3, 0.1)
+        y_err = np.full(3, 0.2)
+        bound = 0.1 * 0.2
+        xy_cov = bound * np.array([1.0 + 1.0e-9, 1.0 + 1.0e-5, 1.1])
+        mask = is_invalid_xy_covariance(x_err, y_err, xy_cov)
+        assert_equal(mask, [True, True, True])
+        mask = is_invalid_xy_covariance(x_err, y_err, xy_cov, rtol=1.0e-7)
+        assert_equal(mask, [False, True, True])
+
+    def test_nonfinite(self):
+        """
+        Test that a NaN error or covariance is never flagged and that
+        infinite or huge errors give no warning.
+        """
+        x_err = np.array([np.nan, 0.1, 0.1, np.inf, 1.0e200])
+        y_err = np.array([0.2, np.nan, 0.2, np.inf, 1.0e200])
+        xy_cov = np.array([0.01, 0.01, np.nan, np.inf, 1.0e300])
+        mask = is_invalid_xy_covariance(x_err, y_err, xy_cov)
+        assert not np.any(mask)
+
+    def test_scalar(self):
+        """
+        Test scalar inputs.
+        """
+        assert not is_invalid_xy_covariance(0.1, 0.2, 0.01)
+        assert is_invalid_xy_covariance(0.1, 0.2, 0.03)
+
+    def test_rotated_rank1(self):
+        """
+        Test that a rank-1 covariance rotated close to an axis is not
+        flagged.
+
+        The elements of a rotated matrix carry a rounding error that
+        is relative to its trace. That error is much larger than the
+        product of the errors allows when one error is small, so the
+        covariance exceeds the exact bound for many of the matrices.
+        """
+        rng = np.random.default_rng(0)
+        n_matrices = 2000
+        direction = rng.uniform(0.0, 2.0 * np.pi, n_matrices)
+        vector = (rng.uniform(0.1, 10.0, n_matrices)
+                  * np.array([np.cos(direction), np.sin(direction)]))
+        covariance = vector.T[:, :, np.newaxis] * vector.T[:, np.newaxis, :]
+
+        # Rotate each matrix to within 0.02 rad of the x or y axis
+        tilt = (rng.uniform(0.001, 0.02, n_matrices)
+                * rng.choice([-1.0, 1.0], n_matrices)
+                + rng.choice([0.0, 0.5 * np.pi], n_matrices))
+        cos = np.cos(tilt - direction)
+        sin = np.sin(tilt - direction)
+        rotation = np.array([[cos, -sin], [sin, cos]]).transpose(2, 0, 1)
+        covariance = rotation @ covariance @ rotation.transpose(0, 2, 1)
+
+        x_err = np.sqrt(covariance[:, 0, 0])
+        y_err = np.sqrt(covariance[:, 1, 1])
+        xy_cov = covariance[:, 0, 1]
+        assert np.count_nonzero(np.abs(xy_cov) > x_err * y_err) > 100
+        assert not np.any(is_invalid_xy_covariance(x_err, y_err, xy_cov))
 
 
 class TestFloorCovarianceEigvals:
@@ -973,6 +1080,43 @@ class TestPixelToSkyCovariance:
         pix_cov = np.full((2, 2, 2), np.nan)
         xycen = np.full((2, 2), 49.0)
         sky_cov = pixel_to_sky_covariance(tan_wcs, pix_cov, xycen)
+        assert sky_cov.shape == (2, 2, 2)
+        assert np.all(np.isnan(sky_cov))
+
+    @pytest.mark.skipif(not HAS_GWCS, reason='gwcs is required')
+    def test_gwcs_bounding_box(self):
+        """
+        Test that a position outside the bounding box of a gwcs gives a
+        NaN matrix.
+
+        A position inside the bounding box, including one within half a
+        pixel of its edge, gives the same matrix as without a bounding
+        box.
+        """
+        wcs = make_gwcs((100, 100), position_angle=60 * u.deg)
+        xycen = np.array([[50.0, 50.0], [9.6, 50.0], [9.4, 50.0],
+                          [50.0, 95.0], [np.nan, 50.0]])
+        pix_cov = np.tile([[4.0, 1.0], [1.0, 2.0]], (len(xycen), 1, 1))
+        expected = pixel_to_sky_covariance(wcs, pix_cov, xycen)
+        assert np.all(np.isfinite(expected[:4]))
+        assert np.all(np.isnan(expected[4]))
+
+        wcs.bounding_box = ((9.5, 89.5), (9.5, 89.5))
+        sky_cov = pixel_to_sky_covariance(wcs, pix_cov, xycen)
+        assert_equal(sky_cov[:2], expected[:2])
+        assert np.all(np.isnan(sky_cov[2:]))
+
+    @pytest.mark.skipif(not HAS_GWCS, reason='gwcs is required')
+    def test_gwcs_all_outside_bounding_box(self):
+        """
+        Test that every matrix is NaN when all of the positions are
+        outside the bounding box of a gwcs.
+        """
+        wcs = make_gwcs((100, 100), position_angle=60 * u.deg)
+        wcs.bounding_box = ((9.5, 89.5), (9.5, 89.5))
+        pix_cov = np.tile([[4.0, 1.0], [1.0, 2.0]], (2, 1, 1))
+        xycen = np.array([[0.0, 0.0], [95.0, 95.0]])
+        sky_cov = pixel_to_sky_covariance(wcs, pix_cov, xycen)
         assert sky_cov.shape == (2, 2, 2)
         assert np.all(np.isnan(sky_cov))
 

@@ -6,18 +6,22 @@ Model Uri:http://opcfoundation.org/UA/
 Version:1.05.07
 Publication date:2026-07-30T00:00:00Z
 
-File creation Date:2026-11-03 20:44:01.794720+00:00
+File creation Date:2026-12-20 15:22:30.421134+00:00
 """
 import datetime
 from dateutil.tz import tzutc
 from asyncua import ua
 from asyncua.ua import NodeId, QualifiedName, NumericNodeId, StringNodeId, GuidNodeId
 from asyncua.ua import NodeClass, LocalizedText
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from .standard_address_space import PostponeReferences
 
 
 
-
-def create_standard_address_space_Services_10(server):
+def create_standard_address_space_Services_10(server: "PostponeReferences") -> None:
+    attrs: ua.NodeAttributes
 
     attrs = ua.DataTypeAttributes(
         DisplayName=LocalizedText("ObjectAttributes"),
@@ -358,7 +362,7 @@ def create_standard_address_space_Services_10(server):
     attrs = ua.VariableAttributes(
         DisplayName=LocalizedText("OptionSetValues"),
         DataType=ua.NodeId(ua.ObjectIds.LocalizedText),
-        Value=[LocalizedText('AccessLevel'), LocalizedText('ArrayDimensions'), LocalizedText('BrowseName'), LocalizedText('ContainsNoLoops'), LocalizedText('DataType'), LocalizedText('Description'), LocalizedText('DisplayName'), LocalizedText('EventNotifier'), LocalizedText('Executable'), LocalizedText('Historizing'), LocalizedText('InverseName'), LocalizedText('IsAbstract'), LocalizedText('MinimumSamplingInterval'), LocalizedText('NodeClass'), LocalizedText('NodeId'), LocalizedText('Symmetric'), LocalizedText('UserAccessLevel'), LocalizedText('UserExecutable'), LocalizedText('UserWriteMask'), LocalizedText('ValueRank'), LocalizedText('WriteMask'), LocalizedText('ValueForVariableType'), LocalizedText('DataTypeDefinition'), LocalizedText('RolePermissions'), LocalizedText('AccessRestrictions'), LocalizedText('AccessLevelEx')],
+        Value=ua.Variant([LocalizedText('AccessLevel'), LocalizedText('ArrayDimensions'), LocalizedText('BrowseName'), LocalizedText('ContainsNoLoops'), LocalizedText('DataType'), LocalizedText('Description'), LocalizedText('DisplayName'), LocalizedText('EventNotifier'), LocalizedText('Executable'), LocalizedText('Historizing'), LocalizedText('InverseName'), LocalizedText('IsAbstract'), LocalizedText('MinimumSamplingInterval'), LocalizedText('NodeClass'), LocalizedText('NodeId'), LocalizedText('Symmetric'), LocalizedText('UserAccessLevel'), LocalizedText('UserExecutable'), LocalizedText('UserWriteMask'), LocalizedText('ValueRank'), LocalizedText('WriteMask'), LocalizedText('ValueForVariableType'), LocalizedText('DataTypeDefinition'), LocalizedText('RolePermissions'), LocalizedText('AccessRestrictions'), LocalizedText('AccessLevelEx')], ua.VariantType.LocalizedText),
         ValueRank=1,
         ArrayDimensions=[26],
         )
@@ -390,7 +394,7 @@ def create_standard_address_space_Services_10(server):
     attrs = ua.VariableAttributes(
         DisplayName=LocalizedText("EnumStrings"),
         DataType=ua.NodeId(ua.ObjectIds.LocalizedText),
-        Value=[LocalizedText('Forward'), LocalizedText('Inverse'), LocalizedText('Both'), LocalizedText('Invalid')],
+        Value=ua.Variant([LocalizedText('Forward'), LocalizedText('Inverse'), LocalizedText('Both'), LocalizedText('Invalid')], ua.VariantType.LocalizedText),
         ValueRank=1,
         ArrayDimensions=[4],
         )
@@ -846,7 +850,7 @@ def create_standard_address_space_Services_10(server):
     attrs = ua.VariableAttributes(
         DisplayName=LocalizedText("EnumStrings"),
         DataType=ua.NodeId(ua.ObjectIds.LocalizedText),
-        Value=[LocalizedText('Equals'), LocalizedText('IsNull'), LocalizedText('GreaterThan'), LocalizedText('LessThan'), LocalizedText('GreaterThanOrEqual'), LocalizedText('LessThanOrEqual'), LocalizedText('Like'), LocalizedText('Not'), LocalizedText('Between'), LocalizedText('InList'), LocalizedText('And'), LocalizedText('Or'), LocalizedText('Cast'), LocalizedText('InView'), LocalizedText('OfType'), LocalizedText('RelatedTo'), LocalizedText('BitwiseAnd'), LocalizedText('BitwiseOr')],
+        Value=ua.Variant([LocalizedText('Equals'), LocalizedText('IsNull'), LocalizedText('GreaterThan'), LocalizedText('LessThan'), LocalizedText('GreaterThanOrEqual'), LocalizedText('LessThanOrEqual'), LocalizedText('Like'), LocalizedText('Not'), LocalizedText('Between'), LocalizedText('InList'), LocalizedText('And'), LocalizedText('Or'), LocalizedText('Cast'), LocalizedText('InView'), LocalizedText('OfType'), LocalizedText('RelatedTo'), LocalizedText('BitwiseAnd'), LocalizedText('BitwiseOr')], ua.VariantType.LocalizedText),
         ValueRank=1,
         ArrayDimensions=[18],
         )
@@ -1102,7 +1106,7 @@ def create_standard_address_space_Services_10(server):
     attrs = ua.VariableAttributes(
         DisplayName=LocalizedText("EnumStrings"),
         DataType=ua.NodeId(ua.ObjectIds.LocalizedText),
-        Value=[LocalizedText('Source'), LocalizedText('Server'), LocalizedText('Both'), LocalizedText('Neither'), LocalizedText('Invalid')],
+        Value=ua.Variant([LocalizedText('Source'), LocalizedText('Server'), LocalizedText('Both'), LocalizedText('Neither'), LocalizedText('Invalid')], ua.VariantType.LocalizedText),
         ValueRank=1,
         ArrayDimensions=[5],
         )
@@ -1246,7 +1250,7 @@ def create_standard_address_space_Services_10(server):
     attrs = ua.VariableAttributes(
         DisplayName=LocalizedText("EnumStrings"),
         DataType=ua.NodeId(ua.ObjectIds.LocalizedText),
-        Value=[LocalizedText('Ascending'), LocalizedText('Descending')],
+        Value=ua.Variant([LocalizedText('Ascending'), LocalizedText('Descending')], ua.VariantType.LocalizedText),
         ValueRank=1,
         ArrayDimensions=[2],
         )
@@ -1806,7 +1810,7 @@ def create_standard_address_space_Services_10(server):
     attrs = ua.VariableAttributes(
         DisplayName=LocalizedText("EnumStrings"),
         DataType=ua.NodeId(ua.ObjectIds.LocalizedText),
-        Value=[LocalizedText('Disabled'), LocalizedText('Sampling'), LocalizedText('Reporting')],
+        Value=ua.Variant([LocalizedText('Disabled'), LocalizedText('Sampling'), LocalizedText('Reporting')], ua.VariantType.LocalizedText),
         ValueRank=1,
         ArrayDimensions=[3],
         )
@@ -1838,7 +1842,7 @@ def create_standard_address_space_Services_10(server):
     attrs = ua.VariableAttributes(
         DisplayName=LocalizedText("EnumStrings"),
         DataType=ua.NodeId(ua.ObjectIds.LocalizedText),
-        Value=[LocalizedText('Status'), LocalizedText('StatusValue'), LocalizedText('StatusValueTimestamp')],
+        Value=ua.Variant([LocalizedText('Status'), LocalizedText('StatusValue'), LocalizedText('StatusValueTimestamp')], ua.VariantType.LocalizedText),
         ValueRank=1,
         ArrayDimensions=[3],
         )
@@ -1870,7 +1874,7 @@ def create_standard_address_space_Services_10(server):
     attrs = ua.VariableAttributes(
         DisplayName=LocalizedText("EnumStrings"),
         DataType=ua.NodeId(ua.ObjectIds.LocalizedText),
-        Value=[LocalizedText('None'), LocalizedText('Absolute'), LocalizedText('Percent')],
+        Value=ua.Variant([LocalizedText('None'), LocalizedText('Absolute'), LocalizedText('Percent')], ua.VariantType.LocalizedText),
         ValueRank=1,
         ArrayDimensions=[3],
         )
@@ -2574,7 +2578,7 @@ def create_standard_address_space_Services_10(server):
     attrs = ua.VariableAttributes(
         DisplayName=LocalizedText("EnumStrings"),
         DataType=ua.NodeId(ua.ObjectIds.LocalizedText),
-        Value=[LocalizedText('None'), LocalizedText('Cold'), LocalizedText('Warm'), LocalizedText('Hot'), LocalizedText('Transparent'), LocalizedText('HotAndMirrored')],
+        Value=ua.Variant([LocalizedText('None'), LocalizedText('Cold'), LocalizedText('Warm'), LocalizedText('Hot'), LocalizedText('Transparent'), LocalizedText('HotAndMirrored')], ua.VariantType.LocalizedText),
         ValueRank=1,
         ArrayDimensions=[6],
         )
@@ -2606,7 +2610,7 @@ def create_standard_address_space_Services_10(server):
     attrs = ua.VariableAttributes(
         DisplayName=LocalizedText("EnumStrings"),
         DataType=ua.NodeId(ua.ObjectIds.LocalizedText),
-        Value=[LocalizedText('Running'), LocalizedText('Failed'), LocalizedText('NoConfiguration'), LocalizedText('Suspended'), LocalizedText('Shutdown'), LocalizedText('Test'), LocalizedText('CommunicationFault'), LocalizedText('Unknown')],
+        Value=ua.Variant([LocalizedText('Running'), LocalizedText('Failed'), LocalizedText('NoConfiguration'), LocalizedText('Suspended'), LocalizedText('Shutdown'), LocalizedText('Test'), LocalizedText('CommunicationFault'), LocalizedText('Unknown')], ua.VariantType.LocalizedText),
         ValueRank=1,
         ArrayDimensions=[8],
         )
@@ -2902,7 +2906,7 @@ def create_standard_address_space_Services_10(server):
     attrs = ua.VariableAttributes(
         DisplayName=LocalizedText("EnumStrings"),
         DataType=ua.NodeId(ua.ObjectIds.LocalizedText),
-        Value=[LocalizedText('Linear'), LocalizedText('Log'), LocalizedText('Ln')],
+        Value=ua.Variant([LocalizedText('Linear'), LocalizedText('Log'), LocalizedText('Ln')], ua.VariantType.LocalizedText),
         ValueRank=1,
         ArrayDimensions=[3],
         )
@@ -3032,7 +3036,7 @@ def create_standard_address_space_Services_10(server):
     attrs = ua.VariableAttributes(
         DisplayName=LocalizedText("EnumStrings"),
         DataType=ua.NodeId(ua.ObjectIds.LocalizedText),
-        Value=[LocalizedText('AbsoluteValue'), LocalizedText('PercentOfValue'), LocalizedText('PercentOfRange'), LocalizedText('PercentOfEURange'), LocalizedText('Unknown')],
+        Value=ua.Variant([LocalizedText('AbsoluteValue'), LocalizedText('PercentOfValue'), LocalizedText('PercentOfRange'), LocalizedText('PercentOfEURange'), LocalizedText('Unknown')], ua.VariantType.LocalizedText),
         ValueRank=1,
         ArrayDimensions=[5],
         )

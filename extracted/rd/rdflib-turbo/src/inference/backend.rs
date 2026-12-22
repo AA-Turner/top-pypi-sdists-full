@@ -55,10 +55,20 @@ pub(super) trait Graph {
     }
     fn insert(&mut self, quad: GeneralizedQuad) -> Result<()>;
     fn cleanup_blank_predicates(&mut self) -> Result<()>;
+    /// Remove one statement this inference added to its destination.
+    fn withdraw(&mut self, quad: GeneralizedQuadRef<'_>) -> Result<()>;
 
     /// Direct reference publication checks the output scope, not the read union.
     fn contains_destination(&self, quad: GeneralizedQuadRef<'_>) -> Result<bool> {
         self.contains(quad)
+    }
+
+    /// Whether rules read this statement; a separate destination is write-only.
+    fn reads(&self, quad: GeneralizedQuadRef<'_>) -> Result<bool> {
+        self.quads(Some(quad.subject), Some(quad.predicate), Some(quad.object))
+            .next()
+            .transpose()
+            .map(|quad| quad.is_some())
     }
 
     fn contains(&self, quad: GeneralizedQuadRef<'_>) -> Result<bool> {
@@ -70,6 +80,14 @@ pub(super) trait Graph {
 }
 
 impl<'data> Graph for GeneralizedTransaction<'data> {
+    fn withdraw(&mut self, quad: GeneralizedQuadRef<'_>) -> Result<()> {
+        self.remove(GeneralizedQuadRef {
+            graph_name: GraphNameRef::DefaultGraph,
+            ..quad
+        });
+        Ok(())
+    }
+
     fn cleanup_blank_predicates(&mut self) -> Result<()> {
         self.remove_where(|quad| {
             quad.predicate.is_blank_node() && quad.graph_name.is_default_graph()
@@ -124,15 +142,31 @@ pub(crate) struct TransactionGraph<'a, 'store> {
 
 impl<'owner, 'data> Graph for TransactionGraph<'owner, 'data> {
     fn contains(&self, quad: GeneralizedQuadRef<'_>) -> Result<bool> {
+        // Asserted statements usually sit in the default graph and derived ones in
+        // the destination, so most candidates resolve in one or two exact probes.
         self.transaction
-            .generalized_quads_for_pattern(
-                Some(quad.subject),
-                Some(quad.predicate),
-                Some(quad.object),
-                None,
+            .contains_generalized_in_any_graph(
+                GeneralizedTripleRef {
+                    subject: quad.subject,
+                    predicate: quad.predicate,
+                    object: quad.object,
+                },
+                &[GraphNameRef::DefaultGraph, self.destination.as_ref()],
             )
-            .has_match()
             .map_err(|error| Error::Runtime(error.to_string()))
+    }
+
+    /// Rules read the union of all graphs, including the destination.
+    fn reads(&self, quad: GeneralizedQuadRef<'_>) -> Result<bool> {
+        self.contains(quad)
+    }
+
+    fn withdraw(&mut self, quad: GeneralizedQuadRef<'_>) -> Result<()> {
+        self.transaction.remove_generalized(GeneralizedQuadRef {
+            graph_name: self.destination.as_ref(),
+            ..quad
+        });
+        Ok(())
     }
 
     fn cleanup_blank_predicates(&mut self) -> Result<()> {

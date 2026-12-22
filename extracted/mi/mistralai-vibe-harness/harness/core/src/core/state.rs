@@ -21,8 +21,8 @@ use crate::core::step_protocol::{
     ModelToolCatalogUpdate,
 };
 use crate::core::step_protocol::{
-    CommandState, PendingActionInspection, PendingCompletionPurpose,
-    PendingFilesystemOperationInspection, SessionStatus, Turn,
+    CommandState, PendingActionInspection, PendingFilesystemOperationInspection, SessionStatus,
+    Turn,
 };
 use crate::core::step_protocol::{DeterminismContext, Observation, Outcome};
 use crate::core::tools::context::ToolContext;
@@ -476,14 +476,7 @@ impl HarnessState {
                 Action::Completion {
                     effect_id, kind, ..
                 } => PendingActionInspection::Completion {
-                    purpose: match kind.purpose() {
-                        crate::core::step_protocol::CompletionPurpose::Agent => {
-                            PendingCompletionPurpose::Agent
-                        }
-                        crate::core::step_protocol::CompletionPurpose::Compaction => {
-                            PendingCompletionPurpose::Compaction
-                        }
-                    },
+                    purpose: kind.purpose(),
                     action_id: effect_id,
                 },
                 Action::RuntimeBuiltinTool {

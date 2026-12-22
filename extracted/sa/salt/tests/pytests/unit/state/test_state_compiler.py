@@ -1,5 +1,5 @@
 """
-    :codeauthor: Nicole Thomas <nicole@saltstack.com>
+:codeauthor: Nicole Thomas <nicole@saltstack.com>
 """
 
 import logging
@@ -99,6 +99,107 @@ def test_render_error_on_invalid_requisite(minion_opts):
         state_obj = salt.state.State(minion_opts)
         return_result = state_obj.call_high(high_data)
         assert expected_result == return_result
+
+
+def test_requisite_in_with_exclude_does_not_raise_57999(minion_opts):
+    """
+    requisite_in must not crash when ``__exclude__`` is present and a ``*_in``
+    requisite forces the name-resolution fallback scan, which iterates every
+    top-level entry in the high data -- including ``__exclude__`` (a list).
+    Regression test for #57999 (AttributeError: 'OrderedDict' object has no
+    attribute 'startswith').
+    """
+    with patch("salt.state.State._gather_pillar"):
+        high_data = {
+            "create_file": salt.state.HashableOrderedDict(
+                [
+                    ("file", ["managed", {"name": "/tmp/57999"}]),
+                    ("__sls__", "issue_57999"),
+                    ("__env__", "base"),
+                ]
+            ),
+            "notify_on_change": salt.state.HashableOrderedDict(
+                [
+                    (
+                        "cmd",
+                        [
+                            "run",
+                            {"name": "true"},
+                            # Bare-string target that is not an id, so
+                            # requisite_in falls back to scanning every entry in
+                            # high (by name) -- the scan that used to choke on
+                            # the __exclude__ list.
+                            {"onchanges_in": ["not-an-existing-id"]},
+                        ],
+                    ),
+                    ("__sls__", "issue_57999"),
+                    ("__env__", "base"),
+                ]
+            ),
+            "__exclude__": [{"id": "create_file"}],
+        }
+        state_obj = salt.state.State(minion_opts)
+        # Prior to the fix this raised AttributeError on the __exclude__ entry.
+        high_ret, errors = state_obj.requisite_in(high_data)
+        assert errors == []
+        # __exclude__ is left for apply_exclude to consume later; the real
+        # states are untouched by requisite_in.
+        assert "create_file" in high_ret
+        assert "notify_on_change" in high_ret
+
+
+def test_requisite_in_with_exclude_still_resolves_by_name_57999(minion_opts):
+    """
+    Inverse of the #57999 regression test: skipping ``__exclude__`` in the
+    name-resolution fallback scan must not skip real states. A ``*_in``
+    requisite that targets a state by its ``name`` (not its id) must still be
+    resolved and extended onto that state while an ``exclude`` is in effect.
+    """
+    with patch("salt.state.State._gather_pillar"):
+        high_data = {
+            "create_file": salt.state.HashableOrderedDict(
+                [
+                    ("file", ["managed", {"name": "/tmp/57999"}]),
+                    ("__sls__", "issue_57999"),
+                    ("__env__", "base"),
+                ]
+            ),
+            "notify_on_change": salt.state.HashableOrderedDict(
+                [
+                    (
+                        "cmd",
+                        [
+                            "run",
+                            {"name": "true"},
+                            # Targets create_file by its name, not its id, so
+                            # the fallback scan has to find it.
+                            {"onchanges_in": ["/tmp/57999"]},
+                        ],
+                    ),
+                    ("__sls__", "issue_57999"),
+                    ("__env__", "base"),
+                ]
+            ),
+            "excluded_state": salt.state.HashableOrderedDict(
+                [
+                    ("test", ["nop", {"name": "excluded"}]),
+                    ("__sls__", "issue_57999"),
+                    ("__env__", "base"),
+                ]
+            ),
+            "__exclude__": [{"id": "excluded_state"}],
+        }
+        state_obj = salt.state.State(minion_opts)
+        high_ret, errors = state_obj.requisite_in(high_data)
+        assert errors == []
+        assert {"onchanges": [{"cmd": "notify_on_change"}]} in high_ret["create_file"][
+            "file"
+        ]
+        # The requisite is not attached to the unrelated (excluded) state.
+        assert all(
+            not isinstance(arg, dict) or "onchanges" not in arg
+            for arg in high_ret["excluded_state"]["test"]
+        )
 
 
 def test_verify_onlyif_parse(minion_opts):
@@ -1014,6 +1115,71 @@ def test_verify_onlyif_cmd_opts_exclude(minion_opts):
             )
 
 
+def test_verify_onlyif_shell_excluded_for_user_state(minion_opts):
+    """
+    Regression test for #59420: user.present's `shell` (login shell) must
+    never be forwarded as the shell to run onlyif/unless check commands in,
+    even without an explicit cmd_opts_exclude.
+    """
+    low_data = {
+        "onlyif": "somecommand",
+        "name": "bob",
+        "shell": "/bin/zsh",
+        "state": "user",
+        "__id__": "this is just a test",
+        "fun": "present",
+        "__env__": "base",
+        "__sls__": "sometest",
+        "order": 10000,
+    }
+
+    with patch("salt.state.State._gather_pillar"):
+        state_obj = salt.state.State(minion_opts)
+        mock = MagicMock()
+        with patch.dict(state_obj.functions, {"cmd.retcode": mock}):
+            state_obj._run_check(low_data)
+            mock.assert_called_once_with(
+                "somecommand",
+                ignore_retcode=True,
+                python_shell=True,
+                cwd=None,
+                root=None,
+                runas=None,
+                env=None,
+                prepend_path=None,
+                umask=None,
+                timeout=None,
+                success_retcodes=None,
+            )
+
+
+def test_verify_onlyif_shell_not_excluded_for_cmd_state(minion_opts):
+    """
+    Companion to test_verify_onlyif_shell_excluded_for_user_state: cmd.run's
+    own `shell` argument must still flow into the onlyif/unless check, since
+    there it legitimately describes the check's execution environment.
+    """
+    low_data = {
+        "onlyif": "somecommand",
+        "name": "echo something",
+        "shell": "/bin/dash",
+        "state": "cmd",
+        "__id__": "this is just a test",
+        "fun": "run",
+        "__env__": "base",
+        "__sls__": "sometest",
+        "order": 10000,
+    }
+
+    with patch("salt.state.State._gather_pillar"):
+        state_obj = salt.state.State(minion_opts)
+        mock = MagicMock()
+        with patch.dict(state_obj.functions, {"cmd.retcode": mock}):
+            state_obj._run_check(low_data)
+            _, kwargs = mock.call_args
+            assert kwargs.get("shell") == "/bin/dash"
+
+
 @pytest.mark.parametrize("verifier", (salt.state.State, salt.state.Compiler))
 @pytest.mark.parametrize(
     "high,err_msg",
@@ -1249,3 +1415,25 @@ def test_module_refresh_typeerror(minion_opts, caplog):
             "Error encountered during module reload. Modules were not reloaded."
             in caplog.text
         )
+
+
+@pytest.mark.parametrize(
+    "override, overridden, snapshot",
+    [
+        (None, False, True),
+        ({"a": 1}, False, False),
+        (None, True, False),
+    ],
+)
+def test_gather_pillar_snapshot_flag(minion_opts, override, overridden, snapshot):
+    """
+    Only a run with the configured pillarenv and no pillar override may update
+    the pillar the master uses for targeting.
+    """
+    minion_opts["file_client"] = "local"
+    if overridden:
+        minion_opts["__pillarenv_overridden"] = True
+    fake_state = MagicMock(opts=minion_opts, _pillar_override=override)
+    with patch("salt.pillar.get_pillar") as get_pillar:
+        salt.state.State._gather_pillar(fake_state)
+    assert get_pillar.call_args.kwargs["snapshot"] is snapshot

@@ -70,13 +70,16 @@ from cayu.knowledge.flag_maintenance import (
 from cayu.knowledge.flags import (
     KnowledgeFlag,
     NoticeWriter,
-    current_knowledge_flags,
+    StoreFlags,
     knowledge_flag_reason,
-    raise_knowledge_flag,
 )
 from cayu.knowledge.records import KnowledgeRevisionRef, KnowledgeStatus
 from cayu.knowledge.scopes import KnowledgeAccessDenied, KnowledgeAccessScope
-from cayu.knowledge.usage import KNOWLEDGE_SHOWN_AS, KnowledgeShownAs
+from cayu.knowledge.usage import (
+    KNOWLEDGE_SHOWN_AS,
+    KnowledgeShownAs,
+    knowledge_lookup_shown_items,
+)
 from cayu.notices import NoticeStore
 from cayu.sessions.event_queries import EventOrder, EventQuery
 from cayu.sessions.records import EventRecord
@@ -207,31 +210,6 @@ def knowledge_shown_as(values: Collection[str]) -> frozenset[KnowledgeShownAs]:
     return cast("frozenset[KnowledgeShownAs]", frozenset(values))
 
 
-def _shown_items(payload: dict[str, object]) -> list[tuple[object, object, object]]:
-    """The ``(entry_id, revision, shown_as)`` items one lookup payload names."""
-
-    if "shown_ids" in payload:
-        ids = payload.get("shown_ids")
-        revisions = payload.get("shown_revisions")
-        ways = payload.get("shown_as")
-        if not (isinstance(ids, list) and isinstance(revisions, list) and isinstance(ways, list)):
-            return []
-        if not len(ids) == len(revisions) == len(ways):
-            return []
-        return list(zip(ids, revisions, ways, strict=True))
-    # Recorded before lookups said what they showed, or by an application tool that
-    # didn't say: what it returned counts as shown as previews, as it always has.
-    ids = payload.get("entry_ids")
-    revisions = payload.get("revisions")
-    if not isinstance(ids, list) or not isinstance(revisions, list):
-        return []
-    if len(ids) != len(revisions):
-        return []
-    return [
-        (entry_id, revision, "preview") for entry_id, revision in zip(ids, revisions, strict=True)
-    ]
-
-
 async def knowledge_shown_in_session(
     sessions: EventReader,
     session_id: str,
@@ -259,7 +237,7 @@ async def knowledge_shown_in_session(
         before_sequence=before_sequence,
     )
     for record in await _events(sessions, query):
-        for entry_id, revision, way in _shown_items(record.event.payload):
+        for entry_id, revision, way in knowledge_lookup_shown_items(record.event.payload):
             if way not in wanted:
                 continue
             try:
@@ -289,7 +267,7 @@ async def knowledge_revision_shown(
     query = EventQuery(session_id=session_id, event_type=EventType.KNOWLEDGE_LOOKUP)
     async with aclosing(_newest_first(sessions, query, lookback)) as records:
         async for record in records:
-            for entry_id, revision, way in _shown_items(record.event.payload):
+            for entry_id, revision, way in knowledge_lookup_shown_items(record.event.payload):
                 if way in wanted and (entry_id, revision) == (ref.entry_id, ref.revision):
                     return True
     return False
@@ -599,6 +577,8 @@ class _Decision:
     #: The acknowledged occurrence to ask about again: the flag was confirmed still correct,
     #: and enough outcomes came after it. ``None`` to raise or update as usual.
     reopen: int | None
+    #: The store's flags, which the flag is raised in.
+    flags: StoreFlags | None = None
 
 
 class RejectedWorkFlags:
@@ -705,12 +685,22 @@ class RejectedWorkFlags:
                 due[ref] = tuple(o for o in counted[ref] if o.reported_at >= since)
         if not due:
             return []
-        flags = await current_knowledge_flags(
-            self._notices, list(due), statuses=("open", "acknowledged")
-        )
+        store_flags = await StoreFlags.of(self._notices, self._knowledge, writer=self._writer)
+        flags = await store_flags.current(list(due), statuses=("open", "acknowledged"))
         decisions = []
         for ref, outcomes in due.items():
-            mine = next((flag for flag in flags.get(ref, []) if flag.reason == self.reason), None)
+            # One raised before flags named their store comes first: raising again keeps its
+            # key, and with it a person's answer, so its occurrence is the one to reopen.
+            mine = next(
+                (
+                    flag
+                    for flag in sorted(
+                        flags.get(ref, []), key=lambda flag: flag.store_id is not None
+                    )
+                    if flag.reason == self.reason
+                ),
+                None,
+            )
             confirmed_at = (
                 mine.notice.acknowledged_at
                 if mine is not None and mine.status == "acknowledged"
@@ -724,7 +714,7 @@ class RejectedWorkFlags:
                 is not None
                 else None
             )
-            decisions.append(_Decision(ref, outcomes, reopen=reopen))
+            decisions.append(_Decision(ref, outcomes, reopen=reopen, flags=store_flags))
         return decisions
 
     def _due_since(self, outcomes: Collection[KnowledgeOutcome]) -> datetime | None:
@@ -747,13 +737,9 @@ class RejectedWorkFlags:
         # the notice's own transaction: of two callers that both decided to ask again, the
         # second finds the occurrence the first opened and only updates it.
         finding = self._finding(decision)
-        return await raise_knowledge_flag(
-            self._writer,
-            finding.ref,
-            finding.reason,
-            finding.title,
-            text=finding.text,
-            reopen=decision.reopen,
+        assert decision.flags is not None
+        return await decision.flags.raise_flag(
+            finding.ref, finding.reason, finding.title, text=finding.text, reopen=decision.reopen
         )
 
     def _finding(self, decision: _Decision) -> KnowledgeFlagFinding:

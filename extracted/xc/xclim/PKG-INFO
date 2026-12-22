@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: xclim
-Version: 1.0.1
+Version: 1.0.2
 Summary: Climate indices computation package based on Xarray.
 Keywords: xclim,xarray,climate,climatology,bias correction,ensemble,indicators,analysis
 Author-email: Travis Logan <logan.travis@ouranos.ca>
@@ -31,22 +31,21 @@ Requires-Dist: cftime >=1.4.1
 Requires-Dist: click >=8.1
 Requires-Dist: dask[array] >=2024.8.1
 Requires-Dist: docstring_parser
-Requires-Dist: filelock >=4.2.1
 Requires-Dist: numba >=0.60.0
 Requires-Dist: numbagg >=0.8
-Requires-Dist: numpy >=2.0
+Requires-Dist: numpy >=2.2.0
 Requires-Dist: packaging >=24.0
 Requires-Dist: pandas >=2.2.0
 Requires-Dist: pint >=0.24.4
-Requires-Dist: pyarrow >=15.0
 Requires-Dist: pyyaml >=6.0.1
-Requires-Dist: scikit-learn >=1.2.0
+Requires-Dist: scikit-learn >=1.5.0
 Requires-Dist: scipy >=1.11.0
 Requires-Dist: xarray >=2024.11.0
 Requires-Dist: yamale >=5.0.0
 Requires-Dist: bottleneck >=1.4 ; extra == "performance"
 Requires-Dist: flox >=0.9 ; extra == "performance"
-Requires-Dist: matplotlib >=3.8.0 ; extra == "plot"
+Requires-Dist: pyarrow >=15.0 ; extra == "performance"
+Requires-Dist: matplotlib >=3.9.0 ; extra == "plot"
 Requires-Dist: lmoments3 >=1.0.7 ; extra == "stats"
 Requires-Dist: pymannkendall >=1.4.0 ; extra == "stats"
 Requires-Dist: pandas-stubs >=2.2 ; extra == "types"
@@ -79,10 +78,6 @@ xclim: Climate services library |logo| |logo-dark| |logo-light|
 | Development Status         | |status| |build| |coveralls|                                         |
 +----------------------------+----------------------------------------------------------------------+
 
-.. warning::
-    This branch of `xclim` is under active development and contains many breaking changes compared to v0.61+.
-    For the latest stable release, please refer to the `main` branch or the PyPI/Conda package.
-
 `xclim` is an operational Python library for climate services, providing numerous climate-related indicator tools
 with an extensible framework for constructing custom climate indicators, statistical downscaling and bias
 adjustment of climate model simulations, as well as climate model ensemble analysis tools.
@@ -104,7 +99,7 @@ For example, the following would compute monthly mean temperature from daily mea
 For applications where metadata and missing values are important to get right, `xclim` provides a class for each index
 that validates inputs, checks for missing values, converts units and assigns metadata attributes to the output.
 This also provides a mechanism for users to customize these indicators to their own specifications and preferences.
-`xclim` currently provides over 150 climate indicators related to mean, minimum and maximum daily temperature, daily precipitation,
+`xclim` currently provides over 180 climate indicators related to mean, minimum and maximum daily temperature, daily precipitation,
 streamflow and sea ice concentration, as well as a dedicated module for ensemble analysis and a data validation/health-check module.
 
 .. _xarray: https://docs.xarray.dev/

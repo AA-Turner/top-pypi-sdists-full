@@ -8,12 +8,8 @@ This complements the low-level ``batch_aperture_sums`` concurrency tests
 in ``test_batch_photometry_driver.py`` by covering the
 ``batch_aperture_gather`` gatherer, the higher-level `ApertureStats`
 statistics pipeline (which drives the ``_batch_stats`` order/moment/
-sigma-clip nogil kernels), and the free-threading opt-in of the compiled
-modules.
+sigma-clip nogil kernels).
 """
-import importlib
-import sys
-import sysconfig
 import threading
 from concurrent.futures import ThreadPoolExecutor
 
@@ -22,23 +18,19 @@ import pytest
 from astropy.stats import SigmaClip
 from numpy.testing import assert_allclose, assert_array_equal
 
+import photutils.aperture.stats as stats_mod
 from photutils.aperture._batch_photometry import (SHAPE_CIRCLE,
                                                   SHAPE_CIRCULAR_ANNULUS,
-                                                  SHAPE_ELLIPSE,
+                                                  SHAPE_ELLIPSE, SHAPE_PILL,
+                                                  SHAPE_PILL_ANNULUS,
                                                   SHAPE_RECTANGLE)
 from photutils.aperture._batch_stats import batch_aperture_gather
 from photutils.aperture.circle import CircularAperture
 from photutils.aperture.stats import ApertureStats
-from photutils.datasets import make_100gaussians_image
+from photutils.tests.helpers import make_100gaussians_image
 
 N_THREADS = 8
 N_CALLS_PER_THREAD = 4
-
-# The compiled aperture modules that carry the
-# ``# cython: freethreading_compatible=True`` directive.
-APERTURE_MODULES = ('_batch_photometry', '_batch_stats')
-
-GIL_DISABLED = bool(sysconfig.get_config_var('Py_GIL_DISABLED'))
 
 
 def _gather_inputs():
@@ -61,6 +53,8 @@ _GATHER_SPECS = [
     (SHAPE_CIRCULAR_ANNULUS, [5.0, 8.0], 8.0, 8.0),
     (SHAPE_ELLIPSE, [8.0, 5.0, 0.7], 8.0, 8.0),
     (SHAPE_RECTANGLE, [12.0, 7.0, 0.5], 7.0, 7.0),
+    (SHAPE_PILL, [12.0, 5.0, 0.5], 8.0, 8.0),
+    (SHAPE_PILL_ANNULUS, [8.0, 3.0, 7.0, 0.5], 8.0, 8.0),
 ]
 
 
@@ -95,43 +89,6 @@ _STATS_PROPERTIES = ('mean', 'median', 'std', 'mad_std', 'biweight_location',
                      'sum', 'var', 'centroid')
 
 
-class TestFreeThreadingSupport:
-    """
-    The compiled aperture modules must not re-enable the GIL on a
-    free-threaded build.
-    """
-
-    @pytest.mark.parametrize('modname', APERTURE_MODULES)
-    def test_module_importable(self, modname):
-        """
-        Test that each compiled aperture batch module imports cleanly.
-
-        On a free-threaded build, importing a module that was not compiled
-        with ``freethreading_compatible=True`` emits a ``RuntimeWarning``
-        and re-enables the GIL. This import check is the entry point for the
-        free-threading verification below.
-        """
-        module = importlib.import_module(f'photutils.aperture.{modname}')
-        assert module is not None
-
-    @pytest.mark.skipif(not GIL_DISABLED,
-                        reason='requires a free-threaded (GIL-disabled) build')
-    def test_gil_not_reenabled(self):
-        """
-        Test that importing the aperture Cython batch modules does not
-        re-enable the GIL on a free-threaded build.
-
-        Each module is compiled with the ``freethreading_compatible=True``
-        directive, which marks it as free-threading compatible
-        (``Py_MOD_GIL_NOT_USED``). A module lacking that directive would
-        force the runtime to re-enable the GIL on import, which this test
-        detects.
-        """
-        for modname in APERTURE_MODULES:
-            importlib.import_module(f'photutils.aperture.{modname}')
-        assert sys._is_gil_enabled() is False
-
-
 class TestBatchApertureGather:
     """
     Tests for the batch_aperture_gather Cython driver.
@@ -152,10 +109,10 @@ class TestBatchApertureGather:
 
         none_result = batch_aperture_gather(data, mask, positions,
                                             SHAPE_CIRCLE, params, 8.0, 8.0,
-                                            0.0, 0.0, None)
+                                            0.0, 0.0, local_bkg=None)
         zero_result = batch_aperture_gather(data, mask, positions,
                                             SHAPE_CIRCLE, params, 8.0, 8.0,
-                                            0.0, 0.0, zeros)
+                                            0.0, 0.0, local_bkg=zeros)
 
         _assert_gather_equal(none_result, zero_result)
 
@@ -169,7 +126,7 @@ class TestBatchApertureGather:
         def fn():
             return batch_aperture_gather(data, mask, positions, shape_code,
                                          params, ext_x, ext_y, 0.0, 0.0,
-                                         local_bkg)
+                                         local_bkg=local_bkg)
 
         expected = fn()
         with ThreadPoolExecutor(max_workers=N_THREADS) as ex:
@@ -194,7 +151,7 @@ class TestBatchApertureGather:
             params = np.array(params, dtype=np.float64)
             return batch_aperture_gather(data, mask, positions, shape_code,
                                          params, ext_x, ext_y, 0.0, 0.0,
-                                         local_bkg)
+                                         local_bkg=local_bkg)
 
         expected = {spec[0]: task(spec) for spec in _GATHER_SPECS}
 
@@ -301,7 +258,7 @@ class TestApertureStatsThreadSafety:
             expected = ApertureStats(data, aperture, sigma_clip=sigma_clip)
             barrier = threading.Barrier(len(names))
 
-            def read(first, stats=stats, barrier=barrier):
+            def read(first, *, stats=stats, barrier=barrier):
                 barrier.wait()
                 return np.asarray(getattr(stats, first))
 
@@ -338,7 +295,7 @@ class TestApertureStatsThreadSafety:
             stats = ApertureStats(data, aperture, sigma_clip=sigma_clip)
             barrier = threading.Barrier(N_THREADS)
 
-            def read(start, stats=stats, barrier=barrier):
+            def read(start, *, stats=stats, barrier=barrier):
                 barrier.wait()
                 order = names[start:] + names[:start]
                 return {name: np.asarray(getattr(stats, name))
@@ -376,7 +333,7 @@ class TestApertureStatsThreadSafety:
             stats = ApertureStats(data, aperture, sigma_clip=sigma_clip)
             barrier = threading.Barrier(N_THREADS)
 
-            def read(start, stats=stats, barrier=barrier):
+            def read(start, *, stats=stats, barrier=barrier):
                 barrier.wait()
                 result = []
                 for name in names[start:] + names[:start]:
@@ -390,6 +347,47 @@ class TestApertureStatsThreadSafety:
             for result in results:
                 for name, values in result:
                     assert_array_equal(values, expected[name][1:4])
+
+    @pytest.mark.parametrize('use_sigma_clip', [False, True])
+    def test_shared_instance_copy(self, use_sigma_clip):
+        """
+        Regression test that a shared ApertureStats instance can be
+        copied while other threads read its properties.
+
+        A deep copy iterates the instance dict and the block-reduction
+        cache. On a free-threaded build this raised "dictionary changed
+        size during iteration" when another thread added a cached
+        property or a cache entry at the same time.
+        """
+        rng = np.random.default_rng(0)
+        data = rng.normal(10.0, 1.0, (150, 150))
+        aperture = CircularAperture(rng.uniform(20, 130, (6, 2)), r=6.0)
+        sigma_clip = SigmaClip(sigma=3.0) if use_sigma_clip else None
+        names = (*_STATS_PROPERTIES, 'moments_central', 'flags',
+                 'center_aper_area')
+
+        expected_stats = ApertureStats(data, aperture, sigma_clip=sigma_clip)
+        expected = {name: np.asarray(getattr(expected_stats, name))
+                    for name in names}
+
+        for _ in range(50):
+            stats = ApertureStats(data, aperture, sigma_clip=sigma_clip)
+            barrier = threading.Barrier(N_THREADS)
+
+            def read(start, *, stats=stats, barrier=barrier):
+                barrier.wait()
+                result = []
+                for name in names[start:] + names[:start]:
+                    _ = getattr(stats, name)
+                    result.append((name, np.asarray(getattr(stats.copy(),
+                                                            name))))
+                return result
+
+            with ThreadPoolExecutor(max_workers=N_THREADS) as ex:
+                results = list(ex.map(read, range(N_THREADS)))
+            for result in results:
+                for name, values in result:
+                    assert_array_equal(values, expected[name])
 
     def test_no_cross_instance_serialization(self, monkeypatch):
         """
@@ -405,8 +403,6 @@ class TestApertureStatsThreadSafety:
         inside its getter. This test deadlocks instance B (until the
         timeout) if a class-level lock is ever reintroduced.
         """
-        import photutils.aperture.stats as stats_mod
-
         data = np.ones((50, 50))
         stats_a = ApertureStats(data, CircularAperture((25, 25), r=5.0))
         stats_b = ApertureStats(data, CircularAperture((30, 30), r=5.0))

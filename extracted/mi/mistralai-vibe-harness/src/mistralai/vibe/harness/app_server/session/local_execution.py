@@ -10,8 +10,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Protocol, assert_never, cast
 from uuid import UUID, uuid4
 
-from pydantic import TypeAdapter
-
 from ...core import protocol as core_protocol
 from ...core._native import ContextDoesNotFitError
 from ...runtime.agents.commands import SESSION_FAILED_ERROR_CODE
@@ -45,8 +43,6 @@ from ...runtime.completion.route_catalogue import CatalogueFetcherFactory
 from ...runtime.content import (
     content_refusal_text,
     to_core_content,
-    to_model_json_text,
-    web_images_as_links,
 )
 from ...runtime.genai import GenAIRootTraceParent
 from ...runtime.hosts.local.callbacks import InMemoryCapabilityCallbackPort
@@ -101,6 +97,7 @@ from ...runtime.session.fork import (
     fork_continuation,
     plan_fork,
 )
+from ...runtime.session.imported_history import HistoryImportError, build_imported_history
 from ...runtime.session.initial_turn import (
     InitialTurnRefusedError,
     build_initial_turn_command,
@@ -164,8 +161,6 @@ from .models.common import EncryptedValue, OutputType
 from .models.configuration import AgentConfig
 from .models.content import (
     ContentBlock,
-    EmbeddedResourceContentBlock,
-    TextContentBlock,
 )
 from .models.events import (
     CallbackResolvedEvent,
@@ -173,18 +168,8 @@ from .models.events import (
     HistoryRewoundEvent,
 )
 from .models.history import (
-    CheckpointHistoryEntry,
-    HistoryEntry,
-    HistoryImportEntry,
     HistoryImportMessage,
-    HistoryImportReasoning,
-    HistoryImportSnapshot,
-    HistoryImportToolCall,
-    HistoryImportToolResult,
     MessageHistoryEntry,
-    ReasoningHistoryEntry,
-    ToolCallHistoryEntry,
-    ToolResultHistoryEntry,
 )
 from .models.state import Page, Session, SessionState, TurnState
 from .procedures.session import (
@@ -916,11 +901,14 @@ class LocalSessionExecution(SessionEventPublisher, SessionTransport):
             self.record.root_session_id = session_id
         created_at = time.time_ns() // 1_000_000
         seed = self._initial_seed
-        core_history, public_history = (
-            ([], list(seed.history))
-            if seed is not None
-            else _build_imported_history(params.history, created_at)
-        )
+        if seed is not None:
+            core_history, public_history = [], list(seed.history)
+        else:
+            try:
+                imported = build_imported_history(params.history, created_at=created_at)
+            except HistoryImportError as error:
+                raise LocalSessionProcedureError(str(error)) from error
+            core_history, public_history = imported.messages, imported.entries
         preview = first_prompt_preview(public_history)
         self.record.state = SessionState(
             session=Session(
@@ -2329,162 +2317,6 @@ def _to_context_messages(
         )
         for message in messages
     ]
-
-
-def _build_imported_history(
-    imports: list[HistoryImportEntry],
-    created_at: int,
-) -> tuple[list[core_protocol.Message], list[HistoryEntry]]:
-    core_messages: list[core_protocol.Message] = []
-    public_entries: list[HistoryEntry] = []
-    for index, imported in enumerate(imports):
-        entry_id = f"history:import:{index}"
-        if isinstance(imported, HistoryImportMessage):
-            if imported.role == "system" and any(
-                not isinstance(block, TextContentBlock) for block in imported.content
-            ):
-                raise LocalSessionProcedureError(
-                    "Imported system messages support text content only"
-                )
-            # Completion providers refuse embedded resources in assistant history, and the
-            # imported message is replayed on every model call.
-            if imported.role == "assistant" and any(
-                isinstance(block, EmbeddedResourceContentBlock) for block in imported.content
-            ):
-                raise LocalSessionProcedureError(
-                    "Imported assistant messages do not support embedded resources"
-                )
-
-            core_content = _to_core_content(imported.content)
-            if imported.role == "system":
-                core_messages.append(
-                    core_protocol.SystemMessage(
-                        content=cast(list[core_protocol.TextContentBlock], core_content)
-                    )
-                )
-            elif imported.role == "user":
-                core_messages.append(core_protocol.UserMessage(content=core_content))
-            else:
-                assistant_content = TypeAdapter(list[core_protocol.AssistantPart]).validate_python(
-                    web_images_as_links(core_content)
-                )
-                core_messages.append(core_protocol.AssistantMessage(content=assistant_content))
-            public_entries.append(
-                MessageHistoryEntry(
-                    id=entry_id,
-                    index=index,
-                    generation_status="complete",
-                    created_at=created_at,
-                    updated_at=created_at,
-                    role=imported.role,
-                    content=imported.content,
-                )
-            )
-            continue
-        if isinstance(imported, HistoryImportReasoning):
-            core_messages.append(
-                core_protocol.AssistantMessage(
-                    content=[
-                        core_protocol.ReasoningPart(
-                            content=[core_protocol.ReasoningTextContent(text=imported.text)]
-                        )
-                    ]
-                )
-            )
-            public_entries.append(
-                ReasoningHistoryEntry(
-                    id=entry_id,
-                    index=index,
-                    generation_status="complete",
-                    created_at=created_at,
-                    updated_at=created_at,
-                    text=imported.text,
-                )
-            )
-            continue
-        if isinstance(imported, HistoryImportToolCall):
-            raw_arguments = to_model_json_text(imported.arguments)
-            core_messages.append(
-                core_protocol.AssistantMessage(
-                    content=[
-                        core_protocol.ModelToolCallPart(
-                            id=imported.tool_call_id,
-                            name=imported.name,
-                            arguments=core_protocol.JsonToolArguments(
-                                raw=raw_arguments,
-                                value=imported.arguments,
-                            ),
-                        )
-                    ]
-                )
-            )
-            public_entries.append(
-                ToolCallHistoryEntry(
-                    id=entry_id,
-                    index=index,
-                    generation_status="complete",
-                    created_at=created_at,
-                    updated_at=created_at,
-                    tool_call_id=imported.tool_call_id,
-                    tool_kind=imported.tool_kind,
-                    name=imported.name,
-                    arguments=imported.arguments,
-                )
-            )
-            continue
-        if isinstance(imported, HistoryImportToolResult):
-            tool_content = _json_content(imported.result)
-            if imported.error is not None:
-                tool_content = [core_protocol.TextContentBlock(text=imported.error.message)]
-            core_messages.append(
-                core_protocol.ToolMessage.model_validate(
-                    {
-                        "tool_call_id": imported.tool_call_id,
-                        "name": imported.name or "tool",
-                        "outcome": "failure" if imported.error is not None else "success",
-                        "content": tool_content,
-                        **({"_meta": imported.annotations} if imported.annotations else {}),
-                    }
-                )
-            )
-            public_entries.append(
-                ToolResultHistoryEntry(
-                    id=entry_id,
-                    index=index,
-                    generation_status="complete",
-                    created_at=created_at,
-                    updated_at=created_at,
-                    annotations=imported.annotations,
-                    tool_call_id=imported.tool_call_id,
-                    name=imported.name,
-                    result=imported.result,
-                    error=imported.error,
-                )
-            )
-            continue
-        if isinstance(imported, HistoryImportSnapshot):
-            public_entries.append(
-                CheckpointHistoryEntry(
-                    id=entry_id,
-                    index=index,
-                    generation_status="complete",
-                    created_at=created_at,
-                    updated_at=created_at,
-                    checkpoint_kind="custom",
-                    message=f"{imported.task_name}:{imported.snapshot_type}",
-                    details=imported.value,
-                )
-            )
-            continue
-        raise TypeError(f"Unsupported imported history entry: {type(imported).__name__}")
-    return core_messages, public_entries
-
-
-def _json_content(value: object) -> list[core_protocol.ContentBlock]:
-    if value is None:
-        return []
-    text = value if isinstance(value, str) else to_model_json_text(value)
-    return [core_protocol.TextContentBlock(text=text)]
 
 
 def _refuse_immutable_config_changes(

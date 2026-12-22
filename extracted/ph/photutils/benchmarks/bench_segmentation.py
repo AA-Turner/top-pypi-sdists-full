@@ -29,11 +29,11 @@ from bench_helpers import (add_memory_argument, format_sweep_cells,
                            parse_int_list, parse_thread_counts,
                            print_environment, set_memory_mode, time_best)
 
-from photutils.datasets import make_wcs
 from photutils.segmentation import (SegmentationImage, SourceCatalog,
                                     SourceFinder, deblend_sources,
                                     detect_sources, detect_threshold,
                                     make_2dgaussian_kernel)
+from photutils.simulation import make_wcs
 from photutils.utils import circular_footprint
 from photutils.utils._optional_deps import HAS_RASTERIO, HAS_SHAPELY
 
@@ -102,7 +102,7 @@ def make_source_image(n_sources, *, spacing=25, fwhm=FWHM, offset=6.0,
     return data
 
 
-def make_inputs(n_sources, *, seed=0):
+def make_inputs(n_sources, *, deblend=True, seed=0):
     """
     Return the image, convolved image, and segmentation image.
 
@@ -110,6 +110,12 @@ def make_inputs(n_sources, *, seed=0):
     ----------
     n_sources : int
         The total number of Gaussian sources.
+
+    deblend : bool, optional
+        Whether to deblend the detected segments. Each detected segment
+        contains a blended pair of sources, so the deblended
+        segmentation image has ``n_sources`` segments and the
+        undeblended one has half as many.
 
     seed : int, optional
         The random number generator seed.
@@ -123,12 +129,15 @@ def make_inputs(n_sources, *, seed=0):
         The convolved image.
 
     segm : `~photutils.segmentation.SegmentationImage`
-        The segmentation image from detect_sources.
+        The segmentation image from detect_sources, deblended with
+        deblend_sources if ``deblend`` is `True`.
     """
     data = make_source_image(n_sources, seed=seed)
     kernel = make_2dgaussian_kernel(3.0, size=5)
     convolved_data = convolve(data, kernel)
     segm = detect_sources(convolved_data, THRESHOLD, N_PIXELS)
+    if deblend:
+        segm = deblend_sources(convolved_data, segm, N_PIXELS)
     return data, convolved_data, segm
 
 
@@ -189,7 +198,8 @@ def bench_deblend(*, n_sources=1000, thread_counts=(1, 4), repeats=3,
     seed : int, optional
         The random number generator seed.
     """
-    data, convolved_data, segm = make_inputs(n_sources, seed=seed)
+    data, convolved_data, segm = make_inputs(n_sources, deblend=False,
+                                             seed=seed)
 
     print(f'\n== deblend_sources ({n_sources} sources, '
           f'{segm.n_labels} segments, {data.shape[0]}x{data.shape[1]} '
@@ -287,7 +297,7 @@ def bench_segmentation_image(*, n_sources=1000, repeats=3, seed=0):
 
     def _run_remove_border():
         segm = SegmentationImage(segm_data.copy())
-        segm.remove_border_labels(border_width=10)
+        segm.remove_border_labels(border=10)
 
     def _run_source_mask_square():
         SegmentationImage(segm_data).make_source_mask(size=11)
@@ -371,7 +381,7 @@ def bench_catalog(*, n_sources=1000, repeats=3, seed=0):
     ])
 
     for name, func in benchmarks:
-        def _bench(func=func):
+        def _bench(*, func=func):
             func(_make_catalog())
 
         t_best = time_best(_bench, repeats=repeats)
@@ -386,7 +396,7 @@ def bench_catalog(*, n_sources=1000, repeats=3, seed=0):
         (f'to_table (width {local_bkg_width})', lambda cat: cat.to_table()),
     ]
     for name, func in benchmarks:
-        def _bench(func=func):
+        def _bench(*, func=func):
             func(_make_catalog(local_bkg_width=local_bkg_width))
 
         t_best = time_best(_bench, repeats=repeats)
@@ -538,6 +548,12 @@ def bench_catalog_n_threads(*, n_sources=1000, thread_counts=(1, 2, 4, 8),
         ('flux_radius(0.5)', lambda cat: cat.flux_radius(0.5),
          ('kron_flux',)),
         ('centroid_win', attrgetter('centroid_win'), half_light),
+        ('adaptive_moments', attrgetter('sigma_adaptive'),
+         ('centroid', 'semimajor_axis', 'semiminor_axis')),
+        ('flux_adaptive', attrgetter('flux_adaptive'),
+         ('sigma_adaptive',)),
+        ('masked_fraction_adaptive',
+         attrgetter('masked_fraction_adaptive'), ('sigma_adaptive',)),
         ('to_table (default columns)', lambda cat: cat.to_table(), ()),
     ]
 

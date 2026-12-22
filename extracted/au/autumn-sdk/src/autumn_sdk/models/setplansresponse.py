@@ -5,13 +5,13 @@ from .creditdimensioninput_union import (
     CreditDimensionInputUnion,
     CreditDimensionInputUnionTypedDict,
 )
-from .setplans_phase_upsert_license_baseprice_2 import (
+from .setplans_phase_overage_allowed_2 import (
     SetPlansPhaseAddItemPlanItem2,
     SetPlansPhaseAddItemPlanItem2TypedDict,
+    SetPlansPhaseAutoTopup2,
+    SetPlansPhaseAutoTopup2TypedDict,
     SetPlansPhaseBasePrice2,
     SetPlansPhaseBasePrice2TypedDict,
-    SetPlansPhaseBillingControls2,
-    SetPlansPhaseBillingControls2TypedDict,
     SetPlansPhaseFeatureQuantity2,
     SetPlansPhaseFeatureQuantity2TypedDict,
     SetPlansPhaseFreeTrialParams2,
@@ -20,18 +20,24 @@ from .setplans_phase_upsert_license_baseprice_2 import (
     SetPlansPhaseItemPlanItem2TypedDict,
     SetPlansPhaseLicenseQuantity2,
     SetPlansPhaseLicenseQuantity2TypedDict,
+    SetPlansPhaseOverageAllowed2,
+    SetPlansPhaseOverageAllowed2TypedDict,
     SetPlansPhasePlanItemFilter2,
     SetPlansPhasePlanItemFilter2TypedDict,
+    SetPlansPhaseSpendLimit2,
+    SetPlansPhaseSpendLimit2TypedDict,
     SetPlansPhaseStartsAt2,
     SetPlansPhaseStartsAt2TypedDict,
-    SetPlansPhaseUpsertLicenseBasePrice2,
-    SetPlansPhaseUpsertLicenseBasePrice2TypedDict,
+    SetPlansPhaseUsageAlert2,
+    SetPlansPhaseUsageAlert2TypedDict,
+    SetPlansPhaseUsageLimit2,
+    SetPlansPhaseUsageLimit2TypedDict,
     SetPlansStartingAfter2,
     SetPlansStartingAfter2TypedDict,
     SetPlansUnscheduledPlan,
     SetPlansUnscheduledPlanTypedDict,
 )
-from .setplans_unscheduled_plan_upsert_license_expiry_duration_type import (
+from .setplans_unscheduled_plan_upsert_license_on_decrease import (
     SetPlansAttachDiscount,
     SetPlansAttachDiscountTypedDict,
     SetPlansFreeTrialParams,
@@ -54,6 +60,139 @@ from pydantic import model_serializer
 from pydantic.functional_validators import AfterValidator
 from typing import Any, Dict, List, Literal, Optional, Union
 from typing_extensions import Annotated, NotRequired, TypeAliasType, TypedDict
+
+
+class SetPlansPhaseBillingControls2TypedDict(TypedDict):
+    r"""Override the plan's billing controls (auto top-ups, spend limits, usage limits, usage alerts, overage allowed) for this customer."""
+
+    auto_topups: NotRequired[List[SetPlansPhaseAutoTopup2TypedDict]]
+    r"""List of auto top-up configurations per feature."""
+    spend_limits: NotRequired[List[SetPlansPhaseSpendLimit2TypedDict]]
+    r"""List of overage spend limits per feature (caps overage spend)."""
+    usage_limits: NotRequired[List[SetPlansPhaseUsageLimit2TypedDict]]
+    r"""List of hard usage caps per feature (max units per interval)."""
+    usage_alerts: NotRequired[List[SetPlansPhaseUsageAlert2TypedDict]]
+    r"""List of usage alert configurations per feature."""
+    overage_allowed: NotRequired[List[SetPlansPhaseOverageAllowed2TypedDict]]
+    r"""List of overage allowed controls per feature. When enabled, usage can exceed balance."""
+
+
+class SetPlansPhaseBillingControls2(BaseModel):
+    r"""Override the plan's billing controls (auto top-ups, spend limits, usage limits, usage alerts, overage allowed) for this customer."""
+
+    auto_topups: Optional[List[SetPlansPhaseAutoTopup2]] = None
+    r"""List of auto top-up configurations per feature."""
+
+    spend_limits: Optional[List[SetPlansPhaseSpendLimit2]] = None
+    r"""List of overage spend limits per feature (caps overage spend)."""
+
+    usage_limits: Optional[List[SetPlansPhaseUsageLimit2]] = None
+    r"""List of hard usage caps per feature (max units per interval)."""
+
+    usage_alerts: Optional[List[SetPlansPhaseUsageAlert2]] = None
+    r"""List of usage alert configurations per feature."""
+
+    overage_allowed: Optional[List[SetPlansPhaseOverageAllowed2]] = None
+    r"""List of overage allowed controls per feature. When enabled, usage can exceed balance."""
+
+    @model_serializer(mode="wrap")
+    def serialize_model(self, handler):
+        optional_fields = set(
+            [
+                "auto_topups",
+                "spend_limits",
+                "usage_limits",
+                "usage_alerts",
+                "overage_allowed",
+            ]
+        )
+        serialized = handler(self)
+        m = {}
+
+        for n, f in type(self).model_fields.items():
+            k = f.alias or n
+            val = serialized.get(k, serialized.get(n))
+
+            if val != UNSET_SENTINEL:
+                if val is not None or k not in optional_fields:
+                    m[k] = val
+
+        return m
+
+
+SetPlansPhasePriceUpsertLicenseInterval = Literal[
+    "one_off",
+    "week",
+    "month",
+    "quarter",
+    "semi_annual",
+    "year",
+]
+r"""Billing interval (e.g. 'month', 'year')."""
+
+
+class SetPlansPhaseUpsertLicenseAdditionalCurrency2TypedDict(TypedDict):
+    currency: str
+    r"""Three-letter Stripe-supported currency code (e.g. 'eur', 'gbp')."""
+    amount: float
+    r"""Price amount in this currency. Set explicitly per currency, not converted from the base amount."""
+
+
+class SetPlansPhaseUpsertLicenseAdditionalCurrency2(BaseModel):
+    currency: str
+    r"""Three-letter Stripe-supported currency code (e.g. 'eur', 'gbp')."""
+
+    amount: float
+    r"""Price amount in this currency. Set explicitly per currency, not converted from the base amount."""
+
+
+class SetPlansPhaseUpsertLicenseBasePrice2TypedDict(TypedDict):
+    r"""Base price configuration for a plan."""
+
+    amount: float
+    r"""Base price amount for the plan, in major currency units (e.g. dollars)."""
+    interval: SetPlansPhasePriceUpsertLicenseInterval
+    r"""Billing interval (e.g. 'month', 'year')."""
+    interval_count: NotRequired[float]
+    r"""Number of intervals per billing cycle. Defaults to 1."""
+    additional_currencies: NotRequired[
+        List[SetPlansPhaseUpsertLicenseAdditionalCurrency2TypedDict]
+    ]
+    r"""Base price amounts in additional currencies. The base 'amount' is in the org's default currency."""
+
+
+class SetPlansPhaseUpsertLicenseBasePrice2(BaseModel):
+    r"""Base price configuration for a plan."""
+
+    amount: float
+    r"""Base price amount for the plan, in major currency units (e.g. dollars)."""
+
+    interval: SetPlansPhasePriceUpsertLicenseInterval
+    r"""Billing interval (e.g. 'month', 'year')."""
+
+    interval_count: Optional[float] = 1
+    r"""Number of intervals per billing cycle. Defaults to 1."""
+
+    additional_currencies: Optional[
+        List[SetPlansPhaseUpsertLicenseAdditionalCurrency2]
+    ] = None
+    r"""Base price amounts in additional currencies. The base 'amount' is in the org's default currency."""
+
+    @model_serializer(mode="wrap")
+    def serialize_model(self, handler):
+        optional_fields = set(["interval_count", "additional_currencies"])
+        serialized = handler(self)
+        m = {}
+
+        for n, f in type(self).model_fields.items():
+            k = f.alias or n
+            val = serialized.get(k, serialized.get(n))
+
+            if val != UNSET_SENTINEL:
+                if val is not None or k not in optional_fields:
+                    m[k] = val
+
+        return m
 
 
 class SetPlansPhaseUpsertLicenseThresholdBilling2TypedDict(TypedDict):

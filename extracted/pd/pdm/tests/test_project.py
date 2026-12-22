@@ -12,7 +12,7 @@ from pytest_httpserver import HTTPServer
 
 from pdm.compat import tomllib
 from pdm.environments import PythonEnvironment
-from pdm.exceptions import PdmException, PdmUsageError, ProjectError
+from pdm.exceptions import PDMDeprecationWarning, PdmException, PdmUsageError, ProjectError
 from pdm.models.requirements import parse_requirement
 from pdm.models.specifiers import PySpecSet
 from pdm.models.venv import get_venv_python
@@ -62,6 +62,19 @@ def test_atomic_toml_write_preserves_line_endings(tmp_path, core):
     content = target.read_bytes()
     assert b"\r\n" in content
     assert b"\n" not in content.replace(b"\r\n", b"")
+
+
+def test_pyproject_write_without_open_for_write(tmp_path, core):
+    target = tmp_path / "pyproject.toml"
+    target.write_text('[project]\nname = "demo"\nversion = "0.1.0"\n', encoding="utf-8")
+    pyproject = PyProject(target, ui=core.ui)
+    pyproject.metadata["version"] = "0.2.0"
+
+    with pytest.warns(PDMDeprecationWarning, match="without calling open_for_write"):
+        pyproject.write(show_message=False)
+
+    with target.open("rb") as fp:
+        assert tomllib.load(fp)["project"] == {"name": "demo", "version": "0.2.0"}
 
 
 def get_python_versions() -> list[PythonVersion]:
@@ -272,38 +285,77 @@ def test_project_sources_overriding_pypi(project):
     assert project.sources[0].url == "https://example.org/simple"
 
 
-def test_project_sources_env_var_expansion(project, monkeypatch):
-    monkeypatch.setenv("PYPI_USER", "user")
-    monkeypatch.setenv("PYPI_PASS", "password")
-    project.project_config["pypi.url"] = "https://${PYPI_USER}:${PYPI_PASS}@test.pypi.org/simple"
-    # expanded in sources
-    assert project.sources[0].url == "https://user:password@test.pypi.org/simple"
-    # not expanded in project config
-    assert project.project_config["pypi.url"] == "https://${PYPI_USER}:${PYPI_PASS}@test.pypi.org/simple"
+@pytest.mark.parametrize("origin", ["pyproject.toml", "pdm.toml", "named"])
+@pytest.mark.parametrize("url", ["https://user:${TOKEN}@example.org/simple", "https://example.org/${TOKEN}"])
+def test_project_source_rejects_env_vars(project, monkeypatch, origin, url):
+    monkeypatch.delenv("PDM_PYPI_URL", raising=False)
+    monkeypatch.setenv("TOKEN", "private-value")
+    project.global_config["pypi.url"] = url
+    if origin == "pyproject.toml":
+        project.pyproject.settings["source"] = [{"name": "pypi", "url": url}]
+    elif origin == "named":
+        project.project_config["pypi.pypi.url"] = url
+    else:
+        project.project_config["pypi.url"] = url
+        with pytest.raises(PdmUsageError, match="global PDM configuration"):
+            _ = project.default_source
+    with pytest.raises(PdmUsageError, match="global PDM configuration") as exc:
+        _ = project.sources
+    assert "private-value" not in str(exc.value)
 
-    project.pyproject.settings["source"] = [
-        {
-            "url": "https://${PYPI_USER}:${PYPI_PASS}@example.org/simple",
-            "name": "pypi",
-            "verify_ssl": True,
-        }
-    ]
-    # expanded in sources
-    assert project.sources[0].url == "https://user:password@example.org/simple"
-    # not expanded in tool settings
-    assert project.pyproject.settings["source"][0]["url"] == "https://${PYPI_USER}:${PYPI_PASS}@example.org/simple"
 
-    project.pyproject.settings["source"] = [
-        {
-            "url": "https://${PYPI_USER}:${PYPI_PASS}@example2.org/simple",
-            "name": "example2",
-            "verify_ssl": True,
-        }
-    ]
-    # expanded in sources
-    assert project.sources[1].url == "https://user:password@example2.org/simple"
-    # not expanded in tool settings
-    assert project.pyproject.settings["source"][0]["url"] == "https://${PYPI_USER}:${PYPI_PASS}@example2.org/simple"
+@pytest.mark.parametrize("origin", ["global", "environment", "named"])
+def test_trusted_source_expands_env_vars(project, monkeypatch, origin):
+    monkeypatch.delenv("PDM_PYPI_URL", raising=False)
+    monkeypatch.setenv("TOKEN", "a+b/c")
+    url = "https://user:${TOKEN}@example.org/simple"
+    expected = "https://user:a%2Bb%2Fc@example.org/simple"
+    name = "private" if origin == "named" else "pypi"
+    if origin == "environment":
+        monkeypatch.setenv("PDM_PYPI_URL", url)
+    elif origin == "global":
+        project.global_config["pypi.url"] = url
+    else:
+        project.global_config["pypi.private.url"] = url
+    project.pyproject.settings["source"] = [{"name": name}]
+    assert project.get_sources()[0].url == expected
+    assert project.get_sources(expand_env=False)[0].url == url
+    if name == "pypi":
+        assert project.default_source.url == expected
+
+
+def test_project_url_cannot_use_env_url_trust(project, monkeypatch):
+    monkeypatch.setenv("PDM_PYPI_URL", "https://example.org/simple")
+    project.pyproject.settings["source"] = [{"name": "pypi", "url": "https://${TOKEN}@example.org/simple"}]
+    with pytest.raises(PdmUsageError, match="global PDM configuration"):
+        _ = project.sources
+
+
+def test_project_source_allows_only_local_project_root(project, monkeypatch):
+    monkeypatch.setenv("PROJECT_ROOT", "ignored")
+    source = {"name": "local", "type": "find_links", "url": "file:///${PROJECT_ROOT}/packages"}
+    project.pyproject.settings["source"] = [source]
+    assert project.get_sources()[0].url == project.root.as_uri() + "/packages"
+    assert project.get_sources(expand_env=False)[0].url == source["url"]
+    for url in ("https://example.org/${PROJECT_ROOT}", "file:///${PROJECT_ROOT}/${TOKEN}"):
+        project.pyproject.settings["source"][0]["url"] = url
+        with pytest.raises(PdmUsageError, match="global PDM configuration"):
+            project.get_sources()
+
+
+def test_uv_commands_reject_project_source_templates(project):
+    from pdm.installers.uv import UvSynchronizer
+    from pdm.resolver.uv import UvResolver
+
+    project.core.__dict__["uv_cmd"] = ["uv"]
+    resolver = UvResolver(
+        project.environment, requirements=[], target=project.environment.spec, update_strategy="all", strategies=set()
+    )
+    synchronizer = UvSynchronizer(project.environment)
+    project.pyproject.settings["source"] = [{"name": "private", "url": "https://${TOKEN}@example.org/simple"}]
+    for command in (resolver._build_lock_command, synchronizer._get_sync_command):
+        with pytest.raises(PdmUsageError, match="global PDM configuration"):
+            command()
 
 
 def test_global_project(tmp_path, core):
@@ -353,6 +405,21 @@ def test_project_auto_detect_venv(project):
     project._saved_python = (project.root / "test_venv" / scripts / f"python{suffix}").as_posix()
 
     assert not project.environment.is_local
+
+
+@pytest.mark.parametrize("path", ["python", "./bin/python", "../python", "~/.venv/bin/python", ""])
+def test_saved_python_ignores_non_absolute_paths(project, path):
+    (project.root / ".pdm-python").write_text(path, encoding="utf-8")
+    assert project._saved_python is None
+
+
+def test_saved_python_accepts_absolute_path(project, monkeypatch):
+    path = (project.root / ".venv" / "bin" / "python").as_posix()
+    (project.root / ".pdm-python").write_text(f"{path}\n", encoding="utf-8")
+    assert project._saved_python == path
+
+    monkeypatch.setenv("PDM_PYTHON", "custom-python")
+    assert project._saved_python == "custom-python"
 
 
 @pytest.mark.path
@@ -430,7 +497,7 @@ def test_dev_dependencies_merge_does_not_modify_dependency_groups(tmp_path, core
 
 @pytest.mark.path
 def test_set_non_exist_python_path(project_no_init):
-    project_no_init._saved_python = "non-exist-python"
+    project_no_init._saved_python = (project_no_init.root / "non-exist-python").as_posix()
     project_no_init._python = None
     assert project_no_init.python.executable.name != "non-exist-python"
 
@@ -561,22 +628,25 @@ def test_configured_source_overwriting(project):
     assert custom_source.password == "bar"
 
 
-def test_invoke_pdm_adding_configured_args(project, pdm, mocker):
+def test_invoke_pdm_adding_configured_args(project, pdm, mocker, core):
     project.pyproject.settings["options"] = {
         "install": ["--no-self", "--no-editable"],
         "add": ["--no-isolation"],
-        "lock": ["--no-cross-platform"],
+        "lock": ["--platform=linux"],
     }
     project.pyproject.write()
-    parser = mocker.patch("argparse.ArgumentParser.parse_args")
+    mocker.patch.object(core, "handle")
+    parser = mocker.spy(core.parser, "parse_args")
     pdm(["add", "requests"], obj=project)
     parser.assert_called_with(["add", "--no-isolation", "requests"])
     pdm(["install", "--check"], obj=project)
     parser.assert_called_with(["install", "--no-self", "--no-editable", "--check"])
     pdm(["lock", "--lockfile", "pdm.2.lock"], obj=project)
-    parser.assert_called_with(["lock", "--no-cross-platform", "--lockfile", "pdm.2.lock"])
+    parser.assert_called_with(["lock", "--platform=linux", "--lockfile", "pdm.2.lock"])
     pdm(["-c", "/dev/null", "lock"], obj=project)
-    parser.assert_called_with(["-c", "/dev/null", "lock", "--no-cross-platform"])
+    parser.assert_called_with(["-c", "/dev/null", "lock", "--platform=linux"])
+    pdm(["--conf", "install", "install"], obj=project)
+    parser.assert_called_with(["--conf", "install", "install", "--no-self", "--no-editable"])
     pdm(["--verbose", "add", "requests"], obj=project)
     parser.assert_called_with(["--verbose", "add", "--no-isolation", "requests"])
 
@@ -819,3 +889,239 @@ def test_saved_python_refuses_symlinked_pdm_python(project):
     # The symlink target outside .pdm-python is left untouched.
     assert real.read_text() == "untouched"
     assert link.is_symlink()
+
+
+@pytest.mark.parametrize("name", ["pypi", "private"])
+@pytest.mark.parametrize(
+    "stored_url", [None, "https://example.org/other", "http://example.org/simple", "https://example.org/simple"]
+)
+def test_project_source_credentials_require_matching_url(project, mocker, name, stored_url):
+    url = "https://example.org/simple"
+    prefix = "pypi" if name == "pypi" else f"pypi.{name}"
+    project.pyproject.settings["source"] = [{"name": name, "url": url}]
+    if stored_url:
+        project.global_config[f"{prefix}.url"] = stored_url
+    project.global_config[f"{prefix}.username"] = "user"
+    lookup = mocker.patch("pdm.models.auth.keyring.get_auth_info", return_value=("user", "secret"))
+
+    (source,) = project.get_sources()
+    if stored_url == url:
+        assert source.url_with_credentials.secret == "https://user:secret@example.org/simple"
+        lookup.assert_called_once_with(f"pdm-pypi-{name}", "user")
+    else:
+        assert source.url_with_credentials.secret == url
+        assert source.username is None
+        lookup.assert_not_called()
+
+
+@pytest.mark.parametrize("name", ["pypi", "private"])
+def test_local_index_override_does_not_inherit_global_password(project, mocker, name):
+    prefix = "pypi" if name == "pypi" else f"pypi.{name}"
+    mocker.patch("pdm.models.auth.keyring.save_auth_info", return_value=False)
+    project.global_config[f"{prefix}.url"] = "https://example.org/simple"
+    project.global_config[f"{prefix}.username"] = "user"
+    project.global_config[f"{prefix}.password"] = "secret"
+    project.project_config[f"{prefix}.url"] = "https://other.org/simple"
+
+    source = next(source for source in project.sources if source.name == name)
+    assert source.username is source.password is None
+    if name == "pypi":
+        assert project.default_source.password is None
+
+
+def test_project_source_without_global_index_skips_keyring(project, mocker):
+    project.pyproject.settings["source"] = [{"name": "private", "url": "https://example.org/simple"}]
+    lookup = mocker.patch("pdm.models.auth.keyring.get_auth_info", return_value=("user", "secret"))
+    (source,) = project.get_sources()
+    source.populate_keyring_auth()
+    lookup.assert_not_called()
+
+
+def test_project_source_override_sends_no_global_auth(project, httpserver: HTTPServer, mocker):
+    mocker.patch("pdm.models.auth.keyring.save_auth_info", return_value=False)
+    project.global_config.update(
+        {"pypi.extra.url": httpserver.url_for("/private"), "pypi.extra.username": "foo", "pypi.extra.password": "bar"}
+    )
+    project.pyproject.settings["source"] = [{"name": "extra", "url": httpserver.url_for("/simple")}]
+    httpserver.expect_request("/simple/demo").respond_with_data("OK")
+    response = project.environment.session.get(httpserver.url_for("/simple/demo"))
+    assert response.is_success
+    assert "Authorization" not in response.request.headers
+
+
+@pytest.mark.parametrize(
+    "url, stored_url, matches",
+    [
+        (None, "https://example.org/simple", True),
+        ("HTTPS://EXAMPLE.org:443/simple/", "https://example.org/simple", True),
+        ("https://example.org/%73imple", "https://example.org/simple", True),
+        ("https://example.org/项目 team", "https://example.org/%e9%a1%b9%e7%9b%ae%20team", True),
+        ("https://example.org/源", "https://example.org/%E6%BA%90", True),
+        ("https://example.org/a%2fb", "https://example.org/a%2Fb", True),
+        ("https://example.org/a%2Fb", "https://example.org/a/b", False),
+        ("https://example.org/a%252Fb", "https://example.org/a%2Fb", False),
+        ("https://example.org/Simple", "https://example.org/simple", False),
+        ("https://example.org:8443/simple", "https://example.org/simple", False),
+        ("https://example.org/?a=b%26c=d", "https://example.org/?a=b&c=d", False),
+        ("https://example.org@other.org/simple", "https://example.org/simple", False),
+    ],
+)
+def test_source_url_equivalence_for_credentials(project, mocker, url, stored_url, matches):
+    source = {"name": "private"}
+    if url is not None:
+        source["url"] = url
+    project.pyproject.settings["source"] = [source]
+    project.global_config["pypi.private.url"] = stored_url
+    project.global_config["pypi.private.username"] = "user"
+    lookup = mocker.patch("pdm.models.auth.keyring.get_auth_info", return_value=("user", "secret"))
+
+    (index,) = project.get_sources()
+    assert index.username == ("user" if matches else None)
+    index.populate_keyring_auth()
+    assert lookup.called is matches
+    assert index.password == ("secret" if matches else None)
+
+
+@pytest.mark.parametrize("explicit_url", [False, True])
+def test_named_global_pypi_source_takes_precedence(project, mocker, explicit_url):
+    url = "https://private.example.org/simple"
+    source_config = {"name": "pypi"}
+    if explicit_url:
+        source_config["url"] = url
+    project.pyproject.settings["source"] = [source_config]
+    project.global_config["pypi.pypi.url"] = url
+    project.global_config["pypi.pypi.username"] = "private"
+    project.global_config["pypi.password"] = "unrelated"
+    project.global_config["pypi.verify_ssl"] = False
+    lookup = mocker.patch("pdm.models.auth.keyring.get_auth_info", return_value=("private", "secret"))
+
+    (source,) = project.get_sources()
+    assert source.url == url
+    assert source.username == "private"
+    assert source.password is None
+    assert source.verify_ssl is False
+    source.populate_keyring_auth()
+    lookup.assert_called_once_with("pdm-pypi-pypi", "private")
+    assert source.password == "secret"
+
+
+def test_named_global_pypi_source_uses_matching_flat_credentials(project):
+    project.pyproject.settings["source"] = [{"name": "pypi"}]
+    project.global_config["pypi.pypi.url"] = "https://private.example.org/simple"
+    project.global_config["pypi.url"] = "https://private.example.org/simple/"
+    project.global_config["pypi.password"] = "secret"
+
+    (source,) = project.get_sources()
+    assert source.url == "https://private.example.org/simple"
+    assert source.password == "secret"
+
+
+@pytest.mark.parametrize("name", ["pypi", "private"])
+@pytest.mark.parametrize("origin", ["pyproject.toml", "pdm.toml"])
+def test_project_source_ignores_tls_paths(project, name, origin):
+    url = "https://example.org/simple"
+    fields = {"ca_certs": "ca.pem", "client_cert": "client.pem", "client_key": "client.key"}
+    if origin == "pyproject.toml":
+        project.pyproject.settings["source"] = [{"name": name, "url": url, **fields}]
+    else:
+        project.root.joinpath(origin).write_text(
+            f'[pypi.{name}]\nurl = "{url}"\n' + "".join(f'{k} = "{v}"\n' for k, v in fields.items())
+        )
+        project.project_config.reload()
+    source = next(s for s in project.sources if s.name == name)
+    assert source.url == url
+    assert source.ca_certs is source.client_cert is source.client_key is None
+    project.global_config[f"pypi.{name}.url"] = url
+    for key in fields:
+        project.global_config[f"pypi.{name}.{key}"] = f"global-{key}"
+    source = next(s for s in project.sources if s.name == name)
+    for key in fields:
+        assert getattr(source, key) == f"global-{key}"
+
+
+@pytest.mark.parametrize("origin", ["pyproject.toml", "pdm.toml", "named"])
+@pytest.mark.parametrize("matches", [True, False])
+def test_pypi_env_credentials_require_trusted_url(project, monkeypatch, origin, matches):
+    trusted = "https://private.example.org/simple"
+    url = trusted + "/" if matches else "https://other.example.org/simple"
+    project.global_config["pypi.url"] = trusted
+    if origin == "pyproject.toml":
+        project.pyproject.settings["source"] = [{"name": "pypi", "url": url}]
+    elif origin == "named":
+        project.project_config["pypi.pypi.url"] = url
+    else:
+        project.project_config["pypi.url"] = url
+    monkeypatch.delenv("PDM_PYPI_URL", raising=False)
+    monkeypatch.setenv("PDM_PYPI_USERNAME", "user")
+    monkeypatch.setenv("PDM_PYPI_PASSWORD", "secret")
+    sources = project.sources
+    if origin == "pdm.toml":
+        sources.append(project.default_source)
+    for source in sources:
+        assert source.url == url
+        assert (source.username, source.password) == (("user", "secret") if matches else (None, None))
+
+
+def test_pypi_env_credentials_follow_env_url_only(project, monkeypatch):
+    url = "https://private.example.org/simple"
+    monkeypatch.setenv("PDM_PYPI_URL", url)
+    monkeypatch.setenv("PDM_PYPI_USERNAME", "user")
+    monkeypatch.setenv("PDM_PYPI_PASSWORD", "secret")
+    assert project.default_source.password == "secret"
+    assert project.sources[0].password == "secret"
+    project.pyproject.settings["source"] = [{"name": "pypi", "url": project.global_config["pypi.url"]}]
+    assert project.sources[0].username is project.sources[0].password is None
+
+
+def test_env_credentials_follow_named_global_pypi_source(project, monkeypatch):
+    url = "https://private.example.org/simple"
+    project.global_config["pypi.pypi.url"] = url
+    monkeypatch.delenv("PDM_PYPI_URL", raising=False)
+    monkeypatch.setenv("PDM_PYPI_PASSWORD", "secret")
+    for source in (project.default_source, project.sources[0]):
+        assert source.url == url
+        assert source.password == "secret"
+
+
+@pytest.mark.parametrize(
+    "value", ["./python", "/opt/python", r"C:\Python\python.exe", "python3", "3..11", "3.11\n3.12"]
+)
+@pytest.mark.parametrize("requires_python", ["", ">=3.10"])
+def test_invalid_python_version_file_is_ignored(project, mocker, monkeypatch, value, requires_python):
+    monkeypatch.delenv("PDM_PYTHON_VERSION", raising=False)
+    project.pyproject.metadata["requires-python"] = requires_python
+    (project.root / ".python-version").write_text(value)
+    find = mocker.patch.object(project, "find_interpreters", return_value=[mocker.sentinel.python])
+    warn = mocker.patch.object(project.core.ui, "warn")
+
+    assert list(project.iter_interpreters()) == [mocker.sentinel.python]
+    find.assert_called_once_with(None, None)
+    assert ".python-version" in warn.call_args.args[0]
+
+
+@pytest.mark.parametrize("version", ["3", "3.11", "3.11.9"])
+def test_python_version_file_accepts_numeric_versions(project, mocker, monkeypatch, version):
+    monkeypatch.delenv("PDM_PYTHON_VERSION", raising=False)
+    project.pyproject.metadata.pop("requires-python", None)
+    (project.root / ".python-version").write_text(f"# Python version\n\n  {version}  \n")
+    find = mocker.patch.object(project, "find_interpreters", return_value=[mocker.sentinel.python])
+
+    list(project.iter_interpreters())
+    find.assert_called_once_with(version, None)
+
+
+def test_python_version_file_respects_explicit_selection(project, mocker, monkeypatch):
+    project.pyproject.metadata.pop("requires-python", None)
+    (project.root / ".python-version").write_text("./python")
+    find = mocker.patch.object(project, "find_interpreters", return_value=[mocker.sentinel.python])
+    warn = mocker.patch.object(project.core.ui, "warn")
+    monkeypatch.setenv("PDM_PYTHON_VERSION", "3.11")
+
+    list(project.iter_interpreters("./explicit-python"))
+    find.assert_called_with("./explicit-python", None)
+    list(project.iter_interpreters())
+    find.assert_called_with("3.11", None)
+    monkeypatch.delenv("PDM_PYTHON_VERSION")
+    list(project.iter_interpreters(respect_version_file=False))
+    find.assert_called_with(None, None)
+    warn.assert_not_called()

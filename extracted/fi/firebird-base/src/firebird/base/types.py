@@ -119,16 +119,14 @@ _singletons_ = {}
 class SingletonMeta(type):
     """Metaclass for [Singleton][firebird.base.types.Singleton] classes.
 
-    Manages internal cache of class instances. If instance for a class is in cache, it's
-    returned without calling the constructor, otherwise the instance is created normally
-    and stored in cache for later use.
+    Caches instances by class object. A cached instance is returned without calling
+    the constructor. Otherwise the instance is created normally and stored for later use.
     """
     def __call__(cls: type[Singleton], *args, **kwargs) -> Singleton:
-        name = f"{cls.__module__}.{cls.__qualname__}"
-        obj = _singletons_.get(name)
+        obj = _singletons_.get(cls)
         if obj is None:
             obj = super().__call__(*args, **kwargs)
-            _singletons_[name] = obj
+            _singletons_[cls] = obj
         return obj
 
 class Singleton(metaclass=SingletonMeta):
@@ -136,6 +134,9 @@ class Singleton(metaclass=SingletonMeta):
 
     Ensures that only one instance of a class derived from [Singleton][firebird.base.types.Singleton] exists.
     Subsequent attempts to 'create' an instance will return the existing one.
+    Each subclass has its own strongly retained instance, even when two classes
+    have the same qualified name. Concurrent first construction may create
+    multiple instances.
 
     Important:
         If a descendant class's `__init__` method accepts arguments, these
@@ -599,11 +600,8 @@ class MIME(str):
             raise ValueError("MIME type specification must be 'type/subtype[;param=value;...]'")
         if mime_type[:i] not in cls.MIME_TYPES:
             raise ValueError(f"MIME type '{mime_type[:i]}' not supported")
-        if [i for i in dfm if '=' not in i]:
+        if any('=' not in param for param in dfm):
             raise ValueError("Wrong specification of MIME type parameters")
-        # Check parameters format
-        if any('=' not in p for p in dfm if p.strip()): # Check non-empty params
-            raise ValueError("Wrong specification of MIME type parameters (should be key=value)")
         obj = str.__new__(cls, value)
         # Store indices after validation and potential stripping
         obj._bs_: int = obj.find('/')
@@ -633,7 +631,7 @@ class MIME(str):
         if self._fp_ != -1:
             # Split parameters, then split each into key/value, stripping whitespace
             return {k.strip(): v.strip() for k, v
-                    in (x.split('=') for x in self[self._fp_+1:].split(';'))}
+                    in (x.split('=', 1) for x in self[self._fp_+1:].split(';'))}
         return {}
 
 class PyExpr(str):

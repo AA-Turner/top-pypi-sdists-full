@@ -1,24 +1,26 @@
 //! Calls to the module's own functions and groups, constructors, methods and the
 //! security plumbing.
 
-use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use pyne_ast::{Constant, Int, Kind, NodeId, Value};
 use pynecore_codes::Code;
 
+use super::collect::lib_classes;
 use super::facts::{
-    self, arg_parts, arity, call_arity, every_param, fits, keyword_parts, reaches_library_methods,
-    unchecked,
+    self, arg_parts, arity, call_arity, every_param, fits, keyword_parts, no_fit_check,
+    reaches_library_methods,
 };
+use super::maps::{HashMap, HashSet};
 use super::{Engine, R, lib_calls};
 use crate::data;
 use crate::pine_qualifier::SERIES;
 use crate::pine_type_rules::ImplSig;
 use crate::pine_type_rules::{
-    METHOD_NAMESPACES, NUMERIC, OBJECT, PINE_LOOP, TYPELESS, UNKNOWN, array_of, builtin_call_type,
-    class_of, elements_of, impl_sig, is_map, join, namespace_of, object_ty, overload_candidates,
-    overload_result, param_defaults, pin_index, render_ty, tuple_of, value_chars,
+    METHOD_NAMESPACES, NUMERIC, OBJECT, PINE_LOOP, TYPELESS, UNCHECKED, UNKNOWN, array_of,
+    builtin_call_type, class_of, elements_of, impl_sig, is_map, join, namespace_of, object_ty,
+    overload_candidates, overload_result, param_defaults, pin_index, render_ty, tuple_of,
+    value_chars,
 };
 use crate::pine_type_table::{CallSite, ClassSig, ExportSig};
 
@@ -269,7 +271,7 @@ impl Engine<'_, '_> {
             };
             let declared = sig.fields[field_name].clone();
             let given = self.ty_of(passed);
-            if declared != UNKNOWN && !unchecked(&given) && !fits(&declared, &given) {
+            if declared != UNKNOWN && !no_fit_check(&given) && !fits(&declared, &given) {
                 self.bad_call(
                     node,
                     name,
@@ -302,7 +304,8 @@ impl Engine<'_, '_> {
         let leaf = &parts[parts.len() - 1];
         if parts.len() == 1 {
             if let Some(own) = self.classes.get(leaf) {
-                return Ok(Some(own.clone()));
+                // The class of a missing library is no class this pass knows
+                return Ok((own != UNCHECKED).then(|| own.clone()));
             }
             let Some(binding) = self.imports.get(leaf).cloned() else { return Ok(None) };
             if binding.attrs.is_empty()
@@ -337,6 +340,11 @@ impl Engine<'_, '_> {
         }
         let (selector, receiver) = (all_args[0], all_args[1]);
         let args: Vec<NodeId> = all_args[1..].to_vec();
+        if self.ty_of(selector) == UNCHECKED {
+            // A method a missing library provides: what it returns is the
+            // library's business
+            return Ok(Some(UNCHECKED.to_string()));
+        }
         if matches!(self.kind(selector), Kind::Name { .. } | Kind::Attribute { .. }) {
             return self.named_method(selector, node, args);
         }
@@ -344,6 +352,10 @@ impl Engine<'_, '_> {
             return Ok(None);
         };
         let receiver_ty = self.ty_of(receiver);
+        if receiver_ty == UNCHECKED {
+            // Whatever a value of a missing library answers the name with
+            return Ok(Some(UNCHECKED.to_string()));
+        }
         if let Some(namespace) = namespace_of(&receiver_ty) {
             let callee = format!("{namespace}.{name}");
             if data::lib_entries().contains_key(&callee) {
@@ -364,10 +376,14 @@ impl Engine<'_, '_> {
         if self.resolve_func(&name, node).is_some() {
             return Ok(None);
         }
-        if reaches_library_methods(&receiver_ty, &name)
-            && let Some(published) = self.library_method(&name, node, None)?
-        {
-            return self.published_result(&published, &name, node, &args, true).map(Some);
+        if reaches_library_methods(&receiver_ty, &name) {
+            if let Some(published) = self.library_method(&name, node, None)? {
+                return self.published_result(&published, &name, node, &args, true).map(Some);
+            }
+            if self.missing_method(&name) {
+                // A missing library the search reaches may be the one that answers
+                return Ok(Some(UNCHECKED.to_string()));
+            }
         }
         let mut returns: Vec<String> = Vec::new();
         for candidate in METHOD_NAMESPACES {
@@ -417,7 +433,7 @@ impl Engine<'_, '_> {
             None => spelled.rsplit('.').next().unwrap_or("").to_string(),
             Some((_, path)) => path[path.len() - 1].clone(),
         };
-        let receiver_ty = args.first().map_or(UNKNOWN.to_string(), |&arg| self.ty_of(arg));
+        let receiver_ty = args.first().map_or(UNKNOWN.into(), |&arg| self.ty_of(arg));
         if let Some(namespace) = namespace_of(&receiver_ty) {
             let callee = format!("{namespace}.{name}");
             if data::lib_entries().contains_key(&callee) {
@@ -529,6 +545,9 @@ impl Engine<'_, '_> {
         if receiver_ty == UNKNOWN {
             return Ok(UNKNOWN.to_string());
         }
+        if receiver_ty == UNCHECKED {
+            return Ok(UNCHECKED.to_string());
+        }
         if receiver_ty == OBJECT {
             let receiver_spelled = self.spelled(receiver)?;
             self.node_diag(
@@ -635,8 +654,11 @@ impl Engine<'_, '_> {
         let args = args.to_vec();
         let Kind::Attribute { value, attr, .. } = self.kind(func).clone() else { return Ok(None) };
         let receiver = self.ty_of(value);
+        if receiver == UNCHECKED {
+            return Ok(Some(UNCHECKED.to_string()));
+        }
         if receiver == PINE_LOOP {
-            return self.loop_step(node, func).map(Some);
+            return self.loop_step(node, func).map(|ty| Some(ty.to_string()));
         }
         let Some(cid) = class_of(&receiver).map(str::to_string) else { return Ok(None) };
         let mut all = vec![value];
@@ -650,17 +672,27 @@ impl Engine<'_, '_> {
         if let Some(sig) = self.class_sigs.get(cid) {
             return Ok(Some(sig.clone()));
         }
+        if let Some(sig) = lib_classes().get(cid) {
+            let sig = Rc::new(sig.clone());
+            self.class_sigs.insert(cid.to_string(), sig.clone());
+            return Ok(Some(sig));
+        }
         let source = cid.rsplit_once('#').map_or("", |(source, _)| source).to_string();
         if source.is_empty() || source == "lib" {
             return Ok(None);
         }
         let Some(interface) = self.interface_at(&source, &source, node)? else { return Ok(None) };
         for published in interface.classes.values() {
-            self.class_sigs
-                .entry(published.id.clone())
-                .or_insert_with(|| Rc::new(published.clone()));
+            self.know_class(published);
         }
         Ok(self.class_sigs.get(cid).cloned())
+    }
+
+    /// Take a class an import brings, unless the walk knows its id already.
+    pub(super) fn know_class(&mut self, sig: &ClassSig) {
+        if !self.class_sigs.contains_key(&sig.id) && !lib_classes().contains_key(&sig.id) {
+            self.class_sigs.insert(sig.id.clone(), Rc::new(sig.clone()));
+        }
     }
 
     /// Type one call to a method of a known class, spelled by its name
@@ -691,10 +723,16 @@ impl Engine<'_, '_> {
             if home.is_none() {
                 return Ok(None);
             }
-        } else if !builtin && let Some((key, frame)) = self.own_export(name, node) {
+        }
+        if home.as_ref().is_none_or(|home| !home.proxies.iter().any(|proxy| proxy == name))
+            && let Some((key, frame)) = self.own_export(name, node)
+        {
             return self.own_export_result(&key, frame, name, node, args).map(Some);
         }
-        let Some(published) = self.library_method(name, node, home)? else { return Ok(None) };
+        let Some(published) = self.library_method(name, node, home)? else {
+            // A missing library the search reaches may be the one that answers
+            return Ok(self.missing_method(name).then(|| UNCHECKED.to_string()));
+        };
         self.published_result(&published, name, node, args, true).map(Some)
     }
 
@@ -742,7 +780,7 @@ impl Engine<'_, '_> {
             if let Some(settled) = self.group_result(&impls, pin.as_deref(), args, &keywords)? {
                 return Ok(settled);
             }
-            let receiver = args.first().map_or(UNKNOWN.to_string(), |&arg| self.ty_of(arg));
+            let receiver = args.first().map_or(UNKNOWN.into(), |&arg| self.ty_of(arg));
             let returns: Vec<&str> = impls
                 .iter()
                 .filter(|imp| takes_receiver(imp, &receiver))
@@ -818,7 +856,7 @@ impl Engine<'_, '_> {
             if let Some(settled) = self.group_result(&sig.impls, pin.as_deref(), args, &keywords)? {
                 return Ok(settled);
             }
-            let receiver = args.first().map_or(UNKNOWN.to_string(), |&arg| self.ty_of(arg));
+            let receiver = args.first().map_or(UNKNOWN.into(), |&arg| self.ty_of(arg));
             let returns: Vec<&str> = sig
                 .impls
                 .iter()
@@ -844,7 +882,7 @@ impl Engine<'_, '_> {
             && let Kind::Constant { value: Constant::Str(id), .. } = self.kind(sec_id)
         {
             for &written in self.sec_writes.get(id).map(Vec::as_slice).unwrap_or(&[]) {
-                parts.push(self.ty_of(written));
+                parts.push(self.ty_of(written).to_string());
             }
         }
         if lower_tf {
@@ -853,7 +891,7 @@ impl Engine<'_, '_> {
         if let Some(default) = default
             && !self.typeless_default(default)
         {
-            parts.push(self.ty_of(default));
+            parts.push(self.ty_of(default).to_string());
         }
         let mut result = UNKNOWN.to_string();
         if let Some((first, rest)) = parts.split_first() {
@@ -872,7 +910,7 @@ impl Engine<'_, '_> {
     /// read's column-major tuple, cut to its leading `n` columns.
     fn ltf_unzip(&mut self, node: NodeId) -> R<String> {
         let (_, args, _) = facts::call_parts(self.ast, node).expect("a call");
-        let ty = args.first().map_or_else(|| UNKNOWN.to_string(), |&read| self.ty_of(read));
+        let ty = args.first().map_or(UNKNOWN.into(), |&read| self.ty_of(read));
         let width = if args.len() == 2 {
             match self.kind(args[1]) {
                 Kind::Constant { value: Constant::Int(Int::Small(width)), .. } if *width > 0 => {
@@ -941,7 +979,7 @@ impl Engine<'_, '_> {
             None => {
                 if by_name {
                     let receiver =
-                        positional.first().map_or(UNKNOWN.to_string(), |&arg| self.ty_of(arg));
+                        positional.first().map_or(UNKNOWN.into(), |&arg| self.ty_of(arg));
                     reached.retain(|imp| match defs.iter().position(|known| known == imp) {
                         None => true,
                         Some(at) => takes_receiver(&sigs[at], &receiver),
@@ -1212,8 +1250,8 @@ impl Engine<'_, '_> {
                 self.ast,
                 imp,
                 &ret,
-                &|value| self.ty_of(value),
-                &self.classes_lookup,
+                &|value| self.ty_of(value).to_string(),
+                self.checked_lookup(),
                 &self.enums,
             )?;
             sig.slot = slot.and_then(|slot| i64::try_from(slot).ok()).unwrap_or(-1);
@@ -1395,7 +1433,7 @@ impl Engine<'_, '_> {
             if annotated != UNKNOWN {
                 let given_node = passed.or(default).expect("passed or defaulted");
                 let given = self.ty_of(given_node);
-                if passed.is_some() && !unchecked(&given) && !fits(&annotated, &given) {
+                if passed.is_some() && !no_fit_check(&given) && !fits(&annotated, &given) {
                     if report {
                         self.bad_call(
                             node,
@@ -1411,9 +1449,9 @@ impl Engine<'_, '_> {
                 }
                 out.push(annotated);
             } else if let (None, Some(default)) = (passed, default) {
-                out.push(self.ty_of(default));
+                out.push(self.ty_of(default).to_string());
             } else if let (Some(passed), None) = (passed, default) {
-                out.push(self.ty_of(passed));
+                out.push(self.ty_of(passed).to_string());
             } else {
                 let (passed, default) = (passed.expect("passed"), default.expect("default"));
                 let joined = join(&self.ty_of(default), &self.ty_of(passed));
@@ -1437,9 +1475,9 @@ impl Engine<'_, '_> {
     ) -> R<Vec<u8>> {
         let positional =
             facts::args_of(self.ast, target).map(|a| a.positional()).unwrap_or_default();
-        let mut bound: std::collections::HashMap<String, NodeId> = std::collections::HashMap::new();
+        let mut bound: HashMap<&str, NodeId> = HashMap::default();
         for (&arg, &value) in positional.iter().zip(args) {
-            bound.insert(facts::arg_name(self.ast, arg), value);
+            bound.insert(arg_parts(self.ast, arg).0, value);
         }
         let (_, _, keywords) = facts::call_parts(self.ast, node).expect("a call");
         for &keyword in keywords {
@@ -1447,16 +1485,16 @@ impl Engine<'_, '_> {
             if let Some(arg) = arg {
                 let pname =
                     renames.and_then(|renames| renames.get(arg)).map_or(arg, String::as_str);
-                bound.insert(pname.to_string(), value);
+                bound.insert(pname, value);
             }
         }
         let defaults = param_defaults(self.ast, target)?;
         Ok(every_param(self.ast, target)
             .into_iter()
             .map(|arg| {
-                let name = facts::arg_name(self.ast, arg);
+                let name = arg_parts(self.ast, arg).0;
                 let passed = bound
-                    .get(&name)
+                    .get(name)
                     .copied()
                     .or_else(|| defaults.iter().find(|(known, _)| *known == name).map(|(_, d)| *d));
                 passed.map_or(SERIES, |passed| self.qual(passed))

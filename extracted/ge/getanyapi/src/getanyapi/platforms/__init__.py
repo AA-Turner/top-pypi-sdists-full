@@ -151,7 +151,6 @@ REGISTRY: dict[str, tuple[str, str, str]] = {
     "similarweb": ("similarweb", "SimilarwebNamespace", "AsyncSimilarwebNamespace"),
     "slickdeals": ("slickdeals", "SlickdealsNamespace", "AsyncSlickdealsNamespace"),
     "snapchat": ("snapchat", "SnapchatNamespace", "AsyncSnapchatNamespace"),
-    "social": ("social", "SocialNamespace", "AsyncSocialNamespace"),
     "spotify": ("spotify", "SpotifyNamespace", "AsyncSpotifyNamespace"),
     "substack": ("substack", "SubstackNamespace", "AsyncSubstackNamespace"),
     "target": ("target", "TargetNamespace", "AsyncTargetNamespace"),

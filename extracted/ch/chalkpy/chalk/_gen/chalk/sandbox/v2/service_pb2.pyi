@@ -198,6 +198,8 @@ class ListSandboxesFilters(_message.Message):
         "restore_from_snapshot_ids",
         "tag_filter",
         "source_snapshot_ids",
+        "created_after",
+        "created_before",
     )
     class TagsEntry(_message.Message):
         __slots__ = ("key", "value")
@@ -215,6 +217,8 @@ class ListSandboxesFilters(_message.Message):
     RESTORE_FROM_SNAPSHOT_IDS_FIELD_NUMBER: _ClassVar[int]
     TAG_FILTER_FIELD_NUMBER: _ClassVar[int]
     SOURCE_SNAPSHOT_IDS_FIELD_NUMBER: _ClassVar[int]
+    CREATED_AFTER_FIELD_NUMBER: _ClassVar[int]
+    CREATED_BEFORE_FIELD_NUMBER: _ClassVar[int]
     names: _containers.RepeatedScalarFieldContainer[str]
     statuses: _containers.RepeatedScalarFieldContainer[SandboxStatus]
     images: _containers.RepeatedScalarFieldContainer[str]
@@ -223,6 +227,8 @@ class ListSandboxesFilters(_message.Message):
     restore_from_snapshot_ids: _containers.RepeatedScalarFieldContainer[str]
     tag_filter: _tag_filter_pb2.TagFilter
     source_snapshot_ids: _containers.RepeatedScalarFieldContainer[str]
+    created_after: _timestamp_pb2.Timestamp
+    created_before: _timestamp_pb2.Timestamp
     def __init__(
         self,
         names: _Optional[_Iterable[str]] = ...,
@@ -233,6 +239,8 @@ class ListSandboxesFilters(_message.Message):
         restore_from_snapshot_ids: _Optional[_Iterable[str]] = ...,
         tag_filter: _Optional[_Union[_tag_filter_pb2.TagFilter, _Mapping]] = ...,
         source_snapshot_ids: _Optional[_Iterable[str]] = ...,
+        created_after: _Optional[_Union[_timestamp_pb2.Timestamp, _Mapping]] = ...,
+        created_before: _Optional[_Union[_timestamp_pb2.Timestamp, _Mapping]] = ...,
     ) -> None: ...
 
 class ListSandboxesRequest(_message.Message):

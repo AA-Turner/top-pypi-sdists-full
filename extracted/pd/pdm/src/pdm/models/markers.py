@@ -42,6 +42,29 @@ def exclude_multi(marker: Marker, *names: str) -> Marker:
     return type(marker)(inner)
 
 
+def evaluate_marker_groups(
+    marker: BaseMarker,
+    extras: Collection[str],
+    dependency_groups: Collection[str],
+) -> BaseMarker:
+    """Partially evaluate ``extras`` and ``dependency_groups`` while preserving other marker conditions."""
+    env: dict[str, str | set[str]] = {
+        "extras": set(extras),
+        "dependency_groups": set(dependency_groups),
+    }
+
+    def _eval(part: BaseMarker) -> BaseMarker:
+        if isinstance(part, (MultiMarker, MarkerUnion)):
+            return type(part).of(*(_eval(sub) for sub in part.markers))
+        if part.is_any() or part.is_empty():
+            return part
+        if isinstance(part, MarkerExpression) and part.name in ("extras", "dependency_groups"):
+            return AnyMarker() if part.evaluate(env) else EmptyMarker()
+        return part
+
+    return _eval(marker)
+
+
 @dataclass(frozen=True, unsafe_hash=True, repr=False)
 class Marker:
     inner: BaseMarker
@@ -174,6 +197,10 @@ def _build_pyspec_from_marker(marker: BaseMarker) -> PySpecSet:
         return reduce(operator.and_, (_build_pyspec_from_marker(m) for m in marker.markers))
     elif isinstance(marker, MarkerUnion):
         return reduce(operator.or_, (_build_pyspec_from_marker(m) for m in marker.markers))
+    elif isinstance(marker, EmptyMarker):
+        return PySpecSet("<empty>")
+    elif isinstance(marker, AnyMarker):
+        return PySpecSet()
     else:  # pragma: no cover
         raise TypeError(f"Unsupported marker type: {type(marker)}")
 

@@ -183,6 +183,10 @@ class Application(ApplicationPartDelete, ApplicationPartHead,
         # Format checks
         self._validate_user_value = configuration.get("server", "validate_user_value")
         self._validate_path_value = configuration.get("server", "validate_path_value")
+        for option in ("validate_user_value", "validate_path_value"):
+            value_raw = configuration.get_raw("server", option)
+            if isinstance(value_raw, str) and value_raw in config.VALIDATE_TYPES_ALIASES:
+                logger.warning("[server] %s = %r is the former spelling of %r. Up to 3.9.3 it behaved like 'none'; names with characters above U+00FF are refused now", option, value_raw, configuration.get("server", option))
         if not self._storage._supports_unicode:
             if self._validate_user_value not in ["strict", "no-unicode"]:
                 self._validate_user_value = "no-unicode"
@@ -274,9 +278,11 @@ class Application(ApplicationPartDelete, ApplicationPartHead,
                 headers = [*raw_headers, ("Content-Length", str(len(answer)))]
                 answers = [answer]
             start_response(status_text, headers)
+        # Hypercorn's WSGI wrapper sends the response head with the first chunk, so a response
+        # without a body has to yield one empty chunk (#2445). One chunk writes no body.
         if environ.get("REQUEST_METHOD") == "HEAD":
-            return []
-        return answers
+            return [b""]
+        return answers or [b""]
 
     def _handle_request(self, environ: types.WSGIEnviron
                         ) -> _IntermediateResponse:
@@ -420,29 +426,26 @@ class Application(ApplicationPartDelete, ApplicationPartHead,
             # Profiling end
             if self._profiling_per_request:
                 if profiler_active is True:
-                    if profiler is not None:
-                        # Profiling per request
-                        if time_delta_seconds < self._profiling_per_request_min_duration:
-                            logger.debug("Profiling data per request %s for %r%s: (suppressed because duration below minimum %.3f < %.3f)", request_method, unsafe_path, depthinfo, time_delta_seconds, self._profiling_per_request_min_duration)
-                        else:
-                            s = io.StringIO()
-                            s.write("**Profiling statistics BEGIN**\n")
-                            stats = pstats.Stats(profiler, stream=s).sort_stats('cumulative')
-                            stats.print_stats(self._profiling_top_x_functions)  # Print top X functions
-                            s.write("**Profiling statistics END**\n")
-                            if self._profiling_per_request_header:
-                                s.write("**Profiling request header BEGIN**\n")
-                                s.write(pprint.pformat(self._scrub_headers(environ)))
-                                s.write("\n**Profiling request header END**")
-                            if self._profiling_per_request_xml:
-                                if xml_request is not None:
-                                    s.write("\n**Profiling request content (XML) BEGIN**\n")
-                                    if xml_request is not None:
-                                        s.write(xml_request)
-                                    s.write("**Profiling request content (XML) END**")
-                            logger.info("Profiling data per request %s for %r%s:\n%s", request_method, unsafe_path, depthinfo, utils.textwrap_str(s.getvalue(), -1))
+                    assert profiler is not None
+                    # Profiling per request
+                    if time_delta_seconds < self._profiling_per_request_min_duration:
+                        logger.debug("Profiling data per request %s for %r%s: (suppressed because duration below minimum %.3f < %.3f)", request_method, unsafe_path, depthinfo, time_delta_seconds, self._profiling_per_request_min_duration)
                     else:
-                        logger.debug("Profiling data per request %s for %r%s: (suppressed because of no data)", request_method, unsafe_path, depthinfo)
+                        s = io.StringIO()
+                        s.write("**Profiling statistics BEGIN**\n")
+                        stats = pstats.Stats(profiler, stream=s).sort_stats('cumulative')
+                        stats.print_stats(self._profiling_top_x_functions)  # Print top X functions
+                        s.write("**Profiling statistics END**\n")
+                        if self._profiling_per_request_header:
+                            s.write("**Profiling request header BEGIN**\n")
+                            s.write(pprint.pformat(self._scrub_headers(environ)))
+                            s.write("\n**Profiling request header END**")
+                        if self._profiling_per_request_xml:
+                            if xml_request is not None:
+                                s.write("\n**Profiling request content (XML) BEGIN**\n")
+                                s.write(xml_request)
+                                s.write("**Profiling request content (XML) END**")
+                        logger.info("Profiling data per request %s for %r%s:\n%s", request_method, unsafe_path, depthinfo, utils.textwrap_str(s.getvalue(), -1))
                 else:
                     logger.info("Profiling data per request %s for %r%s: (not available because of concurrent running profiling request)", request_method, unsafe_path, depthinfo)
             elif self._profiling_per_request_method:
@@ -517,6 +520,17 @@ class Application(ApplicationPartDelete, ApplicationPartHead,
                 logger.warning("Base prefix (from %s) must not end with '/': %r",
                                base_prefix_src, base_prefix)
                 base_prefix = base_prefix.rstrip("/")
+            # The base prefix starts the Location of redirects. A browser
+            # resolves a leading "//" or "/\" as another host, also after it
+            # removed a tab or newline in between. No valid prefix needs
+            # "//", a backslash or a control character at any position.
+            if ("//" in base_prefix or "\\" in base_prefix or
+                    any(c < " " or c == "\x7f" for c in base_prefix)):
+                logger.error("Base prefix (from %s) must not contain '//', '\\' or control characters: %r",
+                             base_prefix_src, base_prefix)
+                if base_prefix_src == "HTTP_X_SCRIPT_NAME":
+                    return response(*httputils.BAD_REQUEST)
+                return response(*httputils.INTERNAL_SERVER_ERROR)
         if base_prefix:
             logger.debug("Base prefix (from %s): %r", base_prefix_src, base_prefix)
 
@@ -625,7 +639,7 @@ class Application(ApplicationPartDelete, ApplicationPartHead,
         if user:
             group_type = self.configuration.get("group", "type")
             if group_type in ["htgroup"] and login:
-                user_groups = self._group.groups(login)
+                user_groups = self._group.groups(user)
                 logger.debug("Groups received from %r: %r", group_type, ",".join(user_groups))
             elif group_type in ["from_auth"]:
                 auth_type = self.configuration.get("auth", "type")
@@ -716,9 +730,9 @@ class Application(ApplicationPartDelete, ApplicationPartHead,
 
             # Profiling
             if self._profiling_per_request:
-                if profiler is not None:
-                    if profiler_active is True:
-                        profiler.disable()
+                if profiler_active is True:
+                    assert profiler is not None
+                    profiler.disable()
             elif self._profiling_per_request_method:
                 if profiler_active is True:
                     self.profiler_per_request_method[request_method].disable()

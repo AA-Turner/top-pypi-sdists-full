@@ -7,15 +7,15 @@ Supports custom bot_token and chat_id per-call with fallback to config defaults.
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING, Any, BinaryIO, Dict, Optional, Tuple, Union
+import threading
+from typing import TYPE_CHECKING, Any, BinaryIO, Callable, Dict, Optional, Tuple, Union
 
 if TYPE_CHECKING:
     from .shortcuts import TelegramContext, TelegramLinks
 
-import telebot
-
 from ..base import BaseCfgModule
 from . import dedupe as _dedupe
+from .client import TelegramClient, read_upload
 from .exceptions import TelegramConfigError, TelegramSendError
 from .formatters import EMOJI_MAP, escape_for_parse_mode
 from .queue import MessagePriority, telegram_queue
@@ -55,7 +55,7 @@ class DjangoTelegram(BaseCfgModule):
     EMOJI_MAP = EMOJI_MAP
 
     # Cache for custom bot instances by token
-    _custom_bots: Dict[str, telebot.TeleBot] = {}
+    _custom_bots: Dict[str, TelegramClient] = {}
 
     def __init__(
         self,
@@ -137,25 +137,18 @@ class DjangoTelegram(BaseCfgModule):
 
     @property
     def bot(self):
-        """Get Telegram bot instance (custom or default)."""
+        """The synchronous Bot API client (custom or default token); ``bot.call(...)`` runs any aiogram method."""
         return self._get_bot()
 
-    def _get_bot(self, bot_token: Optional[str] = None) -> telebot.TeleBot:
-        """Get bot instance by token (cached)."""
-        from django_cfg.core import egress
-
-        egress.configure_telebot()
+    def _get_bot(self, bot_token: Optional[str] = None) -> TelegramClient:
+        """Get the client by token (cached)."""
         token = bot_token or self._custom_bot_token
 
         if token:
             if token not in self._custom_bots:
                 try:
-                    self._custom_bots[token] = telebot.TeleBot(token)
-                    logger.debug(f"Created custom bot instance (token: {token[:10]}...)")
-                except ImportError:
-                    raise TelegramConfigError(
-                        "pyTelegramBotAPI is not installed. Install with: pip install pyTelegramBotAPI"
-                    )
+                    self._custom_bots[token] = TelegramClient(token)
+                    logger.debug(f"Created custom bot instance (bot id: {token.split(':', 1)[0]})")
                 except Exception as e:
                     raise TelegramConfigError(f"Failed to initialize custom Telegram bot: {e}")
             return self._custom_bots[token]
@@ -166,11 +159,7 @@ class DjangoTelegram(BaseCfgModule):
         if self._bot is None:
             try:
                 telegram_config = self.config.telegram
-                self._bot = telebot.TeleBot(telegram_config.bot_token)
-            except ImportError:
-                raise TelegramConfigError(
-                    "pyTelegramBotAPI is not installed. Install with: pip install pyTelegramBotAPI"
-                )
+                self._bot = TelegramClient(telegram_config.bot_token)
             except Exception as e:
                 raise TelegramConfigError(f"Failed to initialize Telegram bot: {e}")
 
@@ -206,6 +195,13 @@ class DjangoTelegram(BaseCfgModule):
                 return target_parse_mode.value
             return target_parse_mode
         return None
+
+    def _option(self, name: str) -> bool:
+        """A yes/no of ``TelegramConfig``; False when it cannot be read."""
+        try:
+            return bool(getattr(self.config.telegram, name))
+        except Exception:
+            return False
 
     def _dedupe_settings(self) -> Tuple[bool, int]:
         """(enabled, window seconds) from ``TelegramConfig``; on with the default window when unreadable."""
@@ -265,17 +261,21 @@ class DjangoTelegram(BaseCfgModule):
         chat_id: Optional[Union[int, str]] = None,
         bot_token: Optional[str] = None,
         parse_mode: Optional[TelegramParseMode] = None,
-        disable_notification: bool = False,
+        disable_notification: Optional[bool] = None,
         reply_to_message_id: Optional[int] = None,
         fail_silently: bool = False,
         priority: int = MessagePriority.NORMAL,
         dedupe: bool = True,
+        on_result: Optional[Callable[[Optional[Exception]], None]] = None,
     ) -> bool:
         """Send a text message to Telegram via global queue (non-blocking, rate-limited).
 
         The same text to the same chat inside ``TelegramConfig.dedupe_window_seconds``
         is sent once; repeats are counted and one summary follows. ``dedupe=False``
         sends every call (use it for one-time codes). A dropped repeat returns True.
+
+        True means queued, not delivered. ``on_result(error)`` reports the delivery: ``None`` once Telegram accepted the
+        message, else the exception. It runs in the queue's thread, and never for a dropped repeat or a refused call.
         """
         try:
             effective_token = bot_token or self._custom_bot_token
@@ -298,6 +298,7 @@ class DjangoTelegram(BaseCfgModule):
             parse_mode_str = self._resolve_parse_mode(parse_mode)
             bot_instance = self._get_bot(effective_token)
 
+            silent = self._option("disable_notification") if disable_notification is None else disable_notification
             enabled, window = self._dedupe_settings()
             if dedupe and enabled:
                 original = message
@@ -308,7 +309,7 @@ class DjangoTelegram(BaseCfgModule):
                     )
                     self.send_message(
                         body, chat_id=target_chat_id, bot_token=effective_token, parse_mode=parse_mode_str,
-                        priority=priority, fail_silently=True, dedupe=False,
+                        priority=priority, fail_silently=True, dedupe=False, disable_notification=silent,
                     )
 
                 send_it, carried = _dedupe.gate(target_chat_id, original, window, _summary)
@@ -325,20 +326,50 @@ class DjangoTelegram(BaseCfgModule):
                     chat_id=target_chat_id,
                     text=prefixed_message,
                     parse_mode=parse_mode_str,
-                    disable_notification=disable_notification,
+                    disable_notification=silent,
+                    disable_web_page_preview=self._option("disable_web_page_preview"),
                     reply_to_message_id=reply_to_message_id,
                 )
                 logger.info(f"Telegram message sent successfully to chat {target_chat_id}")
 
-            self._enqueue_message(_do_send, priority=priority)
+            extra = {"on_result": on_result} if on_result is not None else {}
+            self._enqueue_message(_do_send, priority=priority, **extra)
             return True
 
+        except TelegramConfigError:
+            # Said once by `_warn_not_configured` / above. A project without a bot is not in error at every sign-in.
+            if not fail_silently:
+                raise
+            return False
         except Exception as e:
             error_msg = f"Failed to send Telegram message: {e}"
             logger.error(error_msg)
             if not fail_silently:
                 raise TelegramSendError(error_msg) from e
             return False
+
+    def send_now(
+        self, message: str, chat_id: Optional[Union[int, str]] = None, parse_mode: Optional[TelegramParseMode] = None,
+        timeout: float = 45,
+    ) -> None:
+        """Send and return only once Telegram accepted the message; raises ``TelegramSendError`` with its reason otherwise.
+
+        ``send_message`` answers True when the message is queued: use this one to fall back or to record a delivery. Do
+        not call it on the request path. No dedupe. After ``timeout`` the message may still arrive.
+        """
+        done, outcome = threading.Event(), []
+
+        def on_result(error: Optional[Exception]) -> None:
+            outcome.append(error)
+            done.set()
+
+        self.send_message(
+            message, chat_id=chat_id, parse_mode=parse_mode, dedupe=False, priority=MessagePriority.HIGH, on_result=on_result,
+        )
+        if not done.wait(timeout):
+            raise TelegramSendError(f"no answer from Telegram in {timeout:g} s; the message may still arrive")
+        if outcome[0] is not None:
+            raise TelegramSendError(str(outcome[0])) from outcome[0]
 
     def send_photo(
         self,
@@ -372,6 +403,8 @@ class DjangoTelegram(BaseCfgModule):
             parse_mode_str = self._resolve_parse_mode(parse_mode)
             bot_instance = self._get_bot(effective_token)
 
+            photo = read_upload(photo, "photo.jpg")
+
             def _do_send():
                 prefix = self.prefix_for(parse_mode_str)
                 prefixed_caption = (
@@ -382,6 +415,7 @@ class DjangoTelegram(BaseCfgModule):
                     photo=photo,
                     caption=prefixed_caption,
                     parse_mode=parse_mode_str,
+                    disable_notification=self._option("disable_notification"),
                 )
                 logger.info(f"Telegram photo sent successfully to chat {target_chat_id}")
 
@@ -427,6 +461,8 @@ class DjangoTelegram(BaseCfgModule):
             parse_mode_str = self._resolve_parse_mode(parse_mode)
             bot_instance = self._get_bot(effective_token)
 
+            document = read_upload(document, "document")
+
             def _do_send():
                 prefix = self.prefix_for(parse_mode_str)
                 prefixed_caption = (
@@ -437,6 +473,7 @@ class DjangoTelegram(BaseCfgModule):
                     document=document,
                     caption=prefixed_caption,
                     parse_mode=parse_mode_str,
+                    disable_notification=self._option("disable_notification"),
                 )
                 logger.info(f"Telegram document sent successfully to chat {target_chat_id}")
 
@@ -510,7 +547,7 @@ class DjangoTelegram(BaseCfgModule):
                     }
                     update_data["message"] = {
                         "message_id": message.message_id,
-                        "date": message.date,
+                        "date": int(message.date.timestamp()),
                         "text": getattr(message, "text", None),
                     }
                     if message.from_user:

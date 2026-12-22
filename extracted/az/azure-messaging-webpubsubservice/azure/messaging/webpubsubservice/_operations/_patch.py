@@ -8,7 +8,7 @@
 
 Follow our quickstart for examples: https://aka.ms/azsdk/python/dpcodegen/python/customize
 """
-from typing import Any, List, IO, Optional, Union, overload
+from typing import IO as _IO, TYPE_CHECKING, Any, List, Optional, Union, overload
 from datetime import datetime, timedelta, tzinfo
 import jwt
 from azure.core.credentials import AzureKeyCredential
@@ -23,6 +23,7 @@ from azure.core.exceptions import (
     map_error,
 )
 from azure.core.utils import case_insensitive_dict
+from . import _operations
 from ._operations import (
     WebPubSubServiceClientOperationsMixin as WebPubSubServiceClientOperationsMixinGenerated,
     JSON,
@@ -32,6 +33,31 @@ from ._operations import (
     build_web_pub_sub_service_send_to_group_request,
 )
 from .._models import GroupMember
+from .._utils.serialization import Serializer
+
+
+# Preserve the 1.3.0 IO annotation at runtime and spell out its implicit
+# type argument for type checkers. Both text and binary streams are supported.
+if TYPE_CHECKING:
+    IO = _IO[Any]
+else:
+    IO = _IO
+
+
+def _validate_path_parameter(name: str, value: str) -> None:
+    if value in (".", ".."):
+        raise ValueError(f"{name} cannot be '.' or '..'.")
+
+
+class _RequestSerializer(Serializer):
+    def url(self, name: str, data: Any, data_type: str, **kwargs: Any) -> str:
+        value = super().url(name, data, data_type, **kwargs)
+        _validate_path_parameter(name, value)
+        return value
+
+
+_SERIALIZER = _RequestSerializer()
+_SERIALIZER.client_side_validation = False
 
 
 class _UTC_TZ(tzinfo):
@@ -126,7 +152,7 @@ class WebPubSubServiceClientOperationsMixin(WebPubSubServiceClientOperationsMixi
         # Switch from http(s) to ws(s) scheme
 
         client_endpoint = "ws" + endpoint[4:]
-        hub = self._config.hub
+        hub = self._serialize.url("hub", self._config.hub, "str")
         # Example URL for Default Client Type: https://<service-name>.webpubsub.azure.com/client/hubs/<hub>
         #                 MQTT Client Type: https://<service-name>.webpubsub.azure.com/clients/mqtt/hubs/<hub>
         #                 SocketIO Client Type: https://<service-name>.webpubsub.azure.com/clients/socketio/hubs/<hub>
@@ -185,6 +211,7 @@ class WebPubSubServiceClientOperationsMixin(WebPubSubServiceClientOperationsMixi
                     assert member.connection_id is not None
 
         """
+        _validate_path_parameter("group", group)
         # Call the base implementation to get ItemPaged[dict]
         paged_json = super().list_connections(
             group=group,
@@ -875,3 +902,5 @@ def patch_sdk():
     you can't accomplish using the techniques described in
     https://aka.ms/azsdk/python/dpcodegen/python/customize
     """
+    # The generated request builders are shared by sync and async clients and use a module-level serializer.
+    _operations._SERIALIZER = _SERIALIZER  # pylint: disable=protected-access

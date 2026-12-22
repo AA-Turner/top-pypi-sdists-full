@@ -36,6 +36,7 @@ import os
 import re
 import shutil
 from contextvars import ContextVar
+from dataclasses import dataclass
 from enum import Enum
 from functools import cache, partial
 from io import StringIO
@@ -43,7 +44,7 @@ from itertools import zip_longest
 from types import SimpleNamespace
 
 import click
-from click import echo
+from click import echo, formatting
 
 from . import context
 from ._utils import AUTO
@@ -70,9 +71,9 @@ if TYPE_CHECKING:
     MaxColumnWidths = Sequence[ColumnWidth] | ColumnWidth
     """Width limits of a table: one entry per column, or a scalar for all of them."""
 
-    THeader: TypeAlias = "str | ColumnSpec | None"
-    """One entry of a table's `headers`: a plain label, or a
-    {class}`~click_extra.columns.ColumnSpec`."""
+    THeader: TypeAlias = "str | ColumnSpec | CornerHeader | None"
+    """One entry of a table's `headers`: a plain label, a
+    {class}`~click_extra.columns.ColumnSpec`, or a {class}`CornerHeader`."""
 
     TColumnDef: TypeAlias = "ColumnSpec | str"
     """One column definition of {class}`~click_extra.table_options.SortByOption`
@@ -112,12 +113,12 @@ def _setup_tabulate() -> ModuleType:
     # markup renderings the terminal never sees.
     # Only the string entry point changes: the emoji-presentation rule is one
     # about a sequence, which a single character cannot carry.
-    tabulate.wcwidth = SimpleNamespace(  # type: ignore[attr-defined]
+    tabulate.wcwidth = SimpleNamespace(  # ty: ignore[missing-attribute]
         wcswidth=_terminal_wcswidth,
         wcwidth=char_width,
     )
 
-    fmts = tabulate._table_formats  # type: ignore[attr-defined]
+    fmts = tabulate._table_formats  # ty: ignore[missing-attribute]
 
     # Register the custom `aligned` format: a minimal format with single-space
     # column separators and no borders or decorations. Similar to `plain` but
@@ -428,7 +429,8 @@ def _render_csv(
     """
     dialect = table_format.value.removeprefix("csv").removeprefix("-") or "excel"
     with StringIO(newline="") as output:
-        writer = csv.writer(output, **{"dialect": dialect, **kwargs})
+        options: dict[str, Any] = {"dialect": dialect, **kwargs}
+        writer = csv.writer(output, **options)
         if headers:
             writer.writerow(headers)
         writer.writerows(table_data)
@@ -810,16 +812,21 @@ def _render_tabulate(
 
 
 def _available_width() -> int:
-    """Total width a table may occupy, resolved like a help screen.
+    """Total width a table may occupy: the width of the terminal.
 
-    Reads the formatter of the current context, so the `terminal_width` and
-    `max_content_width` context settings drive tables exactly as they drive
-    help output and {func}`~click_extra.tree.render_command_tree`. Falls back
-    to the raw terminal size outside any Click context.
+    A help screen stops at `max_content_width`, 80 columns by default, to keep
+    its prose readable. A table of data needs the whole terminal, so that cap
+    does not apply here. The `terminal_width` context setting still overrides the
+    terminal, and so does the width {class}`click.testing.CliRunner` forces while
+    a command runs, which keeps the output of a test independent of the terminal
+    that runs it.
     """
     ctx = click.get_current_context(silent=True)
-    if ctx is not None:
-        return ctx.make_formatter().width
+    if ctx is not None and ctx.terminal_width is not None:
+        return ctx.terminal_width
+    # Read at call time: `CliRunner` sets it only while a command runs.
+    if formatting.FORCED_WIDTH is not None:
+        return formatting.FORCED_WIDTH
     return shutil.get_terminal_size().columns
 
 
@@ -849,7 +856,7 @@ def _normalize_max_widths(
     if max_column_widths is None:
         return None
     if isinstance(max_column_widths, (int, str)):
-        return [max_column_widths] * column_count
+        return [max_column_widths] * column_count  # ty: ignore[invalid-explicit-return]
     widths: list[ColumnWidth] = list(max_column_widths)
     widths.extend([None] * (column_count - len(widths)))
     return widths[:column_count]
@@ -880,45 +887,56 @@ def _resolve_auto_widths(
 ) -> list[int | None]:
     """Turn every {data}`AUTO_WIDTH` entry into a concrete character count.
 
-    An `auto` column absorbs whatever the terminal has left once the
-    decoration of the format and the width of the other columns are paid for.
-    Several `auto` columns share that remainder evenly, and none is ever
-    resolved below {data}`MIN_COLUMN_WIDTH`.
+    The `auto` columns share whatever the terminal has left once the decoration
+    of the format and the width of the other columns are paid for. A column whose
+    content fits in an even share keeps its natural width, and the other `auto`
+    columns split the width it leaves unused. No `auto` column is ever resolved
+    below {data}`MIN_COLUMN_WIDTH`.
     """
-    auto_width = MIN_COLUMN_WIDTH
+    resolved: list[int | None] = [
+        width if isinstance(width, int) else None for width in widths
+    ]
+    auto_columns = [index for index, width in enumerate(widths) if width == AUTO_WIDTH]
     # Measuring the terminal and the natural render is only worth it when a
     # column actually asked for it.
-    if AUTO_WIDTH in widths:
-        natural = _natural_column_widths(table_data, headers)
-        natural.extend([0] * (len(widths) - len(natural)))
-        available = _available_width()
+    if not auto_columns:
+        return resolved
 
-        if table_format is TableFormat.VERTICAL:
-            # Vertical stacks one cell per line, so a column competes with the
-            # label gutter rather than with its neighbors.
-            label_width = max((_visible_width(h) for h in headers or ()), default=0)
-            budget = available - label_width - len(" | ")
-        else:
-            fixed = 0
-            auto_count = 0
-            for index, width in enumerate(widths):
-                if width == AUTO_WIDTH:
-                    auto_count += 1
-                elif isinstance(width, int):
-                    fixed += min(natural[index], width)
-                else:
-                    fixed += natural[index]
-            decoration = _decoration_width(table_data, headers, table_format, natural)
-            budget = (available - decoration - fixed) // auto_count
+    natural = _natural_column_widths(table_data, headers)
+    natural.extend([0] * (len(widths) - len(natural)))
+    available = _available_width()
 
-        auto_width = max(budget, MIN_COLUMN_WIDTH)
+    if table_format is TableFormat.VERTICAL:
+        # Vertical stacks one cell per line, so a column competes with the
+        # label gutter rather than with its neighbors.
+        label_width = max((_visible_width(h) for h in headers or ()), default=0)
+        budget = max(available - label_width - len(" | "), MIN_COLUMN_WIDTH)
+        for index in auto_columns:
+            resolved[index] = budget
+        return resolved
 
-    return [
-        auto_width
-        if width == AUTO_WIDTH
-        else (width if isinstance(width, int) else None)
-        for width in widths
-    ]
+    fixed = sum(
+        min(natural[index], width) if isinstance(width, int) else natural[index]
+        for index, width in enumerate(widths)
+        if width != AUTO_WIDTH
+    )
+    decoration = _decoration_width(table_data, headers, table_format, natural)
+    remaining = available - decoration - fixed
+
+    # Settle the narrowest columns first. Once one does not fit in an even
+    # share, no wider one does either, and they all split what is left.
+    pending = sorted(auto_columns, key=lambda index: natural[index])
+    while pending:
+        share = remaining // len(pending)
+        if natural[pending[0]] > share:
+            break
+        index = pending.pop(0)
+        # The column renders at its natural width: the share is only its limit.
+        resolved[index] = max(share, MIN_COLUMN_WIDTH)
+        remaining -= natural[index]
+    for index in pending:
+        resolved[index] = max(remaining // len(pending), MIN_COLUMN_WIDTH)
+    return resolved
 
 
 def _resolve_column_widths(
@@ -1001,27 +1019,39 @@ def _normalize_column_def(column: TColumnDef) -> tuple[str | None, str | None]:
     return (column.label, column.id if column.sortable else None)
 
 
+def _header_def(
+    header: THeader, table_format: TableFormat
+) -> tuple[str | None, str | None]:
+    """Coerce one entry of a table's `headers` to a `(label, column_id)` tuple.
+
+    A {class}`CornerHeader` takes the label of `table_format`, and carries no
+    column ID, like a plain string.
+    """
+    if isinstance(header, ColumnSpec):
+        return _normalize_column_def(header)
+    if isinstance(header, CornerHeader):
+        return header.label(table_format), None
+    return header, None
+
+
 def _split_header_defs(
     headers: Sequence[THeader] | None,
+    table_format: TableFormat,
 ) -> tuple[
     Sequence[str | None] | None,
     tuple[tuple[str | None, str | None], ...] | None,
 ]:
     """Split header definitions into render labels and sortable column defs.
 
-    `headers` entries may be plain strings (a label carrying no column ID) or
-    {class}`~click_extra.columns.ColumnSpec` instances. Returns the labels to render and
-    the `(label, column_id)` definitions, the latter `None` when no entry carries a
+    `headers` entries may be plain strings (a label carrying no column ID),
+    {class}`~click_extra.columns.ColumnSpec` instances, or a {class}`CornerHeader`
+    labeled for `table_format`. Returns the labels to render and the
+    `(label, column_id)` definitions, the latter `None` when no entry carries a
     sortable column ID (nothing to sort on).
     """
     if headers is None:
         return None, None
-    defs = tuple(
-        _normalize_column_def(header)
-        if isinstance(header, ColumnSpec)
-        else (header, None)
-        for header in headers
-    )
+    defs = tuple(_header_def(header, table_format) for header in headers)
     labels = [label for label, _ in defs]
     if not any(col_id for _, col_id in defs):
         return labels, None
@@ -1052,15 +1082,16 @@ def _resolve_table_inputs(
     table_data: Sequence[Sequence[str | None]],
     headers: Sequence[THeader] | None,
     sort_key: Callable[[Sequence[str | None]], Any] | None,
+    table_format: TableFormat,
 ) -> tuple[Sequence[Sequence[str | None]], Sequence[str | None] | None]:
     """Split header definitions and apply the resolved row sort.
 
     The shared preamble of {func}`render_table` and {func}`print_table`: the
-    render labels are split from the sortable column definitions, the active
-    `--sort-by` selection is resolved when no explicit `sort_key` is given,
-    and rows are sorted when a key applies.
+    render labels of `table_format` are split from the sortable column
+    definitions, the active `--sort-by` selection is resolved when no explicit
+    `sort_key` is given, and rows are sorted when a key applies.
     """
-    labels, header_defs = _split_header_defs(headers)
+    labels, header_defs = _split_header_defs(headers, table_format)
     if sort_key is None and header_defs:
         sort_key = _context_sort_key(header_defs)
     if sort_key is not None:
@@ -1068,12 +1099,37 @@ def _resolve_table_inputs(
     return table_data, labels
 
 
-CORNER_GLYPH = "↴"
-"""The arrow {func}`corner_header` places after the row axis.
+CORNER_GLYPH = "↓"
+"""The arrow that opens a {func}`corner_header` label, above the first column.
 
-The Sphinx extension looks for it to find a table with a corner label: see
-{mod}`click_extra.sphinx.tables`.
+The Sphinx extension finds a table with a corner label by this arrow at the
+start of its first header cell: see {mod}`click_extra.sphinx.tables`.
 """
+
+
+_AXIS_NAME_FORMATS = frozenset(
+    {
+        *CSV_FORMATS,
+        *SERIALIZATION_FORMATS,
+        TableFormat.TSV,
+        TableFormat.VERTICAL,
+    },
+)
+"""Formats where a {class}`CornerHeader` keeps the name of its row axis alone."""
+
+_CORNER_SEPARATORS: dict[TableFormat, str] = {
+    TableFormat.GITHUB: "\\\\",
+    TableFormat.LATEX_RAW: "\\textbackslash{}",
+    TableFormat.PIPE: "\\\\",
+    TableFormat.RST: "\\\\",
+}
+"""The backslash of a {class}`CornerHeader` in the formats reading a lone one as
+markup. Every other format shows it as is, or escapes it itself, like `latex`."""
+
+
+def _corner_label(rows: str, columns: str, separator: str) -> str:
+    """Join the two axes of a corner label around `separator`."""
+    return f"{CORNER_GLYPH} {rows} {separator} {columns} →"
 
 
 def corner_header(rows: str, columns: str) -> str:
@@ -1081,9 +1137,55 @@ def corner_header(rows: str, columns: str) -> str:
 
     `rows` says what the first column lists, read downward, and `columns` what
     the other headers list, read rightward: `corner_header("City", "Month")`
-    returns `City ↴ \ Month →`.
+    returns `↓ City \ Month →`. Each arrow sits beside the cells it points at:
+    `↓` above the first column, `→` before the other headers.
+
+    The two arrows come from the same Unicode block, and the system fonts of
+    macOS `27.3`, like SF Pro, SF Mono and Arial, draw both. They lack `↴`,
+    which a browser then draws from another font, in another weight.
+
+    The label is the same in every format. For the headers of
+    {func}`render_table` or {func}`print_table`, use a {class}`CornerHeader`,
+    which adapts the label to the format.
     """
-    return f"{rows} {CORNER_GLYPH} \\ {columns} →"
+    return _corner_label(rows, columns, "\\")
+
+
+@dataclass(frozen=True)
+class CornerHeader:
+    r"""Top-left header of a two-axis table, which names both of its axes.
+
+    Put it first in the `headers` of {func}`render_table` or {func}`print_table`.
+    Its label depends on the format of the table:
+
+    - Most formats show the label of {func}`corner_header`, like
+      `↓ City \ Month →`.
+    - `github`, `pipe` and `rst` double its backslash. reST reads a backslash
+      followed by a space as an escaped space, and drops both. Markdown shows a
+      single backslash either way, and `mdformat` writes the doubled one, so a
+      table written to a Markdown file stays the same after formatting.
+    - `latex-raw` writes it as `\textbackslash{}`: TeX reads a backslash
+      followed by a space as a space.
+    - The CSV, TSV and serialization formats show the name of the row axis
+      alone, like `City`: a header there names a field. So does `vertical`,
+      which lists the fields of each row one per line, with no column to the
+      right of the label.
+    """
+
+    rows: str
+    """What the first column lists, read downward."""
+
+    columns: str
+    """What the other headers list, read rightward."""
+
+    def label(self, table_format: TableFormat) -> str:
+        """Return the text of this header in a table of `table_format`."""
+        if table_format in _AXIS_NAME_FORMATS:
+            return self.rows
+        separator = _CORNER_SEPARATORS.get(table_format)
+        if separator is None:
+            return corner_header(self.rows, self.columns)
+        return _corner_label(self.rows, self.columns, separator)
 
 
 def _render_rows(
@@ -1138,14 +1240,12 @@ def render_table(
         headers. Silently dropped by formats outside
         {data}`~click_extra.table.WRAPPABLE_FORMATS`.
     """
-    table_data, labels = _resolve_table_inputs(table_data, headers, sort_key)
+    table_format = table_format or DEFAULT_FORMAT
+    table_data, labels = _resolve_table_inputs(
+        table_data, headers, sort_key, table_format
+    )
     return _render_rows(
-        table_data,
-        headers,
-        labels,
-        table_format or DEFAULT_FORMAT,
-        max_column_widths,
-        **kwargs,
+        table_data, headers, labels, table_format, max_column_widths, **kwargs
     )
 
 
@@ -1233,7 +1333,9 @@ def print_table(
         `table_format` is not installed.
     """
     table_format = table_format or DEFAULT_FORMAT
-    table_data, labels = _resolve_table_inputs(table_data, headers, sort_key)
+    table_data, labels = _resolve_table_inputs(
+        table_data, headers, sort_key, table_format
+    )
 
     ansi_translator: Callable[[str], str] | None = None
     if table_format.supports_styling and not _color_disabled():

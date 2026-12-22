@@ -12,10 +12,12 @@ from scipy.ndimage import label, maximum_filter
 from scipy.spatial import cKDTree
 
 from photutils.utils._deprecation import deprecated_renamed_argument
-from photutils.utils._misc import _get_meta
-from photutils.utils._parameters import as_pair
+from photutils.utils._misc import _get_meta, split_masked_array
 from photutils.utils._quantity_helpers import process_quantities
-from photutils.utils._stats import nanmin
+from photutils.utils._validation import (as_pair, mask_nonfinite,
+                                         validate_array, validate_callable,
+                                         validate_int, validate_number)
+from photutils.utils._wcs_helpers import validate_wcs
 from photutils.utils.exceptions import NoDetectionsWarning
 
 __all__ = ['find_peaks']
@@ -113,7 +115,7 @@ def _collapse_plateaus(peak_mask, min_separation):
     return y_peaks[keep], x_peaks[keep], counts[idx[keep]]
 
 
-def _remove_tied_peaks(x_peaks, y_peaks, peak_values, min_separation,
+def _remove_tied_peaks(x_peaks, y_peaks, peak_values, min_separation, *,
                        n_pixels=None):
     """
     Remove equal-valued peaks that are too close to each other.
@@ -379,9 +381,10 @@ def _fast_circular_peaks(data, radius):
     return peak_mask
 
 
-@deprecated_renamed_argument('npeaks', 'n_peaks', '3.0', until='4.0')
+@deprecated_renamed_argument(['npeaks', 'border_width'], ['n_peaks', 'border'],
+                             ['3.0', '3.2'], until='4.0')
 def find_peaks(data, threshold, *, box_size=3, footprint=None, mask=None,
-               border_width=None, n_peaks=np.inf, min_separation=None,
+               border=None, n_peaks=np.inf, min_separation=None,
                centroid_func=None, error=None, wcs=None):
     """
     Find local peaks in an image that are above a specified threshold
@@ -397,7 +400,10 @@ def find_peaks(data, threshold, *, box_size=3, footprint=None, mask=None,
     then the coordinates of all such pixels are returned. Otherwise,
     there will be only one peak pixel per local region. Thus, the
     defined region effectively imposes a minimum separation between
-    peaks unless there are identical peaks within the region.
+    peaks unless there are identical peaks within the region. A flat
+    region, such as the saturated core of a star, therefore gives one
+    peak for each of its pixels. Set ``min_separation`` to get one peak
+    per flat region (see Notes).
 
     When ``min_separation`` is set, a fast algorithm is used that
     finds local maxima within a circular region of the given radius.
@@ -414,7 +420,18 @@ def find_peaks(data, threshold, *, box_size=3, footprint=None, mask=None,
     Parameters
     ----------
     data : array_like
-        The 2D array of the image.
+        The 2D array of the image. Nonfinite values (NaN and inf) are
+        automatically masked, and an
+        `~astropy.utils.exceptions.AstropyUserWarning` is emitted if
+        any of them is not already masked. If ``data`` is a
+        `~numpy.ma.MaskedArray` or an `~astropy.utils.masked.Masked`
+        array, its mask is combined with the input ``mask``.
+
+        .. versionchanged:: 3.2
+           Infinite values are masked, and a warning is emitted for
+           nonfinite values that are not already masked. Previously,
+           only NaN values were masked (without a warning), and an
+           infinite value could be detected as a peak.
 
     threshold : float, scalar `~astropy.units.Quantity` or array_like
         The data value or pixel-wise data values to be used
@@ -449,7 +466,7 @@ def find_peaks(data, threshold, *, box_size=3, footprint=None, mask=None,
         value indicates the corresponding element of ``data`` is masked.
         Masked pixels can neither be detected as peaks nor suppress
         nearby peaks within the local region (they are treated the same
-        as NaN pixels).
+        as nonfinite pixels).
 
         .. versionchanged:: 3.1
             Masked pixels no longer suppress nearby peaks within the
@@ -457,13 +474,12 @@ def find_peaks(data, threshold, *, box_size=3, footprint=None, mask=None,
             than a nearby true peak prevented that peak from being
             detected.
 
-    border_width : int, array_like of int, or None, optional
-        The width in pixels to exclude around the border of the
-        ``data``. If ``border_width`` is a scalar then ``border_width``
-        will be applied to all sides. If ``border_width`` has two
-        elements, they must be in ``(ny, nx)`` order. If `None`, then no
-        border is excluded. The border width values must be nonnegative
-        integers.
+    border : int, array_like of int, or None, optional
+        The size in pixels of the border to exclude around the edges of
+        the ``data``. If ``border`` is a scalar, then it is applied to
+        all sides. If ``border`` has two elements, they must be in
+        ``(ny, nx)`` order. If `None`, then no border is excluded. The
+        border values must be nonnegative integers.
 
     n_peaks : int or `numpy.inf`, optional
         The maximum number of peaks to return. It must be a positive
@@ -517,7 +533,8 @@ def find_peaks(data, threshold, *, box_size=3, footprint=None, mask=None,
         A world coordinate system (WCS) transformation that
         supports the `astropy shared interface for WCS
         <https://docs.astropy.org/en/stable/wcs/wcsapi.html>`_
-        (e.g., `astropy.wcs.WCS`, `gwcs.wcs.WCS`). If `None`, then
+        (e.g., `astropy.wcs.WCS`, `gwcs.wcs.WCS`). The WCS must be a
+        two-dimensional celestial WCS. If `None`, then
         the sky coordinates will not be returned in the output
         `~astropy.table.QTable`.
 
@@ -535,8 +552,8 @@ def find_peaks(data, threshold, *, box_size=3, footprint=None, mask=None,
     Notes
     -----
     By default, the returned pixel coordinates are the integer indices
-    of the maximum pixel value within the input ``box_size`` or
-    ``footprint`` (i.e., only the peak pixel is identified).
+    of the peak pixels, which have the maximum value within the input
+    ``box_size`` or ``footprint``. They are not centroids.
 
     When ``min_separation`` is given, peaks are detected in three
     steps. First, the local maxima within a circular ``footprint`` of
@@ -580,79 +597,68 @@ def find_peaks(data, threshold, *, box_size=3, footprint=None, mask=None,
     image boundary are treated as zero. For images with all-negative
     values, this may suppress legitimate peaks near the borders.
 
-    Masked pixels and any NaN values in the input ``data`` are replaced
-    with the minimum non-NaN data value before peak detection, so they
-    can neither be detected as peaks nor suppress nearby peaks. NaN
-    pixels are automatically excluded from the results.
+    Masked pixels and any nonfinite (NaN or inf) values in the input
+    ``data`` are replaced with the minimum unmasked data value before
+    peak detection, so they can neither be detected as peaks nor
+    suppress nearby peaks. Nonfinite pixels are automatically excluded
+    from the results.
 
     The output column names (``x_peak``, ``y_peak``, ``peak_value``)
     differ from the star finder classes (e.g.,
     `~photutils.detection.DAOStarFinder`), which use ``x_centroid``,
     ``y_centroid``, and ``flux``.
     """
+    if wcs is not None:
+        validate_wcs(wcs)
+
     arrays, unit = process_quantities((data, threshold, error),
                                       ('data', 'threshold', 'error'))
     data, threshold, error = arrays
     data = np.asanyarray(data)
+    data, mask = split_masked_array(data, mask)
+    data = validate_array(data, 'data')
 
     if data.size == 0:
         msg = 'data must not be empty'
         raise ValueError(msg)
 
-    if centroid_func is not None and not callable(centroid_func):
-        msg = 'centroid_func must be a callable object'
-        raise TypeError(msg)
+    validate_callable(centroid_func, 'centroid_func', allow_none=True)
 
-    if min_separation is not None and min_separation < 0:
-        msg = 'min_separation must be >= 0'
-        raise ValueError(msg)
+    if min_separation is not None:
+        validate_number(min_separation, 'min_separation',
+                        allow_zero=True)
 
     if n_peaks != np.inf:
-        if isinstance(n_peaks, bool):
-            msg = 'n_peaks must be an integer'
-            raise TypeError(msg)
-        if n_peaks <= 0:
-            msg = 'n_peaks must be > 0'
-            raise ValueError(msg)
-        n_peaks_int = int(n_peaks)
-        if n_peaks_int != n_peaks:
-            msg = 'n_peaks must be an integer'
-            raise ValueError(msg)
-        n_peaks = n_peaks_int
+        n_peaks = validate_int(n_peaks, 'n_peaks')
+
+    if footprint is None:
+        box_size = as_pair('box_size', box_size, minimum=1)
+
+    if not np.isscalar(threshold):
+        threshold = validate_array(threshold, 'threshold', shape=data.shape)
+
+    if border is not None:
+        border = as_pair('border', border, minimum=0, upper_bound=data.shape)
+
+    # Combine the input mask with a mask of nonfinite pixels. Masked
+    # pixels are replaced by the minimum unmasked data value before
+    # peak detection so that they can neither be detected as peaks nor
+    # suppress nearby peaks within the local region.
+    validate_array(mask, 'mask', shape=data.shape)
+    mask = mask_nonfinite(data, mask=mask)
+    if mask is not None and np.any(mask):
+        if np.all(mask):
+            msg = 'No local peaks were found.'
+            warnings.warn(msg, NoDetectionsWarning)
+            return None
+
+        data = np.copy(data)  # do not mutate the input data
+        data[mask] = np.min(data[~mask])
 
     if np.all(data == data.flat[0]):
         msg = 'Input data is constant. No local peaks can be found.'
         warnings.warn(msg, NoDetectionsWarning)
         return None
-
-    if not np.isscalar(threshold):
-        threshold = np.asanyarray(threshold)
-        if data.shape != threshold.shape:
-            msg = ('threshold array must have the same shape as the '
-                   'input data')
-            raise ValueError(msg)
-
-    if border_width is not None:
-        border_width = as_pair('border_width', border_width,
-                               lower_bound=(0, 1), upper_bound=data.shape)
-
-    # Combine the input mask with a mask of NaN pixels. Masked and
-    # NaN pixels are replaced by the minimum finite data value before
-    # peak detection so that they can neither be detected as peaks nor
-    # suppress nearby peaks within the local region.
-    nan_mask = np.isnan(data)
-    if mask is not None:
-        mask = np.asanyarray(mask, dtype=bool)
-        if data.shape != mask.shape:
-            msg = 'data and mask must have the same shape'
-            raise ValueError(msg)
-        mask = mask | nan_mask
-    elif np.any(nan_mask):
-        mask = nan_mask
-
-    if mask is not None and np.any(mask):
-        data = np.copy(data)  # do not mutate the input data
-        data[mask] = nanmin(data)
 
     # peak_goodmask: good pixels are True
     use_min_separation = min_separation is not None and min_separation > 0
@@ -672,8 +678,8 @@ def find_peaks(data, threshold, *, box_size=3, footprint=None, mask=None,
         peak_goodmask = np.logical_and(peak_goodmask, ~mask)
 
     # Exclude peaks that are too close to the border
-    if border_width is not None:
-        ny, nx = border_width
+    if border is not None:
+        ny, nx = border
         if ny > 0:
             peak_goodmask[:ny, :] = False
             peak_goodmask[-ny:, :] = False
@@ -728,7 +734,9 @@ def find_peaks(data, threshold, *, box_size=3, footprint=None, mask=None,
 
     # Perform centroiding
     if centroid_func is not None:
-        # Prevent circular import
+        # photutils.centroids is slow to import because it loads
+        # scipy.optimize and scipy.interpolate, so it is imported only
+        # when needed
         from photutils.centroids import centroid_sources
 
         # When a footprint is provided, derive the centroid box_size

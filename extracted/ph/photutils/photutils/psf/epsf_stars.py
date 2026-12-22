@@ -13,13 +13,21 @@ from astropy.nddata import (NDData, NoOverlapError, PartialOverlapError,
                             StdDevUncertainty)
 from astropy.table import Table
 from astropy.utils.exceptions import AstropyUserWarning
+from astropy.utils.masked import Masked
 
 from photutils.aperture import BoundingBox
-from photutils.psf.utils import _interpolate_missing_data
+from photutils.psf.utils import (_XY_COLNAME_SUFFIXES,
+                                 _interpolate_missing_data,
+                                 _update_colname_docstring)
+from photutils.utils._misc import deepcopy_instance
 from photutils.utils._overlap import overlap_slices
-from photutils.utils._parameters import as_pair
-from photutils.utils._wcs_helpers import (_low_level_wcs,
-                                          _pixel_to_world_radians)
+from photutils.utils._repr import make_repr
+from photutils.utils._validation import (as_pair, mask_nonfinite,
+                                         validate_array, validate_mask)
+from photutils.utils._wcs_helpers import (get_celestial_axis_indices,
+                                          get_low_level_wcs,
+                                          ignore_invalid_wcs,
+                                          pixel_to_world_radians)
 
 __all__ = ['EPSFStar', 'EPSFStars', 'LinkedEPSFStar', 'extract_stars']
 
@@ -38,8 +46,8 @@ class EPSFStar:
         A 2D array of the weights associated with the input ``data``.
         Pixels where ``weights`` is not positive are treated as
         masked. Nonfinite weights are set to zero, and a warning is
-        issued. Pixels where ``data`` is not finite are also masked, and
-        a warning is issued.
+        issued. Pixels where ``data`` is not finite are also masked,
+        and a warning is issued if any of them has a positive weight.
 
     cutout_center : tuple of two floats or `None`, optional
         The ``(x, y)`` position of the star's center with respect to the
@@ -66,9 +74,10 @@ class EPSFStar:
         WCS object of the input cutout ``data`` array. The WCS
         object must support the `astropy shared interface for WCS
         <https://docs.astropy.org/en/stable/wcs/wcsapi.html>`_ (e.g.,
-        `astropy.wcs.WCS`, `gwcs.wcs.WCS`). ``origin`` and ``wcs_large``
-        must both be input for a linked star (a single star extracted
-        from different images).
+        `astropy.wcs.WCS`, `gwcs.wcs.WCS`). The WCS must be a
+        two-dimensional celestial WCS. An invalid WCS is deprecated and
+        is ignored. ``origin`` and ``wcs_large`` must both be input for
+        a linked star (a single star extracted from different images).
 
     id_label : int, str, or `None`, optional
         An optional identification number or label for the star.
@@ -77,22 +86,22 @@ class EPSFStar:
     def __init__(self, data, *, weights=None, cutout_center=None, flux=None,
                  origin=(0, 0), wcs_large=None, id_label=None):
 
+        # Only the low-level WCS interface is used for a linked star.
+        # Remove in 4.0, and validate the wcs instead.
+        wcs_large = ignore_invalid_wcs(wcs_large, high_level=False,
+                                       name='wcs_large')
+
         if isinstance(data, u.Quantity):
             msg = ('data must be a plain ndarray. Quantity inputs are '
                    'not supported')
             raise TypeError(msg)
-        if isinstance(data, np.ma.MaskedArray):
-            msg = ('data must be a plain ndarray. MaskedArray inputs '
+        if isinstance(data, (np.ma.MaskedArray, Masked)):
+            msg = ('data must be a plain ndarray. Masked array inputs '
                    'are not supported. Use the weights keyword to mask '
                    'pixels')
             raise TypeError(msg)
 
-        self._data = np.asanyarray(data)
-
-        # Validate data dimensionality and shape
-        if self._data.ndim != 2:
-            msg = f'Input data must be 2-dimensional, got {self._data.ndim}D'
-            raise ValueError(msg)
+        self._data = validate_array(data, 'data')
         if self._data.size == 0:
             msg = 'Input data cannot be empty'
             raise ValueError(msg)
@@ -101,11 +110,8 @@ class EPSFStar:
 
         # Validate and process weights
         if weights is not None:
-            weights = np.asanyarray(weights)
-            if weights.shape != self._data.shape:
-                msg = (f'Weights shape {weights.shape} must match data shape '
-                       f'{self._data.shape}')
-                raise ValueError(msg)
+            weights = validate_array(weights, 'weights', ndim=None,
+                                     shape=self._data.shape)
 
             # Check for valid weight values
             if not np.all(np.isfinite(weights)):
@@ -122,14 +128,11 @@ class EPSFStar:
         # Create initial mask from weights
         self.mask = (self.weights <= 0.0)
 
-        # Mask out invalid image data and provide informative warning
+        # Mask the nonfinite data values. A warning is emitted only for
+        # those whose weight is positive.
         invalid_data = ~np.isfinite(self._data)
-        if np.any(invalid_data):
-            self.weights[invalid_data] = 0.0
-            self.mask[invalid_data] = True
-            msg = ('Input data array contains invalid data that will be '
-                   'masked.')
-            warnings.warn(msg, AstropyUserWarning)
+        self.mask = mask_nonfinite(self._data, mask=self.mask)
+        self.weights[invalid_data] = 0.0
 
         # Validate origin
         origin = np.asarray(origin)
@@ -189,14 +192,23 @@ class EPSFStar:
         self._fit_error_status = 0  # 0: no error, >0: error during fitting
         self._fit_info = None
 
-    def __array__(self, dtype=None, copy=None):
+    def __repr__(self):
+        params = ('id_label', 'center', 'flux', 'shape')
+        return make_repr(self, params, brackets=True)
+
+    def __deepcopy__(self, memo):
+        # Other threads may add cached properties while the copy runs
+        return deepcopy_instance(self, memo)
+
+    # NumPy calls `obj.__array__(dtype)` positionally with
+    # `np.asarray(obj, dtype=int)`, so dtype must remain a positional
+    # argument.
+    def __array__(self, dtype=None, *, copy=None):
         """
         Array representation of the data array (e.g., for
         matplotlib).
         """
-        if copy is False:
-            return np.asarray(self._data, dtype=dtype)
-        return np.array(self._data, dtype=dtype, copy=True)
+        return np.array(self._data, dtype=dtype, copy=copy)
 
     @property
     def data(self):
@@ -412,6 +424,10 @@ class EPSFStars:
         else:
             raise TypeError(msg)
 
+    def __repr__(self):
+        params = ('n_stars', 'n_all_stars', 'n_good_stars')
+        return make_repr(self, params, brackets=True)
+
     def __len__(self):
         """
         Return the number of stars in this container.
@@ -438,7 +454,10 @@ class EPSFStars:
         """
         yield from self._data
 
-    def __array__(self, dtype=None, copy=None):
+    # NumPy calls `obj.__array__(dtype)` positionally with
+    # `np.asarray(obj, dtype=int)`, so dtype must remain a positional
+    # argument.
+    def __array__(self, dtype=None, *, copy=None):
         """
         Array representation of the star cutout data (e.g., for
         matplotlib).
@@ -461,6 +480,10 @@ class EPSFStars:
         Restore state from pickling.
         """
         self.__dict__ = d
+
+    def __deepcopy__(self, memo):
+        # Other threads may add cached properties while the copy runs
+        return deepcopy_instance(self, memo)
 
     def __getattr__(self, attr):
         """
@@ -621,6 +644,9 @@ class LinkedEPSFStar:
 
         self._data = list(stars_list)
 
+    def __repr__(self):
+        return make_repr(self, ('n_stars', 'n_good_stars'), brackets=True)
+
     def __len__(self):
         """
         Return the number of EPSFStar objects in this linked star.
@@ -775,7 +801,7 @@ class LinkedEPSFStar:
         # vectorize.
         good_stars = self.all_good_stars
         sky_coords = np.rad2deg([
-            _pixel_to_world_radians(star.wcs_large, *star.center)
+            pixel_to_world_radians(star.wcs_large, *star.center)
             for star in good_stars])
 
         # Compute mean sky coordinate using spherical averaging
@@ -851,17 +877,11 @@ def _lonlat_to_pixel(wcs, lon, lat):
     x, y : float
         The pixel coordinates.
     """
-    low_level_wcs = _low_level_wcs(wcs)
-
-    # The second element of each world_axis_object_components entry
-    # is the index of the axis within the sky coordinate, 0 for the
-    # longitude and 1 for the latitude
-    component_indices = [comp[1] for comp
-                         in low_level_wcs.world_axis_object_components]
+    low_level_wcs = get_low_level_wcs(wcs)
     units = low_level_wcs.world_axis_units
     world = [None, None]
-    for component, value in enumerate((lon, lat)):
-        idx = component_indices.index(component)
+    for idx, value in zip(get_celestial_axis_indices(low_level_wcs),
+                          (lon, lat), strict=True):
         world[idx] = value * u.deg.to(units[idx])
     return low_level_wcs.world_to_pixel_values(*world)
 
@@ -980,6 +1000,7 @@ def _validate_nddata_list(data):
     ------
     TypeError
         If any element is not an NDData object.
+
     ValueError
         If any NDData object does not have 2D data.
     """
@@ -1019,6 +1040,61 @@ def _validate_catalog_list(catalogs):
             warnings.warn(msg, AstropyUserWarning)
 
 
+def _find_xy_colnames(catalog):
+    """
+    Find the names of the pixel position columns of a catalog.
+
+    The column names are searched in the priority order that is shared
+    with the PSF photometry classes. If the catalog has a ``skycoord``
+    column, then only the ``x`` and ``y`` columns are used. The x and y
+    column names must have the same suffix.
+
+    Parameters
+    ----------
+    catalog : `~astropy.table.Table`
+        The input catalog.
+
+    Returns
+    -------
+    xy_colnames : tuple of str or `None`
+        The names of the x and y position columns, or `None` if the
+        pixel positions should not be read from the catalog.
+    """
+    colnames = set(catalog.colnames)
+    suffixes = _XY_COLNAME_SUFFIXES
+    if 'skycoord' in colnames:
+        # The pixel columns of a catalog with sky coordinates may be
+        # from a different image, so only the x and y columns are used.
+        suffixes = ('',)
+    for suffix in suffixes:
+        xname = f'x{suffix}'
+        yname = f'y{suffix}'
+        if xname in colnames and yname in colnames:
+            return xname, yname
+    return None
+
+
+def _get_pixel_positions(column):
+    """
+    Get the pixel positions in a catalog column as a float array.
+
+    Parameters
+    ----------
+    column : `~astropy.table.Column` or `~astropy.units.Quantity`
+        The catalog column. Any unit is ignored.
+
+    Returns
+    -------
+    positions : 1D `~numpy.ndarray`
+        The pixel positions. Masked positions are NaN.
+    """
+    values = np.ma.getdata(getattr(column, 'unmasked', column))
+    positions = np.array(values, dtype=float)
+    if (mask := getattr(column, 'mask', None)) is not None:
+        positions[np.broadcast_to(mask, positions.shape)] = np.nan
+    return positions
+
+
 def _validate_coordinate_consistency(data, catalogs):
     """
     Validate coordinate system consistency between data and catalogs.
@@ -1055,23 +1131,31 @@ def _validate_coordinate_consistency(data, catalogs):
     else:
         # Multiple catalogs (or single catalog with single image)
         for i, cat in enumerate(catalogs):
-            has_xy = 'x' in cat.colnames and 'y' in cat.colnames
+            has_xy = _find_xy_colnames(cat) is not None
             has_skycoord = 'skycoord' in cat.colnames
 
             if not has_xy and not has_skycoord:
+                alt_names = ', '.join(f"'x{suffix}'" for suffix
+                                      in _XY_COLNAME_SUFFIXES if suffix)
                 msg = (f'Catalog at index {i} must have either '
-                       "'x' and 'y' columns or a 'skycoord' column.")
+                       "'x' and 'y' columns or a 'skycoord' column. "
+                       f"Alternative names for the 'x' column are {alt_names}"
+                       ", each with a 'y' column of the same suffix.")
                 raise ValueError(msg)
 
-            # If only skycoord is available, ensure the corresponding
-            # NDData object has a WCS
+            # The skycoord column is used unless the catalog also has x
+            # and y columns, so the corresponding NDData object must
+            # have a WCS
             if has_skycoord and not has_xy:
                 data_idx = i if len(data) == len(catalogs) else 0
                 if (data_idx < len(data)
                         and data[data_idx].wcs is None):
-                    msg = (f'When catalog at index {i} contains only skycoord '
-                           'positions, the corresponding image must be an '
-                           'NDData object with a wcs attribute.')
+                    msg = (f"Catalog at index {i} has a 'skycoord' column "
+                           "and no 'x' and 'y' columns, so the "
+                           'corresponding image must be an NDData object '
+                           'with a wcs attribute. Other pixel position '
+                           "columns are not used when a 'skycoord' column "
+                           'is present.')
                     raise ValueError(msg)
 
         if len(data) != len(catalogs):
@@ -1080,6 +1164,7 @@ def _validate_coordinate_consistency(data, catalogs):
             raise ValueError(msg)
 
 
+@_update_colname_docstring
 def extract_stars(data, catalogs, *, size=(11, 11)):
     """
     Extract cutout images centered on stars defined in the input
@@ -1087,8 +1172,9 @@ def extract_stars(data, catalogs, *, size=(11, 11)):
 
     A star is not extracted, and a warning is issued, if its cutout
     bounds lie partially or completely outside the input ``data`` image,
-    if its position or its catalog ``flux`` is not finite, or if its
-    cutout is completely masked and no catalog ``flux`` is given.
+    if its position or its catalog ``flux`` is masked or not finite,
+    or if its cutout is completely masked and no catalog ``flux`` is
+    given.
 
     Parameters
     ----------
@@ -1100,9 +1186,10 @@ def extract_stars(data, catalogs, *, size=(11, 11)):
         A plain array carries no uncertainty or WCS, so its
         stars are given uniform weights and the star positions
         must be in pixel coordinates. If the array is a
-        `~numpy.ma.MaskedArray`, its masked pixels are given zero
-        weight. Use a `~astropy.nddata.NDData` object to input an
-        uncertainty, mask, or WCS.
+        `~numpy.ma.MaskedArray` or an `~astropy.utils.masked.Masked`
+        array, its masked pixels are given zero weight. Use a
+        `~astropy.nddata.NDData` object to input an uncertainty, mask,
+        or WCS.
 
         If an `~astropy.nddata.NDData` object has an ``uncertainty``,
         it is converted to a standard deviation and the weights of
@@ -1119,7 +1206,10 @@ def extract_stars(data, catalogs, *, size=(11, 11)):
         If the input ``catalogs`` contain only the sky coordinates
         (i.e., not the pixel coordinates) of the stars then each image
         must be a `~astropy.nddata.NDData` object with a valid ``wcs``
-        attribute. Any unit of an input `~astropy.units.Quantity` or
+        attribute. A ``wcs`` attribute must be a two-dimensional
+        celestial WCS. An invalid ``wcs`` attribute is deprecated and
+        is ignored if the star positions are given in pixel
+        coordinates. Any unit of an input `~astropy.units.Quantity` or
         `~astropy.nddata.NDData` object is ignored.
 
     catalogs : `~astropy.table.Table`, list of `~astropy.table.Table`
@@ -1140,6 +1230,18 @@ def extract_stars(data, catalogs, *, size=(11, 11)):
         `~astropy.coordinates.SkyCoord` object). If both are specified,
         then the pixel coordinates will be used.
 
+        Other names for the pixel coordinate columns are also
+        recognized, so that the output tables of the star finders and
+        of the PSF photometry classes can be input directly. If a
+        catalog has no ``skycoord`` column, then the pixel coordinates
+        are read from the first available pair of x and y columns. The
+        allowed ``x`` column names, in priority order, are (same suffix
+        for ``y``):
+        <x_colnames>
+        If a catalog has a ``skycoord`` column, then only the ``x`` and
+        ``y`` columns are read as pixel coordinates, because the other
+        pixel coordinate columns may be from a different image.
+
         If a single source catalog is input with multiple
         `~astropy.nddata.NDData` objects, then these sources will be
         extracted from every 2D image in the input ``data``. In this
@@ -1147,7 +1249,7 @@ def extract_stars(data, catalogs, *, size=(11, 11)):
         a `~astropy.coordinates.SkyCoord` object contained in a column
         called ``skycoord``. Each `~astropy.nddata.NDData` object in the
         input ``data`` must also have a valid ``wcs`` attribute. Pixel
-        coordinates (in ``x`` and ``y`` columns) will be ignored.
+        coordinate columns will be ignored.
 
         Optionally, each catalog may also contain an ``id`` column
         representing the ID/name of stars. If this column is not
@@ -1181,7 +1283,7 @@ def extract_stars(data, catalogs, *, size=(11, 11)):
     _validate_nddata_list(data)
     _validate_catalog_list(catalogs)
     _validate_coordinate_consistency(data, catalogs)
-    size = as_pair('size', size, lower_bound=(3, 1), check_odd=True)
+    size = as_pair('size', size, minimum=3, check_odd=True)
 
     if len(catalogs) == 1:  # may include linked stars
         stars_out, n_overlap_failed = _extract_linked_stars(
@@ -1215,8 +1317,9 @@ def _extract_linked_stars(data, catalog, size):
         ``data``. If there is more than one image, the center of
         each source must be defined in sky coordinates (in a
         ``skycoord`` column containing a `~astropy.coordinates.SkyCoord`
-        object). For a single image, pixel coordinates (in ``x`` and
-        ``y`` columns) are used if present.
+        object). For a single image, pixel coordinates (in a pair of
+        the x and y columns recognized by `extract_stars`) are used if
+        present.
 
     size : int or array_like (int)
         The extraction box size along each axis. If ``size`` is a scalar
@@ -1283,9 +1386,10 @@ def _extract_unlinked_stars(data, catalogs, size):
         input ``data``. Each catalog corresponds to the list of
         `~astropy.nddata.NDData` objects input in ``data`` (i.e., a
         separate source catalog for each 2D image). The center of each
-        source can be defined either in pixel coordinates (in ``x`` and
-        ``y`` columns) or sky coordinates (in a ``skycoord`` column
-        containing a `~astropy.coordinates.SkyCoord` object).
+        source can be defined either in pixel coordinates (in a pair
+        of the x and y columns recognized by `extract_stars`) or sky
+        coordinates (in a ``skycoord`` column containing a
+        `~astropy.coordinates.SkyCoord` object).
 
     size : int or array_like (int)
         The extraction box size along each axis. If ``size`` is a scalar
@@ -1332,11 +1436,11 @@ def _extract_stars(data, catalog, *, size=(11, 11), use_xy=True):
     catalog : `~astropy.table.Table`
         A single catalog of sources to be extracted from the
         input ``data``. The center of each source can be defined
-        either in pixel coordinates (in ``x`` and ``y`` columns)
-        or sky coordinates (in a ``skycoord`` column containing a
-        `~astropy.coordinates.SkyCoord` object). If both are specified,
-        then the value of the ``use_xy`` keyword determines which
-        coordinates will be used.
+        either in pixel coordinates (in a pair of the x and y columns
+        recognized by `extract_stars`) or sky coordinates (in a
+        ``skycoord`` column containing a `~astropy.coordinates.SkyCoord`
+        object). If both are specified, then the value of the ``use_xy``
+        keyword determines which coordinates will be used.
 
     size : int or array_like (int), optional
         The extraction box size along each axis. If ``size`` is a scalar
@@ -1345,9 +1449,9 @@ def _extract_stars(data, catalog, *, size=(11, 11), use_xy=True):
         have odd values and be greater than or equal to 3 for both axes.
 
     use_xy : bool, optional
-        Whether to use the ``x`` and ``y`` pixel positions when both
-        pixel and sky coordinates are present in the input catalog
-        table. If `False` then sky coordinates are used instead of pixel
+        Whether to use the pixel position columns when both pixel
+        and sky coordinates are present in the input catalog table. If
+        `False` then sky coordinates are used instead of pixel
         coordinates (e.g., for linked stars). The default is `True`.
 
     Returns
@@ -1361,11 +1465,18 @@ def _extract_stars(data, catalog, *, size=(11, 11), use_xy=True):
         region extended beyond the input image.
     """
     colnames = catalog.colnames
-    if ('x' not in colnames or 'y' not in colnames) or not use_xy:
-        xcenters, ycenters = data.wcs.world_to_pixel(catalog['skycoord'])
+    xy_colnames = _find_xy_colnames(catalog) if use_xy else None
+
+    # Remove in 4.0, and validate the wcs in _validate_nddata_list
+    # instead. An invalid wcs is ignored unless the star positions are
+    # given in sky coordinates.
+    wcs = ignore_invalid_wcs(data.wcs, required=xy_colnames is None)
+
+    if xy_colnames is None:
+        xcenters, ycenters = wcs.world_to_pixel(catalog['skycoord'])
     else:
-        xcenters = np.asarray(catalog['x'])
-        ycenters = np.asarray(catalog['y'])
+        xcenters = _get_pixel_positions(catalog[xy_colnames[0]])
+        ycenters = _get_pixel_positions(catalog[xy_colnames[1]])
 
     if 'id' in colnames:
         ids = catalog['id']
@@ -1377,9 +1488,7 @@ def _extract_stars(data, catalog, *, size=(11, 11), use_xy=True):
     # Prepare uncertainty handling - defer weight array creation
     # until we know which cutouts we need
     uncertainty_info = _prepare_uncertainty_info(data)
-    data_mask = data.mask  # Cache mask reference
-    if data_mask is np.ma.nomask:
-        data_mask = None
+    data_mask = validate_mask(data.mask)
 
     stars = []
     n_nonfinite_weights = 0
@@ -1432,7 +1541,11 @@ def _extract_stars(data, catalog, *, size=(11, 11), use_xy=True):
                                         category=AstropyUserWarning)
                 star = EPSFStar(data_cutout, weights=weights_cutout,
                                 cutout_center=cutout_center, origin=origin,
-                                wcs_large=data.wcs, id_label=ids[i], flux=flux)
+                                id_label=ids[i], flux=flux)
+
+            # The WCS was validated above, so it is set directly to
+            # avoid validating it again for every star.
+            star.wcs_large = wcs
             stars.append(star)
 
             # Track stars with all-zero data
@@ -1446,13 +1559,15 @@ def _extract_stars(data, catalog, *, size=(11, 11), use_xy=True):
     # Emit consolidated warning for nonfinite positions
     if n_nonfinite_positions > 0:
         msg = (f'{n_nonfinite_positions} star(s) were not extracted '
-               'because their (x, y) positions were not finite.')
+               'because their (x, y) positions were masked or not '
+               'finite.')
         warnings.warn(msg, AstropyUserWarning)
 
     # Emit consolidated warning for nonfinite catalog fluxes
     if n_nonfinite_fluxes > 0:
         msg = (f'{n_nonfinite_fluxes} star(s) were not extracted '
-               'because their catalog flux values were not finite.')
+               'because their catalog flux values were masked or not '
+               'finite.')
         warnings.warn(msg, AstropyUserWarning)
 
     # Emit consolidated warning for nonfinite weights
@@ -1498,12 +1613,14 @@ def _prepare_uncertainty_info(data):
     -------
     info : dict
         A dictionary with keys:
+
         - 'type' : str
-            One of 'none', 'weights', or 'uncertainty'.
+          One of 'none', 'weights', or 'uncertainty'.
+
         - 'array' : `~numpy.ndarray` (only if type='weights' or
-            type='uncertainty')
-            The weight array (type='weights') or the standard
-            deviation array (type='uncertainty') from the input data.
+          type='uncertainty')
+          The weight array (type='weights') or the standard
+          deviation array (type='uncertainty') from the input data.
     """
     if data.uncertainty is None:
         return {'type': 'none'}

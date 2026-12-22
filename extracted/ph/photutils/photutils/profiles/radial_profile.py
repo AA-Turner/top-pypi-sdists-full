@@ -12,6 +12,7 @@ from astropy.modeling.models import Gaussian1D, Moffat1D
 from astropy.stats import gaussian_sigma_to_fwhm
 from astropy.utils.exceptions import AstropyUserWarning
 
+from photutils.aperture import CircularAnnulus, CircularAperture
 from photutils.aperture.core import _update_method_subpixels_docstring
 from photutils.profiles.core import ProfileBase
 
@@ -36,10 +37,13 @@ class RadialProfile(ProfileBase):
 
     Parameters
     ----------
-    data : 2D `~numpy.ndarray` or `~astropy.units.Quantity`
+    data : 2D `~numpy.ndarray`, `~numpy.ma.MaskedArray`, \
+            `~astropy.utils.masked.Masked`, or `~astropy.units.Quantity`
         The 2D data array. The data should be background-subtracted.
         Nonfinite values (e.g., NaN or inf) in the ``data`` or
-        ``error`` array are automatically masked.
+        ``error`` array are automatically masked. If ``data`` is a
+        `~numpy.ma.MaskedArray` or an `~astropy.utils.masked.Masked`
+        array, its mask is combined with the input ``mask``.
 
     xycen : tuple of 2 floats
         The ``(x, y)`` pixel coordinate of the source center.
@@ -71,7 +75,8 @@ class RadialProfile(ProfileBase):
     Raises
     ------
     TypeError
-        If ``radii`` is a `~astropy.units.Quantity`.
+        If ``radii`` is a `~astropy.units.Quantity` or if ``mask`` is not
+        a boolean array.
 
     ValueError
         If ``data`` is not a 2D array, if ``radii`` is not a 1D array
@@ -104,7 +109,7 @@ class RadialProfile(ProfileBase):
     >>> import numpy as np
     >>> from astropy.modeling.models import Gaussian2D
     >>> from photutils.centroids import centroid_2dg
-    >>> from photutils.datasets import make_noise_image
+    >>> from photutils.simulation import make_gaussian_noise
     >>> from photutils.profiles import RadialProfile
 
     Create an artificial single source. Note that this image does not
@@ -114,7 +119,8 @@ class RadialProfile(ProfileBase):
     >>> yy, xx = np.mgrid[0:100, 0:100]
     >>> data = gmodel(xx, yy)
     >>> bkg_sig = 2.1
-    >>> noise = make_noise_image(data.shape, mean=0., stddev=bkg_sig, seed=0)
+    >>> noise = make_gaussian_noise(data.shape, mean=0., sigma=bkg_sig,
+    ...                             rng=0)
     >>> data += noise
     >>> error = np.zeros_like(data) + bkg_sig
 
@@ -149,9 +155,8 @@ class RadialProfile(ProfileBase):
         import matplotlib.pyplot as plt
         import numpy as np
         from astropy.modeling.models import Gaussian2D
-
         from photutils.centroids import centroid_2dg
-        from photutils.datasets import make_noise_image
+        from photutils.simulation import make_gaussian_noise
         from photutils.profiles import RadialProfile
 
         # Create an artificial single source
@@ -159,7 +164,8 @@ class RadialProfile(ProfileBase):
         yy, xx = np.mgrid[0:100, 0:100]
         data = gmodel(xx, yy)
         bkg_sig = 2.1
-        noise = make_noise_image(data.shape, mean=0., stddev=bkg_sig, seed=0)
+        noise = make_gaussian_noise(data.shape, mean=0., sigma=bkg_sig,
+                                    rng=0)
         data += noise
         error = np.zeros_like(data) + bkg_sig
 
@@ -183,9 +189,8 @@ class RadialProfile(ProfileBase):
         import matplotlib.pyplot as plt
         import numpy as np
         from astropy.modeling.models import Gaussian2D
-
         from photutils.centroids import centroid_2dg
-        from photutils.datasets import make_noise_image
+        from photutils.simulation import make_gaussian_noise
         from photutils.profiles import RadialProfile
 
         # Create an artificial single source
@@ -193,7 +198,8 @@ class RadialProfile(ProfileBase):
         yy, xx = np.mgrid[0:100, 0:100]
         data = gmodel(xx, yy)
         bkg_sig = 2.1
-        noise = make_noise_image(data.shape, mean=0., stddev=bkg_sig, seed=0)
+        noise = make_gaussian_noise(data.shape, mean=0., sigma=bkg_sig,
+                                    rng=0)
         data += noise
         error = np.zeros_like(data) + bkg_sig
 
@@ -218,9 +224,8 @@ class RadialProfile(ProfileBase):
         import numpy as np
         from astropy.modeling.models import Gaussian2D
         from astropy.visualization import simple_norm
-
         from photutils.centroids import centroid_2dg
-        from photutils.datasets import make_noise_image
+        from photutils.simulation import make_gaussian_noise
         from photutils.profiles import RadialProfile
 
         # Create an artificial single source
@@ -228,7 +233,8 @@ class RadialProfile(ProfileBase):
         yy, xx = np.mgrid[0:100, 0:100]
         data = gmodel(xx, yy)
         bkg_sig = 2.1
-        noise = make_noise_image(data.shape, mean=0., stddev=bkg_sig, seed=0)
+        noise = make_gaussian_noise(data.shape, mean=0., sigma=bkg_sig,
+                                    rng=0)
         data += noise
         error = np.zeros_like(data) + bkg_sig
 
@@ -265,9 +271,8 @@ class RadialProfile(ProfileBase):
         import matplotlib.pyplot as plt
         import numpy as np
         from astropy.modeling.models import Gaussian2D
-
         from photutils.centroids import centroid_2dg
-        from photutils.datasets import make_noise_image
+        from photutils.simulation import make_gaussian_noise
         from photutils.profiles import RadialProfile
 
         # Create an artificial single source
@@ -275,7 +280,8 @@ class RadialProfile(ProfileBase):
         yy, xx = np.mgrid[0:100, 0:100]
         data = gmodel(xx, yy)
         bkg_sig = 2.1
-        noise = make_noise_image(data.shape, mean=0., stddev=bkg_sig, seed=0)
+        noise = make_gaussian_noise(data.shape, mean=0., sigma=bkg_sig,
+                                    rng=0)
         data += noise
         error = np.zeros_like(data) + bkg_sig
 
@@ -326,9 +332,6 @@ class RadialProfile(ProfileBase):
         will be a `~photutils.aperture.CircularAperture` with radius
         equal to ``radii[1]``.
         """
-        # Prevent circular imports
-        from photutils.aperture import CircularAnnulus, CircularAperture
-
         apertures = []
         for i in range(len(self.radii) - 1):
             try:

@@ -16,18 +16,20 @@ from astropy.table import Table
 from astropy.utils.exceptions import AstropyUserWarning
 from numpy.testing import assert_allclose, assert_array_equal
 
+import photutils.psf as psf_mod
+import photutils.psf.epsf_builder as epsf_builder_mod
 from photutils.centroids import (centroid_1dg, centroid_2dg, centroid_com,
                                  centroid_quadratic, centroid_symmetry)
-from photutils.datasets import make_model_image
 from photutils.psf import (CircularGaussianPRF, EPSFBuilder, EPSFBuildResults,
                            EPSFFitter, EPSFStar, EPSFStars, ImagePSF,
-                           extract_stars, make_psf_model_image)
+                           extract_stars, image_models)
 from photutils.psf.epsf_builder import (_alias_filter_band,
                                         _CoordinateTransformer, _EPSFValidator,
                                         _measure_fwhm, _ProgressReporter,
                                         _SmoothingKernel,
                                         _suppress_alias_modes)
 from photutils.psf.epsf_stars import LinkedEPSFStar
+from photutils.simulation import Uniform, make_image, make_random_image
 from photutils.utils._optional_deps import HAS_MATPLOTLIB, HAS_TQDM
 from photutils.utils.exceptions import PhotutilsDeprecationWarning
 
@@ -42,16 +44,15 @@ def epsf_test_data():
     model_shape = (9, 9)
     n_sources = 100
     shape = (750, 750)
-    data, true_params = make_psf_model_image(shape, psf_model, n_sources,
-                                             model_shape=model_shape,
-                                             flux=(500, 700),
-                                             min_separation=25,
-                                             border_size=25, seed=0)
+    data, true_params = make_random_image(
+        shape, psf_model, n_sources,
+        params={'flux': Uniform(500, 700)},
+        model_shape=model_shape, min_separation=25, border=25, rng=0)
 
     nddata = NDData(data)
     init_stars = Table()
-    init_stars['x'] = true_params['x_0']
-    init_stars['y'] = true_params['y_0']
+    init_stars['x'] = true_params['x']
+    init_stars['y'] = true_params['y']
 
     return {
         'fwhm': fwhm,
@@ -94,6 +95,8 @@ class _MockWCS:
     Mock WCS with an identity pixel-to-world transform.
     """
 
+    pixel_n_dim = 2
+    world_n_dim = 2
     world_axis_units = ('deg', 'deg')
     world_axis_object_components = (('celestial', 0, 'spherical.lon.degree'),
                                     ('celestial', 1, 'spherical.lat.degree'))
@@ -279,12 +282,12 @@ class TestEPSFValidator:
         """
         Test oversampling validation with zero values.
         """
-        match = 'oversampling must be > 0'
+        match = 'oversampling must be >= 1'
         with pytest.raises(ValueError, match=match):
             _EPSFValidator.validate_oversampling((0, 2))
 
         match = ('test_context: Invalid oversampling parameter - '
-                 'oversampling must be > 0')
+                 'oversampling must be >= 1')
         with pytest.raises(ValueError, match=match):
             _EPSFValidator.validate_oversampling((0, 2),
                                                  context='test_context')
@@ -413,7 +416,7 @@ class TestEPSFValidator:
         # Create star with all NaN data - need to provide explicit flux
         # since flux estimation would fail with all NaN data
         data = np.full((5, 5), np.nan)
-        match = 'Input data array contains invalid data that will be masked'
+        match = 'Input data contains nonfinite values'
         with pytest.warns(AstropyUserWarning, match=match):
             star = EPSFStar(data, cutout_center=(2, 2), flux=1.0)
 
@@ -545,20 +548,19 @@ class TestEPSFValidator:
         """
         Test validate_center_accuracy with invalid type.
         """
-        match = 'center_accuracy must be a number'
-        with pytest.raises(TypeError, match=match):
-            _EPSFValidator.validate_center_accuracy('0.001')
+        match = 'center_accuracy must be a real number'
+        for value in ('0.001', True):
+            with pytest.raises(TypeError, match=match):
+                _EPSFValidator.validate_center_accuracy(value)
 
     def test_validate_center_accuracy_non_positive(self):
         """
         Test validate_center_accuracy with nonpositive values.
         """
-        match = 'center_accuracy must be positive'
-        with pytest.raises(ValueError, match=match):
-            _EPSFValidator.validate_center_accuracy(0.0)
-
-        with pytest.raises(ValueError, match=match):
-            _EPSFValidator.validate_center_accuracy(-0.001)
+        match = 'center_accuracy must be a finite positive number'
+        for value in (0.0, -0.001, np.nan, np.inf):
+            with pytest.raises(ValueError, match=match):
+                _EPSFValidator.validate_center_accuracy(value)
 
     def test_validate_center_accuracy_too_large(self):
         """
@@ -592,7 +594,7 @@ class TestEPSFValidator:
         """
         Test validate_maxiters with nonpositive values.
         """
-        match = 'maxiters must be a positive number'
+        match = 'maxiters must be a positive integer'
         with pytest.raises(ValueError, match=match):
             _EPSFValidator.validate_maxiters(0)
 
@@ -854,16 +856,13 @@ class TestEPSFBuildResults:
         """
         Test that the old EPSFBuildResult name is a deprecated alias.
         """
-        from photutils import psf
-        from photutils.psf import epsf_builder
-
-        match = 'EPSFBuildResult is deprecated'
+        match = 'EPSFBuildResult was deprecated in version 3.1'
         with pytest.warns(PhotutilsDeprecationWarning, match=match):
-            cls = psf.EPSFBuildResult
+            cls = psf_mod.EPSFBuildResult
         assert cls is EPSFBuildResults
 
         with pytest.warns(PhotutilsDeprecationWarning, match=match):
-            cls = epsf_builder.EPSFBuildResult
+            cls = epsf_builder_mod.EPSFBuildResult
         assert cls is EPSFBuildResults
 
 
@@ -879,7 +878,7 @@ class TestEPSFFitter:
         """
         Test that EPSFFitter emits a deprecation warning.
         """
-        match = 'EPSFFitter is deprecated'
+        match = 'EPSFFitter was deprecated in version 3.0'
         with pytest.warns(PhotutilsDeprecationWarning, match=match):
             EPSFFitter()
 
@@ -1209,7 +1208,7 @@ class TestEPSFFitter:
         from the fit instead of raising a fitter error.
         """
         nddata, (xtrue, ytrue) = _insert_nan_near_star(epsf_test_data)
-        match = 'Input data array contains invalid data'
+        match = 'Input data contains nonfinite values'
         with pytest.warns(AstropyUserWarning, match=match):
             stars = extract_stars(nddata, epsf_test_data['init_stars'][:4],
                                   size=11)
@@ -1251,6 +1250,32 @@ class TestEPSFBuilder:
     """
     Tests for the EPSFBuilder class.
     """
+
+    def test_repr(self):
+        """
+        Test that the repr shows the constructor parameters.
+        """
+        builder = EPSFBuilder(oversampling=2, center_accuracy=0.002,
+                              recentering_func=centroid_com,
+                              progress_bar=False)
+        expected = ('EPSFBuilder(oversampling=[2, 2], shape=None, '
+                    "smoothing_kernel='auto', alias_passband='auto', "
+                    'sigma_clip=SigmaClip(sigma=3.0, sigma_lower=3.0, '
+                    "sigma_upper=3.0, maxiters=10, cenfunc='median', "
+                    "stdfunc='std', grow=False), "
+                    'recentering_func=centroid_com, '
+                    'recentering_boxsize=[5, 5], recentering_maxiters=20, '
+                    'center_accuracy=0.002, converged_fraction=0.95, '
+                    "fitter=<TRFLSQFitter>, fit_shape='auto', "
+                    'fitter_maxiters=100, constrain_fluxes=True, '
+                    'maxiters=10, refinement_iters=5, wing_smoothing=True, '
+                    'progress_bar=False)')
+        assert repr(builder) == expected
+
+        # The input center_accuracy is shown even if its square
+        # underflows.
+        builder = EPSFBuilder(center_accuracy=1e-170, progress_bar=False)
+        assert 'center_accuracy=1e-170,' in repr(builder)
 
     @pytest.mark.parametrize('extract_shape', [(25, 25), (19, 25), (25, 19)])
     def test_build(self, epsf_test_data, extract_shape):
@@ -1304,20 +1329,20 @@ class TestEPSFBuilder:
         with pytest.raises(ValueError, match=match):
             EPSFBuilder(oversampling=None)
 
-        match = 'oversampling must be > 0'
+        match = 'oversampling must be >= 1'
         with pytest.raises(ValueError, match=match):
             EPSFBuilder(oversampling=-1)
 
-        match = 'maxiters must be a positive number'
+        match = 'maxiters must be a positive integer'
         with pytest.raises(ValueError, match=match):
             EPSFBuilder(maxiters=-1)
 
-        match = 'oversampling must be > 0'
+        match = 'oversampling must be >= 1'
         with pytest.raises(ValueError, match=match):
             EPSFBuilder(oversampling=[-1, 4])
 
         for sigma_clip in [[], 'a']:
-            match = 'sigma_clip must be an astropy.stats.SigmaClip instance'
+            match = 'sigma_clip must be an astropy SigmaClip instance'
             with pytest.raises(TypeError, match=match):
                 EPSFBuilder(sigma_clip=sigma_clip)
 
@@ -1374,7 +1399,8 @@ class TestEPSFBuilder:
         """
         epsf_fitter = _make_epsf_fitter(fit_boxsize=7)
 
-        match = 'Passing an EPSFFitter instance'
+        match = ('Passing an EPSFFitter instance to EPSFBuilder was '
+                 'deprecated in version 3.0')
         with pytest.warns(PhotutilsDeprecationWarning, match=match):
             builder = EPSFBuilder(fitter=epsf_fitter, maxiters=3)
 
@@ -1448,6 +1474,7 @@ class TestEPSFBuilder:
         oversampling factors.
 
         The ePSF shape should be:
+
         - star_size * oversampling for each dimension
         - Then ensure odd dimensions (add 1 if even)
         """
@@ -1546,22 +1573,21 @@ class TestEPSFBuilder:
         centroid_symmetry.
         """
         model = CircularGaussianPRF(fwhm=1.5)
-        data, params = make_psf_model_image((200, 200), model, 36,
-                                            model_shape=(11, 11),
-                                            flux=(5000, 20000),
-                                            min_separation=20,
-                                            border_size=15, seed=0)
+        data, params = make_random_image(
+            (200, 200), model, 36,
+            params={'flux': Uniform(5000, 20000)},
+            model_shape=(11, 11), min_separation=20, border=15, rng=0)
         init_stars = Table()
-        init_stars['x'] = params['x_0'] + 1.5
-        init_stars['y'] = params['y_0'] - 1.5
+        init_stars['x'] = params['x'] + 1.5
+        init_stars['y'] = params['y'] - 1.5
         stars = extract_stars(NDData(data), init_stars, size=15)
         builder = EPSFBuilder(oversampling=oversampling, progress_bar=False)
         result = builder(stars)
 
         assert result.n_excluded_stars == 0
         centers = result.fitted_stars.center_flat
-        assert_allclose(centers[:, 0], params['x_0'], atol=0.02)
-        assert_allclose(centers[:, 1], params['y_0'], atol=0.02)
+        assert_allclose(centers[:, 0], params['x'], atol=0.02)
+        assert_allclose(centers[:, 1], params['y'], atol=0.02)
 
     def test_center_asymmetry_small_epsf(self, epsf_test_data):
         """
@@ -1606,8 +1632,8 @@ class TestEPSFBuilder:
         params['x_0'] = xgrid.ravel() + rng.uniform(-0.5, 0.5, n_stars)
         params['y_0'] = ygrid.ravel() + rng.uniform(-0.5, 0.5, n_stars)
         params['flux'] = rng.uniform(5000, 20000, n_stars)
-        data = make_model_image((315, 315), psf_model, params,
-                                model_shape=(21, 21))
+        data = make_image((315, 315), psf_model, params,
+                          model_shape=(21, 21))
         init_stars = Table()
         init_stars['x'] = params['x_0']
         init_stars['y'] = params['y_0']
@@ -1780,7 +1806,7 @@ class TestEPSFBuilder:
         deprecated.
         """
         builder = EPSFBuilder(maxiters=1, progress_bar=False)
-        match = 'The coord_transformer attribute is deprecated'
+        match = 'The coord_transformer attribute was deprecated in version 3.1'
         with pytest.warns(PhotutilsDeprecationWarning, match=match):
             transformer = builder.coord_transformer
         assert transformer is builder._coord_transformer
@@ -1858,7 +1884,7 @@ class TestEPSFBuilder:
         excluded from subsequent iterations.
         """
         tbl = epsf_test_data['init_stars'][:5].copy()
-        tbl['x'][0] = 465
+        tbl['x'][0] = 464
         tbl['y'][0] = 30
         stars = extract_stars(epsf_test_data['nddata'], tbl, size=11)
 
@@ -1882,7 +1908,7 @@ class TestEPSFBuilder:
         default (None) and string star id labels.
         """
         tbl = epsf_test_data['init_stars'][:5].copy()
-        tbl['x'][0] = 465
+        tbl['x'][0] = 464
         tbl['y'][0] = 30
         stars = extract_stars(epsf_test_data['nddata'], tbl, size=11)
         for star in stars.all_stars:
@@ -1903,7 +1929,7 @@ class TestEPSFBuilder:
         excluded (after more than 3 iterations of failure).
         """
         tbl = epsf_test_data['init_stars'][:5].copy()
-        tbl['x'][0] = 465
+        tbl['x'][0] = 464
         tbl['y'][0] = 30
         stars = extract_stars(epsf_test_data['nddata'], tbl, size=11)
 
@@ -1953,13 +1979,14 @@ class TestEPSFBuilder:
         Test _process_iteration marks stars excluded after iter > 3.
 
         This test covers both types of fit failures:
+
         1. Fitting region extends beyond cutout (status=1)
         2. Fit did not converge due to invalid ierr (status=2)
         """
         # Create stars with one positioned near corner to cause overlap
         # error
         tbl = epsf_test_data['init_stars'][:5].copy()
-        tbl['x'][0] = 465  # Position near corner to cause overlap error
+        tbl['x'][0] = 464  # Position near corner to cause overlap error
         tbl['y'][0] = 30
         stars = extract_stars(epsf_test_data['nddata'], tbl, size=11)
 
@@ -2092,7 +2119,7 @@ class TestEPSFBuilder:
         # excluded after repeated fit failures (same setup as
         # test_star_exclusion).
         tbl = epsf_test_data['init_stars'][:5].copy()
-        tbl['x'][0] = 465
+        tbl['x'][0] = 464
         tbl['y'][0] = 30
         stars = extract_stars(epsf_test_data['nddata'], tbl, size=11)
 
@@ -2123,6 +2150,8 @@ class TestEPSFBuilder:
         assert result.epsf is not None
         assert result.epsf.data.shape == (11, 11)
 
+    @pytest.mark.thread_unsafe(
+        reason='unittest.mock.patch affects all threads')
     def test_recenter_shift_increase(self, epsf_test_data):
         """
         Test early exit in _find_epsf_center when shift increases.
@@ -2210,6 +2239,27 @@ class TestEPSFBuilder:
         assert len(cutout_shapes) >= 1
         assert cutout_shapes[0] == expected_box
 
+    def test_find_epsf_center_center_accuracy(self, epsf_test_data):
+        """
+        Test that the recentering stops once the shift is smaller than
+        the input center_accuracy.
+        """
+        stars = extract_stars(epsf_test_data['nddata'],
+                              epsf_test_data['init_stars'][:5], size=11)
+        builder = EPSFBuilder(oversampling=1, maxiters=2, progress_bar=False)
+        epsf, _ = builder(stars)
+
+        n_calls = []
+
+        def offset_centroid(data, *, mask=None):  # noqa: ARG001
+            n_calls.append(1)
+            cy, cx = (np.array(data.shape) - 1) / 2.0
+            return (cx + 0.5, cy + 0.5)
+
+        builder._find_epsf_center(epsf, centroid_func=offset_centroid,
+                                  maxiters=10, center_accuracy=10.0)
+        assert len(n_calls) == 1
+
     def test_recentering_boxsize_is_in_star_space(self, epsf_test_data):
         """
         Test that recentering_boxsize operates in the input star pixel
@@ -2259,7 +2309,7 @@ class TestEPSFBuilder:
         sources['y_0'] = [25]
         sources['fwhm'] = [fwhm]
 
-        data = make_model_image(shape, psf_model, sources)
+        data = make_image(shape, psf_model, sources)
         nddata = NDData(data=data)
 
         stars_tbl = Table()
@@ -2428,7 +2478,7 @@ class TestEPSFBuilder:
         fitter.
         """
         nddata, (xtrue, ytrue) = _insert_nan_near_star(epsf_test_data)
-        match = 'Input data array contains invalid data'
+        match = 'Input data contains nonfinite values'
         with pytest.warns(AstropyUserWarning, match=match):
             stars = extract_stars(nddata, epsf_test_data['init_stars'][:25],
                                   size=25)
@@ -2561,7 +2611,7 @@ class TestEPSFBuilder:
 
         psf_model = CircularGaussianPRF(fwhm=fwhm)
         shape = (size, size)
-        data = make_model_image(shape, psf_model, sources)
+        data = make_image(shape, psf_model, sources)
         nddata = NDData(data=data)
         stars_tbl = Table()
         stars_tbl['x'] = sources['x_0']
@@ -2694,7 +2744,8 @@ class TestEPSFBuilder:
             def __init__(self):
                 self.fit_info = {'ierr': 1}
 
-            def __call__(self, model, x, y, z, maxiter=None):  # noqa: ARG002
+            def __call__(self, model, x, y, z, *,  # noqa: ARG002
+                         maxiter=None):  # noqa: ARG002
                 return model
 
         no_weights_fitter = NoWeightsFitter()
@@ -3069,12 +3120,12 @@ def test_invalid_fit_shape_string(value):
                           (2.5, TypeError), (True, TypeError),
                           ('5', TypeError), (None, TypeError)])
 def test_invalid_recentering_maxiters(value, error):
-    match = 'recentering_maxiters must be a strictly-positive integer'
+    match = 'recentering_maxiters must be (a positive|an) integer'
     with pytest.raises(error, match=match):
         EPSFBuilder(recentering_maxiters=value)
 
 
-def _make_heterogeneous_stars(seed=0, n_side=14):
+def _make_heterogeneous_stars(*, seed=0, n_side=14):
     """
     Make a star sample that mimics nonideal data.
 
@@ -3306,16 +3357,14 @@ def test_alias_passband(monkeypatch, alias_passband, expected):
     The ``alias_passband`` keyword sets the passband of the alias
     low-pass filter, and `None` turns the filter off.
     """
-    from photutils.psf import epsf_builder
-
     calls = []
-    original = epsf_builder._suppress_alias_modes
+    original = epsf_builder_mod._suppress_alias_modes
 
     def recorder(data, oversampling, **kwargs):
         calls.append(kwargs.get('nu_pass'))
         return original(data, oversampling, **kwargs)
 
-    monkeypatch.setattr(epsf_builder, '_suppress_alias_modes', recorder)
+    monkeypatch.setattr(epsf_builder_mod, '_suppress_alias_modes', recorder)
 
     data = _make_gaussian_star_data()
     stars = EPSFStars([EPSFStar(data, cutout_center=(5.25, 5.25))])
@@ -3348,7 +3397,7 @@ def test_alias_passband_changes_epsf():
                           (True, TypeError), ('auto', TypeError),
                           (None, TypeError)])
 def test_invalid_refinement_iters(value, error):
-    match = 'refinement_iters must be a nonnegative integer'
+    match = 'refinement_iters must be (a nonnegative|an) integer'
     with pytest.raises(error, match=match):
         EPSFBuilder(refinement_iters=value)
 
@@ -3400,10 +3449,8 @@ def test_refinement_steps(monkeypatch):
     then refit. The refinement is skipped without the alias filter and for
     an oversampling factor less than 4.
     """
-    from photutils.psf import epsf_builder
-
     refine_flags = []
-    original = epsf_builder._suppress_alias_modes
+    original = epsf_builder_mod._suppress_alias_modes
 
     def recorder(data, oversampling, **kwargs):
         # Only the refinement filter has a stopband above one cycle
@@ -3411,7 +3458,7 @@ def test_refinement_steps(monkeypatch):
         refine_flags.append(max(kwargs['nu_stop']) > 1.0)
         return original(data, oversampling, **kwargs)
 
-    monkeypatch.setattr(epsf_builder, '_suppress_alias_modes', recorder)
+    monkeypatch.setattr(epsf_builder_mod, '_suppress_alias_modes', recorder)
 
     data = _make_gaussian_star_data()
     stars = EPSFStars([EPSFStar(data, cutout_center=(5.25, 5.25))])
@@ -3601,8 +3648,6 @@ def test_refinement_progress_bar(epsf_test_data, monkeypatch):
     starts after the progress bar of the building iterations is
     finished.
     """
-    from photutils.psf import epsf_builder
-
     bars = []
 
     class Bar:
@@ -3629,7 +3674,7 @@ def test_refinement_progress_bar(epsf_test_data, monkeypatch):
         bars.append(Bar(total, desc))
         return bars[-1]
 
-    monkeypatch.setattr(epsf_builder, 'add_progress_bar', add_progress_bar)
+    monkeypatch.setattr(epsf_builder_mod, 'add_progress_bar', add_progress_bar)
     stars = extract_stars(epsf_test_data['nddata'],
                           epsf_test_data['init_stars'][:10], size=11)
 
@@ -3664,10 +3709,11 @@ class TestIterationHistory:
     @classmethod
     def stars(cls):
         psf_model = CircularGaussianPRF(flux=1, fwhm=2.7)
-        data, params = make_psf_model_image(
-            (400, 400), psf_model, 30, model_shape=(9, 9),
-            flux=(500, 700), min_separation=25, border_size=25, seed=0)
-        tbl = Table({'x': params['x_0'], 'y': params['y_0']})
+        data, params = make_random_image(
+            (400, 400), psf_model, 30,
+            params={'flux': Uniform(500, 700)},
+            model_shape=(9, 9), min_separation=25, border=25, rng=0)
+        tbl = Table({'x': params['x'], 'y': params['y']})
         return extract_stars(NDData(data), tbl, size=11)
 
     def test_history(self, stars):
@@ -3763,6 +3809,7 @@ class TestIterationHistory:
 
     @pytest.mark.skipif(not HAS_MATPLOTLIB, reason='matplotlib is required')
     def test_plot_iterations_initial_epsf(self, stars):
+        # matplotlib is an optional dependency
         import matplotlib.pyplot as plt
 
         builder = EPSFBuilder(oversampling=4, maxiters=2,
@@ -3813,6 +3860,7 @@ class TestIterationHistory:
 
     @pytest.mark.skipif(not HAS_MATPLOTLIB, reason='matplotlib is required')
     def test_plot_iterations(self, stars):
+        # matplotlib is an optional dependency
         import matplotlib.pyplot as plt
 
         builder = EPSFBuilder(oversampling=4, maxiters=2,
@@ -3821,7 +3869,7 @@ class TestIterationHistory:
         n_total = len(result.iteration_epsfs)
 
         fig = result.plot_iterations()
-        # two image panels and two colorbars per iteration
+        # Two image panels and two colorbars per iteration
         assert len(fig.axes) == 4 * n_total
         titles = [ax.get_title() for ax in fig.axes]
         assert 'Iteration 1 (build)' in titles
@@ -3881,7 +3929,7 @@ def test_invalid_wing_smoothing(value):
         EPSFBuilder(wing_smoothing=value)
 
 
-def _noisy_gaussian_epsf(fwhm=6.0, size=101, noise=0.002, seed=0):
+def _noisy_gaussian_epsf(*, fwhm=6.0, size=101, noise=0.002, seed=0):
     """
     A Gaussian ePSF image with a FWHM of ``fwhm`` grid points, with
     and without white noise.
@@ -3890,7 +3938,7 @@ def _noisy_gaussian_epsf(fwhm=6.0, size=101, noise=0.002, seed=0):
     center = (size - 1) / 2
     sigma = fwhm / 2.3548
     model = np.exp(-((xx - center)**2 + (yy - center)**2) / (2 * sigma**2))
-    # add a slowly varying wing so that the wings are not zero
+    # Add a slowly varying wing so that the wings are not zero
     radius = np.hypot(xx - center, yy - center)
     model += 0.01 / (1 + (radius / 20.0)**2)
     rng = np.random.default_rng(seed)
@@ -3917,7 +3965,7 @@ def test_smooth_wings():
         rms_before = np.std((noisy - model)[wings])
         rms_after = np.std((result - model)[wings])
         assert rms_after < rms_before / factor
-        # no bias from the curvature of the wing profile
+        # No bias from the curvature of the wing profile
         assert abs(np.mean((result - model)[wings])) < 0.1 * rms_before
 
     # A noiseless ePSF is reproduced, to within the small effect of the
@@ -3950,7 +3998,7 @@ def test_smooth_wings_structure():
         result = builder._smooth_wings(model)
         assert_array_equal(result[radius <= 3.4 * fwhm],
                            model[radius <= 3.4 * fwhm])
-        # the sum, and so the normalization, is nearly unchanged
+        # The sum, and so the normalization, is nearly unchanged
         assert_allclose(result.sum(), model.sum(), rtol=1e-3)
         wings = (radius >= 6.2 * fwhm) & (radius <= 8.0 * fwhm)
         return (np.sqrt(np.mean((result - model)[wings]**2))
@@ -4057,6 +4105,7 @@ def test_wing_smoothing_plot_iterations(epsf_test_data):
     all the iterations are plotted, and ``show_smoothed`` overrides
     that choice.
     """
+    # matplotlib is an optional dependency
     import matplotlib.pyplot as plt
 
     stars = extract_stars(epsf_test_data['nddata'],
@@ -4071,7 +4120,7 @@ def test_wing_smoothing_plot_iterations(epsf_test_data):
         n_extra = int(wing_smoothing)
 
         fig = result.plot_iterations()
-        # two image panels and two colorbars per row
+        # Two image panels and two colorbars per row
         assert len(fig.axes) == 4 * (n_total + n_extra)
         assert_allclose(fig.get_size_inches(),
                         (7.0, 2.6 * (n_total + n_extra)))
@@ -4212,7 +4261,7 @@ class TestMeasureFWHM:
     """
 
     @staticmethod
-    def _gaussian(fwhm_y, fwhm_x, size=61):
+    def _gaussian(fwhm_y, fwhm_x, *, size=61):
         yy, xx = np.mgrid[0:size, 0:size] - size // 2
         sig_y = fwhm_y / 2.3548
         sig_x = fwhm_x / 2.3548
@@ -4297,11 +4346,11 @@ class TestAutoSmoothingAndFitShape:
         fwhm = _measure_fwhm(result.epsf.data)
         assert_allclose(fwhm, (11.2, 11.2), rtol=0.05)
 
-        # The reported kernel and fit shape reproduce the build when
-        # input as fixed values.
+        # The reported kernel reproduces the build when input as a fixed
+        # value. The fit shape is not fixed because the first iteration
+        # chooses a smaller 'auto' fit shape (5 x 5) for these stars.
         builder = EPSFBuilder(oversampling=4, maxiters=3,
                               smoothing_kernel=result.smoothing_kernel,
-                              fit_shape=result.fit_shape,
                               progress_bar=False)
         fixed = builder(stars)
         assert_allclose(fixed.epsf.data, result.epsf.data)
@@ -4336,11 +4385,11 @@ class TestAutoSmoothingAndFitShape:
         -> 5.
         """
         fwhm = 7.5
-        data, params = make_psf_model_image(
+        data, params = make_random_image(
             (600, 600), CircularGaussianPRF(flux=1, fwhm=fwhm), 30,
-            model_shape=(25, 25), flux=(500, 700), min_separation=40,
-            border_size=30, seed=1)
-        tbl = Table({'x': params['x_0'], 'y': params['y_0']})
+            params={'flux': Uniform(500, 700)},
+            model_shape=(25, 25), min_separation=40, border=30, rng=1)
+        tbl = Table({'x': params['x'], 'y': params['y']})
         stars = extract_stars(NDData(data), tbl, size=11)
         builder = EPSFBuilder(oversampling=1, maxiters=3, progress_bar=False)
         result = builder(stars)
@@ -4393,6 +4442,26 @@ class TestAutoSmoothingAndFitShape:
             assert result.smoothing_kernel.shape == kernel_shape
         assert result.fit_shape == fit_shape
 
+    def test_auto_fallback_build_steps(self):
+        """
+        Build steps run outside of a build fall back to a 5x5 fit shape
+        that is not capped by a cutout size, with a single warning.
+        """
+        stars = EPSFStars([EPSFStar(np.ones((11, 11))) for _ in range(3)])
+        builder = EPSFBuilder(oversampling=1, progress_bar=False)
+        match = 'The FWHM of the ePSF could not be measured'
+        with pytest.warns(AstropyUserWarning, match=match):
+            epsf = builder._build_epsf_step(stars)
+        assert builder._current_fit_shape() == (5, 5)
+
+        # The second step does not warn again
+        with warnings.catch_warnings(record=True) as record:
+            warnings.simplefilter('always')
+            builder._build_epsf_step(stars, epsf=epsf)
+        assert not [r for r in record
+                    if 'could not be measured' in str(r.message)]
+        assert builder._current_fit_shape() == (5, 5)
+
     def test_fixed_choices_reported(self, stars):
         """
         The results report fixed kernels and fit shapes too.
@@ -4437,7 +4506,7 @@ class _ShiftingFitter(TRFLSQFitter):
         self.n_shift = n_shift
         self.n_calls = 0
 
-    def __call__(self, model, x, y, z=None, weights=None, **kwargs):
+    def __call__(self, model, x, y, z, *, weights=None, **kwargs):
         fitted = super().__call__(model, x, y, z=z, weights=weights,
                                   **kwargs)
         if self.n_calls % self.n_stars < self.n_shift:
@@ -4457,7 +4526,7 @@ class _FailingFitter(TRFLSQFitter):
         super().__init__()
         self.flux = flux
 
-    def __call__(self, model, x, y, z=None, weights=None, **kwargs):
+    def __call__(self, model, x, y, z, *, weights=None, **kwargs):
         fitted = super().__call__(model, x, y, z=z, weights=weights,
                                   **kwargs)
         if model.flux.value == self.flux:
@@ -4477,13 +4546,17 @@ class TestConvergedFraction:
 
     @pytest.mark.parametrize('value', ['auto', True, None])
     def test_invalid_type(self, value):
-        match = 'converged_fraction must be a number'
+        match = 'converged_fraction must be a real number'
         with pytest.raises(TypeError, match=match):
             EPSFBuilder(converged_fraction=value, progress_bar=False)
 
-    @pytest.mark.parametrize('value', [0.0, 1.5, -0.1, np.nan])
-    def test_invalid_value(self, value):
-        match = r'converged_fraction must be in the range \(0, 1\]'
+    @pytest.mark.parametrize(('value', 'match'), [
+        (0.0, r'converged_fraction must be a number in the range \(0, 1\]'),
+        (-0.1, r'converged_fraction must be a number in the range \(0, 1\]'),
+        (np.nan, r'converged_fraction must be a number in the range \(0, 1\]'),
+        (1.5, r'converged_fraction must be a number in the range \(0, 1\]'),
+    ])
+    def test_invalid_value(self, value, match):
         with pytest.raises(ValueError, match=match):
             EPSFBuilder(converged_fraction=value, progress_bar=False)
 
@@ -4578,8 +4651,6 @@ def test_build_shares_spline_cache(epsf_test_data, monkeypatch):
     the model copies made for every star fit, so the number of spline
     constructions does not depend on the number of stars.
     """
-    from photutils.psf import image_models
-
     counts = []
     original = image_models.RectBivariateSpline
 

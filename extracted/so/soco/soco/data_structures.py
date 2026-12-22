@@ -126,6 +126,8 @@ def form_name(didl_class):
 
     # We know that the string starts with "object." so -1 indexing is safe
     parts = didl_class.split(".")
+    if "" in parts:
+        raise DIDLMetadataError("Unknown UPnP class: %s" % didl_class)
     # If it is a Sonos favorite, form the name as the class component
     # before with "Favorite" added. So:
     # object.item.audioItem.audioBroadcast.sonos-favorite
@@ -589,7 +591,7 @@ class DidlObject(metaclass=DidlMetaClass):
         # Spotify Direct violates this. To make it work, a missing restricted
         # tag is interpreted as `restricted = True`.
         restricted = element.get("restricted", None)
-        restricted = restricted not in [0, "false", "False"]
+        restricted = restricted not in ["0", "false", "False"]
 
         # Similarily, all elements should have a title tag, but Spotify Direct
         # does not comply
@@ -688,9 +690,11 @@ class DidlObject(metaclass=DidlMetaClass):
         # 40 originates from terminal width (78) - (15) for address part and
         # (19) for the longest class name and a little left for buffer
         if self.title is not None:
-            middle = self.title.encode("ascii", "replace")[0:40]
+            middle = self.title.encode("ascii", "replace")[0:40].decode("ascii")
         else:
-            middle = str(self.to_dict).encode("ascii", "replace")[0:40]
+            middle = (
+                str(self.to_dict()).encode("ascii", "replace")[0:40].decode("ascii")
+            )
         return f"<{self.__class__.__name__} '{middle}' at {hex(id(self))}>"
 
     def __str__(self):
@@ -770,15 +774,17 @@ class DidlObject(metaclass=DidlMetaClass):
         for resource in self.resources:
             elt.append(resource.to_element())
 
-        # Add the rest of the metadata attributes (i.e all those listed in
-        # _translation) as sub-elements of the item element.
+        # Add the rest of the metadata attributes (i.e. all those listed in
+        # _translation) as sub-elements of the item element. Attributes set
+        # to None are left out, rather than written as the text "None".
         for key, value in self._translation.items():
-            if hasattr(self, key):
+            attribute = getattr(self, key, None)
+            if attribute is not None:
                 # Some attributes have a namespace of '', which means they
                 # are in the default namespace. We need to handle those
                 # carefully
                 tag = "%s:%s" % value if value[0] else "%s" % value[1]
-                XML.SubElement(elt, tag).text = "%s" % getattr(self, key)
+                XML.SubElement(elt, tag).text = "%s" % attribute
         # Now add in the item class
         XML.SubElement(elt, "upnp:class").text = self.item_class
 
@@ -1280,7 +1286,10 @@ class ListOfMusicInfoItems(list):
             release after 0.8. The metadata can be fetched via the named
             attributes.
         """
-        if key in self._metadata:
+        # Only a string can be a metadata key. Checking other keys against
+        # the dict would fail for slices, which are unhashable before
+        # Python 3.12.
+        if isinstance(key, str) and key in self._metadata:
             if key == "item_list":
                 message = """
                 Calling [\'item_list\'] on search results to obtain the objects

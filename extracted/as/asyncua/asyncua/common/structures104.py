@@ -13,7 +13,8 @@ from enum import Enum, IntEnum, IntFlag
 from typing import TYPE_CHECKING, Any
 
 from asyncua import Node, ua
-from asyncua.common.manage_nodes import create_data_type, create_encoding
+from asyncua.common.manage_nodes import create_encoding
+from asyncua.common.ua_utils import require_nodeid, require_ns_and_name
 from asyncua.ua.uaerrors import UaInvalidParameterError
 from asyncua.ua.uatypes import _set_ua_attribute
 
@@ -25,7 +26,7 @@ _logger = logging.getLogger(__name__)
 
 def new_struct_field(
     name: str,
-    dtype: ua.NodeId | Node | ua.VariantType,
+    datatype: ua.NodeId,
     array: bool = False,
     optional: bool = False,
     description: str = "",
@@ -33,6 +34,7 @@ def new_struct_field(
     """
     simple way to create a StructureField
     """
+    require_nodeid(datatype, "datatype")
     field = ua.StructureField()
     field.Name = name
     field.IsOptional = optional
@@ -40,17 +42,10 @@ def new_struct_field(
         field.Description = ua.LocalizedText(Text=description)
     else:
         field.Description = ua.LocalizedText(Text=name)
-    if isinstance(dtype, ua.VariantType):
-        field.DataType = ua.NodeId(dtype.value, 0)
-    elif isinstance(dtype, ua.NodeId):
-        field.DataType = dtype
-    elif isinstance(dtype, Node):
-        field.DataType = dtype.nodeid
-    else:
-        raise ValueError(f"DataType of a field must be a NodeId, not {dtype} of type {type(dtype)}")
+    field.DataType = datatype
     if array:
         field.ValueRank = ua.ValueRank.OneDimension
-        field.ArrayDimensions = [1]  # type: ignore
+        field.ArrayDimensions = [1]
     else:
         field.ValueRank = ua.ValueRank.Scalar
         field.ArrayDimensions = None
@@ -59,26 +54,29 @@ def new_struct_field(
 
 async def new_struct(
     server: Server | Client,
-    idx: int | ua.NodeId,
-    name: str | ua.QualifiedName,
+    ns: int,
+    name: str,
     fields: list[ua.StructureField],
     is_union: bool = False,
 ) -> tuple[Node, list[Node]]:
     """
-    simple way to create a new structure
+    simple way to create a new structure; the server assigns its NodeId in namespace ns
     return the created data type node and the list of encoding nodes
     """
+    require_ns_and_name(ns, name)
+    return await new_struct_with_id(server, ua.NodeId(0, ns), ua.QualifiedName(name, ns), fields, is_union)
 
-    type_name = server.nodes.base_structure_type
-    if is_union:
-        type_name = server.nodes.base_union_type
 
-    dtype = await create_data_type(type_name, idx, name)
-
-    if isinstance(idx, ua.NodeId):
-        # user has provided a node id, we cannot reuse it
-        idx = idx.NamespaceIndex
-    enc = await create_encoding(dtype, ua.NodeId(0, idx), ua.QualifiedName("Default Binary", 0))
+async def new_struct_with_id(
+    server: Server | Client,
+    nodeid: ua.NodeId,
+    bname: ua.QualifiedName,
+    fields: list[ua.StructureField],
+    is_union: bool = False,
+) -> tuple[Node, list[Node]]:
+    base_type = server.nodes.base_union_type if is_union else server.nodes.base_structure_type
+    dtype = await base_type.add_data_type_with_id(nodeid, bname)
+    enc = await create_encoding(dtype, ua.NodeId(0, nodeid.NamespaceIndex), ua.QualifiedName("Default Binary", 0))
     # TODO: add other encoding the day we support them
 
     sdef = ua.StructureDefinition()
@@ -118,8 +116,22 @@ def new_enum_field(
 
 async def new_enum(
     server: Server | Client,
-    idx: int | ua.NodeId,
-    name: str | ua.QualifiedName,
+    ns: int,
+    name: str,
+    fields: list[str | ua.EnumField],
+    option_set: bool = False,
+) -> Node:
+    """
+    simple way to create a new enumeration; the server assigns its NodeId in namespace ns
+    """
+    require_ns_and_name(ns, name)
+    return await new_enum_with_id(server, ua.NodeId(0, ns), ua.QualifiedName(name, ns), fields, option_set)
+
+
+async def new_enum_with_id(
+    server: Server | Client,
+    nodeid: ua.NodeId,
+    bname: ua.QualifiedName,
     fields: list[str | ua.EnumField],
     option_set: bool = False,
 ) -> Node:
@@ -130,15 +142,13 @@ async def new_enum(
         field.Value = counter
         counter += 1
         edef.Fields.append(field)
-    if option_set:
-        dtype = await server.nodes.option_set_type.add_data_type(idx, name)
-    else:
-        dtype = await server.nodes.enum_data_type.add_data_type(idx, name)
+    base_type = server.nodes.option_set_type if option_set else server.nodes.enum_data_type
+    dtype = await base_type.add_data_type_with_id(nodeid, bname)
     await dtype.write_data_type_definition(edef)
     return dtype
 
 
-def clean_name(name: str) -> str:
+def clean_name(name: str | None) -> str:
     """
     Remove characters that might be present in  OPC UA structures
     but cannot be part of Python class names
@@ -256,14 +266,14 @@ def make_structure(
             f"Only StructureType implemented, not {ua.StructureType(sdef.StructureType).name} for node {struct_name} with DataTypeDefinition {sdef}"
         )
     is_union = sdef.StructureType == ua.StructureType.Union
-    bases = (ua.UaUnion,) if is_union else ()
+    bases: tuple[type, ...] = (ua.UaUnion,) if is_union else ()
 
-    fields = []
-    union_field_names = []
-    union_type_hints = []
+    fields: list[tuple[str, str | type, Any]] = []
+    union_field_names: list[tuple[str, int, str]] = []
+    union_type_hints: list[str] = []
     union_resolved_types: list[Any] = []
     deps: dict[str, type] = {}
-    seen_names = set()
+    seen_names: set[str] = set()
     if sdef.StructureType == ua.StructureType.StructureWithOptionalFields:
         fields.append(("Encoding", ua.UInt32, field(default=0, repr=False, init=True, compare=False)))
         seen_names.add("Encoding")
@@ -278,13 +288,14 @@ def make_structure(
         seen_names.add(fname)
         dep_cls: type | None = None
         is_self_ref = False
-        if sfield.DataType.NamespaceIndex == 0 and sfield.DataType.Identifier in ua.ObjectIdNames:
-            if sfield.DataType.Identifier == 24:
+        identifier = sfield.DataType.Identifier
+        if sfield.DataType.NamespaceIndex == 0 and isinstance(identifier, int) and identifier in ua.ObjectIdNames:
+            if identifier == 24:
                 uatype_name = "Variant"
-            elif sfield.DataType.Identifier == 22:
+            elif identifier == 22:
                 uatype_name = "ExtensionObject"
             else:
-                uatype_name = ua.ObjectIdNames[sfield.DataType.Identifier]
+                uatype_name = ua.ObjectIdNames[identifier]
         elif sfield.DataType == data_type:
             is_self_ref = True
             uatype_name = struct_name
@@ -335,6 +346,7 @@ def make_structure(
             union_resolved_types.append(resolved_for_union)
             continue
 
+        default_val: Any
         if sfield.ValueRank >= 0 and not sfield.IsOptional:
             default_val = field(default_factory=list)
         elif dep_cls is not None and not sfield.IsOptional:
@@ -347,7 +359,7 @@ def make_structure(
 
         fields.append((fname, prop_uatype, default_val))
 
-    namespace = {
+    namespace: dict[str, Any] = {
         "ua": ua,
         "typing": typing,
         "field": field,
@@ -362,9 +374,8 @@ def make_structure(
         for fname, idx, p_uatype in union_field_names:
             namespace[fname] = _make_union_property(fname, idx)
 
-    kwargs = {"bases": bases, "namespace": namespace}
     try:
-        cls = make_dataclass(struct_name, fields, slots=True, **kwargs)
+        cls = make_dataclass(struct_name, fields, bases=bases, namespace=namespace, slots=True)
     except Exception:
         if log_error:
             _logger.warning(
@@ -378,6 +389,8 @@ def make_structure(
     cls.data_type = data_type  # type: ignore[attr-defined]
     cls.__SELF__ = cls  # type: ignore[attr-defined]
     cls.__doc__ = f"{struct_name} structure autogenerated from StructureDefinition object"
+    if is_union:
+        cls._union_fields = [name for name, _, _ in union_field_names]  # type: ignore[attr-defined]
 
     _set_ua_attribute(struct_name, cls, data_type)
 
@@ -389,28 +402,6 @@ def make_structure(
         ]
 
     return {struct_name: cls}
-
-
-def _generate_object(
-    name: str,
-    sdef: ua.StructureDefinition | ua.EnumDefinition,
-    data_type: ua.NodeId | None = None,
-    env: dict[str, Any] | None = None,
-    enum: bool = False,
-    option_set: bool = False,
-    log_fail: bool = True,
-) -> dict[str, Any]:
-    """
-    generate Python class
-    return a dict of structures {name: class}
-    """
-    if env is None:
-        env = {}
-    if enum:
-        env.update(make_enum(name, sdef, option_set))
-    else:
-        env.update(make_structure(data_type, name, sdef, log_error=log_fail))
-    return env
 
 
 @dataclass
@@ -467,7 +458,7 @@ def _topological_sort_dtypes(dtypes: list[DataTypeInfo]) -> list[DataTypeInfo]:
 async def get_children_descriptions_type_definitions(
     server: Server | Client, base_node: Node, overwrite_existing: bool = False
 ) -> tuple[list[ua.ReferenceDescription], list[Any]]:
-    descs = await base_node.get_children_descriptions(refs=ua.ObjectIds.HasSubtype)
+    descs = await base_node.get_children_descriptions(refs=ua.NodeIds.HasSubtype)
     nodes = []
     idxs = []
     for idx, desc in enumerate(descs):
@@ -492,10 +483,10 @@ async def get_children_descriptions_type_definitions(
 
 
 async def _get_parent_types(node: Node) -> list[Node]:
-    parents = []
+    parents: list[Node] = []
     tmp_node = node
     for _ in range(10):
-        refs = await tmp_node.get_references(refs=ua.ObjectIds.HasSubtype, direction=ua.BrowseDirection.Inverse)
+        refs = await tmp_node.get_references(refs=ua.NodeIds.HasSubtype, direction=ua.BrowseDirection.Inverse)
         if not refs or (refs[0].NodeId.NamespaceIndex == 0 and refs[0].NodeId.Identifier == 22):
             return parents
         tmp_node = Node(tmp_node.session, refs[0].NodeId)
@@ -519,7 +510,7 @@ async def load_custom_struct(node: Node) -> Any:
     existing = getattr(ua, name, None)
     if existing is not None and getattr(existing, "data_type", None) == node.nodeid:
         return existing
-    env = _generate_object(name, sdef, data_type=node.nodeid)
+    env = make_structure(node.nodeid, name, sdef)
     struct = env[name]
     ua.register_extension_object(name, sdef.DefaultEncodingId, struct, node.nodeid)
     return struct
@@ -530,12 +521,15 @@ async def load_custom_struct_xml_import(node_id: ua.NodeId, attrs: ua.DataTypeAt
     This function is used to load custom structs from xmlimporter
     """
     name = attrs.DisplayName.Text
+    if name is None:
+        raise UaInvalidParameterError(f"DataType {node_id} has no display name")
     existing = getattr(ua, name, None)
     if existing is not None and getattr(existing, "data_type", None) == node_id:
         return existing
-    # FIXME : mypy attribute not defined
-    sdef = attrs.DataTypeDefinition  # type: ignore[attr-defined]
-    env = _generate_object(name, sdef, data_type=node_id)
+    sdef = attrs.DataTypeDefinition
+    if not isinstance(sdef, ua.StructureDefinition):
+        raise UaInvalidParameterError(f"Expected StructureDefinition, got: {type(sdef)}")
+    env = make_structure(node_id, name, sdef)
     struct = env[name]
     ua.register_extension_object(name, sdef.DefaultEncodingId, struct, node_id)
     return struct
@@ -544,7 +538,7 @@ async def load_custom_struct_xml_import(node_id: ua.NodeId, attrs: ua.DataTypeAt
 async def _recursive_parse_basedatatypes(
     server: Server | Client, base_node: Node, parent_datatype: str, new_alias: dict[str, Any]
 ) -> None:
-    descs = await base_node.get_children_descriptions(refs=ua.ObjectIds.HasSubtype)
+    descs = await base_node.get_children_descriptions(refs=ua.NodeIds.HasSubtype)
     # Register all children at this level first (parent must exist before child)
     for desc in descs:
         name = clean_name(desc.BrowseName.Name)
@@ -590,7 +584,7 @@ def make_basetype(name: str, parent_datatype: str) -> dict[str, Any]:
 
 
 async def _load_base_datatypes(server: Server | Client) -> dict[str, Any]:
-    new_alias = {}
+    new_alias: dict[str, Any] = {}
     descriptions = await server.nodes.base_data_type.get_children_descriptions()
     for desc in descriptions:
         name = clean_name(desc.BrowseName.Name)
@@ -672,7 +666,7 @@ class RecursiveParser:
 
 async def load_data_type_definitions(
     server: Server | Client, base_node: Node | None = None, overwrite_existing: bool = False
-) -> dict[str, type]:
+) -> dict[str, type[Any]]:
     """
     Read DataTypeDefinition attribute on all Structure and Enumeration defined
     on server and generate Python objects in ua namespace to be used to talk with server
@@ -717,13 +711,12 @@ async def load_data_type_definitions(
             if not overwrite_existing and same_nodeid:
                 continue
             try:
-                env = _generate_object(dts.name, dts.sdef, data_type=dts.data_type, log_fail=log_ex)
+                env = make_structure(dts.data_type, dts.name, dts.sdef, log_error=log_ex)
                 cls = env[dts.name]
-                cls.data_type = dts.data_type
                 ua.register_extension_object(dts.name, dts.encoding_id, cls, dts.data_type)
                 if overwrite_existing and same_nodeid:
                     setattr(ua, dts.name, cls)
-                new_objects[dts.name] = cls  # type: ignore
+                new_objects[dts.name] = cls
             except NotImplementedError:
                 _logger.exception("Structure type %s not implemented", dts.sdef)
             except (AttributeError, RuntimeError, KeyError, TypeError, ValueError):
@@ -741,7 +734,7 @@ def make_enum(name: str, edef: ua.EnumDefinition, option_set: bool) -> dict[str,
     if node has a DataTypeDefinition attribute, generate enum code
     """
     enum_type = IntEnum if not option_set else IntFlag
-    members = {}
+    members: dict[str, int] = {}
     if not edef or not hasattr(edef, "Fields") or not edef.Fields:
         # Some servers might have an empty definition or it's not an EnumDefinition
         _logger.error("Enum %s (NodeId: unknown): Failed to generate class from UA datatype", name)
@@ -771,7 +764,7 @@ def make_enum(name: str, edef: ua.EnumDefinition, option_set: bool) -> dict[str,
 
 async def load_enums(
     server: Server | Client, base_node: Node | None = None, option_set: bool = False, overwrite_existing: bool = False
-) -> dict[str, type]:
+) -> dict[str, type[Any]]:
     """Return newly generated enums or option sets, regenerating existing types only when requested."""
     typename = "OptionSet" if option_set else "Enum"
     if base_node is None:
@@ -789,7 +782,7 @@ async def load_enums(
         if not edef:
             continue
         try:
-            env = _generate_object(name, edef, enum=True, option_set=option_set, log_fail=False)
+            env = make_enum(name, edef, option_set)
         except Exception:
             _logger.exception(
                 "%s %s (NodeId: %s): Failed to generate class from UA datatype", typename, name, desc.NodeId
@@ -810,13 +803,14 @@ async def load_enum_xml_import(
     This function is used to load enums from xmlimporter
     """
     name = attrs.DisplayName.Text
+    if name is None:
+        raise UaInvalidParameterError(f"DataType {node_id} has no display name")
     existing = getattr(ua, name, None)
     if existing is not None and getattr(existing, "data_type", None) == node_id:
         return existing
-    # FIXME: DateTypeDefinition is not a known attribute for mypy
-    env = _generate_object(name, attrs.DataTypeDefinition, enum=True, option_set=option_set)  # type: ignore[attr-defined]
+    env = make_enum(name, attrs.DataTypeDefinition, option_set)  # type: ignore[arg-type]
     cls = env[name]
     if option_set_encoding is not None:
-        cls.datatype = staticmethod(lambda: option_set_encoding)
+        setattr(cls, "datatype", staticmethod(lambda: option_set_encoding))
     ua.register_enum(name, node_id, cls)
     return cls

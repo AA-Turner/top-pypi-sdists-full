@@ -24,6 +24,9 @@ from photutils.segmentation.core import (SegmentationImage, _get_labels,
 from photutils.segmentation.flags import SEGMENTATION_FLAGS
 from photutils.segmentation.utils import _make_binary_structure
 from photutils.utils._deprecation import deprecated_renamed_argument
+from photutils.utils._validation import (validate_array, validate_bool,
+                                         validate_choice, validate_int,
+                                         validate_number)
 from photutils.utils.exceptions import DeblendWarning
 
 __all__ = ['deblend_sources']
@@ -50,31 +53,17 @@ def _validate_deblend_kwargs(*, n_levels, contrast, contrast_method, mode,
     ValueError
         If any of the values is invalid.
     """
-    if (n_levels < 1) or (int(n_levels) != n_levels):
-        msg = f'n_levels must be a positive integer, got {n_levels!r}'
-        raise ValueError(msg)
+    validate_int(n_levels, 'n_levels')
 
-    if contrast < 0 or contrast > 1:
-        msg = 'contrast must be >= 0 and <= 1'
-        raise ValueError(msg)
+    validate_number(contrast, 'contrast', allow_zero=True,
+                    maximum=1)
 
-    if contrast_method not in (None, 'basin', 'saddle'):
-        msg = "contrast_method must be None, 'basin', or 'saddle'"
-        raise ValueError(msg)
+    validate_choice(contrast_method, 'contrast_method',
+                    (None, 'basin', 'saddle'))
+    validate_choice(mode, 'mode', ('exponential', 'linear', 'sinh'))
+    validate_choice(connectivity, 'connectivity', (4, 8))
 
-    if mode not in ('exponential', 'linear', 'sinh'):
-        msg = "mode must be 'exponential', 'linear', or 'sinh'"
-        raise ValueError(msg)
-
-    if connectivity not in (4, 8):
-        msg = f'Invalid connectivity={connectivity}. Options are 4 or 8'
-        raise ValueError(msg)
-
-    if (isinstance(n_threads, bool)
-            or not isinstance(n_threads, (int, np.integer))
-            or n_threads < 1):
-        msg = f'n_threads must be a positive integer, got {n_threads!r}'
-        raise ValueError(msg)
+    validate_int(n_threads, 'n_threads')
 
 
 @dataclass
@@ -311,17 +300,15 @@ def deblend_sources(data, segmentation_image, n_pixels, *, labels=None,
         msg = 'segmentation_image must be a SegmentationImage'
         raise TypeError(msg)
 
-    if segmentation_image.shape != data.shape:
-        msg = 'segmentation_image must have the same shape as data'
-        raise ValueError(msg)
+    validate_array(segmentation_image.data, 'segmentation_image',
+                   ndim=None, shape=data.shape)
 
     if segmentation_image.n_labels == 0:
         msg = 'segmentation_image must have at least one nonzero label'
         raise ValueError(msg)
 
-    if (n_pixels <= 0) or (int(n_pixels) != n_pixels):
-        msg = f'n_pixels must be a positive integer, got {n_pixels!r}'
-        raise ValueError(msg)
+    n_pixels = validate_int(n_pixels, 'n_pixels')
+    relabel = validate_bool(relabel, 'relabel')
 
     _validate_deblend_kwargs(n_levels=n_levels, contrast=contrast,
                              contrast_method=contrast_method, mode=mode,

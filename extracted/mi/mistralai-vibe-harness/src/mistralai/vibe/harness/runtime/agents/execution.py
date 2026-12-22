@@ -3,6 +3,8 @@
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 
+from pydantic import JsonValue
+
 from ...core import protocol as core_protocol
 from ..session.actions.executor import ActionExecutor, ActionLiveOutputPublisher
 from ..session.actions.models import ActionAbandonmentResult, ActionExecutionResult
@@ -45,6 +47,10 @@ class AgentActionExecutor:
 
     def unbind_children(self) -> None:
         self._children = None
+
+    def set_root_customization(self, root_customization: dict[str, JsonValue] | None) -> None:
+        if self._children is not None:
+            self._children.set_root_customization(root_customization)
 
     async def execute(
         self, pending: PendingAction, live_output: ActionLiveOutputPublisher

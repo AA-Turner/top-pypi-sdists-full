@@ -1,6 +1,6 @@
 Metadata-Version: 2.3
 Name: dagger-io
-Version: 0.21.12
+Version: 1.0.0
 Summary: A client package for running Dagger pipelines in Python.
 Author: Dagger
 Author-email: Dagger <hello@dagger.io>
@@ -11,31 +11,30 @@ Classifier: Framework :: Pytest
 Classifier: Programming Language :: Python
 Classifier: Programming Language :: Python :: 3
 Classifier: Programming Language :: Python :: 3 :: Only
-Classifier: Programming Language :: Python :: 3.10
 Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
 Classifier: Programming Language :: Python :: 3.14
+Classifier: Programming Language :: Python :: 3.15
 Classifier: License :: OSI Approved :: Apache Software License
 Classifier: Operating System :: OS Independent
 Classifier: Typing :: Typed
-Requires-Dist: anyio>=3.6.2
+Requires-Dist: anyio>=4.4.0
 Requires-Dist: cattrs>=25.1.0
-Requires-Dist: gql[httpx]>=4.0
-Requires-Dist: yarl!=1.24.1
+Requires-Dist: httpx>=0.27.0
 Requires-Dist: httpcore>=1.0.8
-Requires-Dist: beartype>=0.22.0
 Requires-Dist: platformdirs>=2.6.2
 Requires-Dist: typing-extensions>=4.13.0
 Requires-Dist: rich>=10.11.0
 Requires-Dist: opentelemetry-sdk>=1.23.0
 Requires-Dist: opentelemetry-exporter-otlp-proto-http>=1.23.0
 Requires-Dist: opentelemetry-instrumentation-logging>=0.54b1
-Requires-Dist: exceptiongroup>=1.3.0
-Requires-Python: >=3.10
+Requires-Dist: grpcio>=1.76.0
+Requires-Dist: protobuf>=6.31.1
+Requires-Python: >=3.11
 Project-URL: Homepage, https://dagger.io
 Project-URL: Documentation, https://docs.dagger.io/sdk/python
-Project-URL: Repository, https://github.com/dagger/dagger/tree/main/sdk/python
+Project-URL: Repository, https://github.com/dagger/python-sdk/tree/main/sdk
 Project-URL: Tracker, https://github.com/dagger/dagger/issues
 Project-URL: Release Notes, https://github.com/dagger/dagger/releases?q=tag%3Asdk%2Fpython%2Fv0
 Project-URL: Community, https://discord.gg/ufnyBtc8uY
@@ -43,6 +42,18 @@ Project-URL: Twitter, https://twitter.com/dagger_io
 Description-Content-Type: text/markdown
 
 # Dagger Python SDK
+
+> [!NOTE]
+> This tree was taken from `dagger/dagger` at commit
+> `501b57e0476dee5881b99a064c3c04173134ecc7`, path `sdk/python`. It is the
+> client library and code generator that the runtime above it vendors into the
+> modules it builds. `dagger/dagger` keeps its own copy to serve legacy
+> `dagger.json` modules; the two are expected to diverge from here.
+> Sphinx docs and changelog history were not carried over. Of the test suites,
+> only `tests/codegen` and `tests/mod` came along; `tests/client` and
+> `tests/provisioning` did not, so the vendored provisioning code is carried
+> without its tests. `tests/client` was started again from scratch here, for the
+> query builder that replaced gql, and runs in CI along with the other two.
 
 [![PyPI Version](https://img.shields.io/pypi/v/dagger-io)](https://pypi.org/project/dagger-io/)
 [![Conda Version](https://img.shields.io/conda/vn/conda-forge/dagger-io.svg)](https://anaconda.org/conda-forge/dagger-io)
@@ -59,7 +70,7 @@ The Dagger Python SDK contains everything you need to develop CI/CD pipelines in
 
 ## Requirements
 
-- Python 3.10 or later
+- Python 3.11 or later
 - [Docker](https://docs.docker.com/engine/install/), or another OCI-compatible container runtime
 
 A compatible version of the  [Dagger CLI](https://docs.dagger.io/cli) is automatically downloaded and run by the SDK for you, although it’s possible to manage it manually.
@@ -69,7 +80,7 @@ A compatible version of the  [Dagger CLI](https://docs.dagger.io/cli) is automat
 From [PyPI](https://pypi.org/project/dagger-io/), using `pip`:
 
 ```shell
-pip install dagger-io
+pip install dagger-clients-core
 ```
 
 You can also install via [Conda](https://anaconda.org/conda-forge/dagger-io), from the [conda-forge](https://conda-forge.org/docs/user/introduction.html#how-can-i-install-packages-from-conda-forge) channel:
@@ -87,14 +98,15 @@ import sys
 
 import anyio
 import dagger
-from dagger import dag
+from dagger_clients.core import core
 
 
 async def main(args: list[str]):
     async with dagger.connection():
         # build container with cowsay entrypoint
         ctr = (
-            dag.container()
+            core()
+            .container()
             .from_("python:alpine")
             .with_exec(["pip", "install", "cowsay"])
         )
@@ -173,13 +185,13 @@ dagger call -m dev format export --path=.
 Update pinned development dependencies (run from this directory, `./sdk/python`, or adjust export path accordingly):
 
 ```shell
-dagger call -m ../../toolchains/python-sdk-dev dev-container with-exec --args uv,lock,-U directory --path . export --path .
+dagger call -m ../../.dagger/modules/python-client-dev dev-container with-exec --args uv,lock,-U directory --path . export --path .
 ```
 
 Update a single pinned development dependency (run from this directory, `./sdk/python`, or adjust export path accordingly):
 
 ```shell
-dagger call -m ../../toolchains/python-sdk-dev dev-container with-exec --args uv,lock,-P,<DEPNAME> directory --path . export --path .
+dagger call -m ../../.dagger/modules/python-client-dev dev-container with-exec --args uv,lock,-P,<DEPNAME> directory --path . export --path .
 ```
 
 Build and preview the reference documentation:

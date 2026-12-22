@@ -9,7 +9,7 @@ only per-recipient live execution locks are retained here.
 import asyncio
 import json
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 from uuid import UUID, uuid5
 
@@ -103,6 +103,14 @@ class ChildSessionController:
         # message or task to it: that input lifts the hold, so the hold must not follow it.
         self._before_child_input = before_child_input
         self._recipient_mutations: dict[str, _RecipientMutation] = {}
+
+    def set_root_customization(self, root_customization: dict[str, JsonValue] | None) -> None:
+        """Start the children spawned from now on from ``root_customization``: the Host changed
+        its customization of the root during the Session. Children already started keep theirs."""
+        lineage = self._binding.lineage.model_copy(
+            update={"root_customization": root_customization}
+        )
+        self._binding = replace(self._binding, lineage=lineage)
 
     async def execute(self, pending: PendingAction) -> ActionExecutionResult:
         action = pending.action

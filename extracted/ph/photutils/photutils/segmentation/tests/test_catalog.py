@@ -6,6 +6,8 @@ Tests for the catalog module.
 import threading
 import tracemalloc
 from concurrent.futures import ThreadPoolExecutor
+from copy import deepcopy
+from functools import cached_property
 from io import StringIO
 from unittest.mock import patch
 
@@ -16,15 +18,15 @@ from astropy.convolution import convolve
 from astropy.coordinates import SkyCoord
 from astropy.modeling.models import Gaussian2D
 from astropy.table import QTable
+from astropy.utils.masked import Masked
 from astropy.wcs import WCS
 from numpy.testing import assert_allclose, assert_equal
 
+import photutils
 from photutils.aperture import (BoundingBox, CircularAperture,
-                                EllipticalAperture)
+                                EllipticalAperture, aperture_photometry)
 from photutils.background import Background2D, MedianBackground
 from photutils.centroids import centroid_quadratic
-from photutils.datasets import (make_100gaussians_image, make_gwcs,
-                                make_noise_image, make_wcs)
 from photutils.segmentation import catalog as catalog_module
 from photutils.segmentation.catalog import SourceCatalog
 from photutils.segmentation.core import SegmentationImage
@@ -34,10 +36,14 @@ from photutils.segmentation.finder import SourceFinder
 from photutils.segmentation.flags import SEGMENTATION_FLAGS
 from photutils.segmentation.tests._batch_scene import make_batch_scene
 from photutils.segmentation.utils import make_2dgaussian_kernel
+from photutils.simulation import make_gaussian_noise, make_gwcs, make_wcs
+from photutils.tests.helpers import make_100gaussians_image
 from photutils.utils._optional_deps import HAS_GWCS, HAS_MATPLOTLIB
 from photutils.utils._wcs_helpers import compute_pixel_to_sky_jacobians
 from photutils.utils.cutouts import CutoutImage
 from photutils.utils.exceptions import PhotutilsDeprecationWarning
+from photutils.utils.tests.wcs_test_helpers import INVALID_WCS_PARAMS
+from photutils.utils.wcs import pixel_to_sky_covariance
 
 
 @pytest.fixture
@@ -93,7 +99,7 @@ def centroid_win_data():
     m = g1 + g2
     yy, xx = np.mgrid[0:21, 0:21]
     data = m(xx, yy)
-    noise = make_noise_image(data.shape, mean=0, stddev=65.0, seed=123)
+    noise = make_gaussian_noise(data.shape, mean=0, sigma=65.0, rng=123)
     data += noise
 
     kernel = make_2dgaussian_kernel(3.0, size=5)
@@ -128,13 +134,18 @@ class TestSourceCatalog:
                      + g5(xx, yy) + g6(xx, yy) + g7(xx, yy))
         threshold = 27.0
         self.segm = detect_sources(self.data, threshold, n_pixels=5)
-        self.error = make_noise_image(self.data.shape, mean=0, stddev=2.0,
-                                      seed=123)
+        self.error = make_gaussian_noise(self.data.shape, mean=0, sigma=2.0,
+                                         rng=123)
         self.background = np.ones(self.data.shape) * 5.1
         self.mask = np.zeros(self.data.shape, dtype=bool)
         self.mask[0:30, 0:30] = True
 
-        self.wcs = make_wcs(self.data.shape)
+        self.wcs = make_wcs(self.data.shape, position_angle=60 * u.deg)
+        # Set up the WCS once, before any test threads copy it. Before
+        # astropy 8.1 (astropy PR 19862), copying a WCS rewrites its
+        # undefined parameters in place, which corrupts concurrent copies
+        # while the parameters used by the transforms are still unset.
+        self.wcs.wcs.set()
         self.cat = SourceCatalog(self.data, self.segm, error=self.error,
                                  background=self.background, mask=self.mask,
                                  wcs=self.wcs, local_bkg_width=24)
@@ -158,7 +169,7 @@ class TestSourceCatalog:
             cat1 = self.cat.copy()
             cat2 = self.cat.copy()
 
-        props = self.cat.properties
+        props = cat1.properties
 
         # Add custom properties
         cat1.circular_photometry(5.0, name='circ5')
@@ -295,6 +306,109 @@ class TestSourceCatalog:
 
         assert obj.local_background_aperture is None
         assert obj.local_background == 0.0
+
+    @pytest.mark.parametrize('name', ['eccentricity', 'elongation',
+                                      'ellipticity'])
+    def test_dimensionless_ratio_properties(self, name):
+        """
+        Test that the dimensionless shape ratios are plain arrays that
+        still answer the Quantity attributes with a deprecation
+        warning.
+        """
+        cat = self.cat
+        value = getattr(cat, name)
+        assert isinstance(value, np.ndarray)
+        assert not isinstance(value, u.Quantity)
+        assert value.shape == (len(cat),)
+        semimajor = cat.semimajor_axis.value
+        semiminor = cat.semiminor_axis.value
+        expected = {'eccentricity': np.sqrt(1 - (semiminor / semimajor)**2),
+                    'elongation': semimajor / semiminor,
+                    'ellipticity': 1 - semiminor / semimajor}[name]
+        assert np.any(np.isfinite(value))
+        assert_allclose(value, expected)
+
+        match = f"The '{name}' property is a plain array.*'value'"
+        with pytest.warns(PhotutilsDeprecationWarning, match=match):
+            assert_equal(value.value, np.asarray(value))
+        match = f"The '{name}' property is a plain array.*'to_value'"
+        with pytest.warns(PhotutilsDeprecationWarning, match=match):
+            assert_equal(value.to_value(), np.asarray(value))
+
+        # Arithmetic with a Quantity does not emit the warning
+        assert (cat.semimajor_axis / value).unit == u.pix
+
+        # A scalar catalog and a sliced catalog keep the attributes
+        scalar = getattr(cat[1], name)
+        assert np.ndim(scalar) == 0
+        assert float(scalar) == value[1]
+        sliced = getattr(cat[1:3], name)
+        assert_equal(np.asarray(sliced), np.asarray(value[1:3]))
+        match = f"The '{name}' property is a plain array.*'value'"
+        for obj in (scalar, sliced):
+            with pytest.warns(PhotutilsDeprecationWarning, match=match):
+                assert np.all(obj.value == np.asarray(obj))
+
+        # The table column is a dimensionless Quantity until 4.0
+        for obj in (cat, cat[1]):
+            tbl = obj.to_table(columns=['label', name])
+            assert isinstance(tbl[name], u.Quantity)
+            assert tbl[name].unit == u.dimensionless_unscaled
+            assert_equal(tbl[name].value,
+                         np.atleast_1d(np.asarray(getattr(obj, name))))
+
+    def test_dimensionless_ratio_custom_properties(self):
+        """
+        Test the table columns of custom properties that are derived
+        from a dimensionless shape ratio.
+
+        A float result is a dimensionless Quantity column until 4.0,
+        as it was when the ratio was a Quantity. A boolean or integer
+        result is a plain column that keeps its dtype.
+        """
+        cat = SourceCatalog(self.data, self.segm)
+        ellipticity = cat.ellipticity
+        cat.add_property('axis_ratio', 1 - ellipticity)
+        cat.add_property('is_round', ellipticity < 0.3)
+        cat.add_property('rank', np.argsort(ellipticity))
+        cat.add_property('rounded', np.round(ellipticity, 2))
+        tbl = cat.to_table(columns=['label', 'axis_ratio', 'is_round',
+                                    'rank', 'rounded'])
+
+        assert isinstance(tbl['axis_ratio'], u.Quantity)
+        assert tbl['axis_ratio'].unit == u.dimensionless_unscaled
+        assert_equal(tbl['axis_ratio'].value, 1 - np.asarray(ellipticity))
+
+        assert not isinstance(tbl['is_round'], u.Quantity)
+        assert tbl['is_round'].dtype == bool
+        assert_equal(tbl['is_round'], np.asarray(ellipticity) < 0.3)
+
+        assert not isinstance(tbl['rank'], u.Quantity)
+        assert tbl['rank'].dtype.kind == 'i'
+        assert_equal(tbl['rank'], np.argsort(np.asarray(ellipticity)))
+
+        assert isinstance(tbl['rounded'], u.Quantity)
+        assert tbl['rounded'].unit == u.dimensionless_unscaled
+        assert_equal(tbl['rounded'].value,
+                     np.round(np.asarray(ellipticity), 2))
+
+    def test_unavailable_list_properties(self):
+        """
+        Test that the properties that are lists when they are available
+        are lists of `None` when they are not.
+        """
+        cat = SourceCatalog(self.data, self.segm)
+        props = ('background_cutout', 'background_cutout_masked',
+                 'error_cutout', 'error_cutout_masked',
+                 'local_background_aperture')
+        for prop in props:
+            assert isinstance(getattr(self.cat, prop), list)
+            value = getattr(cat, prop)
+            assert isinstance(value, list)
+            assert value == [None] * len(cat)
+            assert getattr(cat[1:3], prop) == [None, None]
+            assert getattr(cat[[4, 0, 2]], prop) == [None, None, None]
+            assert getattr(cat[2], prop) is None
 
     def test_slicing(self):
         """
@@ -489,15 +603,15 @@ class TestSourceCatalog:
             SourceCatalog(img1d, segm)
 
         wrong_shape = np.ones((3, 3), dtype=int)
-        match = 'segmentation_image and data must have the same shape'
+        match = 'segmentation_image must have the same shape as data'
         with pytest.raises(ValueError, match=match):
             SourceCatalog(wrong_shape, self.segm)
 
-        match = 'data and error must have the same shape'
+        match = 'error must have the same shape as data'
         with pytest.raises(ValueError, match=match):
             SourceCatalog(self.data, self.segm, error=wrong_shape)
 
-        match = 'data and background must have the same shape'
+        match = 'background must have the same shape as data'
         with pytest.raises(ValueError, match=match):
             SourceCatalog(self.data, self.segm, background=wrong_shape)
 
@@ -505,12 +619,13 @@ class TestSourceCatalog:
         with pytest.raises(ValueError, match=match):
             SourceCatalog(self.data, self.segm, background=5.1)
 
-        match = 'data and mask must have the same shape'
+        match = 'mask must have the same shape as data'
         with pytest.raises(ValueError, match=match):
-            SourceCatalog(self.data, self.segm, mask=wrong_shape)
+            SourceCatalog(self.data, self.segm,
+                          mask=wrong_shape.astype(bool))
 
         segm = SegmentationImage(wrong_shape)
-        match = 'segmentation_image and data must have the same shape'
+        match = 'segmentation_image must have the same shape as data'
         with pytest.raises(ValueError, match=match):
             SourceCatalog(self.data, segm)
 
@@ -523,21 +638,23 @@ class TestSourceCatalog:
         with pytest.raises(TypeError, match=match):
             len(obj)
 
-        match = 'local_bkg_width must be >= 0'
+        match = 'local_bkg_width must be a nonnegative integer'
         with pytest.raises(ValueError, match=match):
             SourceCatalog(self.data, self.segm, local_bkg_width=-1)
         match = 'local_bkg_width must be an integer'
-        with pytest.raises(ValueError, match=match):
-            SourceCatalog(self.data, self.segm, local_bkg_width=3.4)
+        for local_bkg_width in (3.0, 3.4, True):
+            with pytest.raises(TypeError, match=match):
+                SourceCatalog(self.data, self.segm,
+                              local_bkg_width=local_bkg_width)
 
         aperture_mask_method = 'invalid'
-        match = 'Invalid aperture_mask_method value'
+        match = "aperture_mask_method must be 'none', 'mask', or 'correct'"
         with pytest.raises(ValueError, match=match):
             SourceCatalog(self.data, self.segm,
                           aperture_mask_method=aperture_mask_method)
 
         kron_params = (0.0, 1.0)
-        match = r'kron_params\[0\] must be > 0'
+        match = r'kron_params\[0\] must be a finite positive number'
         with pytest.raises(ValueError, match=match):
             SourceCatalog(self.data, self.segm, kron_params=kron_params)
         kron_params = (-2.5, 0.0)
@@ -545,7 +662,7 @@ class TestSourceCatalog:
             SourceCatalog(self.data, self.segm, kron_params=kron_params)
 
         kron_params = (2.5, 0.0)
-        match = r'kron_params\[1\] must be > 0'
+        match = r'kron_params\[1\] must be a finite positive number'
         with pytest.raises(ValueError, match=match):
             SourceCatalog(self.data, self.segm, kron_params=kron_params)
         kron_params = (2.5, -4.0)
@@ -553,7 +670,7 @@ class TestSourceCatalog:
             SourceCatalog(self.data, self.segm, kron_params=kron_params)
 
         kron_params = (2.5, 1.4, -2.0)
-        match = r'kron_params\[2\] must be >= 0'
+        match = r'kron_params\[2\] must be a finite nonnegative number'
         with pytest.raises(ValueError, match=match):
             SourceCatalog(self.data, self.segm, kron_params=kron_params)
 
@@ -585,7 +702,7 @@ class TestSourceCatalog:
         """
         Test wcs.
         """
-        mywcs = make_wcs(self.data.shape)
+        mywcs = make_wcs(self.data.shape, position_angle=60 * u.deg)
         cat = SourceCatalog(self.data, self.segm, wcs=mywcs)
         obj = cat[0]
         assert obj.sky_centroid is not None
@@ -601,7 +718,7 @@ class TestSourceCatalog:
         """
         Test gwcs.
         """
-        mywcs = make_gwcs(self.data.shape)
+        mywcs = make_gwcs(self.data.shape, position_angle=60 * u.deg)
         cat = SourceCatalog(self.data, self.segm, wcs=mywcs)
         obj = cat[1]
         assert obj.sky_centroid is not None
@@ -611,6 +728,23 @@ class TestSourceCatalog:
         assert obj.sky_bbox_ul is not None
         assert obj.sky_bbox_lr is not None
         assert obj.sky_bbox_ur is not None
+
+    @pytest.mark.parametrize(('bad_wcs', 'error', 'match'),
+                             INVALID_WCS_PARAMS, indirect=['bad_wcs'])
+    def test_invalid_wcs(self, bad_wcs, error, match):
+        """
+        Test that an invalid WCS is deprecated and ignored.
+        """
+        expected = SourceCatalog(self.data, self.segm).x_centroid
+        with pytest.warns(PhotutilsDeprecationWarning, match=match) as record:
+            cat = SourceCatalog(self.data, self.segm, wcs=bad_wcs)
+        assert record[0].filename == __file__
+        message = str(record[0].message)
+        assert (f'deprecated in version 3.2 and will raise a '
+                f'{error.__name__} in version 4.0') in message
+        assert_allclose(cat.x_centroid, expected)
+        assert cat.wcs is None
+        assert set(cat.sky_centroid) == {None}
 
     def test_nowcs(self):
         """
@@ -673,16 +807,56 @@ class TestSourceCatalog:
         cat2 = SourceCatalog(data, self.segm, mask=np.ma.nomask)
         assert cat1[0].x_centroid == cat2[0].x_centroid
 
+    @pytest.mark.parametrize('masked_cls', [np.ma.MaskedArray, Masked])
+    def test_masked_array(self, masked_cls):
+        """
+        Test that the masks of masked array data and convolved_data
+        inputs are used and combined with the input mask.
+        """
+        columns = ('x_centroid', 'y_centroid', 'area', 'segment_flux',
+                   'segment_flux_err', 'kron_flux', 'fwhm')
+        mask2 = np.zeros(self.data.shape, dtype=bool)
+        mask2[45:55, 45:60] = True
+        data_ma = masked_cls(self.data, mask=self.mask)
+
+        tbl0 = SourceCatalog(self.data, self.segm, error=self.error,
+                             mask=self.mask).to_table(columns=columns)
+        tbl1 = SourceCatalog(data_ma, self.segm,
+                             error=self.error).to_table(columns=columns)
+        tbl_nomask = SourceCatalog(self.data, self.segm,
+                                   error=self.error).to_table(columns=columns)
+        assert not np.allclose(tbl1['segment_flux'],
+                               tbl_nomask['segment_flux'], equal_nan=True)
+        for col in columns:
+            assert_allclose(tbl1[col], tbl0[col], equal_nan=True)
+
+        tbl0 = SourceCatalog(self.data, self.segm, error=self.error,
+                             mask=self.mask | mask2).to_table(columns=columns)
+        tbl1 = SourceCatalog(data_ma, self.segm, error=self.error,
+                             mask=mask2).to_table(columns=columns)
+        tbl2 = SourceCatalog(self.data, self.segm, convolved_data=data_ma,
+                             error=self.error, mask=mask2)
+        tbl2 = tbl2.to_table(columns=columns)
+        for col in columns:
+            assert_allclose(tbl1[col], tbl0[col], equal_nan=True)
+            assert_allclose(tbl2[col], tbl0[col], equal_nan=True)
+
     def test_repr_str(self):
         """
         Test repr str.
         """
         cat = SourceCatalog(self.data, self.segm)
-        assert repr(cat) == str(cat)
+        assert repr(cat) == '<SourceCatalog(n_labels=7)>'
+        expected = ('<photutils.segmentation.SourceCatalog>\n'
+                    'n_labels: 7\n'
+                    'labels: [1 2 3 4 5 6 7]')
+        assert str(cat) == expected
 
-        lines = ('Length: 7', 'labels: [1 2 3 4 5 6 7]')
-        for line in lines:
-            assert line in repr(cat)
+        assert repr(cat[0]) == '<SourceCatalog(n_labels=1)>'
+        expected = ('<photutils.segmentation.SourceCatalog>\n'
+                    'n_labels: 1\n'
+                    'labels: [1]')
+        assert str(cat[0]) == expected
 
     def test_detection_catalog(self):
         """
@@ -708,6 +882,151 @@ class TestSourceCatalog:
                  ' segmentation_image as the input')
         with pytest.raises(ValueError, match=match):
             SourceCatalog(self.data, self.segm, detection_catalog=cat)
+
+    def test_moments_completely_masked(self):
+        """
+        Test that the raw and central moments of a completely masked
+        source are NaN, like its other measurements.
+        """
+        label = self.segm.labels[1]
+        mask = self.segm.data == label
+        cat = SourceCatalog(self.data, self.segm, error=self.error,
+                            mask=mask)
+        assert cat.flags[1] & SEGMENTATION_FLAGS.ALL_MASKED
+        others = np.arange(len(cat)) != 1
+        for name in ('moments', 'moments_central'):
+            value = getattr(cat, name)
+            assert value.shape == (len(cat), 4, 4)
+            assert np.all(np.isnan(value[1]))
+            assert np.all(np.isfinite(value[others]))
+            scalar = getattr(cat[1], name)
+            assert scalar.shape == (4, 4)
+            assert np.all(np.isnan(scalar))
+
+        # The properties derived from the moments are unchanged
+        assert np.all(np.isnan(cat.centroid[1]))
+        assert np.all(np.isnan(cat.centroid_err[1]))
+        assert np.all(np.isnan(cat.covariance[1]))
+        assert np.all(np.isfinite(cat.centroid[others]))
+        assert np.all(np.isfinite(cat.centroid_err[others]))
+        flags = cat[1].decode_flags()[label]
+        assert 'all_masked' in flags
+        assert 'undefined_shape' in flags
+
+    def test_moments_nonfinite_data_finite_convolved_data(self):
+        """
+        Test that the moments of a source whose data are all nonfinite
+        are NaN, also where its convolved data are finite.
+
+        The moments are summed over the convolved data, which are
+        finite where a convolution interpolated over the nonfinite
+        data.
+        """
+        data = self.data.copy()
+        data[self.segm.data == self.segm.labels[1]] = np.nan
+        cat = SourceCatalog(data, self.segm, convolved_data=self.data)
+        assert cat.flags[1] & SEGMENTATION_FLAGS.ALL_MASKED
+        others = np.arange(len(cat)) != 1
+        for name in ('moments', 'moments_central', 'centroid'):
+            value = getattr(cat, name)
+            assert np.all(np.isnan(value[1]))
+            assert np.all(np.isfinite(value[others]))
+
+    def test_segment_flux_area(self):
+        """
+        Test that segment_flux_area is the area of the unmasked pixels
+        that are summed in segment_flux.
+        """
+        labels = self.segm.labels
+        mask = self.segm.data == labels[1]
+        ys, xs = np.nonzero(self.segm.data == labels[2])
+        mask[ys[::2], xs[::2]] = True
+        data = self.data.copy()
+        ys, xs = np.nonzero(self.segm.data == labels[3])
+        data[ys[0], xs[0]] = np.nan
+        cat = SourceCatalog(data, self.segm, mask=mask)
+
+        area = cat.segment_flux_area
+        assert isinstance(area, u.Quantity)
+        assert area.unit == u.pix**2
+        assert area.shape == (len(cat),)
+        expected = np.array([
+            np.count_nonzero((self.segm.data == label) & ~mask
+                             & np.isfinite(data))
+            for label in labels], dtype=float)
+        expected[1] = np.nan
+        assert_equal(area.value, expected)
+        assert cat.flags[1] & SEGMENTATION_FLAGS.ALL_MASKED
+        assert np.isnan(cat.segment_flux[1])
+        assert area[2] < cat.segment_area[2]
+        assert area[3] == cat.segment_area[3] - 1 * u.pix**2
+
+        # Without a detection catalog it is the same as area
+        assert_equal(area, cat.area)
+
+        # The mean surface brightness over the unmasked pixels
+        mean = cat.segment_flux / area
+        assert mean.unit == u.pix**-2
+        index = np.nonzero((self.segm.data == labels[2]) & ~mask)
+        assert_allclose(mean[2].value, data[index].mean())
+
+        assert_equal(cat[2].segment_flux_area, area[2])
+        assert_equal(cat[1:4].segment_flux_area, area[1:4])
+        assert 'segment_flux_area' in cat.properties
+        tbl = cat.to_table(columns=['label', 'segment_flux_area'])
+        assert tbl['segment_flux_area'].unit == u.pix**2
+        assert 'segment_flux_area' not in cat.to_table().colnames
+
+    def test_segment_flux_area_detection_catalog(self):
+        """
+        Test that segment_flux_area uses the mask of the catalog when
+        a detection catalog is input, unlike area.
+        """
+        labels = self.segm.labels
+        detcat = SourceCatalog(self.data, self.segm)
+        mask = self.segm.data == labels[1]
+        ys, xs = np.nonzero(self.segm.data == labels[2])
+        mask[ys[::2], xs[::2]] = True
+        cat = SourceCatalog(2 * self.data, self.segm, mask=mask,
+                            detection_catalog=detcat)
+        own = SourceCatalog(2 * self.data, self.segm, mask=mask)
+
+        assert_equal(cat.segment_flux_area, own.segment_flux_area)
+        assert_equal(cat.area, detcat.area)
+        assert np.isnan(cat.segment_flux_area[1])
+        assert cat.segment_flux_area[2] < cat.area[2]
+
+        # The mean surface brightness uses the pixels that were summed
+        mean = cat.segment_flux / cat.segment_flux_area
+        index = np.nonzero((self.segm.data == labels[2]) & ~mask)
+        assert_allclose(mean[2].value, 2 * self.data[index].mean())
+        biased = cat.segment_flux / cat.area
+        assert biased[2] < 0.6 * mean[2]
+
+    def test_detection_catalog_gini(self):
+        """
+        Test that gini is measured on the data and mask of the catalog
+        when a detection catalog is input.
+
+        The Gini coefficient describes the distribution of the pixel
+        values, so it is not a property of the detection image.
+        """
+        detcat = SourceCatalog(self.data, self.segm)
+        data2 = self.data**2
+        labels = self.segm.labels
+        mask = self.segm.data == labels[1]
+        ys, xs = np.nonzero(self.segm.data == labels[2])
+        mask[ys[::2], xs[::2]] = True
+        cat = SourceCatalog(data2, self.segm, mask=mask,
+                            detection_catalog=detcat)
+        own = SourceCatalog(data2, self.segm, mask=mask)
+
+        assert_equal(cat.gini, own.gini)
+        assert np.isnan(cat.gini[1])
+        finite = np.isfinite(cat.gini)
+        assert np.count_nonzero(finite) == len(cat) - 1
+        assert np.all(cat.gini[finite] != detcat.gini[finite])
+        assert_equal(cat[2].gini, own.gini[2])
 
     def test_detection_catalog_segment_flux_localbkg(self):
         """
@@ -814,28 +1133,29 @@ class TestSourceCatalog:
         """
         Test kron photometry.
         """
-        flux0, flux_err0 = self.cat.kron_photometry((2.5, 1.4))
-        assert_allclose(flux0, self.cat.kron_flux)
-        assert_allclose(flux_err0, self.cat.kron_flux_err)
+        cat = self.cat.copy()
+        flux0, flux_err0 = cat.kron_photometry((2.5, 1.4))
+        assert_allclose(flux0, cat.kron_flux)
+        assert_allclose(flux_err0, cat.kron_flux_err)
 
-        flux1, flux_err1 = self.cat.kron_photometry((1.0, 1.4), name='kron1')
-        flux2, flux_err2 = self.cat.kron_photometry((2.0, 1.4), name='kron2')
-        assert_allclose(flux1, self.cat.kron1_flux)
-        assert_allclose(flux_err1, self.cat.kron1_flux_err)
-        assert_allclose(flux2, self.cat.kron2_flux)
-        assert_allclose(flux_err2, self.cat.kron2_flux_err)
+        flux1, flux_err1 = cat.kron_photometry((1.0, 1.4), name='kron1')
+        flux2, flux_err2 = cat.kron_photometry((2.0, 1.4), name='kron2')
+        assert_allclose(flux1, cat.kron1_flux)
+        assert_allclose(flux_err1, cat.kron1_flux_err)
+        assert_allclose(flux2, cat.kron2_flux)
+        assert_allclose(flux_err2, cat.kron2_flux_err)
 
         assert np.all((flux2 > flux1) | (np.isnan(flux2) & np.isnan(flux1)))
         assert np.all((flux_err2 > flux_err1)
                       | (np.isnan(flux_err2) & np.isnan(flux_err1)))
 
         # Test different min Kron radius
-        flux3, flux_err3 = self.cat.kron_photometry((2.5, 2.5))
+        flux3, flux_err3 = cat.kron_photometry((2.5, 2.5))
         assert np.all((flux3 > flux0) | (np.isnan(flux3) & np.isnan(flux0)))
         assert np.all((flux_err3 > flux_err0)
                       | (np.isnan(flux_err3) & np.isnan(flux_err0)))
 
-        obj = self.cat[1]
+        obj = cat[1]
         flux1, flux_err1 = obj.kron_photometry((1.0, 1.4), name='kron0')
         assert np.isscalar(flux1)
         assert np.isscalar(flux_err1)
@@ -848,34 +1168,35 @@ class TestSourceCatalog:
 
         match = 'kron_params must be 1D'
         with pytest.raises(ValueError, match=match):
-            self.cat.kron_photometry(2.5)
+            cat.kron_photometry(2.5)
 
-        match = r'kron_params\[0\] must be > 0'
+        match = r'kron_params\[0\] must be a finite positive number'
         with pytest.raises(ValueError, match=match):
-            self.cat.kron_photometry((0.0, 1.4))
+            cat.kron_photometry((0.0, 1.4))
 
-        match = r'kron_params\[1\] must be > 0'
+        match = r'kron_params\[1\] must be a finite positive number'
         with pytest.raises(ValueError, match=match):
-            self.cat.kron_photometry((2.5, 0.0))
+            cat.kron_photometry((2.5, 0.0))
         with pytest.raises(ValueError, match=match):
-            self.cat.kron_photometry((2.5, 0.0, 1.5))
+            cat.kron_photometry((2.5, 0.0, 1.5))
 
     def test_circular_photometry(self):
         """
         Test circular photometry.
         """
-        flux1, flux_err1 = self.cat.circular_photometry(1.0, name='circ1')
-        flux2, flux_err2 = self.cat.circular_photometry(5.0, name='circ5')
-        assert_allclose(flux1, self.cat.circ1_flux)
-        assert_allclose(flux_err1, self.cat.circ1_flux_err)
-        assert_allclose(flux2, self.cat.circ5_flux)
-        assert_allclose(flux_err2, self.cat.circ5_flux_err)
+        cat = self.cat.copy()
+        flux1, flux_err1 = cat.circular_photometry(1.0, name='circ1')
+        flux2, flux_err2 = cat.circular_photometry(5.0, name='circ5')
+        assert_allclose(flux1, cat.circ1_flux)
+        assert_allclose(flux_err1, cat.circ1_flux_err)
+        assert_allclose(flux2, cat.circ5_flux)
+        assert_allclose(flux_err2, cat.circ5_flux_err)
 
         assert np.all((flux2 > flux1) | (np.isnan(flux2) & np.isnan(flux1)))
         assert np.all((flux_err2 > flux_err1)
                       | (np.isnan(flux_err2) & np.isnan(flux_err1)))
 
-        obj = self.cat[1]
+        obj = cat[1]
         assert obj.isscalar
         flux1, flux_err1 = obj.circular_photometry(1.0, name='circ0')
         assert np.isscalar(flux1)
@@ -889,27 +1210,31 @@ class TestSourceCatalog:
 
         # With "center" mode, tiny apertures that do not overlap any
         # center should return NaN
-        cat2 = self.cat.copy()
+        cat2 = cat.copy()
         cat2._set_semode()  # sets "center" mode
         flux1, flux_err1 = cat2.circular_photometry(0.1)
         assert np.all(np.isnan(flux1[2:4]))
         assert np.all(np.isnan(flux_err1[2:4]))
 
+        match = 'radius must be a finite positive number'
+        for radius in (0.0, -1.0, np.nan, np.inf):
+            with pytest.raises(ValueError, match=match):
+                cat.circular_photometry(radius)
+        match = 'radius must be a real number'
+        with pytest.raises(TypeError, match=match):
+            cat.circular_photometry(radius=True)
         match = 'radius must be > 0'
         with pytest.raises(ValueError, match=match):
-            self.cat.circular_photometry(0.0)
+            cat.make_circular_apertures(0.0)
         with pytest.raises(ValueError, match=match):
-            self.cat.circular_photometry(-1.0)
-        with pytest.raises(ValueError, match=match):
-            self.cat.make_circular_apertures(0.0)
-        with pytest.raises(ValueError, match=match):
-            self.cat.make_circular_apertures(-1.0)
+            cat.make_circular_apertures(-1.0)
 
     @pytest.mark.skipif(not HAS_MATPLOTLIB, reason='matplotlib is required')
     def test_plots(self):
         """
         Test plots.
         """
+        # matplotlib is an optional dependency
         from matplotlib.patches import Patch
 
         patches = self.cat.plot_circular_apertures(5.0)
@@ -933,6 +1258,58 @@ class TestSourceCatalog:
         assert isinstance(patch1, Patch)
         patch2 = obj.plot_kron_apertures(kron_params=(2.0, 1.2))
         assert isinstance(patch2, Patch)
+
+    @pytest.mark.skipif(not HAS_MATPLOTLIB, reason='matplotlib is required')
+    def test_plot_origin(self):
+        """
+        Test that the plot methods shift the apertures by -origin.
+        """
+        origin = (10.5, -3.0)
+        cat = self.cat[1]
+        patch = cat.plot_circular_apertures(5.0)
+        patch_shifted = cat.plot_circular_apertures(5.0, origin=origin)
+        assert_allclose(patch_shifted.center,
+                        np.array(patch.center) - origin)
+
+        patch = cat.plot_kron_apertures()
+        patch_shifted = cat.plot_kron_apertures(origin=origin)
+        assert_allclose(patch_shifted.center,
+                        np.array(patch.center) - origin)
+
+    @pytest.mark.skipif(not HAS_MATPLOTLIB, reason='matplotlib is required')
+    @pytest.mark.parametrize('method', ['plot_circular_apertures',
+                                        'plot_kron_apertures',
+                                        'plot_adaptive_apertures'])
+    def test_plot_returns_drawn_patches(self, method):
+        """
+        Test that the plot methods return the patches drawn on the axes.
+        """
+        # matplotlib is an optional dependency
+        from matplotlib import pyplot as plt
+
+        _, ax = plt.subplots()
+        args = (5.0,) if method == 'plot_circular_apertures' else ()
+        patches = getattr(self.cat, method)(*args, ax=ax)
+        assert len(patches) > 0
+        assert len(patches) == len(ax.patches)
+        for patch_ in patches:
+            assert patch_.axes is ax
+
+    @pytest.mark.parametrize('method', ['plot_circular_apertures',
+                                        'plot_kron_apertures',
+                                        'plot_adaptive_apertures'])
+    def test_plot_invalid_origin(self, method):
+        """
+        Test that the plot methods raise an error for an invalid origin.
+        """
+        func = getattr(self.cat, method)
+        args = (5.0,) if method == 'plot_circular_apertures' else ()
+        match = 'origin must contain exactly two values'
+        with pytest.raises(ValueError, match=match):
+            func(*args, origin=(1, 2, 3))
+        match = 'origin must contain real numbers'
+        with pytest.raises(TypeError, match=match):
+            func(*args, origin=(1, 2) * u.pix)
 
     def test_flux_radius_cache(self):
         """
@@ -1028,10 +1405,11 @@ class TestSourceCatalog:
         """
         Test flux_radius.
         """
-        radius1 = self.cat.flux_radius(0.1, name='flux_radius_r1')
-        radius2 = self.cat.flux_radius(0.5, name='flux_radius_r5')
-        assert_allclose(radius1, self.cat.flux_radius_r1)
-        assert_allclose(radius2, self.cat.flux_radius_r5)
+        cat = self.cat.copy()
+        radius1 = cat.flux_radius(0.1, name='flux_radius_r1')
+        radius2 = cat.flux_radius(0.5, name='flux_radius_r5')
+        assert_allclose(radius1, cat.flux_radius_r1)
+        assert_allclose(radius2, cat.flux_radius_r5)
         assert np.all((radius2 > radius1)
                       | (np.isnan(radius2) & np.isnan(radius1)))
 
@@ -1041,11 +1419,11 @@ class TestSourceCatalog:
         assert radius.isscalar  # Quantity radius - can't use np.isscalar
         assert_allclose(radius.value, 7.899648)
 
-        match = 'fraction must be > 0 and <= 1'
+        match = r'fraction must be a number in the range \(0, 1\]'
         with pytest.raises(ValueError, match=match):
-            radius = self.cat.flux_radius(0)
+            radius = cat.flux_radius(0)
         with pytest.raises(ValueError, match=match):
-            radius = self.cat.flux_radius(-1)
+            radius = cat.flux_radius(-1)
 
         cat = SourceCatalog(self.data - 50.0, self.segm, error=self.error,
                             background=self.background, mask=self.mask,
@@ -1204,15 +1582,24 @@ class TestSourceCatalog:
         for attr in attrs:
             assert attr in self.cat.properties
 
-    def test_cached_properties_class_cache(self):
+    def test_cached_properties_class_attribute(self):
         """
-        Test that _cached_properties is cached on the class and shared
-        across instances.
+        Test that _cached_properties is a class attribute that is set
+        when the class is created, including for subclasses.
         """
-        cat2 = SourceCatalog(self.data, self.segm)
-        result1 = self.cat._cached_properties
-        result2 = cat2._cached_properties
-        assert result1 is result2
+        class CustomCatalog(SourceCatalog):
+            @cached_property
+            def custom(self):
+                return 1
+
+        names = SourceCatalog._cached_properties
+        cat = SourceCatalog(self.data, self.segm)
+        assert cat._cached_properties is names
+        assert '_cached_properties' not in cat.__dict__
+        assert 'area' in names
+        assert 'custom' not in names
+        assert CustomCatalog._cached_properties == tuple(sorted(
+            (*names, 'custom')))
 
     def test_copy(self):
         """
@@ -1224,6 +1611,22 @@ class TestSourceCatalog:
         assert 'kron_flux' not in cat2.__dict__
         tbl = cat2.to_table()
         assert len(tbl) == 7
+
+    def test_deepcopy_shares_batch_cache_with_slices(self):
+        """
+        Test that a deep copy of a catalog and one of its slices keeps
+        the full-image working-array cache shared between them.
+        """
+        cat = SourceCatalog(self.data, self.segm)
+        _ = cat.to_table()
+        sub = cat[1:3]
+        assert sub._batch_arrays_cache is cat._batch_arrays_cache
+
+        cat2, sub2 = deepcopy([cat, sub])
+        assert sub2._batch_arrays_cache is cat2._batch_arrays_cache
+        assert cat2._batch_arrays_cache is not cat._batch_arrays_cache
+        assert (cat2._batch_arrays_cache.keys()
+                == cat._batch_arrays_cache.keys())
 
     def test_data_dtype(self):
         """
@@ -1254,6 +1657,97 @@ class TestSourceCatalog:
         aper = obj.make_circular_apertures(radius)
         assert isinstance(aper, CircularAperture)
         assert aper.r == radius
+
+    def test_make_circular_apertures_detection_catalog_masked(self):
+        """
+        Test that make_circular_apertures returns the apertures of the
+        detection catalog for sources that are completely masked in the
+        catalog.
+
+        The apertures are centered on the centroids of the detection
+        catalog, so the mask of the catalog does not remove them. The
+        circular photometry of such a source is still NaN.
+        """
+        radius = 5.0
+        detcat = SourceCatalog(self.data, self.segm)
+        mask = self.segm.data == self.segm.labels[1]
+        cat = SourceCatalog(self.data, self.segm, mask=mask,
+                            detection_catalog=detcat)
+        assert cat.flags[1] & SEGMENTATION_FLAGS.ALL_MASKED
+        assert not detcat.flags[1] & SEGMENTATION_FLAGS.ALL_MASKED
+
+        apertures = cat.make_circular_apertures(radius)
+        expected = detcat.make_circular_apertures(radius)
+        assert len(apertures) == len(expected)
+        for aperture, aperture_det in zip(apertures, expected, strict=True):
+            assert isinstance(aperture_det, CircularAperture)
+            assert isinstance(aperture, CircularAperture)
+            assert_equal(aperture.positions, aperture_det.positions)
+            assert aperture.r == aperture_det.r
+        assert isinstance(cat[1].make_circular_apertures(radius),
+                          CircularAperture)
+
+        flux, flux_err = cat.circular_photometry(radius)
+        assert np.isnan(flux[1])
+        assert np.isnan(flux_err[1])
+        assert np.all(np.isfinite(np.delete(flux, 1)))
+
+    @pytest.mark.skipif(not HAS_MATPLOTLIB, reason='matplotlib is required')
+    def test_plot_circular_apertures_detection_catalog_masked(self):
+        """
+        Test that plot_circular_apertures plots the apertures of
+        sources that are completely masked in the catalog, but not in
+        the detection catalog.
+        """
+        detcat = SourceCatalog(self.data, self.segm)
+        mask = self.segm.data == self.segm.labels[1]
+        cat = SourceCatalog(self.data, self.segm, mask=mask,
+                            detection_catalog=detcat)
+        patches = cat.plot_circular_apertures(5.0)
+        assert len(patches) == len(cat)
+
+    @pytest.mark.skipif(not HAS_MATPLOTLIB, reason='matplotlib is required')
+    def test_plot_kron_apertures_detection_catalog_masked(self):
+        """
+        Test that plot_kron_apertures plots the apertures of sources
+        that are completely masked in the catalog, but not in the
+        detection catalog, also with input kron_params.
+        """
+        detcat = SourceCatalog(self.data, self.segm)
+        mask = self.segm.data == self.segm.labels[1]
+        cat = SourceCatalog(self.data, self.segm, mask=mask,
+                            detection_catalog=detcat)
+        for kron_params in (None, (2.0, 1.4)):
+            patches = cat.plot_kron_apertures(kron_params=kron_params)
+            assert len(patches) == len(cat)
+
+    def test_detection_catalog_masked_source(self):
+        """
+        Test that a source that is completely masked in the detection
+        catalog has no apertures, cutout, or aperture photometry,
+        also where it is not masked in the catalog.
+        """
+        mask = self.segm.data == self.segm.labels[1]
+        detcat = SourceCatalog(self.data, self.segm, mask=mask)
+        cat = SourceCatalog(self.data, self.segm,
+                            detection_catalog=detcat)
+        assert detcat.flags[1] & SEGMENTATION_FLAGS.ALL_MASKED
+        assert not cat.flags[1] & SEGMENTATION_FLAGS.ALL_MASKED
+
+        results = (cat.make_circular_apertures(5.0),
+                   cat.make_kron_apertures(),
+                   cat.make_kron_apertures(kron_params=(2.0, 1.4)),
+                   cat.make_cutouts((11, 11)))
+        for result in results:
+            assert len(result) == len(cat)
+            assert result[1] is None
+            assert all(item is not None
+                       for item in result[:1] + result[2:])
+
+        flux, _ = cat.circular_photometry(5.0)
+        assert np.isnan(flux[1])
+        assert np.all(np.isfinite(np.delete(flux, 1)))
+        assert np.isnan(cat.kron_flux[1])
 
     def test_make_kron_apertures(self):
         """
@@ -1353,12 +1847,42 @@ class TestSourceCatalog:
         for aperture in cat.kron_aperture:
             assert isinstance(aperture, EllipticalAperture)
 
+    def test_make_kron_apertures_detection_catalog_masked(self):
+        """
+        Test that make_kron_apertures with input kron_params returns
+        the apertures of the detection catalog for sources that are
+        completely masked in the catalog.
+
+        The Kron apertures are defined by the detection catalog, so
+        the mask of the catalog does not remove them.
+        """
+        kron_params = (2.0, 1.4)
+        detcat = SourceCatalog(self.data, self.segm)
+        mask = self.segm.data == self.segm.labels[1]
+        cat = SourceCatalog(self.data, self.segm, mask=mask,
+                            detection_catalog=detcat)
+        assert cat.flags[1] & SEGMENTATION_FLAGS.ALL_MASKED
+        assert not detcat.flags[1] & SEGMENTATION_FLAGS.ALL_MASKED
+
+        for params in (None, kron_params):
+            apertures = cat.make_kron_apertures(kron_params=params)
+            expected = detcat.make_kron_apertures(kron_params=params)
+            assert len(apertures) == len(expected)
+            for aperture, aperture_det in zip(apertures, expected,
+                                              strict=True):
+                assert isinstance(aperture_det, EllipticalAperture)
+                assert isinstance(aperture, EllipticalAperture)
+                assert_equal(aperture.positions, aperture_det.positions)
+                assert aperture.a == aperture_det.a
+                assert aperture.b == aperture_det.b
+                assert aperture.theta == aperture_det.theta
+
     def test_make_kron_apertures_invalid(self):
         """
         Test that make_kron_apertures and plot_kron_apertures validate
         the input kron_params.
         """
-        match = r'kron_params\[0\] must be > 0'
+        match = r'kron_params\[0\] must be a finite positive number'
         with pytest.raises(ValueError, match=match):
             self.cat.make_kron_apertures(kron_params=(-2.5, 1.4))
         with pytest.raises(ValueError, match=match):
@@ -1434,27 +1958,48 @@ class TestSourceCatalog:
         assert cat.local_background_aperture[0] is None
         assert_equal(cat.local_background, 0.0)
 
+    def test_boolean_mask_not_copied(self):
+        """
+        Test that a boolean mask is used without a copy.
+        """
+        cat = SourceCatalog(self.data, self.segm, mask=self.mask)
+        assert cat._mask is self.mask
+
     @pytest.mark.parametrize('dtype', [int, np.uint8, float])
     def test_non_boolean_mask(self, dtype):
         """
-        Test that a nonboolean mask gives the same catalog as the
-        equivalent boolean mask.
+        Test that a nonboolean mask raises an error.
         """
-        kwargs = {'error': self.error, 'local_bkg_width': 24}
-        cat1 = SourceCatalog(self.data, self.segm, mask=self.mask, **kwargs)
-        cat2 = SourceCatalog(self.data, self.segm,
-                             mask=self.mask.astype(dtype), **kwargs)
-        assert cat1._mask is self.mask
-        assert np.isnan(cat1.segment_flux[0])
-        props = ('segment_flux', 'segment_flux_err', 'centroid', 'area',
-                 'semimajor_axis', 'min_value', 'max_value',
-                 'local_background', 'kron_flux', 'kron_flux_err',
-                 'centroid_win', 'centroid_quad', 'flags')
-        for prop in props:
-            assert_equal(getattr(cat2, prop), getattr(cat1, prop))
-        for cutout1, cutout2 in zip(cat1.data_cutout_masked,
-                                    cat2.data_cutout_masked, strict=True):
-            assert_equal(cutout2.mask, cutout1.mask)
+        match = 'mask must be a boolean array'
+        with pytest.raises(TypeError, match=match):
+            SourceCatalog(self.data, self.segm, mask=self.mask.astype(dtype))
+
+    def test_make_cutouts_detection_catalog_masked(self):
+        """
+        Test that make_cutouts returns the cutouts of sources that are
+        completely masked in the catalog, but not in the detection
+        catalog.
+
+        The cutouts are centered on the centroids of the detection
+        catalog, so the mask of the catalog does not remove them.
+        """
+        shape = (11, 11)
+        detcat = SourceCatalog(self.data, self.segm)
+        mask = self.segm.data == self.segm.labels[1]
+        cat = SourceCatalog(self.data, self.segm, mask=mask,
+                            detection_catalog=detcat)
+        assert cat.flags[1] & SEGMENTATION_FLAGS.ALL_MASKED
+
+        for array in (None, np.ones(self.data.shape)):
+            cutouts = cat.make_cutouts(shape, array=array)
+            expected = detcat.make_cutouts(shape, array=array)
+            assert len(cutouts) == len(expected)
+            for cutout, cutout_det in zip(cutouts, expected, strict=True):
+                assert isinstance(cutout_det, CutoutImage)
+                assert isinstance(cutout, CutoutImage)
+                assert cutout.bbox_original == cutout_det.bbox_original
+                assert_equal(cutout.data, cutout_det.data)
+        assert isinstance(cat[1].make_cutouts(shape), CutoutImage)
 
     def test_make_cutouts(self):
         """
@@ -1481,14 +2026,14 @@ class TestSourceCatalog:
 
         cutouts = cat.make_cutouts(shape, mode='trim')
         assert cutouts[0].data.shape != shape
-        assert_equal(cutouts[0].xyorigin, np.array((186, 0)))
+        assert_equal(cutouts[0].xyorigin, np.array((0, 0)))
         assert (cutouts[0].bbox_original
-                == BoundingBox(ixmin=186, ixmax=286, iymin=0, iymax=52))
+                == BoundingBox(ixmin=0, ixmax=67, iymin=0, iymax=55))
 
         cutouts = cat.make_cutouts(shape, mode='partial')
-        assert_equal(cutouts[0].xyorigin, np.array((186, -48)))
+        assert_equal(cutouts[0].xyorigin, np.array((-33, -45)))
         assert (cutouts[0].bbox_original
-                == BoundingBox(ixmin=186, ixmax=286, iymin=0, iymax=52))
+                == BoundingBox(ixmin=0, ixmax=67, iymin=0, iymax=55))
 
         assert len(cutouts) == len(cat)
         assert isinstance(cutouts[1], CutoutImage)
@@ -1518,6 +2063,10 @@ class TestSourceCatalog:
         cutouts = self.cat.make_cutouts(shape)
         assert cutouts[0] is None
 
+    # Remove this marker once the minimum required astropy version
+    # includes the fix for this race (astropy PR 20668).
+    @pytest.mark.thread_unsafe(
+        reason='reading ECSV is not thread-safe in astropy')
     def test_meta(self):
         """
         Test meta.
@@ -1566,8 +2115,6 @@ class TestSourceCatalog:
         """
         Test meta with future_column_names enabled.
         """
-        import photutils
-
         monkeypatch.setattr(photutils, 'future_column_names', True)
 
         with pytest.warns(PhotutilsDeprecationWarning) as record:
@@ -1870,12 +2417,13 @@ class TestSourceCatalogFlags:
 
     def test_centroid_quad_fallback(self):
         """
-        Test that centroid_quad_fallback marks the peak pixel and
-        isophotal substitutions, whose values are finite.
+        Test that centroid_quad_fallback marks the isophotal
+        substitutions, whose values are finite.
         """
         data = np.zeros((30, 30))
         segm_data = np.zeros((30, 30), dtype=int)
-        # Peak on the segment edge (the peak pixel is returned)
+        # Peak on the segment edge (the isophotal centroid is
+        # returned)
         data[2:7, 2:7] = 1.0 + np.arange(5)
         segm_data[2:7, 2:7] = 1
         # A saddle without a maximum (the isophotal centroid is
@@ -1891,7 +2439,8 @@ class TestSourceCatalogFlags:
 
         assert_equal(cat.centroid_quad_fallback, [True, True, False])
         assert np.all(np.isfinite(cat.centroid_quad))
-        assert_equal(cat.centroid_quad[0], [6.0, 2.0])
+        assert_equal(cat.centroid_quad[0], cat.centroid[0])
+        assert not np.array_equal(cat.centroid_quad[0], [6.0, 2.0])
         assert_allclose(cat.centroid_quad[2], [23.3, 23.6], atol=0.05)
 
     def test_kron_partial_overlap(self):
@@ -2109,6 +2658,8 @@ class TestSourceCatalogFlags:
         assert np.isfinite(cat.kron_flux_err[1])
         assert not cat.flags[1] & SEGMENTATION_FLAGS.KRON_UNDEFINED
 
+    @pytest.mark.thread_unsafe(
+        reason='unittest.mock.patch affects all threads')
     @pytest.mark.parametrize('circular', [False, True])
     def test_kron_undefined_oversized(self, circular):
         """
@@ -2478,7 +3029,7 @@ class TestThreadSafety:
             cat = SourceCatalog(self.data, self.segm)
             barrier = threading.Barrier(n_threads)
 
-            def worker(start, cat=cat, barrier=barrier):
+            def worker(start, *, cat=cat, barrier=barrier):
                 barrier.wait()
                 result = []
                 for i in range(start, start + len(names)):
@@ -2499,6 +3050,54 @@ class TestThreadSafety:
                 for i, value, radius in result:
                     assert_equal(value, expected[names[i]][1:3])
                     assert_equal(radius, expected_radius[i][1:3])
+
+    def test_concurrent_copy_and_property_access(self):
+        """
+        Regression test that a shared catalog can be copied while other
+        threads read its properties and call flux_radius.
+
+        A deep copy iterates the instance dict and the flux_radius and
+        batch-array caches. On a free-threaded build this raised
+        "dictionary changed size during iteration" when another thread
+        added a cached property or a cache entry at the same time.
+        """
+        names = ('segment_flux', 'centroid', 'kron_flux', 'area',
+                 'semimajor_axis', 'orientation', 'fwhm', 'gini',
+                 'perimeter', 'max_value', 'centroid_win', 'centroid_quad',
+                 'covariance', 'moments_central', 'kron_radius', 'flags')
+        expected_cat = SourceCatalog(self.data, self.segm)
+        expected = {name: np.asarray(getattr(expected_cat, name))
+                    for name in names}
+        fractions = np.linspace(0.2, 0.8, len(names))
+        expected_radius = [expected_cat.flux_radius(fraction).value
+                           for fraction in fractions]
+
+        n_threads = 8
+        for _ in range(30):
+            cat = SourceCatalog(self.data, self.segm)
+            barrier = threading.Barrier(n_threads)
+
+            def worker(start, *, cat=cat, barrier=barrier):
+                barrier.wait()
+                result = []
+                for i in range(start, start + len(names)):
+                    i %= len(names)
+                    name = names[i]
+                    _ = getattr(cat, name)
+                    _ = cat.flux_radius(fractions[i])
+                    obj = cat.copy()
+                    result.append((i, np.asarray(getattr(obj, name)),
+                                   obj.flux_radius(fractions[i]).value))
+                return result
+
+            with ThreadPoolExecutor(max_workers=n_threads) as executor:
+                results = list(executor.map(worker,
+                                            range(0, 2 * n_threads, 2)))
+
+            for result in results:
+                for i, value, radius in result:
+                    assert_equal(value, expected[names[i]])
+                    assert_equal(radius, expected_radius[i])
 
 
 def test_kron_params():
@@ -2525,16 +3124,16 @@ def test_kron_params():
     cat = SourceCatalog(data, segm, convolved_data=convolved_data,
                         kron_params=kron_params)
     assert cat.kron_radius.value.min() == minrad
-    assert_allclose(cat.kron_flux.min(), 264.775307)
+    assert_allclose(cat.kron_flux.min(), 367.234861)
     rh = cat.flux_radius(0.5)
-    assert_allclose(rh.value.min(), 1.293722, rtol=1e-6)
+    assert_allclose(rh.value.min(), 1.616257, rtol=1e-6)
 
     # The measured Kron radius is not clipped to the minimum
     measured = cat.kron_radius_measured
     assert measured.unit == u.pix
-    assert_allclose(measured.value.min(), 0.677399, rtol=1e-6)
+    assert_allclose(measured.value.min(), 0.634105, rtol=1e-6)
     clipped = measured.value < minrad
-    assert np.count_nonzero(clipped) == 48
+    assert np.count_nonzero(clipped) == 53
     assert_equal(cat.kron_radius.value[clipped], minrad)
     assert_equal(cat.kron_radius[~clipped], measured[~clipped])
 
@@ -2543,18 +3142,18 @@ def test_kron_params():
     cat = SourceCatalog(data, segm, convolved_data=convolved_data,
                         kron_params=kron_params)
     assert cat.kron_radius.value.min() == minrad
-    assert_allclose(cat.kron_flux.min(), 264.775307)
+    assert_allclose(cat.kron_flux.min(), 367.234861)
     rh = cat.flux_radius(0.5)
-    assert_allclose(rh.value.min(), 1.312618, rtol=1e-6)
+    assert_allclose(rh.value.min(), 1.638748, rtol=1e-6)
 
     minrad = 0.2
     kron_params = (2.5, minrad, 0.0)
     cat = SourceCatalog(data, segm, convolved_data=convolved_data,
                         kron_params=kron_params)
-    assert_allclose(cat.kron_radius.value.min(), 0.677399, rtol=1e-6)
-    assert_allclose(cat.kron_flux.min(), 264.775307)
+    assert_allclose(cat.kron_radius.value.min(), 0.634105, rtol=1e-6)
+    assert_allclose(cat.kron_flux.min(), 367.234861)
     rh = cat.flux_radius(0.5)
-    assert_allclose(rh.value.min(), 1.232554)
+    assert_allclose(rh.value.min(), 1.619101, rtol=1e-6)
 
     # The measured Kron radius does not depend on the minimum values
     for kron_params in ((2.5, 1.4, 0.0), (2.5, 1.4, 7.0)):
@@ -2566,10 +3165,13 @@ def test_kron_params():
     cat = SourceCatalog(data, segm, convolved_data=convolved_data,
                         kron_params=kron_params)
     assert cat.kron_radius.value.min() == 0.0
-    assert_allclose(cat.kron_flux.min(), 264.775307)
+    assert_allclose(cat.kron_flux.min(), 367.234861)
     rh = cat.flux_radius(0.5)
-    assert_allclose(rh.value.min(), 1.288211, rtol=1e-6)
-    assert isinstance(cat.kron_aperture[0], CircularAperture)
+    assert_allclose(rh.value.min(), 1.591110, rtol=1e-6)
+    # The sources with a Kron radius of 0 have a circular aperture
+    is_circular = [isinstance(aper, CircularAperture)
+                   for aper in cat.kron_aperture]
+    assert_equal(is_circular, cat.kron_radius.value == 0)
 
 
 def test_centroid_win(centroid_win_data):
@@ -2601,7 +3203,7 @@ def test_centroid_win_migrate():
     m = g1 + g2
     yy, xx = np.mgrid[0:256, 0:256]
     data = m(xx, yy)
-    noise = make_noise_image(data.shape, mean=0, stddev=65.0, seed=123)
+    noise = make_gaussian_noise(data.shape, mean=0, sigma=65.0, rng=123)
     data += noise
     segm = detect_sources(data, 98.0, n_pixels=5)
     cat = SourceCatalog(data, segm)
@@ -2876,7 +3478,7 @@ def test_sky_centroid_quad_with_wcs(single_source_catalog):
     provided.
     """
     data, segm, _cat = single_source_catalog
-    wcs = make_wcs(data.shape)
+    wcs = make_wcs(data.shape, position_angle=60 * u.deg)
     cat = SourceCatalog(data, segm, wcs=wcs)
     sky_quad = cat.sky_centroid_quad
     assert sky_quad is not None
@@ -2943,6 +3545,7 @@ def test_centroid_quad_edge_cases():
     assert np.all(np.isfinite(cquad4))
 
 
+@pytest.mark.thread_unsafe(reason='unittest.mock.patch affects all threads')
 def test_kron_radius_max(gauss_101_catalog):
     """
     Test that measured kron_radius values exceeding the measurement
@@ -2974,6 +3577,7 @@ def test_kron_radius_max(gauss_101_catalog):
         assert np.isnan(cat2.flux_radius(0.5).value[0])
 
 
+@pytest.mark.thread_unsafe(reason='unittest.mock.patch affects all threads')
 def test_kron_photometry_oom_guard(gauss_101_catalog):
     """
     Test that _calc_kron_photometry returns NaN when the Kron aperture
@@ -3021,6 +3625,7 @@ def test_kron_photometry_oom_guard(gauss_101_catalog):
     assert np.all(np.isnan(cat4.kron_flux_err))
 
 
+@pytest.mark.thread_unsafe(reason='unittest.mock.patch affects all threads')
 def test_flux_radius_cache_not_mutated_by_centroid_win(gauss_101_data):
     """
     Test that calling centroid_win before flux_radius does not corrupt
@@ -3053,6 +3658,7 @@ def test_flux_radius_cache_not_mutated_by_centroid_win(gauss_101_data):
         assert np.all(np.isnan(result.value))
 
 
+@pytest.mark.thread_unsafe(reason='unittest.mock.patch affects all threads')
 def test_centroid_win_nan_when_flux_radius_nan(gauss_101_data):
     """
     Test that centroid_win returns NaN when flux_radius(0.5) is NaN
@@ -3113,6 +3719,7 @@ def float32_catalog_inputs():
     return data, segm, error, convolved_data
 
 
+@pytest.mark.thread_unsafe(reason='tracemalloc traces all threads')
 def test_release_cache_frees_memory(float32_catalog_inputs):
     """
     Test that release_cache frees the full-image working arrays,
@@ -3207,7 +3814,7 @@ class TestInputDtypes:
                 assert_equal(value, expected, err_msg=name)
 
     @staticmethod
-    def make_inputs(size=200):
+    def make_inputs(*, size=200):
         """
         Make float64 data, error, background, and convolved data arrays
         and a segmentation image.
@@ -3243,7 +3850,8 @@ class TestInputDtypes:
         return results
 
     @pytest.mark.parametrize('segm_dtype',
-                             [np.int16, np.int32, '>i4', np.intp])
+                             [np.int16, np.int32, '>i4',
+                              pytest.param(np.intp, id='intp')])
     @pytest.mark.parametrize('dtype', [np.float32, np.float64])
     def test_identical_results(self, dtype, segm_dtype):
         """
@@ -3312,6 +3920,7 @@ class TestInputDtypes:
             self.assert_properties_close(self.numeric_properties(cat),
                                          props_ref)
 
+    @pytest.mark.thread_unsafe(reason='tracemalloc traces all threads')
     def test_float32_inputs_not_copied(self):
         """
         Test that C-contiguous float32 inputs and an int32 segmentation
@@ -3343,6 +3952,7 @@ class TestInputDtypes:
         assert current - start < 2 * data.size
         assert peak - start < 8 * data.size
 
+    @pytest.mark.thread_unsafe(reason='tracemalloc traces all threads')
     def test_big_endian_segmentation_image(self):
         """
         Test that a big-endian int32 segmentation image (e.g., read from
@@ -3368,6 +3978,7 @@ class TestInputDtypes:
         assert current - start < 6 * data.size
 
 
+@pytest.mark.thread_unsafe(reason='unittest.mock.patch affects all threads')
 def test_centroid_win_oom_guard(gauss_101_catalog):
     """
     Test that centroid_win returns NaN for sources whose half-light
@@ -3424,6 +4035,7 @@ def test_make_scalar(single_source_catalog):
     assert cat._make_scalar([7.0]) == [7.0]
 
 
+@pytest.mark.thread_unsafe(reason='unittest.mock.patch affects all threads')
 def test_flux_radius_optimizer_args_oom_guard(gauss_101_catalog):
     """
     Test that _flux_radius_optimizer_args gives a zero pixel count (and
@@ -3484,6 +4096,7 @@ def test_flux_radius_optimizer_args_subpixel_method(gauss_101_catalog):
     assert np.isfinite(r50.value[0])
 
 
+@pytest.mark.thread_unsafe(reason='unittest.mock.patch affects all threads')
 def test_measured_kron_radius_oom_guard(gauss_101_catalog):
     """
     Test that _measured_kron_radius returns NaN for sources whose
@@ -3511,6 +4124,7 @@ def test_measured_kron_radius_off_image(gauss_101_catalog):
     assert np.all(np.isnan(cat.kron_radius.value))
 
 
+@pytest.mark.thread_unsafe(reason='unittest.mock.patch affects all threads')
 def test_measured_kron_radius_circular_fallback(gauss_101_data):
     """
     Test _measured_kron_radius with the circular aperture fallback when
@@ -3540,6 +4154,7 @@ def test_measured_kron_radius_circular_fallback(gauss_101_data):
         assert np.isfinite(kr[0])
 
 
+@pytest.mark.thread_unsafe(reason='unittest.mock.patch affects all threads')
 def test_measured_kron_radius_circular_no_min_radius(gauss_101_data):
     """
     Test _measured_kron_radius returns NaN for the circular fallback
@@ -3576,7 +4191,7 @@ def test_centroid_win_err():
     m = g1 + g2
     yy, xx = np.mgrid[0:21, 0:21]
     data = m(xx, yy)
-    noise = make_noise_image(data.shape, mean=0, stddev=65.0, seed=123)
+    noise = make_gaussian_noise(data.shape, mean=0, sigma=65.0, rng=123)
     data += noise
 
     error = np.full(data.shape, 65.0)
@@ -3659,7 +4274,7 @@ def test_centroid_win_err_sliced():
     m = g1 + g2
     yy, xx = np.mgrid[0:21, 0:21]
     data = m(xx, yy)
-    noise = make_noise_image(data.shape, mean=0, stddev=65.0, seed=123)
+    noise = make_gaussian_noise(data.shape, mean=0, sigma=65.0, rng=123)
     data += noise
 
     error = np.full(data.shape, 65.0)
@@ -3714,7 +4329,32 @@ def test_centroid_win_err_peak_pixel_error():
     assert_allclose(errors[0], errors[1])
 
 
-def test_centroid_win_err_cov():
+def test_array_scalar_catalog():
+    """
+    Test that ``_array`` restores the source axis of the scalar float
+    values of a scalar catalog as an array, with and without a
+    detection catalog.
+    """
+    yy, xx = np.mgrid[0:25, 0:25]
+    data = Gaussian2D(100.0, 12.2, 12.6, 2.5, 1.5, 0.7)(xx, yy)
+    error = np.full(data.shape, 3.0)
+    segment_map = detect_sources(data, 1.0, n_pixels=5)
+    cat = SourceCatalog(data, segment_map, error=error)
+    cat_det = SourceCatalog(2.0 * data, segment_map, error=error,
+                            detection_catalog=cat)
+
+    for scalar in (cat[0], cat_det[0]):
+        for name in ('x_centroid_err', 'centroid_err_covariance_xy'):
+            value = scalar._array(name)
+            assert isinstance(value, np.ndarray)
+            assert value.shape == (1,)
+            assert value[0] == getattr(scalar, name)
+
+        # Objects that are not numbers are wrapped in a list
+        assert scalar._array('sky_centroid') == [None]
+
+
+def test_centroid_win_err_covariance():
     """
     Test the windowed pixel error covariance. It is symmetric for
     every source, near-zero off-diagonal for a circular source with
@@ -3727,7 +4367,7 @@ def test_centroid_win_err_cov():
     cat = SourceCatalog(data, segment_map, convolved_data=data,
                         error=error, aperture_mask_method='none')
 
-    cov = cat._centroid_win_err_cov
+    cov = cat.centroid_win_err_covariance
     assert cov.shape == (1, 2, 2)
     assert_allclose(cov[0, 0, 1], cov[0, 1, 0])
     # Circular source, uniform errors: negligible x-y covariance
@@ -3738,7 +4378,7 @@ def test_centroid_win_err_cov():
                     np.sqrt((cov[0, 0, 0], cov[0, 1, 1])))
 
 
-def test_centroid_win_err_cov_fallback():
+def test_centroid_win_err_covariance_fallback():
     """
     Test that fallback sources use the full isophotal covariance.
     """
@@ -3746,8 +4386,7 @@ def test_centroid_win_err_cov_fallback():
     g2 = Gaussian2D(3596, 13.81, 8.29, 1.44, 1.27, 0.628319)
     yy, xx = np.mgrid[0:21, 0:21]
     data = (g1 + g2)(xx, yy)
-    data += make_noise_image(data.shape, mean=0, stddev=65.0,
-                             seed=123)
+    data += make_gaussian_noise(data.shape, mean=0, sigma=65.0, rng=123)
     error = np.full(data.shape, 65.0)
     kernel = make_2dgaussian_kernel(3.0, size=5)
     convolved_data = convolve(data, kernel)
@@ -3760,8 +4399,36 @@ def test_centroid_win_err_cov_fallback():
     # Source 1 falls back to the isophotal centroid (pinned by the
     # existing test_centroid_win_err test)
     assert_allclose(cat.centroid_win[1], cat.centroid[1])
-    assert_allclose(cat._centroid_win_err_cov[1],
-                    cat._centroid_err_cov[1])
+    assert_allclose(cat.centroid_win_err_covariance[1],
+                    cat.centroid_err_covariance[1])
+
+
+def test_centroid_win_err_covariance_xy():
+    """
+    Test the windowed scalar x-y error covariance against the matrix
+    property and the to_table column.
+    """
+    yy, xx = np.mgrid[0:31, 0:31]
+    data = Gaussian2D(500.0, 15.2, 15.6, 2.5, 2.0, 0.3)(xx, yy)
+    error = np.full(data.shape, 5.0)
+    segment_map = detect_sources(data, 10.0, n_pixels=10)
+    cat = SourceCatalog(data, segment_map, convolved_data=data,
+                        error=error, aperture_mask_method='none')
+
+    cov = cat.centroid_win_err_covariance
+    cov_xy = cat.centroid_win_err_covariance_xy
+    assert cov_xy.shape == (1,)
+    assert_allclose(cov_xy, cov[:, 0, 1])
+    assert cov_xy[0] != 0.0
+
+    single = cat[0]
+    assert single.centroid_win_err_covariance.shape == (2, 2)
+    assert single.centroid_win_err_covariance_xy == cov_xy[0]
+
+    columns = ['label', 'centroid_win_err_covariance_xy']
+    tbl = cat.to_table(columns=columns)
+    assert tbl.colnames == columns
+    assert_allclose(tbl['centroid_win_err_covariance_xy'], cov_xy)
 
 
 def test_centroid_err():
@@ -3955,7 +4622,7 @@ def test_centroid_err_tilted_line():
     floor = 9.0 / 12.0
     expected = scale * np.array([[60.0 + floor / 2, 60.0 - floor / 2],
                                  [60.0 - floor / 2, 60.0 + floor / 2]])
-    cov = cat._centroid_err_cov[0]
+    cov = cat.centroid_err_covariance[0]
     assert_allclose(cov, expected)
     assert_allclose(np.linalg.eigvalsh(cov), scale * np.array([floor, 120.0]))
     assert_allclose(np.ravel(cat.centroid_err),
@@ -4044,7 +4711,7 @@ def test_centroid_err_columns():
     assert_allclose(tbl['y_centroid_win_err'], cat.y_centroid_win_err)
 
 
-def test_centroid_err_cov():
+def test_centroid_err_covariance():
     """
     Test that the isophotal pixel error covariance matches the analytic
     formulas, including the off-diagonal term cov = sum(sigma^2 * (x -
@@ -4060,7 +4727,7 @@ def test_centroid_err_cov():
     cat = SourceCatalog(data, segment_map, convolved_data=data,
                         error=error, aperture_mask_method='none')
 
-    cov = cat._centroid_err_cov
+    cov = cat.centroid_err_covariance
     assert cov.shape == (1, 2, 2)
     assert_allclose(cov[0, 0, 1], cov[0, 1, 0])
 
@@ -4078,7 +4745,7 @@ def test_centroid_err_cov():
     assert_allclose(cat.centroid_err[0], np.sqrt((var_x, var_y)))
 
 
-def test_centroid_err_cov_no_error():
+def test_centroid_err_covariance_no_error():
     """
     Test that the covariance is NaN when error is not input.
     """
@@ -4089,7 +4756,38 @@ def test_centroid_err_cov_no_error():
     segment_map = SegmentationImage(segment_data)
     cat = SourceCatalog(data, segment_map, convolved_data=data,
                         aperture_mask_method='none')
-    assert np.all(np.isnan(cat._centroid_err_cov))
+    assert np.all(np.isnan(cat.centroid_err_covariance))
+
+
+def test_centroid_err_covariance_xy():
+    """
+    Test the scalar x-y error covariance against the matrix property,
+    the scalar-catalog collapse, and the to_table column.
+    """
+    yy, xx = np.mgrid[0:25, 0:25]
+    data = Gaussian2D(100.0, 12.2, 12.6, 2.5, 1.5, 0.7)(xx, yy)
+    error = np.full(data.shape, 3.0)
+
+    segment_data = np.zeros(data.shape, dtype=int)
+    segment_data[4:22, 4:22] = 1
+    segment_map = SegmentationImage(segment_data)
+    cat = SourceCatalog(data, segment_map, convolved_data=data,
+                        error=error, aperture_mask_method='none')
+
+    cov = cat.centroid_err_covariance
+    cov_xy = cat.centroid_err_covariance_xy
+    assert cov_xy.shape == (1,)
+    assert_allclose(cov_xy, cov[:, 0, 1])
+    assert cov_xy[0] != 0.0
+
+    single = cat[0]
+    assert single.centroid_err_covariance.shape == (2, 2)
+    assert single.centroid_err_covariance_xy == cov_xy[0]
+
+    columns = ['label', 'centroid_err_covariance_xy']
+    tbl = cat.to_table(columns=columns)
+    assert tbl.colnames == columns
+    assert_allclose(tbl['centroid_err_covariance_xy'], cov_xy)
 
 
 def _quad_peak(box):
@@ -4184,10 +4882,10 @@ def test_centroid_quad_err_fallback():
     assert_allclose(cat.centroid_quad_err, cat.centroid_err)
 
 
-def test_centroid_quad_err_peak_at_edge():
+def test_centroid_quad_peak_at_edge():
     """
-    Test that sources whose maximum value is at the edge of the
-    cutout return the peak-pixel position with NaN errors.
+    Test that a source whose maximum value is at the edge of the
+    cutout has the isophotal centroid and its errors.
     """
     # Monotonic gradient: the maximum is at the segment cutout edge
     yy, xx = np.mgrid[0:11, 0:11]
@@ -4199,8 +4897,13 @@ def test_centroid_quad_err_peak_at_edge():
     cat = SourceCatalog(data, segment_map, convolved_data=data,
                         error=error, aperture_mask_method='none')
 
-    assert np.all(np.isfinite(cat.centroid_quad))
-    assert np.all(np.isnan(cat.centroid_quad_err))
+    assert cat.centroid_quad_fallback
+    assert_equal(cat.centroid_quad, cat.centroid)
+    assert_equal(cat.cutout_centroid_quad, cat.cutout_centroid)
+    assert np.all(np.isfinite(cat.centroid_quad_err))
+    assert_equal(cat.centroid_quad_err, cat.centroid_err)
+    assert_equal(cat.centroid_quad_err_covariance,
+                 cat.centroid_err_covariance)
 
 
 def test_centroid_quad_err_columns():
@@ -4232,7 +4935,7 @@ def test_centroid_quad_err_columns():
     assert single.y_centroid_quad_err == errors[1]
 
 
-def test_centroid_quad_err_cov():
+def test_centroid_quad_err_covariance():
     """
     Test the quadratic-centroid error covariance against a
     numerical-Jacobian propagation (cov = sum(Jx * Jy * sigma^2)).
@@ -4248,7 +4951,7 @@ def test_centroid_quad_err_cov():
     cat = SourceCatalog(data, segment_map, convolved_data=data,
                         error=error, aperture_mask_method='none')
 
-    cov = cat._centroid_quad_err_cov
+    cov = cat.centroid_quad_err_covariance
     assert cov.shape == (1, 2, 2)
     assert_allclose(cov[0, 0, 1], cov[0, 1, 0])
 
@@ -4273,7 +4976,7 @@ def test_centroid_quad_err_cov():
                      [cov_expected, var_expected[1]]], rtol=1e-6)
 
 
-def test_centroid_quad_err_cov_fallback():
+def test_centroid_quad_err_covariance_fallback():
     """
     Test that quad fallback sources use the isophotal covariance.
     """
@@ -4286,11 +4989,43 @@ def test_centroid_quad_err_cov_fallback():
     cat = SourceCatalog(data, segment_map, convolved_data=data,
                         error=error, aperture_mask_method='none')
     assert_allclose(cat.centroid_quad, cat.centroid)
-    assert_allclose(cat._centroid_quad_err_cov,
-                    cat._centroid_err_cov)
+    assert_allclose(cat.centroid_quad_err_covariance,
+                    cat.centroid_err_covariance)
 
 
-def test_sky_err_from_cov():
+def test_centroid_quad_err_covariance_xy():
+    """
+    Test the quadratic scalar x-y error covariance against the matrix
+    property and the to_table column.
+    """
+    yy, xx = np.mgrid[0:25, 0:25]
+    data = Gaussian2D(100.0, 12.2, 12.6, 2.0, 1.5, 0.5)(xx, yy)
+    rng = np.random.default_rng(42)
+    error = rng.uniform(1.0, 3.0, data.shape)
+
+    segment_data = np.zeros(data.shape, dtype=int)
+    segment_data[6:20, 6:20] = 1
+    segment_map = SegmentationImage(segment_data)
+    cat = SourceCatalog(data, segment_map, convolved_data=data,
+                        error=error, aperture_mask_method='none')
+
+    cov = cat.centroid_quad_err_covariance
+    cov_xy = cat.centroid_quad_err_covariance_xy
+    assert cov_xy.shape == (1,)
+    assert_allclose(cov_xy, cov[:, 0, 1])
+    assert cov_xy[0] != 0.0
+
+    single = cat[0]
+    assert single.centroid_quad_err_covariance.shape == (2, 2)
+    assert single.centroid_quad_err_covariance_xy == cov_xy[0]
+
+    columns = ['label', 'centroid_quad_err_covariance_xy']
+    tbl = cat.to_table(columns=columns)
+    assert tbl.colnames == columns
+    assert_allclose(tbl['centroid_quad_err_covariance_xy'], cov_xy)
+
+
+def test_sky_covariance():
     """
     Test the pixel-to-sky error covariance transport against a
     hand-rotated covariance for a rotated TAN WCS.
@@ -4313,7 +5048,8 @@ def test_sky_err_from_cov():
 
     pix_cov = np.array([[[0.04, 0.01], [0.01, 0.09]]])
     xycen = np.array([[10.0, 10.0]])
-    sky_err = cat._sky_err_from_cov(pix_cov, xycen)
+    sky_cov_out = cat._sky_covariance(pix_cov, xycen)
+    assert sky_cov_out.unit == u.arcsec**2
 
     # Reference: compare against the vectorized Jacobian helper
     # directly (transport identity), and check the isotropic invariant
@@ -4321,15 +5057,14 @@ def test_sky_err_from_cov():
     jac = compute_pixel_to_sky_jacobians(wcs, xycen[:, 0],
                                          xycen[:, 1])
     sky_cov = jac[0] @ pix_cov[0] @ jac[0].T
-    assert_allclose(sky_err.to_value('arcsec')[0],
-                    np.sqrt(np.diag(sky_cov)))
+    assert_allclose(sky_cov_out.to_value('arcsec2')[0], sky_cov)
     assert_allclose(np.trace(sky_cov),
                     scale**2 * np.trace(pix_cov[0]), rtol=1e-3)
 
-    # NaN positions give NaN errors
+    # NaN positions give NaN covariances
     xycen_nan = np.array([[np.nan, np.nan]])
-    sky_err_nan = cat._sky_err_from_cov(pix_cov, xycen_nan)
-    assert np.all(np.isnan(sky_err_nan.value))
+    sky_cov_nan = cat._sky_covariance(pix_cov, xycen_nan)
+    assert np.all(np.isnan(sky_cov_nan.value))
 
 
 def test_sky_centroid_err():
@@ -4365,10 +5100,138 @@ def test_sky_centroid_err():
         # Axis-aligned WCS at dec=0: sky error = scale * pixel error
         assert_allclose(sky_err.to_value('arcsec')[0],
                         scale * pix_err[0], rtol=1e-3)
-        assert_allclose(getattr(cat, f'{prefix}_ra_err'),
+        assert_allclose(getattr(cat, f'{prefix}_lon_err'),
                         sky_err[:, 0])
-        assert_allclose(getattr(cat, f'{prefix}_dec_err'),
+        assert_allclose(getattr(cat, f'{prefix}_lat_err'),
                         sky_err[:, 1])
+
+
+@pytest.mark.parametrize('wcs_type', [
+    'fits',
+    pytest.param('gwcs', marks=pytest.mark.skipif(
+        not HAS_GWCS, reason='gwcs is required'))])
+@pytest.mark.parametrize('prefix', ['centroid', 'centroid_win',
+                                    'centroid_quad'])
+def test_sky_centroid_err_matches_pixel_to_sky_covariance(prefix, wcs_type):
+    """
+    Test that the sky centroid error covariance matrices and errors
+    match those from the public `pixel_to_sky_covariance` function
+    for the same centroids and pixel error covariance matrices.
+
+    The WCS is rotated, so the x and y errors mix on the sky and the
+    comparison also checks that the x-y error covariance is used. The
+    gwcs bounding box excludes a border of the image, so the matrices
+    of the sources outside it must be NaN in both.
+    """
+    data = make_100gaussians_image()
+    if wcs_type == 'fits':
+        wcs = make_wcs(data.shape, position_angle=60 * u.deg)
+    else:
+        wcs = make_gwcs(data.shape, position_angle=60 * u.deg)
+        ny, nx = data.shape
+        wcs.bounding_box = ((9.5, nx - 10.5), (9.5, ny - 10.5))
+    error = np.full(data.shape, 2.0)
+    segment_map = detect_sources(data, 15.0, n_pixels=10)
+    cat = SourceCatalog(data, segment_map, error=error, wcs=wcs)
+
+    xycen = getattr(cat, prefix)
+    pix_cov = getattr(cat, f'{prefix}_err_covariance')
+    x_err = np.sqrt(pix_cov[:, 0, 0])
+    y_err = np.sqrt(pix_cov[:, 1, 1])
+    xy_cov = pix_cov[:, 0, 1]
+
+    # The sources must have correlated x and y errors for the test to
+    # check that the covariance is used.
+    finite = np.isfinite(xy_cov)
+    assert np.count_nonzero(finite) > 10
+    assert np.any(np.abs(xy_cov[finite])
+                  > 0.1 * x_err[finite] * y_err[finite])
+
+    expected = pixel_to_sky_covariance(wcs, xycen[:, 0], xycen[:, 1],
+                                       pix_cov)
+    sky_cov = getattr(cat, f'sky_{prefix}_err_covariance')
+
+    # The absolute tolerance allows for the rounding of off-diagonal
+    # elements that are much smaller than the variances.
+    expected_values = expected.to_value(u.arcsec**2)
+    atol = 1e-12 * np.nanmax(expected_values)
+    assert_allclose(sky_cov.to_value(u.arcsec**2), expected_values,
+                    rtol=1e-12, atol=atol)
+    sky_err = getattr(cat, f'sky_{prefix}_err')
+    expected_err = np.sqrt(expected[:, (0, 1), (0, 1)])
+    assert_allclose(sky_err.to_value(u.arcsec),
+                    expected_err.to_value(u.arcsec), rtol=1e-12)
+
+    if wcs_type == 'gwcs':
+        outside = ~np.isfinite(wcs.pixel_to_world_values(xycen[:, 0],
+                                                         xycen[:, 1])[0])
+        assert np.any(outside)
+        assert np.all(np.isnan(sky_err[outside]))
+        assert np.all(np.isfinite(sky_err[~outside & finite]))
+
+
+@pytest.fixture
+def gwcs_bounding_box_catalog():
+    """
+    A catalog with a gwcs whose bounding box excludes a border of the
+    image, so that some sources have centroids outside of it.
+    """
+    data = make_100gaussians_image()
+    wcs = make_gwcs(data.shape, position_angle=60 * u.deg)
+    ny, nx = data.shape
+    wcs.bounding_box = ((9.5, nx - 10.5), (9.5, ny - 10.5))
+    error = np.full(data.shape, 2.0)
+    segment_map = detect_sources(data, 15.0, n_pixels=10)
+    return SourceCatalog(data, segment_map, error=error, wcs=wcs)
+
+
+@pytest.mark.skipif(not HAS_GWCS, reason='gwcs is required')
+@pytest.mark.parametrize('prefix', ['centroid', 'centroid_win',
+                                    'centroid_quad', 'centroid_adaptive'])
+def test_sky_centroid_err_gwcs_bounding_box(gwcs_bounding_box_catalog,
+                                            prefix):
+    """
+    Test that the sky centroid errors are NaN for a centroid outside the
+    bounding box of a gwcs, where the sky centroid is also NaN.
+    """
+    cat = gwcs_bounding_box_catalog
+    xycen = getattr(cat, prefix)
+    pix_cov = getattr(cat, f'{prefix}_err_covariance')
+    finite = (np.all(np.isfinite(xycen), axis=1)
+              & np.all(np.isfinite(pix_cov), axis=(1, 2)))
+    outside = finite & np.isnan(getattr(cat, f'sky_{prefix}').ra.deg)
+    inside = finite & ~outside
+    assert np.any(outside)
+    assert np.any(inside)
+
+    sky_err = getattr(cat, f'sky_{prefix}_err')
+    sky_cov = getattr(cat, f'sky_{prefix}_err_covariance')
+    assert np.all(np.isnan(sky_err[outside]))
+    assert np.all(np.isnan(sky_cov[outside]))
+    assert np.all(np.isfinite(sky_err[inside]))
+    assert np.all(np.isfinite(sky_cov[inside]))
+
+
+@pytest.mark.skipif(not HAS_GWCS, reason='gwcs is required')
+@pytest.mark.parametrize('suffix', ['', '_adaptive'])
+def test_sky_orientation_gwcs_bounding_box(gwcs_bounding_box_catalog,
+                                           suffix):
+    """
+    Test that the sky orientation is NaN for a centroid outside the
+    bounding box of a gwcs, where the sky centroid is also NaN.
+    """
+    cat = gwcs_bounding_box_catalog
+    orientation = getattr(cat, f'orientation{suffix}')
+    sky_centroid = getattr(cat, f'sky_centroid{suffix}')
+    finite = np.isfinite(orientation)
+    outside = finite & np.isnan(sky_centroid.ra.deg)
+    inside = finite & ~outside
+    assert np.any(outside)
+    assert np.any(inside)
+
+    sky_orientation = getattr(cat, f'sky_orientation{suffix}')
+    assert np.all(np.isnan(sky_orientation[outside]))
+    assert np.all(np.isfinite(sky_orientation[inside]))
 
 
 def test_sky_centroid_err_no_wcs():
@@ -4384,8 +5247,9 @@ def test_sky_centroid_err_no_wcs():
     names = []
     for prefix in ('sky_centroid', 'sky_centroid_win',
                    'sky_centroid_quad'):
-        names.extend([f'{prefix}_err', f'{prefix}_ra_err',
-                      f'{prefix}_dec_err'])
+        names.extend([f'{prefix}_err', f'{prefix}_lon_err',
+                      f'{prefix}_lat_err', f'{prefix}_err_covariance',
+                      f'{prefix}_err_covariance_lon_lat'])
     for name in names:
         # A length-1 (nonscalar) catalog returns an array of None
         value = getattr(cat, name)
@@ -4413,15 +5277,188 @@ def test_sky_centroid_err_columns():
                         error=error, wcs=wcs,
                         aperture_mask_method='none')
 
-    columns = ['label', 'sky_centroid_ra_err', 'sky_centroid_dec_err']
+    columns = ['label', 'sky_centroid_lon_err', 'sky_centroid_lat_err']
     tbl = cat.to_table(columns=columns)
     assert tbl.colnames == columns
-    assert tbl['sky_centroid_ra_err'].unit == u.arcsec
+    assert tbl['sky_centroid_lon_err'].unit == u.arcsec
 
     single = cat[0]
     sky_err = single.sky_centroid_err
     assert sky_err.shape == (2,)
-    assert single.sky_centroid_ra_err == sky_err[0]
+    assert single.sky_centroid_lon_err == sky_err[0]
+
+
+def test_sky_centroid_err_covariance():
+    """
+    Test the sky centroid error covariance properties for a rotated
+    WCS, for the isophotal, windowed, and quadratic centroids.
+
+    A rotation and a uniform pixel scale keep the eigenvalues of the
+    covariance, scaled by the square of the pixel scale.
+    """
+    scale = 0.25
+    wcs = _make_rotated_tan_wcs(-1, 30.0, scale=scale)
+    yy, xx = np.mgrid[0:31, 0:31]
+    data = Gaussian2D(500.0, 15.2, 15.6, 3.0, 1.5, 0.0)(xx, yy)
+    error = np.full(data.shape, 5.0)
+    segment_map = detect_sources(data, 10.0, n_pixels=10)
+    cat = SourceCatalog(data, segment_map, convolved_data=data,
+                        error=error, wcs=wcs, aperture_mask_method='none')
+
+    for prefix in ('centroid', 'centroid_win', 'centroid_quad'):
+        pix_cov = getattr(cat, f'{prefix}_err_covariance')
+        xycen = getattr(cat, prefix)
+        sky_cov = getattr(cat, f'sky_{prefix}_err_covariance')
+        assert sky_cov.unit == u.arcsec**2
+        assert sky_cov.shape == (1, 2, 2)
+
+        jac = compute_pixel_to_sky_jacobians(wcs, xycen[:, 0],
+                                             xycen[:, 1])
+        expected = jac[0] @ pix_cov[0] @ jac[0].T
+        assert_allclose(sky_cov.to_value('arcsec2')[0], expected)
+        assert_allclose(np.linalg.eigvalsh(sky_cov.value[0]),
+                        scale**2 * np.linalg.eigvalsh(pix_cov[0]),
+                        rtol=1e-3)
+
+        lon_lat = getattr(cat, f'sky_{prefix}_err_covariance_lon_lat')
+        assert lon_lat.unit == u.arcsec**2
+        assert_allclose(lon_lat, sky_cov[:, 0, 1])
+
+        # The rotation correlates the anisotropic errors of an
+        # axis-aligned source. The windowed errors of this source are
+        # isotropic, so the rotation does not correlate them.
+        if prefix != 'centroid_win':
+            pix_rho = pix_cov[0, 0, 1] / np.sqrt(pix_cov[0, 0, 0]
+                                                 * pix_cov[0, 1, 1])
+            sky_rho = lon_lat[0] / np.sqrt(sky_cov[0, 0, 0]
+                                           * sky_cov[0, 1, 1])
+            assert abs(sky_rho) > abs(pix_rho) + 0.3
+
+        sky_err = getattr(cat, f'sky_{prefix}_err')
+        assert_allclose(sky_err**2, np.diagonal(sky_cov, axis1=1,
+                                                axis2=2))
+
+    single = cat[0]
+    assert single.sky_centroid_err_covariance.shape == (2, 2)
+    assert (single.sky_centroid_err_covariance_lon_lat
+            == cat.sky_centroid_err_covariance_lon_lat[0])
+
+    columns = ['label', 'sky_centroid_err_covariance_lon_lat']
+    tbl = cat.to_table(columns=columns)
+    assert tbl.colnames == columns
+    assert tbl['sky_centroid_err_covariance_lon_lat'].unit == u.arcsec**2
+
+
+def test_sky_centroid_err_covariance_no_error():
+    """
+    Test that the sky centroid error covariance properties are NaN
+    when a wcs is input without an error array.
+    """
+    wcs = _make_rotated_tan_wcs(-1, 30.0)
+    yy, xx = np.mgrid[0:31, 0:31]
+    data = Gaussian2D(500.0, 15.2, 15.6, 3.0, 1.5, 0.0)(xx, yy)
+    segment_map = detect_sources(data, 10.0, n_pixels=10)
+    cat = SourceCatalog(data, segment_map, convolved_data=data, wcs=wcs,
+                        aperture_mask_method='none')
+
+    for prefix in ('sky_centroid', 'sky_centroid_win',
+                   'sky_centroid_quad'):
+        for name in (f'{prefix}_err_covariance',
+                     f'{prefix}_err_covariance_lon_lat'):
+            value = getattr(cat, name)
+            assert value.unit == u.arcsec**2
+            assert np.all(np.isnan(value))
+
+
+def test_centroid_err_covariance_detcat():
+    """
+    Test that the pixel and sky centroid error covariance properties
+    are those of the detection catalog.
+    """
+    wcs = _make_rotated_tan_wcs(-1, 30.0)
+    yy, xx = np.mgrid[0:31, 0:31]
+    data = Gaussian2D(500.0, 15.2, 15.6, 3.0, 1.5, 0.5)(xx, yy)
+    error = np.full(data.shape, 5.0)
+    segment_map = detect_sources(data, 10.0, n_pixels=10)
+    cat_det = SourceCatalog(data, segment_map, convolved_data=data,
+                            error=error, wcs=wcs,
+                            aperture_mask_method='none')
+    cat = SourceCatalog(2.0 * data, segment_map, convolved_data=data,
+                        error=3.0 * error, wcs=wcs,
+                        detection_catalog=cat_det,
+                        aperture_mask_method='none')
+
+    for prefix in ('centroid', 'centroid_win', 'centroid_quad'):
+        for name in (f'{prefix}_err_covariance',
+                     f'{prefix}_err_covariance_xy',
+                     f'sky_{prefix}_err_covariance',
+                     f'sky_{prefix}_err_covariance_lon_lat'):
+            assert getattr(cat, name) is getattr(cat_det, name)
+
+
+def test_sky_centroid_err_galactic():
+    """
+    Test that the sky centroid errors are along the longitude and
+    latitude directions of a Galactic wcs.
+
+    The wcs has no rotation, so the Galactic longitude and latitude
+    errors are the x and y errors scaled by the pixel scale. The
+    longitude increases toward -x, which flips the sign of the
+    covariance.
+    """
+    scale = 0.25
+    wcs = WCS(naxis=2)
+    wcs.wcs.ctype = ['GLON-TAN', 'GLAT-TAN']
+    wcs.wcs.crpix = [16.0, 16.0]
+    wcs.wcs.crval = [0.0, 0.0]
+    wcs.wcs.cdelt = [-scale / 3600.0, scale / 3600.0]
+
+    yy, xx = np.mgrid[0:31, 0:31]
+    data = Gaussian2D(500.0, 15.2, 15.6, 3.0, 1.5, 0.5)(xx, yy)
+    error = np.full(data.shape, 5.0)
+    segment_map = detect_sources(data, 10.0, n_pixels=10)
+    cat = SourceCatalog(data, segment_map, convolved_data=data,
+                        error=error, wcs=wcs, aperture_mask_method='none')
+    assert cat.sky_centroid.frame.name == 'galactic'
+
+    pix_cov = cat.centroid_err_covariance[0]
+    assert_allclose(cat.sky_centroid_lon_err.to_value(u.arcsec),
+                    scale * cat.x_centroid_err, rtol=1e-4)
+    assert_allclose(cat.sky_centroid_lat_err.to_value(u.arcsec),
+                    scale * cat.y_centroid_err, rtol=1e-4)
+    assert_allclose(cat.sky_centroid_err_covariance_lon_lat.to_value(
+        u.arcsec**2), -scale**2 * pix_cov[0, 1], rtol=1e-4)
+
+
+@pytest.mark.parametrize('prefix', ['sky_centroid', 'sky_centroid_win',
+                                    'sky_centroid_quad'])
+@pytest.mark.parametrize(('old', 'new'), [('ra', 'lon'), ('dec', 'lat')])
+def test_sky_centroid_err_deprecated_names(prefix, old, new):
+    """
+    Test that the deprecated Right Ascension and Declination error
+    names return the longitude and latitude errors and are accepted as
+    table column names.
+    """
+    wcs = _make_rotated_tan_wcs(-1, 30.0)
+    yy, xx = np.mgrid[0:31, 0:31]
+    data = Gaussian2D(500.0, 15.2, 15.6, 3.0, 1.5, 0.0)(xx, yy)
+    error = np.full(data.shape, 5.0)
+    segment_map = detect_sources(data, 10.0, n_pixels=10)
+    cat = SourceCatalog(data, segment_map, convolved_data=data,
+                        error=error, wcs=wcs, aperture_mask_method='none')
+
+    old_name = f'{prefix}_{old}_err'
+    new_name = f'{prefix}_{new}_err'
+    match = (f"'{old_name}' attribute was deprecated in version 3.2. "
+             f"Use '{new_name}' instead")
+    with pytest.warns(PhotutilsDeprecationWarning, match=match):
+        value = getattr(cat, old_name)
+    assert_equal(value, getattr(cat, new_name))
+
+    with pytest.warns(PhotutilsDeprecationWarning, match=match):
+        tbl = cat.to_table(columns=['label', old_name])
+    assert tbl.colnames == ['label', new_name]
+    assert_equal(tbl[new_name], getattr(cat, new_name))
 
 
 def _make_rotated_tan_wcs(parity, rotation_deg, *, scale=0.25,
@@ -4674,7 +5711,7 @@ def many_source_inputs():
     """
     data = make_100gaussians_image() - 5.0  # subtract the background
     segm = detect_sources(data, 9.0, n_pixels=5)
-    error = make_noise_image(data.shape, mean=0, stddev=2.0, seed=0)
+    error = make_gaussian_noise(data.shape, mean=0, sigma=2.0, rng=0)
     error = np.abs(error) + 1.0
     mask = np.zeros(data.shape, dtype=bool)
     mask[0:40, 0:60] = True
@@ -4721,7 +5758,7 @@ class TestNThreads:
                   'aperture_mask_method': aperture_mask_method,
                   'kron_params': (2.5, 1.4, 5.0),
                   'background': np.full(data.shape, 0.1),
-                  'wcs': make_wcs(data.shape)}
+                  'wcs': make_wcs(data.shape, position_angle=60 * u.deg)}
         if with_error:
             kwargs['error'] = error
         cat1 = SourceCatalog(data, segm, **kwargs)
@@ -4818,8 +5855,12 @@ class TestNThreads:
         """
         data, segm, _, _ = many_source_inputs
         match = 'n_threads must be a positive integer'
-        for n_threads in (0, -1, 2.5, True):
+        for n_threads in (0, -1):
             with pytest.raises(ValueError, match=match):
+                SourceCatalog(data, segm, n_threads=n_threads)
+        match = 'n_threads must be an integer'
+        for n_threads in (2.0, 2.5, True, np.True_):
+            with pytest.raises(TypeError, match=match):
                 SourceCatalog(data, segm, n_threads=n_threads)
 
 
@@ -5073,7 +6114,7 @@ def test_default_columns_deprecated():
     data[2:5, 2:5] = 1.0
     cat = SourceCatalog(data, SegmentationImage((data > 0).astype(int)))
 
-    match = 'DEFAULT_COLUMNS is deprecated'
+    match = 'DEFAULT_COLUMNS was deprecated in version 3.1'
     with pytest.warns(PhotutilsDeprecationWarning, match=match):
         columns = catalog_module.DEFAULT_COLUMNS
     assert 'flags' not in columns
@@ -5089,3 +6130,581 @@ def test_default_columns_deprecated():
     match = 'has no attribute'
     with pytest.raises(AttributeError, match=match):
         _ = catalog_module.NOT_AN_ATTRIBUTE
+
+
+@pytest.fixture
+def centroid_choice_inputs():
+    """
+    Two noisy Gaussian sources whose isophotal, windowed, quadratic,
+    and adaptive centroids all differ.
+    """
+    yy, xx = np.mgrid[0:61, 0:61]
+    data = (100 * np.exp(-((xx - 20.3)**2 + (yy - 20.6)**2) / 8.0)
+            + 60 * np.exp(-((xx - 40.7)**2 + (yy - 39.2)**2) / 18.0))
+    data += np.random.default_rng(0).normal(0, 0.5, data.shape)
+    error = np.full(data.shape, 0.5)
+    segm = detect_sources(data, 3.0, n_pixels=5)
+    return data, error, segm
+
+
+CENTROID_CHOICES = (('windowed', 'centroid_win'),
+                    ('quadratic', 'centroid_quad'),
+                    ('adaptive', 'centroid_adaptive'))
+
+
+def test_circular_photometry_centroid_default(centroid_choice_inputs):
+    """
+    Test that centroid='isophotal' is the default and that it does
+    not compute the other centroids.
+    """
+    data, error, segm = centroid_choice_inputs
+    cat = SourceCatalog(data, segm, error=error)
+    flux0, flux_err0 = cat.circular_photometry(2.0)
+    flux1, flux_err1 = cat.circular_photometry(2.0, centroid='isophotal')
+    assert_equal(flux1, flux0)
+    assert_equal(flux_err1, flux_err0)
+    assert '_centroid_win_results' not in cat.__dict__
+    assert '_centroid_quad_results' not in cat.__dict__
+    assert '_adaptive_moments_results' not in cat.__dict__
+
+
+@pytest.mark.parametrize(('centroid', 'prop'), CENTROID_CHOICES)
+def test_circular_photometry_centroid(centroid_choice_inputs, centroid,
+                                      prop):
+    """
+    Test that circular_photometry is centered on the selected
+    centroid.
+    """
+    data, error, segm = centroid_choice_inputs
+    cat = SourceCatalog(data, segm, error=error,
+                        aperture_mask_method='none')
+    assert segm.n_labels == 2
+    flux, flux_err = cat.circular_photometry(2.0, centroid=centroid,
+                                             name='circ')
+    aper = CircularAperture(getattr(cat, prop), 2.0)
+    tbl = aperture_photometry(data, aper, error=error)
+    assert_allclose(flux, tbl['aperture_sum'], rtol=1e-12)
+    assert_allclose(flux_err, tbl['aperture_sum_err'], rtol=1e-12)
+    assert_equal(cat.circ_flux, flux)
+    assert_equal(cat.circ_flux_err, flux_err)
+
+    flux_iso, _ = cat.circular_photometry(2.0)
+    assert not np.any(np.isclose(flux, flux_iso, rtol=1e-7))
+
+    # A scalar catalog returns scalars
+    flux1, flux_err1 = cat[1].circular_photometry(2.0, centroid=centroid)
+    assert np.isscalar(flux1)
+    assert_equal(flux1, flux[1])
+    assert_equal(flux_err1, flux_err[1])
+
+    # Multithreaded results are identical
+    cat2 = SourceCatalog(data, segm, error=error,
+                         aperture_mask_method='none', n_threads=2)
+    flux2, flux_err2 = cat2.circular_photometry(2.0, centroid=centroid)
+    assert_equal(flux2, flux)
+    assert_equal(flux_err2, flux_err)
+
+
+@pytest.mark.parametrize('centroid', ['windowed', 'quadratic',
+                                      'adaptive'])
+def test_circular_photometry_centroid_isolation(centroid_choice_inputs,
+                                                centroid):
+    """
+    Test that a call with a non-default centroid changes no other
+    result.
+    """
+    data, error, segm = centroid_choice_inputs
+    wcs = make_wcs(data.shape, position_angle=60 * u.deg)
+    ref = SourceCatalog(data, segm, error=error, wcs=wcs)
+    cat = SourceCatalog(data, segm, error=error, wcs=wcs)
+    cat.circular_photometry(2.0, centroid=centroid)
+    cat.make_circular_apertures(2.0, centroid=centroid)
+
+    # Every centroid and Kron property
+    names = [name for name in ref.properties
+             if 'centroid' in name or 'kron' in name]
+    for name in ('centroid', 'centroid_win', 'centroid_quad',
+                 'centroid_adaptive', 'centroid_win_fallback',
+                 'sky_centroid_quad', 'kron_flux', 'kron_flux_err',
+                 'kron_radius', 'kron_aperture'):
+        assert name in names
+    for name in names:
+        value = getattr(cat, name)
+        expected = getattr(ref, name)
+        if isinstance(value, SkyCoord):
+            assert np.all(value == expected)
+        else:
+            assert_equal(value, expected)
+
+    assert_equal(cat.flux_radius(0.5), ref.flux_radius(0.5))
+    assert_equal(cat.circular_photometry(2.0), ref.circular_photometry(2.0))
+    assert_equal(cat.make_circular_apertures(2.0),
+                 ref.make_circular_apertures(2.0))
+
+
+@pytest.mark.parametrize('centroid', ['windowed', 'quadratic',
+                                      'adaptive'])
+def test_circular_photometry_centroid_units_and_mask(
+        centroid_choice_inputs, centroid):
+    """
+    Test that a non-default centroid keeps the data unit and gives
+    NaN for a completely masked source.
+    """
+    data, error, segm = centroid_choice_inputs
+    mask = segm.data == 1
+    cat = SourceCatalog(data << u.Jy, segm, error=error << u.Jy,
+                        mask=mask)
+    flux, flux_err = cat.circular_photometry(2.0, centroid=centroid)
+    assert flux.unit == u.Jy
+    assert flux_err.unit == u.Jy
+    assert np.isnan(flux[0])
+    assert np.isfinite(flux[1])
+
+
+@pytest.mark.parametrize(('centroid', 'prop'),
+                         [('windowed', 'centroid_win'),
+                          ('adaptive', 'centroid_adaptive')])
+def test_circular_photometry_centroid_nonfinite_fallback(centroid, prop):
+    """
+    Test that the isophotal centroid is used where the selected
+    centroid is not finite.
+    """
+    # The data are zero inside the Kron aperture, so the Kron flux is
+    # zero and the half-light radius and the windowed centroid are NaN.
+    # The adaptive moments fit also fails, so the adaptive centroid is
+    # NaN. The isophotal centroid, from the convolved data, is finite.
+    # A single bright pixel on the edge of a large circular aperture
+    # makes the flux depend on the position of the aperture.
+    yy, xx = np.mgrid[0:61, 0:61]
+    conv = 100 * np.exp(-((xx - 30.2)**2 + (yy - 30.4)**2) / 8.0)
+    segm = detect_sources(conv, 3.0, n_pixels=5)
+    data = np.zeros(conv.shape)
+    data[30, 42] = 1.0
+    cat = SourceCatalog(data, segm, convolved_data=conv)
+    assert np.all(np.isfinite(cat.centroid))
+    assert np.all(np.isnan(getattr(cat, prop)))
+
+    radius = 12.0
+    flux, _ = cat.circular_photometry(radius, centroid=centroid)
+    aper = CircularAperture(cat.centroid, radius)
+    expected = aperture_photometry(data, aper)['aperture_sum']
+    assert 0.1 < expected[0] < 0.9
+    assert_allclose(flux, expected, rtol=1e-12)
+    assert_equal(flux, cat.circular_photometry(radius)[0])
+
+    apers = cat.make_circular_apertures(radius, centroid=centroid)
+    assert_equal(apers[0].positions, cat.centroid[0])
+
+
+def test_circular_photometry_centroid_quadratic_fallback():
+    """
+    Test that the isophotal centroid is used where the quadratic
+    centroid fell back to it.
+    """
+    # Monotonic gradient: the maximum is at the segment cutout edge
+    yy, xx = np.mgrid[0:11, 0:11]
+    data = (xx + yy).astype(float)
+    segment_data = np.zeros(data.shape, dtype=int)
+    segment_data[3:8, 3:8] = 1
+    cat = SourceCatalog(data, SegmentationImage(segment_data),
+                        convolved_data=data, error=np.ones(data.shape),
+                        aperture_mask_method='none')
+    assert cat.centroid_quad_fallback
+    flux, flux_err = cat.circular_photometry(2.0, centroid='quadratic')
+    flux_iso, flux_err_iso = cat.circular_photometry(2.0)
+    assert np.isfinite(flux)
+    assert_equal(flux, flux_iso)
+    assert_equal(flux_err, flux_err_iso)
+
+
+def test_circular_photometry_centroid_correct_mirror():
+    """
+    Test that the 'correct' method mirrors neighbor pixels across the
+    selected center.
+    """
+    # The target is symmetric about (20, 20), but its segment is only
+    # the left half, so its isophotal centroid is near x = 18.4. A
+    # neighbor block lies inside the aperture. Mirroring the block
+    # across the windowed center restores the symmetric target.
+    yy, xx = np.mgrid[0:61, 0:61]
+    gauss = 100 * np.exp(-((xx - 20.0)**2 + (yy - 20.0)**2) / 12.5)
+    data = gauss.copy()
+    segm_data = np.zeros(data.shape, dtype=int)
+    segm_data[((xx - 20)**2 + (yy - 20)**2 <= 36) & (xx <= 20)] = 1
+    block = (xx >= 23) & (xx <= 24) & (yy >= 19) & (yy <= 21)
+    segm_data[block] = 2
+    data[block] = 500.0
+    cat = SourceCatalog(data, SegmentationImage(segm_data),
+                        aperture_mask_method='correct')
+    assert cat.centroid[0, 0] < 19.0
+    assert_allclose(cat.centroid_win[0], [20.0, 20.0], atol=1e-4)
+
+    flux, _ = cat.circular_photometry(5.0, centroid='windowed')
+    aper = CircularAperture(cat.centroid_win[0], 5.0)
+    expected = aperture_photometry(gauss, aper)['aperture_sum'][0]
+    assert_allclose(flux[0], expected, rtol=1e-12)
+    flux_iso, _ = cat.circular_photometry(5.0)
+    assert not np.isclose(flux_iso[0], expected, rtol=1e-3)
+
+
+@pytest.fixture
+def centroid_choice_second_band(centroid_choice_inputs):
+    """
+    A second image of the same sources with different noise, so that
+    its own centroids differ from those of the first image.
+    """
+    data, _, _ = centroid_choice_inputs
+    rng = np.random.default_rng(1)
+    return 2.0 * data + rng.normal(0, 1.0, data.shape)
+
+
+@pytest.mark.parametrize(('centroid', 'prop'), CENTROID_CHOICES)
+def test_circular_photometry_centroid_detection_catalog(
+        centroid_choice_inputs, centroid_choice_second_band, centroid,
+        prop):
+    """
+    Test that the selected centroid is that of the detection catalog.
+    """
+    data, error, segm = centroid_choice_inputs
+    data2 = centroid_choice_second_band
+    detcat = SourceCatalog(data, segm, error=error,
+                           aperture_mask_method='none')
+    cat = SourceCatalog(data2, segm, error=error,
+                        detection_catalog=detcat)
+    flux, _ = cat.circular_photometry(2.0, centroid=centroid)
+    aper = CircularAperture(getattr(detcat, prop), 2.0)
+    tbl = aperture_photometry(data2, aper)
+    assert_allclose(flux, tbl['aperture_sum'], rtol=1e-12)
+
+    # The second image has different centroids of its own
+    own = SourceCatalog(data2, segm, error=error,
+                        aperture_mask_method='none')
+    assert not np.any(np.isclose(getattr(own, prop), getattr(detcat, prop),
+                                 atol=1e-6))
+    flux_own, _ = own.circular_photometry(2.0, centroid=centroid)
+    assert not np.any(np.isclose(flux, flux_own, rtol=1e-9))
+
+
+@pytest.mark.parametrize(('centroid', 'prop'), CENTROID_CHOICES)
+def test_circular_centroid_scalar_before_cache(centroid_choice_inputs,
+                                               centroid, prop):
+    """
+    Test a single-source catalog that is sliced before any property is
+    computed.
+    """
+    data, error, segm = centroid_choice_inputs
+    full = SourceCatalog(data, segm, error=error)
+    flux, flux_err = full.circular_photometry(2.0, centroid=centroid)
+
+    obj = SourceCatalog(data, segm, error=error)[1]
+    assert obj.isscalar
+    flux1, flux_err1 = obj.circular_photometry(2.0, centroid=centroid)
+    assert np.isscalar(flux1)
+    assert_equal(flux1, flux[1])
+    assert_equal(flux_err1, flux_err[1])
+
+    obj = SourceCatalog(data, segm, error=error)[1]
+    aper = obj.make_circular_apertures(2.0, centroid=centroid)
+    assert isinstance(aper, CircularAperture)
+    assert_equal(aper.positions, getattr(full, prop)[1])
+
+
+@pytest.mark.parametrize('method', [
+    'circular_photometry',
+    'make_circular_apertures',
+    pytest.param('plot_circular_apertures',
+                 marks=pytest.mark.skipif(not HAS_MATPLOTLIB,
+                                          reason='matplotlib is required')),
+])
+@pytest.mark.parametrize('centroid', ['Windowed', 'win', 'peak', None,
+                                      ['windowed'], np.array([[20.0, 20.0]])],
+                         ids=['case', 'suffix', 'unknown', 'none', 'list',
+                              'positions'])
+def test_circular_centroid_invalid(centroid_choice_inputs, method,
+                                   centroid):
+    """
+    Test that an invalid centroid raises an error in each circular
+    aperture method.
+    """
+    data, error, segm = centroid_choice_inputs
+    cat = SourceCatalog(data, segm, error=error)
+    match = ("centroid must be 'isophotal', 'windowed', 'quadratic', or "
+             "'adaptive'")
+    with pytest.raises(ValueError, match=match):
+        getattr(cat, method)(2.0, centroid=centroid)
+
+
+@pytest.mark.parametrize(('centroid', 'prop'), CENTROID_CHOICES)
+def test_make_circular_apertures_centroid(centroid_choice_inputs,
+                                          centroid, prop):
+    """
+    Test that the circular apertures are placed on the selected
+    centroid.
+    """
+    data, error, segm = centroid_choice_inputs
+    cat = SourceCatalog(data, segm, error=error)
+    radii = np.array([2.0, 3.5])
+    apers = cat.make_circular_apertures(radii, centroid=centroid)
+    xycen = getattr(cat, prop)
+    for aper, xy, radius in zip(apers, xycen, radii, strict=True):
+        assert_equal(aper.positions, xy)
+        assert aper.r == radius
+    assert not np.array_equal(apers[0].positions, cat.centroid[0])
+
+    apers_iso = cat.make_circular_apertures(2.0, centroid='isophotal')
+    assert_equal(apers_iso[0].positions, cat.centroid[0])
+    assert_equal(cat.make_circular_apertures(2.0)[0].positions,
+                 cat.centroid[0])
+
+    # A scalar catalog returns one aperture
+    aper = cat[1].make_circular_apertures(2.0, centroid=centroid)
+    assert isinstance(aper, CircularAperture)
+    assert_equal(aper.positions, xycen[1])
+
+
+@pytest.mark.parametrize('centroid', ['windowed', 'quadratic',
+                                      'adaptive'])
+def test_make_circular_apertures_centroid_masked(centroid_choice_inputs,
+                                                 centroid):
+    """
+    Test that a completely masked source has no aperture for a
+    non-default centroid, also with a detection catalog.
+    """
+    data, error, segm = centroid_choice_inputs
+    mask = segm.data == 1
+    cat = SourceCatalog(data, segm, error=error, mask=mask)
+    apers = cat.make_circular_apertures(2.0, centroid=centroid)
+    assert apers[0] is None
+    assert isinstance(apers[1], CircularAperture)
+
+    detcat = SourceCatalog(data, segm, error=error)
+    cat2 = SourceCatalog(2.0 * data, segm, detection_catalog=detcat)
+    apers2 = cat2.make_circular_apertures(2.0, centroid=centroid)
+    prop = dict(CENTROID_CHOICES)[centroid]
+    assert_equal(apers2[1].positions, getattr(detcat, prop)[1])
+
+
+@pytest.mark.skipif(not HAS_MATPLOTLIB, reason='matplotlib is required')
+def test_plot_circular_apertures_centroid(centroid_choice_inputs):
+    """
+    Test that the plotted apertures are placed on the selected
+    centroid.
+    """
+    data, error, segm = centroid_choice_inputs
+    cat = SourceCatalog(data, segm, error=error)
+    patches = cat.plot_circular_apertures(2.0, centroid='windowed',
+                                          color='red')
+    assert len(patches) == 2
+    for patch_, xy in zip(patches, cat.centroid_win, strict=True):
+        assert_allclose(patch_.center, xy)
+
+
+@pytest.mark.skipif(not HAS_MATPLOTLIB, reason='matplotlib is required')
+@pytest.mark.parametrize(('centroid', 'prop'), CENTROID_CHOICES)
+def test_plot_circular_apertures_centroid_detection_catalog(
+        centroid_choice_inputs, centroid_choice_second_band, centroid,
+        prop):
+    """
+    Test that the plotted apertures are placed on the selected
+    centroid of the detection catalog.
+    """
+    data, error, segm = centroid_choice_inputs
+    detcat = SourceCatalog(data, segm, error=error)
+    cat = SourceCatalog(centroid_choice_second_band, segm,
+                        detection_catalog=detcat)
+    patches = cat.plot_circular_apertures(2.0, centroid=centroid)
+    assert len(patches) == 2
+    for patch_, xy in zip(patches, getattr(detcat, prop), strict=True):
+        assert_equal(patch_.center, xy)
+    assert not np.array_equal(patches[0].center, detcat.centroid[0])
+
+
+@pytest.fixture
+def blended_pair_inputs():
+    """
+    Two overlapping Gaussian sources whose segments touch, so that the
+    Kron and circular apertures of each source include pixels of its
+    neighbor.
+    """
+    yy, xx = np.mgrid[0:61, 0:81]
+    model = (100 * np.exp(-((xx - 32.3)**2 + (yy - 30.6)**2) / 18.0)
+             + 60 * np.exp(-((xx - 46.7)**2 + (yy - 29.2)**2) / 32.0))
+    data = model + np.random.default_rng(0).normal(0, 0.5, model.shape)
+    error = np.full(data.shape, 0.5)
+    segm_data = np.zeros(data.shape, dtype=int)
+    segm_data[model > 2.0] = 1
+    segm_data[(segm_data == 1) & (xx >= 39)] = 2
+    return data, error, SegmentationImage(segm_data)
+
+
+MASK_METHODS = ('correct', 'mask', 'none')
+PHOT_METHODS = ('kron_photometry', 'circular_photometry')
+
+
+def run_photometry(cat, method, **kwargs):
+    """
+    Run Kron photometry with the catalog's ``kron_params`` or circular
+    photometry with a radius of 10 pixels.
+    """
+    if method == 'kron_photometry':
+        return cat.kron_photometry(cat.kron_params, **kwargs)
+    return cat.circular_photometry(10.0, **kwargs)
+
+
+@pytest.mark.parametrize('method', PHOT_METHODS)
+@pytest.mark.parametrize('mask_method', MASK_METHODS)
+def test_photometry_aperture_mask_method_default(blended_pair_inputs,
+                                                 method, mask_method):
+    """
+    Test that aperture_mask_method=None and the catalog's own value
+    both give the photometry of the catalog's aperture_mask_method.
+    """
+    data, error, segm = blended_pair_inputs
+    cat = SourceCatalog(data, segm, error=error,
+                        aperture_mask_method=mask_method)
+    flux0, flux_err0 = run_photometry(cat, method)
+    for value in (None, mask_method):
+        flux, flux_err = run_photometry(cat, method,
+                                        aperture_mask_method=value)
+        assert_equal(flux, flux0)
+        assert_equal(flux_err, flux_err0)
+
+
+@pytest.mark.parametrize('method', PHOT_METHODS)
+def test_photometry_aperture_mask_method_neighbor_flux(blended_pair_inputs,
+                                                       method):
+    """
+    Test that the 'none' method includes the flux of the neighboring
+    source, which 'mask' excludes and 'correct' replaces.
+    """
+    data, error, segm = blended_pair_inputs
+    cat = SourceCatalog(data, segm, error=error)
+    fluxes = {mask_method: run_photometry(
+        cat, method, aperture_mask_method=mask_method)[0]
+        for mask_method in MASK_METHODS}
+    assert np.all(fluxes['none'] > fluxes['correct'])
+    assert np.all(fluxes['correct'] > fluxes['mask'])
+
+
+@pytest.mark.parametrize('cat_method', MASK_METHODS)
+@pytest.mark.parametrize('call_method', MASK_METHODS)
+def test_circular_photometry_aperture_mask_method(blended_pair_inputs,
+                                                  cat_method, call_method):
+    """
+    Test that circular_photometry with a per-call aperture_mask_method
+    matches a catalog created with that aperture_mask_method.
+    """
+    data, error, segm = blended_pair_inputs
+    cat = SourceCatalog(data, segm, error=error,
+                        aperture_mask_method=cat_method)
+    ref = SourceCatalog(data, segm, error=error,
+                        aperture_mask_method=call_method)
+    flux, flux_err = cat.circular_photometry(
+        10.0, aperture_mask_method=call_method)
+    flux_ref, flux_err_ref = ref.circular_photometry(10.0)
+    assert_equal(flux, flux_ref)
+    assert_equal(flux_err, flux_err_ref)
+    assert cat.aperture_mask_method == cat_method
+
+
+@pytest.mark.parametrize('cat_method', MASK_METHODS)
+@pytest.mark.parametrize('call_method', MASK_METHODS)
+def test_kron_photometry_aperture_mask_method(blended_pair_inputs,
+                                              cat_method, call_method):
+    """
+    Test that kron_photometry with a per-call aperture_mask_method
+    sums the pixels selected by that method within the catalog's Kron
+    apertures.
+    """
+    data, error, segm = blended_pair_inputs
+    cat = SourceCatalog(data, segm, error=error,
+                        aperture_mask_method=cat_method)
+    flux, flux_err = cat.kron_photometry(cat.kron_params,
+                                         aperture_mask_method=call_method)
+
+    # The reference changes the catalog attribute after its Kron
+    # apertures are cached
+    ref = SourceCatalog(data, segm, error=error,
+                        aperture_mask_method=cat_method)
+    _ = ref.kron_aperture
+    ref.aperture_mask_method = call_method
+    flux_ref, flux_err_ref = ref.kron_photometry(ref.kron_params)
+    assert_equal(flux, flux_ref)
+    assert_equal(flux_err, flux_err_ref)
+
+    if call_method == 'correct':
+        return
+    for i, (label, aper) in enumerate(zip(cat.labels, cat.kron_aperture,
+                                          strict=True)):
+        mask = None
+        if call_method == 'mask':
+            mask = (segm.data != 0) & (segm.data != label)
+        tbl = aperture_photometry(data, aper, error=error, mask=mask)
+        assert_allclose(flux[i], tbl['aperture_sum'][0], rtol=1e-12)
+        assert_allclose(flux_err[i], tbl['aperture_sum_err'][0],
+                        rtol=1e-12)
+
+
+@pytest.mark.parametrize('method', PHOT_METHODS)
+def test_photometry_aperture_mask_method_catalog_unchanged(
+        blended_pair_inputs, method):
+    """
+    Test that a per-call aperture_mask_method, used before any other
+    property is computed, does not change the catalog's properties.
+    """
+    data, error, segm = blended_pair_inputs
+    cat = SourceCatalog(data, segm, error=error,
+                        aperture_mask_method='mask')
+    run_photometry(cat, method, aperture_mask_method='none')
+    assert cat.aperture_mask_method == 'mask'
+
+    ref = SourceCatalog(data, segm, error=error,
+                        aperture_mask_method='mask')
+    for attr in ('kron_radius', 'kron_flux', 'kron_flux_err',
+                 'centroid_win'):
+        assert_equal(getattr(cat, attr), getattr(ref, attr))
+    assert_equal(cat.flux_radius(0.5), ref.flux_radius(0.5))
+    assert_equal(run_photometry(cat, method), run_photometry(ref, method))
+
+
+@pytest.mark.parametrize('method', PHOT_METHODS)
+def test_photometry_aperture_mask_method_invalid(blended_pair_inputs,
+                                                 method):
+    """
+    Test that an invalid aperture_mask_method raises an error.
+    """
+    data, error, segm = blended_pair_inputs
+    cat = SourceCatalog(data, segm, error=error)
+    match = "aperture_mask_method must be 'none', 'mask', or 'correct'"
+    with pytest.raises(ValueError, match=match):
+        run_photometry(cat, method, aperture_mask_method='blank')
+
+
+@pytest.mark.parametrize('call_method', ['none', 'mask'])
+def test_photometry_aperture_mask_method_detection_catalog(
+        blended_pair_inputs, call_method):
+    """
+    Test that a per-call aperture_mask_method applies to the photometry
+    of a catalog with a detection catalog, whose apertures are used.
+    """
+    data, error, segm = blended_pair_inputs
+    rng = np.random.default_rng(1)
+    data2 = 2.0 * data + rng.normal(0, 1.0, data.shape)
+    detcat = SourceCatalog(data, segm, error=error)
+    cat = SourceCatalog(data2, segm, error=error, detection_catalog=detcat)
+    kron_flux, _ = cat.kron_photometry(cat.kron_params,
+                                       aperture_mask_method=call_method)
+    circ_flux, _ = cat.circular_photometry(
+        10.0, aperture_mask_method=call_method)
+    assert cat.aperture_mask_method == 'correct'
+
+    for i, label in enumerate(segm.labels):
+        mask = None
+        if call_method == 'mask':
+            mask = (segm.data != 0) & (segm.data != label)
+        kron = aperture_photometry(data2, detcat.kron_aperture[i],
+                                   mask=mask)
+        aper = CircularAperture(detcat.centroid[i], 10.0)
+        circ = aperture_photometry(data2, aper, mask=mask)
+        assert_allclose(kron_flux[i], kron['aperture_sum'][0], rtol=1e-12)
+        assert_allclose(circ_flux[i], circ['aperture_sum'][0], rtol=1e-12)

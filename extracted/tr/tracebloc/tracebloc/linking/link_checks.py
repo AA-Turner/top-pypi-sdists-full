@@ -55,7 +55,7 @@ def reject_non_averageable(
     #     everything else is refused (non_averageable_lifelines_estimator_reason).
     # scikit-survival / lifelines are separate framework values but the SAME
     # pickle upload path, so gating on sklearn alone would let them slip through
-    # (BUGBOT.md: pickle-family logic must not name only sklearn).
+    # (CLAUDE.md Review rules: pickle-family logic must not name only sklearn).
     reasons: dict[Any, Callable[[Any], str | None]] = {
         SKLEARN_FRAMEWORK: non_averageable_estimator_reason,
         SCIKIT_SURVIVAL_FRAMEWORK: non_averageable_survival_estimator_reason,

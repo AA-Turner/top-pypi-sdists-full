@@ -1,4 +1,3 @@
-use crate::authorization::models::DefaultRole;
 use crate::platform::main::health::read_person_location_health::read_person_location_health;
 use crate::platform::main::health::report_remote_location_health::report_remote_location_health;
 use crate::platform::models::{
@@ -12,6 +11,7 @@ use chrono::{TimeDelta, Utc};
 use dagnet_auth::access::main::people::bootstrap_user::bootstrap_user;
 use dagnet_auth::credentials::main::tokens::issue_token::issue_token;
 use dagnet_auth::credentials::models::{AuditContext, CredentialScope};
+use dagnet_server::api::models::DefaultRole;
 use dagnet_store::store::main::begin::begin;
 use dagnet_store::store::main::commit::commit;
 use dagnet_store::store::main::query::query;
@@ -25,10 +25,10 @@ use crate::api::tests::test_types::{LocationHealthTestCase, PoolCapHealthTestCas
 use crate::authorization::tests::location_helpers::create_location;
 use crate::control_store::tests::store_helpers::{close_test_store, open_test_store, run};
 use crate::control_store::tests::store_test_types::Backend;
-use crate::declarations::models::ServerPoolCaps;
 use crate::platform::main::health::report_location_health::report_location_health;
 use crate::runs::tests::helpers::snapshot;
 use dagnet_api::tls::main::client_builder::client_builder;
+use dagnet_server::declarations::models::ServerPoolCaps;
 
 #[test]
 fn given_scoped_location_observations_when_retried_or_read_then_history_and_authority_are_preserved()

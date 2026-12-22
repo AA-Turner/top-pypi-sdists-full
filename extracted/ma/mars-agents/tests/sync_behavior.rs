@@ -613,8 +613,8 @@ fn sync_codex_skill_emits_openai_yaml_sibling_for_explicit_model_invocable_false
         .assert()
         .success();
 
-    let openai_yaml = project.child(".codex/skills/planning/openai.yaml");
-    assert!(openai_yaml.exists(), "expected Codex openai.yaml sibling");
+    let openai_yaml = project.child(".codex/skills/planning/agents/openai.yaml");
+    assert!(openai_yaml.exists(), "expected Codex agents/openai.yaml");
     let yaml_bytes = fs::read_to_string(openai_yaml.path()).unwrap();
     assert!(yaml_bytes.contains("allow_implicit_invocation: false"));
 
@@ -636,6 +636,131 @@ fn sync_codex_skill_emits_openai_yaml_sibling_for_explicit_model_invocable_false
     assert!(
         !openai_yaml.exists(),
         "openai.yaml should be removed when model-invocable becomes true"
+    );
+}
+
+/// The Agents installed decide it on every sync, both ways, with the skill's package unchanged.
+#[test]
+fn a_hidden_skill_is_loadable_in_a_harness_folder_while_an_agent_lists_it() {
+    let dir = TempDir::new().unwrap();
+    let hidden = "---\nname: hidden\ndescription: d\nmodel-invocable: false\n---\nBody\n";
+    let skills = create_source(&dir, "skills", &[], &[("hidden", hidden)]);
+    let project = dir.child("project");
+    project
+        .child("mars.toml")
+        .write_str(&format!(
+            "[settings]\ntargets = [\".claude\", \".codex\", \".opencode\"]\n\
+             [dependencies.skills]\npath = \"{}\"\n",
+            portable_path(&skills)
+        ))
+        .unwrap();
+    let agent = project.child(".mars-src/agents/worker.md");
+    let lists = |skills: &str| {
+        agent
+            .write_str(&format!(
+                "---\nname: worker\ndescription: d\nskills: {skills}\n---\nBody\n"
+            ))
+            .unwrap();
+    };
+    let sync = |flag: &str| {
+        let mut cmd = offline_mars(dir.path());
+        cmd.args(["sync", "--root", project.path().to_str().unwrap()]);
+        if !flag.is_empty() {
+            cmd.arg(flag);
+        }
+        let output = cmd.output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+        format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        )
+    };
+    let hidden_in_harnesses = || {
+        let claude = fs::read_to_string(project.child(".claude/skills/hidden/SKILL.md")).unwrap();
+        let codex = project.child(".codex/skills/hidden/agents/openai.yaml");
+        let hidden = claude.contains("disable-model-invocation: true");
+        assert_eq!(codex.exists(), hidden);
+        hidden
+    };
+
+    lists("{}");
+    let first = sync("");
+    assert!(hidden_in_harnesses());
+    assert!(first.contains("(invocation)"), "{first}");
+
+    for listing in ["{available: [hidden]}", "{load: [hidden]}"] {
+        lists(listing);
+        let flipped = sync("");
+        assert!(!hidden_in_harnesses(), "{listing}");
+        assert!(!flipped.contains("loadable"), "{flipped}");
+        assert!(sync("").contains("already up to date"));
+        let verbose = sync("--verbose");
+        assert!(verbose.contains("because `worker` lists it"), "{verbose}");
+        assert!(!verbose.contains("dropped for .opencode"), "{verbose}");
+        offline_mars(dir.path())
+            .args(["doctor", "--root", project.path().to_str().unwrap()])
+            .assert()
+            .success()
+            .stdout(predicate::str::contains("all checks passed"));
+
+        lists("{}");
+        sync("");
+        assert!(hidden_in_harnesses(), "after {listing}");
+    }
+    let canonical = fs::read_to_string(project.child(".mars/skills/hidden/SKILL.md")).unwrap();
+    assert_eq!(canonical, hidden);
+}
+
+#[test]
+fn codex_policy_does_not_claim_a_file_the_user_added_inside_an_installed_skill() {
+    let dir = TempDir::new().unwrap();
+    let project = dir.child("project");
+    project
+        .child("mars.toml")
+        .write_str("[settings]\ntargets = [\".codex\"]\n")
+        .unwrap();
+    let skill = project.child(".mars-src/skills/hidden/SKILL.md");
+    let text = "---\nname: hidden\ndescription: d\nmodel-invocable: false\n---\nBody\n";
+    skill.write_str(text).unwrap();
+    let agent = project.child(".mars-src/agents/worker.md");
+    agent
+        .write_str("---\nname: worker\ndescription: d\nskills: {available: [hidden]}\n---\nBody\n")
+        .unwrap();
+    let sync = || {
+        let mut cmd = offline_mars(dir.path());
+        cmd.args(["sync", "--root", project.path().to_str().unwrap()]);
+        cmd
+    };
+    sync().assert().success();
+
+    let policy = project.child(".codex/skills/hidden/agents/openai.yaml");
+    let personal = "interface:\n  display_name: Mine\n";
+    policy.write_str(personal).unwrap();
+    fs::remove_file(agent.path()).unwrap();
+    for update in [false, true] {
+        if update {
+            skill.write_str(&format!("{text}Updated body\n")).unwrap();
+        }
+        sync()
+            .assert()
+            .success()
+            .stderr(predicate::str::contains("skills/hidden/agents/openai.yaml"));
+        assert_eq!(fs::read_to_string(policy.path()).unwrap(), personal);
+    }
+    // One that already says what Mars would write is no reason to hold the skill back.
+    policy
+        .write_str("policy:\n  allow_implicit_invocation: false\n")
+        .unwrap();
+    sync()
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("openai.yaml").not());
+    let installed = project.child(".codex/skills/hidden/SKILL.md");
+    assert!(
+        fs::read_to_string(installed.path())
+            .unwrap()
+            .contains("Updated body")
     );
 }
 
@@ -2337,5 +2462,534 @@ fn a_listed_agent_file_without_a_record_is_not_adopted_and_its_edit_is_saved() {
     assert!(
         saved.iter().any(|body| body.contains("Hand edit")),
         "{saved:?}"
+    );
+}
+
+#[test]
+fn a_user_level_package_brings_its_list_without_touching_the_project_lock() {
+    let dir = TempDir::new().unwrap();
+    let project = project_with_skills(&dir, "['.claude']");
+    let path = |package: &str| {
+        dir.child(package)
+            .path()
+            .display()
+            .to_string()
+            .replace('\\', "/")
+    };
+    let agent = |package: &str, name: &str| {
+        dir.child(package)
+            .child(format!("agents/{name}.md"))
+            .write_str(&format!("---\nname: {name}\ndescription: d\n---\nBody\n"))
+            .unwrap();
+    };
+    agent("base", "listed");
+    agent("base", "projects");
+    agent("base", "unlisted");
+    agent("writing", "writer");
+    let header =
+        |name: &str| format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nschema = 1\n");
+    dir.child("base/mars.toml")
+        .write_str(&header("base"))
+        .unwrap();
+    dir.child("writing/mars.toml")
+        .write_str(&format!(
+            "{}[dependencies.base]\npath = \"{}\"\nagents = [\"listed\"]\n",
+            header("writing"),
+            path("base")
+        ))
+        .unwrap();
+    dir.child(".mars/test-env/mars-home/mars.toml")
+        .write_str(&format!(
+            "[dependencies.writing]\npath = \"{}\"\n",
+            path("writing")
+        ))
+        .unwrap();
+    offline_mars(dir.path())
+        .args(["--user", "sync"])
+        .assert()
+        .success();
+
+    let manifest = project.child("mars.toml");
+    let own = fs::read_to_string(manifest.path()).unwrap();
+    manifest
+        .write_str(&format!(
+            "{own}\n[dependencies.base]\npath = \"{}\"\nagents = [\"projects\"]\n",
+            path("base")
+        ))
+        .unwrap();
+    sync_project(&dir, &project);
+
+    for (name, installed) in [
+        ("listed", true),
+        ("projects", true),
+        ("writer", true),
+        ("unlisted", false),
+    ] {
+        assert_eq!(
+            project
+                .child(format!(".mars/agents/{name}.md"))
+                .path()
+                .exists(),
+            installed,
+            "{name}"
+        );
+    }
+    let lock = fs::read_to_string(project.child("mars.lock").path()).unwrap();
+    assert!(lock.contains("agent/projects"), "{lock}");
+    assert!(!lock.contains("agent/listed"), "{lock}");
+}
+
+#[test]
+fn project_version_conflict_does_not_change_user_level_package_version() {
+    let dir = TempDir::new().unwrap();
+    let project = project_with_skills(&dir, "['.claude']");
+    let commit = |repo: &Path, message: &str, tag: &str| {
+        run_git(repo, &["add", "-A"]);
+        run_git(
+            repo,
+            &[
+                "-c",
+                "user.name=test",
+                "-c",
+                "user.email=test@example.com",
+                "commit",
+                "-q",
+                "-m",
+                message,
+            ],
+        );
+        run_git(repo, &["tag", tag]);
+    };
+
+    let base = dir.child("repos/base");
+    fs::create_dir_all(base.path()).unwrap();
+    run_git(base.path(), &["init", "-q", "-b", "main"]);
+    base.child("mars.toml")
+        .write_str("[package]\nname = \"base\"\nversion = \"1.0.0\"\nschema = 1\n")
+        .unwrap();
+    base.child("skills/sbase/SKILL.md")
+        .write_str("---\nname: sbase\ndescription: v1.0.0\n---\nv1.0.0\n")
+        .unwrap();
+    commit(base.path(), "v1.0.0", "v1.0.0");
+
+    base.child("mars.toml")
+        .write_str("[package]\nname = \"base\"\nversion = \"1.1.0\"\nschema = 1\n")
+        .unwrap();
+    base.child("skills/sbase/SKILL.md")
+        .write_str("---\nname: sbase\ndescription: v1.1.0\n---\nv1.1.0\n")
+        .unwrap();
+    commit(base.path(), "v1.1.0", "v1.1.0");
+
+    let base_url = file_git_url(base.path());
+    let make_dep_repo = |name: &str, constraint: &str| {
+        let repo = dir.child(format!("repos/{name}"));
+        fs::create_dir_all(repo.path()).unwrap();
+        run_git(repo.path(), &["init", "-q", "-b", "main"]);
+        repo.child("mars.toml")
+            .write_str(&format!(
+                "[package]\nname = \"{name}\"\nversion = \"1.0.0\"\nschema = 1\n\n[dependencies.base]\nurl = \"{base_url}\"\nversion = \"{constraint}\"\n"
+            ))
+            .unwrap();
+        commit(repo.path(), "v1.0.0", "v1.0.0");
+        file_git_url(repo.path())
+    };
+    let uw_url = make_dep_repo("uw", ">=1.0.0");
+    let pa_url = make_dep_repo("pa", ">=1.0.0");
+    let pb_url = make_dep_repo("pb", "=1.0.0");
+
+    let user = dir.child(".mars/test-env/mars-home");
+    user.child("mars.toml")
+        .write_str(&format!(
+            "[dependencies.uw]\nurl = \"{uw_url}\"\nversion = \">=1.0.0\"\n"
+        ))
+        .unwrap();
+    let path_env = std::env::var_os("PATH").unwrap_or_default();
+    offline_mars(dir.path())
+        .env("PATH", &path_env)
+        .args(["--user", "sync"])
+        .assert()
+        .success();
+    assert_eq!(
+        lock_dependency_version(user.path(), "base").as_deref(),
+        Some("v1.1.0")
+    );
+
+    let manifest = project.child("mars.toml");
+    let own = fs::read_to_string(manifest.path()).unwrap();
+    manifest
+        .write_str(&format!(
+            "{own}\n[dependencies.pa]\nurl = \"{pa_url}\"\nversion = \">=1.0.0\"\n\n[dependencies.pb]\nurl = \"{pb_url}\"\nversion = \">=1.0.0\"\n"
+        ))
+        .unwrap();
+    offline_mars(dir.path())
+        .env("PATH", &path_env)
+        .args(["sync", "--root"])
+        .arg(project.path())
+        .assert()
+        .success();
+
+    assert_eq!(
+        lock_dependency_version(project.path(), "base").as_deref(),
+        Some("v1.0.0")
+    );
+    let machine_raw = fs::read_to_string(project.child(".mars/machine.lock").path()).unwrap();
+    let machine: toml::Value = toml::from_str(&machine_raw).unwrap();
+    let user_base_version = machine
+        .get("dependencies")
+        .and_then(|deps| deps.get("_user-base"))
+        .and_then(|dep| dep.get("version"))
+        .and_then(toml::Value::as_str);
+    assert_eq!(
+        user_base_version,
+        Some("v1.1.0"),
+        "project version conflict leaked into _user-base:\n{machine_raw}"
+    );
+}
+
+#[test]
+fn project_agent_does_not_pull_filtered_out_skill_from_user_level_package() {
+    let dir = TempDir::new().unwrap();
+    let project = project_with_skills(&dir, "['.claude']");
+    let path = |package: &str| {
+        dir.child(package)
+            .path()
+            .display()
+            .to_string()
+            .replace('\\', "/")
+    };
+
+    dir.child("upkg/mars.toml")
+        .write_str("[package]\nname = \"upkg\"\nversion = \"0.1.0\"\nschema = 1\n")
+        .unwrap();
+    dir.child("upkg/agents/u.md")
+        .write_str("---\nname: u\ndescription: user agent\n---\nBody\n")
+        .unwrap();
+    dir.child("upkg/skills/secret/SKILL.md")
+        .write_str("---\nname: secret\ndescription: secret skill\n---\nSecret\n")
+        .unwrap();
+
+    dir.child("ppkg/mars.toml")
+        .write_str("[package]\nname = \"ppkg\"\nversion = \"0.1.0\"\nschema = 1\n")
+        .unwrap();
+    dir.child("ppkg/agents/n.md")
+        .write_str("---\nname: n\ndescription: project agent\nskills: [secret]\n---\nBody\n")
+        .unwrap();
+
+    dir.child(".mars/test-env/mars-home/mars.toml")
+        .write_str(&format!(
+            "[dependencies.upkg]\npath = \"{}\"\nagents = [\"u\"]\n",
+            path("upkg")
+        ))
+        .unwrap();
+    offline_mars(dir.path())
+        .args(["--user", "sync"])
+        .assert()
+        .success();
+
+    let manifest = project.child("mars.toml");
+    let own = fs::read_to_string(manifest.path()).unwrap();
+    manifest
+        .write_str(&format!(
+            "{own}\n[dependencies.ppkg]\npath = \"{}\"\n",
+            path("ppkg")
+        ))
+        .unwrap();
+    sync_project(&dir, &project).stderr(predicate::str::contains(
+        "agent `n` (from `ppkg`) references missing skill `secret`",
+    ));
+
+    assert!(
+        !project.child(".mars/skills/secret").path().exists(),
+        "filtered-out user skill was installed in .mars/skills"
+    );
+    assert!(
+        !project.child(".claude/skills/secret").path().exists(),
+        "filtered-out user skill was installed in .claude/skills"
+    );
+}
+
+/// A skill only the user level supplies works on this machine and nowhere else, so the project's
+/// agent is reported; a project copy that gives way to the user level's own is still the project's.
+#[test]
+fn project_agent_using_a_skill_only_the_user_level_supplies_warns() {
+    let dir = TempDir::new().unwrap();
+    let project = project_with_skills(&dir, "['.claude']");
+    let user = dir.child(".mars/test-env/mars-home/.mars-src");
+    user.child("skills/outlining/SKILL.md")
+        .write_str("---\nname: outlining\ndescription: d\n---\nUser\n")
+        .unwrap();
+    user.child("agents/mine.md")
+        .write_str("---\nname: mine\ndescription: d\nskills: [outlining]\n---\nBody\n")
+        .unwrap();
+    offline_mars(dir.path())
+        .args(["--user", "sync"])
+        .assert()
+        .success();
+    project
+        .child(".mars-src/agents/editor.md")
+        .write_str("---\nname: editor\ndescription: d\nskills: [outlining]\n---\nBody\n")
+        .unwrap();
+    sync_project(&dir, &project).stderr(
+        predicate::str::contains(
+            "agent `editor` uses skill `outlining`, which only your user level supplies",
+        )
+        .and(predicate::str::contains("agent `mine`").not()),
+    );
+
+    dir.child("ppkg/mars.toml")
+        .write_str("[package]\nname = \"ppkg\"\nversion = \"0.1.0\"\nschema = 1\n")
+        .unwrap();
+    dir.child("ppkg/skills/outlining/SKILL.md")
+        .write_str("---\nname: outlining\ndescription: d\n---\nProject\n")
+        .unwrap();
+    let manifest = project.child("mars.toml");
+    let own = fs::read_to_string(manifest.path()).unwrap();
+    manifest
+        .write_str(&format!(
+            "{own}\n[dependencies.ppkg]\npath = \"{}\"\n",
+            dir.child("ppkg")
+                .path()
+                .display()
+                .to_string()
+                .replace('\\', "/")
+        ))
+        .unwrap();
+    sync_project(&dir, &project);
+    offline_mars(dir.path())
+        .args(["validate", "--root"])
+        .arg(project.path())
+        .assert()
+        .stderr(predicate::str::contains("which only your").not())
+        .stdout(predicate::str::contains("which only your").not());
+
+    // The user level's packages give way to the project's, until the project drops its own.
+    fs::remove_dir_all(user.child("skills/outlining").path()).unwrap();
+    dir.child("upkg/skills/outlining/SKILL.md")
+        .write_str("---\nname: outlining\ndescription: d\n---\nUser package\n")
+        .unwrap();
+    let upkg = dir.child("upkg").path().display().to_string();
+    dir.child(".mars/test-env/mars-home/mars.toml")
+        .write_str(&format!(
+            "[dependencies.upkg]\npath = \"{}\"\n",
+            upkg.replace('\\', "/")
+        ))
+        .unwrap();
+    offline_mars(dir.path())
+        .args(["--user", "sync"])
+        .assert()
+        .success();
+    sync_project(&dir, &project).stderr(predicate::str::contains("which only your").not());
+    manifest.write_str(&own).unwrap();
+    sync_project(&dir, &project).stderr(predicate::str::contains(
+        "agent `editor` uses skill `outlining`, which only your upkg (user level) supplies",
+    ));
+    sync_project(&dir, &project).stderr(predicate::str::contains("which only your").not());
+}
+
+#[test]
+fn user_mars_src_manifest_dependencies_are_ignored_in_project_sync() {
+    let dir = TempDir::new().unwrap();
+    let project = project_with_skills(&dir, "['.claude']");
+    let z = dir.child("repos/z");
+    fs::create_dir_all(z.path()).unwrap();
+    run_git(z.path(), &["init", "-q", "-b", "main"]);
+    z.child("skills/zs/SKILL.md")
+        .write_str("---\nname: zs\ndescription: z skill\n---\nBody\n")
+        .unwrap();
+    run_git(z.path(), &["add", "-A"]);
+    run_git(
+        z.path(),
+        &[
+            "-c",
+            "user.name=test",
+            "-c",
+            "user.email=test@example.com",
+            "commit",
+            "-q",
+            "-m",
+            "v1.0.0",
+        ],
+    );
+    run_git(z.path(), &["tag", "v1.0.0"]);
+
+    let user = dir.child(".mars/test-env/mars-home");
+    user.child("mars.toml").write_str("[settings]\n").unwrap();
+    user.child(".mars-src/skills/us/SKILL.md")
+        .write_str("---\nname: us\ndescription: user skill\n---\nBody\n")
+        .unwrap();
+    user.child(".mars-src/mars.toml")
+        .write_str(&format!(
+            "[package]\nschema = 1\nname = \"uself\"\nversion = \"1.0.0\"\n\n[dependencies.z]\nurl = \"{}\"\nversion = \">=1.0.0\"\n",
+            file_git_url(z.path())
+        ))
+        .unwrap();
+
+    let path_env = std::env::var_os("PATH").unwrap_or_default();
+    offline_mars(dir.path())
+        .env("PATH", &path_env)
+        .args(["--user", "sync"])
+        .assert()
+        .success();
+
+    offline_mars(dir.path())
+        .env("PATH", &path_env)
+        .args(["sync", "--root"])
+        .arg(project.path())
+        .assert()
+        .success();
+
+    assert!(project.child(".claude/skills/us/SKILL.md").path().is_file());
+    assert!(!project.child(".claude/skills/zs").path().exists());
+    assert!(!project.child(".mars/skills/zs").path().exists());
+}
+
+#[test]
+fn host_bundle_manifest_dependencies_are_ignored_and_frozen_stays_frozen() {
+    let dir = TempDir::new().unwrap();
+    let project = project_with_skills(&dir, "['.claude']");
+    let hd = dir.child("repos/hd");
+    fs::create_dir_all(hd.path()).unwrap();
+    run_git(hd.path(), &["init", "-q", "-b", "main"]);
+    hd.child("agents/ha.md")
+        .write_str("---\nname: ha\ndescription: v1\n---\nv1 body\n")
+        .unwrap();
+    run_git(hd.path(), &["add", "-A"]);
+    run_git(
+        hd.path(),
+        &[
+            "-c",
+            "user.name=test",
+            "-c",
+            "user.email=test@example.com",
+            "commit",
+            "-q",
+            "-m",
+            "v1.0.0",
+        ],
+    );
+    run_git(hd.path(), &["tag", "v1.0.0"]);
+
+    let bundle = dir.child("bundle");
+    bundle
+        .child("agents/hmain.md")
+        .write_str("---\nname: hmain\ndescription: host agent\n---\nHost body\n")
+        .unwrap();
+    bundle
+        .child("mars.toml")
+        .write_str(&format!(
+            "[package]\nschema = 1\nname = \"hbundle\"\nversion = \"1.0.0\"\n\n[dependencies.hd]\nurl = \"{}\"\nversion = \">=1.0.0\"\n",
+            file_git_url(hd.path())
+        ))
+        .unwrap();
+
+    let path_env = std::env::var_os("PATH").unwrap_or_default();
+    offline_mars(dir.path())
+        .env("PATH", &path_env)
+        .args([
+            "sync",
+            "--provided-root",
+            &format!("host@1.0={}", bundle.path().display()),
+            "--root",
+        ])
+        .arg(project.path())
+        .assert()
+        .success();
+
+    assert!(project.child(".claude/agents/hmain.md").path().is_file());
+    assert!(!project.child(".claude/agents/ha.md").path().exists());
+
+    hd.child("agents/ha.md")
+        .write_str("---\nname: ha\ndescription: v2\n---\nv2 body\n")
+        .unwrap();
+    run_git(hd.path(), &["add", "-A"]);
+    run_git(
+        hd.path(),
+        &[
+            "-c",
+            "user.name=test",
+            "-c",
+            "user.email=test@example.com",
+            "commit",
+            "-q",
+            "-m",
+            "v2.0.0",
+        ],
+    );
+    run_git(hd.path(), &["tag", "v2.0.0"]);
+
+    offline_mars(dir.path())
+        .env("PATH", &path_env)
+        .args(["sync", "--frozen", "--root"])
+        .arg(project.path())
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("already up to date"));
+    assert!(!project.child(".claude/agents/ha.md").path().exists());
+}
+
+#[test]
+fn user_level_resolution_failure_names_user_level_without_frozen() {
+    let dir = TempDir::new().unwrap();
+    let project = project_with_skills(&dir, "['.claude']");
+    let uw = dir.child("repos/uw");
+    fs::create_dir_all(uw.path()).unwrap();
+    run_git(uw.path(), &["init", "-q", "-b", "main"]);
+    uw.child("mars.toml")
+        .write_str(
+            "[package]\nschema = 1\nname = \"uw\"\nversion = \"1.0.0\"\nrequires-mars = \">=99.0.0\"\n",
+        )
+        .unwrap();
+    uw.child("skills/uws/SKILL.md")
+        .write_str("---\nname: uws\ndescription: uw skill\n---\nBody\n")
+        .unwrap();
+    run_git(uw.path(), &["add", "-A"]);
+    run_git(
+        uw.path(),
+        &[
+            "-c",
+            "user.name=test",
+            "-c",
+            "user.email=test@example.com",
+            "commit",
+            "-q",
+            "-m",
+            "v1.0.0",
+        ],
+    );
+    run_git(uw.path(), &["tag", "v1.0.0"]);
+
+    let user = dir.child(".mars/test-env/mars-home");
+    user.child("mars.toml")
+        .write_str(&format!(
+            "[dependencies.uw]\nurl = \"{}\"\nversion = \">=1.0.0\"\n",
+            file_git_url(uw.path())
+        ))
+        .unwrap();
+
+    let path_env = std::env::var_os("PATH").unwrap_or_default();
+    offline_mars(dir.path())
+        .env("PATH", &path_env)
+        .args(["--user", "sync", "--ignore-requires-mars"])
+        .assert()
+        .success();
+
+    let assert = offline_mars(dir.path())
+        .env("PATH", &path_env)
+        .args(["sync", "--root"])
+        .arg(project.path())
+        .assert()
+        .code(2);
+    let stderr = String::from_utf8_lossy(&assert.get_output().stderr);
+    assert!(
+        stderr.contains("user level:"),
+        "expected user level attribution:\n{stderr}"
+    );
+    assert!(
+        stderr.contains("mars --user sync"),
+        "expected user-level fix command:\n{stderr}"
+    );
+    assert!(
+        !stderr.contains("--frozen"),
+        "plain sync should not mention --frozen:\n{stderr}"
     );
 }

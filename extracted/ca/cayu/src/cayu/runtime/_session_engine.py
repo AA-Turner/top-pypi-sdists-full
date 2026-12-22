@@ -68,6 +68,7 @@ from decimal import Decimal
 from typing import TYPE_CHECKING, Any, TypeVar
 from uuid import NAMESPACE_URL, uuid4, uuid5
 
+from cayu.context.structured_output_checks import StructuredOutputCheckError, StructuredOutputChecks
 from cayu.releases import release_event_fields
 from cayu.resource_access import ResourceAccessPolicy, ResourceSessionStream, restore_session_stream
 from cayu.runtime import _execution_profile_continuation as execution_profile_continuation
@@ -348,7 +349,11 @@ from cayu.runtime._durable_subagents import (
     durable_subagent_worker_incompatible,
     is_durable_subagent_submission_unsettled,
 )
-from cayu.runtime._elapsed_limit import ElapsedLimitExpired, elapsed_limit_stream
+from cayu.runtime._elapsed_limit import (
+    ElapsedLimitExpired,
+    elapsed_limit_call,
+    elapsed_limit_stream,
+)
 from cayu.runtime._environment_lifecycle import (
     EnvironmentLifecycle,
     exception_failure_payload,
@@ -698,6 +703,7 @@ class SessionEngine(BeforeStopPolicies):
         deferred_input: DeferredInteractionInput,
         recovery_cleanup_supervisor: RecoveryCleanupSupervisor,
         secret_redactor: SecretRedactor,
+        structured_output_checks: StructuredOutputChecks,
         clock: Callable[[], datetime],
         runtime_hooks: tuple[runtime_records.RegisteredRuntimeHook, ...],
         loop_policies: tuple[LoopPolicy, ...],
@@ -766,6 +772,7 @@ class SessionEngine(BeforeStopPolicies):
             raise TypeError("recovery_cleanup_supervisor must be a RecoveryCleanupSupervisor.")
         self._recovery_cleanup_supervisor = recovery_cleanup_supervisor
         self._secret_redactor = secret_redactor
+        self._structured_output_checks = structured_output_checks
         self._workflow_structured_output_handoff = WorkflowStructuredOutputHandoff()
         self._clock = clock
         self._runtime_hooks = runtime_hooks
@@ -4903,6 +4910,7 @@ class SessionEngine(BeforeStopPolicies):
                 if model_failover is None
                 else model_failover.registered_providers
             )
+            self._structured_output_checks.require(request.structured_output)
             for candidate_provider in candidate_providers:
                 _require_native_structured_output_support(
                     request.structured_output, registered_provider=candidate_provider
@@ -6310,8 +6318,8 @@ class SessionEngine(BeforeStopPolicies):
 
         What happens at an exit depends on whether an outcome was already
         decided. ``owe_completion`` and ``retain_decided_outcome`` put the exact
-        publication generator of a committed completion, failure or pause into
-        ``run_ledger`` before its first event is yielded; pause publishers call
+        publication generator of a committed completion, failure, pause or
+        model-step stop into ``run_ledger``. Pause and limit publishers call
         ``on_outcome_decided`` after committing the transition and before
         yielding the interaction event. While that remainder is owed, this
         function's own finalizer leaves environment and fence release to
@@ -6335,9 +6343,8 @@ class SessionEngine(BeforeStopPolicies):
         local_outcome_ledger: RunLedger | None = None
 
         def retain_decided_outcome() -> None:
-            # A committed failure or pause (an approval pause from its start)
-            # owes the rest of its publication: after any exit, settlement
-            # finishes it.
+            # A committed outcome (an approval pause from its start) owes the
+            # rest of its publication: after any exit, settlement finishes it.
             nonlocal run_ledger, local_outcome_ledger
             if decided_outcome is None:
                 return
@@ -6672,7 +6679,9 @@ class SessionEngine(BeforeStopPolicies):
         # first model step, which fails the session cleanly; raising here,
         # before the run's protected block, would leave it running.
         with contextlib.suppress(ForkControllerDenied):
-            await self._run_limit_controller.fork_lineage_budget_limits(outcome_state.session)
+            await self._run_limit_controller.fork_lineage_budget_limits(
+                outcome_state.session, price_session_caps=False
+            )
         hosted_search_budget_limits = (
             *budget_limits,
             *budget_limits_for_session(
@@ -6685,8 +6694,8 @@ class SessionEngine(BeforeStopPolicies):
             not limit.allow_unpriced for limit in hosted_search_budget_limits
         ):
             raise HostedToolCapabilityError(
-                "Strict cost budgets cannot admit OpenAI hosted web search because "
-                "the Responses API exposes no hard per-response search-call ceiling. "
+                "Strict cost budgets cannot admit provider-hosted web search, which has "
+                "no hard per-response search-call ceiling. "
                 "Use an explicitly allow_unpriced budget or disable hosted search."
             )
         retry_policy = copy_retry_policy(retry_policy)
@@ -6721,6 +6730,22 @@ class SessionEngine(BeforeStopPolicies):
                     invocation_context, self._event_writer, event
                 )
             return await self._event_writer.emit(event)
+
+        async def publish_limit_interruption(
+            terminal_event: Event, reconcile_transition_cancellation: bool
+        ) -> AsyncGenerator[Event, None]:
+            # Retain the interruption publisher itself, not the limit events
+            # and tool-round closure that preceded the transition.
+            nonlocal decided_outcome
+            decided_outcome = self._session_outcomes.publish_interrupted_outcome(
+                outcome_context(), terminal_event, enclosed=not reconcile_transition_cancellation
+            )
+            try:
+                async for event in decided_outcome:
+                    yield event
+                decided_outcome_published()
+            finally:
+                await close_undecided_outcome(decided_outcome)
 
         async def park_whole_turn_completion() -> AsyncIterator[Event]:
             # Successful structured/final-tool outcomes are whole-turn boundaries,
@@ -6816,6 +6841,7 @@ class SessionEngine(BeforeStopPolicies):
 
             async def finalize_cancelled_session() -> None:
                 nonlocal terminal_event
+                await materialize_deferred_messages_after_failure()
                 terminal_event = await finalize_abandoned_run(
                     deadline_expired,
                     interaction_transition_failures=interaction_transition_failures,
@@ -7194,6 +7220,7 @@ class SessionEngine(BeforeStopPolicies):
                     reconcile_transition_cancellation=True,
                     structured_output_pending=pending,
                     finish_up=True,
+                    publish_interruption=publish_limit_interruption,
                 ):
                     yield event
 
@@ -7630,12 +7657,22 @@ class SessionEngine(BeforeStopPolicies):
                 and finish_decision is None
             ):
                 recovered_attempt = recovered_structured_outcome.payload.get("attempt")
+                if (
+                    structured_output is not None
+                    and type(recovered_attempt) is int
+                    and recovered_attempt <= structured_output.max_retries
+                ):
+                    # Attempts were left, so the recorded verdict was one a repair can't fix.
+                    raise StructuredOutputCheckError(
+                        recovered_structured_outcome.payload["errors"][0]["message"]
+                    )
                 raise RuntimeError(
                     f"Structured output validation failed after {recovered_attempt} attempt(s)."
                 )
             # Typed backstop for a missed entrance: every entry point already
             # preflights this before touching persisted state. Here the session
             # is running, so a raise fails it cleanly instead of preventing it.
+            self._structured_output_checks.require(structured_output)
             _require_native_structured_output_support(
                 structured_output, registered_provider=registered_provider
             )
@@ -7870,7 +7907,7 @@ class SessionEngine(BeforeStopPolicies):
                     BudgetReservationRecoveryContext(
                         reservation_id=reservation.record.reservation_id,
                         budget_limit_id=reservation.record.budget_limit_id,
-                        limit=(reservation.limit if background_provider_operation else None),
+                        limit=(reservation.priced_limit if background_provider_operation else None),
                         reservation_authority_sha256=(
                             budget_reservation_authority_sha256(reservation.record)
                         ),
@@ -8246,10 +8283,20 @@ class SessionEngine(BeforeStopPolicies):
                         assistant_step_result=replayed_step
                     )
                 else:
-                    budget_evaluation = await limit_gate.evaluate_budget(
-                        budget_policy,
-                        execution_identity=model_step_identity,
-                    )
+                    # A ceiling's check may wait for a Gateway's prices; max_elapsed_seconds
+                    # bounds that wait as it bounds the model call.
+                    try:
+                        budget_evaluation = await elapsed_limit_call(
+                            limit_gate.evaluate_budget(
+                                budget_policy,
+                                execution_identity=model_step_identity,
+                            ),
+                            limit_gate.elapsed_seconds_left,
+                        )
+                    except ElapsedLimitExpired:
+                        async for event in elapsed_limit_interruption():
+                            yield event
+                        return
                     async for event in self._session_finalization.apply_budget_evaluation(
                         evaluation=budget_evaluation,
                         session=outcome_state.session,
@@ -8500,14 +8547,22 @@ class SessionEngine(BeforeStopPolicies):
                         yield event
                     if limit_evaluation.decision is not None:
                         return
-                budget_evaluation = await limit_gate.evaluate_budget(
+                (
+                    budget_evaluation,
+                    elapsed_stop,
+                ) = await limit_gate.evaluate_budget_within_elapsed_limit(
                     budget_policy,
                     execution_identity=completed_model_attempt_identity,
+                    pending_tool_calls=_user_tool_call_count(tool_calls),
                 )
                 if finish_decision is not None:
-                    for event in budget_evaluation.events:
+                    for event in (
+                        budget_evaluation if elapsed_stop is None else elapsed_stop
+                    ).events:
                         yield event
-                    if budget_evaluation.check is not None:
+                    if elapsed_stop is not None:
+                        finish_decision = elapsed_stop.decision
+                    elif budget_evaluation.check is not None:
                         check = budget_evaluation.check
                         finish_decision = StopDecision(
                             limit=StopLimit.ESTIMATED_COST,
@@ -8530,9 +8585,10 @@ class SessionEngine(BeforeStopPolicies):
                         active_run=active_run,
                         execution_profile=execution_profile,
                         invocation_context=invocation_context,
+                        elapsed_stop=elapsed_stop,
                     ):
                         yield event
-                    if budget_evaluation.check is not None:
+                    if budget_evaluation.check is not None or elapsed_stop is not None:
                         return
                 if (
                     finish_decision is None
@@ -8673,6 +8729,8 @@ class SessionEngine(BeforeStopPolicies):
                         async for event in finish_interruption(pending=True):
                             yield event
                         return
+                    if not validation.repairable:
+                        raise StructuredOutputCheckError(validation.errors[0].message)
                     if structured_output_retries >= structured_output.max_retries:
                         raise RuntimeError(
                             "Structured output validation failed after "
@@ -8956,22 +9014,9 @@ class SessionEngine(BeforeStopPolicies):
                     if before_stop_decision is not None:
                         if before_stop_decision.action == BeforeStopAction.CONTINUE:
                             if max_steps is not None and step >= max_steps:
-                                async for event in self._stop_session_for_model_step_limit(
-                                    session=outcome_state.session,
-                                    registered_agent=registered_agent,
-                                    registered_environment=registered_environment,
-                                    environment_name=environment_name,
-                                    messages=messages,
-                                    step=step,
-                                    max_steps=max_steps,
-                                    run_started_at=run_started_at,
-                                    turn_usage_tracker=turn_usage_tracker,
-                                    active_run=active_run,
-                                    execution_profile=execution_profile,
-                                    invocation_context=invocation_context,
-                                ):
-                                    yield event
-                                return
+                                # Exhaust the loop without persisting a continuation
+                                # that cannot run. Its else publishes the limit stop.
+                                continue
                             if before_stop_decision.message is None:
                                 raise RuntimeError(
                                     "Before-stop continue decision requires a message."
@@ -9214,6 +9259,7 @@ class SessionEngine(BeforeStopPolicies):
                         active_run=active_run,
                         execution_profile=execution_profile,
                         invocation_context=invocation_context,
+                        publish_interruption=publish_limit_interruption,
                     ):
                         yield event
                     return

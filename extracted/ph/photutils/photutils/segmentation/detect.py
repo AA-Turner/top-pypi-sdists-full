@@ -6,7 +6,6 @@ Tools for detecting sources in an image.
 import warnings
 
 import numpy as np
-from astropy.stats import SigmaClip
 from astropy.utils.exceptions import AstropyUserWarning
 from scipy.ndimage import find_objects
 from scipy.ndimage import label as ndi_label
@@ -14,10 +13,13 @@ from scipy.ndimage import label as ndi_label
 from photutils.segmentation.core import SegmentationImage
 from photutils.segmentation.utils import _make_binary_structure
 from photutils.utils._deprecation import deprecated_renamed_argument
-from photutils.utils._parameters import (SigmaClipSentinelDefault,
-                                         create_default_sigmaclip)
+from photutils.utils._misc import split_masked_array
+from photutils.utils._parameters import SigmaClipSentinelDefault
 from photutils.utils._quantity_helpers import check_units, process_quantities
 from photutils.utils._stats import nanmean, nanstd
+from photutils.utils._validation import (mask_nonfinite, validate_array,
+                                         validate_int, validate_number,
+                                         validate_sigma_clip)
 from photutils.utils.exceptions import NoDetectionsWarning
 
 __all__ = ['detect_sources', 'detect_threshold']
@@ -107,17 +109,15 @@ def detect_threshold(data, n_sigma, *, background=None, error=None, mask=None,
     nonfinite values are excluded from the statistics, with or without
     sigma clipping.
     """
+    validate_number(n_sigma, 'n_sigma', allow_zero=True)
+
+    data, mask = split_masked_array(data, mask)
     inputs = (data, background, error)
     names = ('data', 'background', 'error')
     inputs, unit = process_quantities(inputs, names)
     (data, background, error) = inputs
 
-    if sigma_clip is SIGMA_CLIP:
-        sigma_clip = create_default_sigmaclip(sigma=SIGMA_CLIP.sigma,
-                                              maxiters=SIGMA_CLIP.maxiters)
-    if sigma_clip is not None and not isinstance(sigma_clip, SigmaClip):
-        msg = 'sigma_clip must be a SigmaClip object or None'
-        raise TypeError(msg)
+    sigma_clip = validate_sigma_clip(sigma_clip)
 
     if background is None or error is None:
         if mask is not None:
@@ -127,32 +127,32 @@ def detect_threshold(data, n_sigma, *, background=None, error=None, mask=None,
             # Masked and nonfinite values are excluded from the
             # statistics
             clipped_data = np.ma.getdata(data).astype(float)
-            masked = np.ma.getmaskarray(data)
-            nonfinite = ~np.isfinite(clipped_data)
-            if np.any(nonfinite & ~masked):
-                msg = ('Input data contains nonfinite values (NaN or '
-                       'inf), which were excluded from the background '
-                       'statistics.')
-                warnings.warn(msg, AstropyUserWarning)
-            clipped_data[nonfinite | masked] = np.nan
+            masked = mask_nonfinite(clipped_data,
+                                    mask=np.ma.getmaskarray(data))
+            clipped_data[masked] = np.nan
         else:
-            clipped_data = sigma_clip(data, masked=False,
-                                      return_bounds=False, copy=True)
+            # Warn about the unmasked nonfinite values here and suppress
+            # the equivalent astropy sigma-clipping warning, which is
+            # also emitted for masked nonfinite values
+            mask_nonfinite(np.ma.getdata(data), mask=np.ma.getmaskarray(data))
+            with warnings.catch_warnings():
+                warnings.filterwarnings(
+                    'ignore', message='Input data contains invalid values',
+                    category=AstropyUserWarning)
+                clipped_data = sigma_clip(data, masked=False,
+                                          return_bounds=False, copy=True)
 
     if background is None:
         background = nanmean(clipped_data)
 
-    if np.ndim(background) != 0 and background.shape != data.shape:
-        msg = ('If input background is 2D, then it must have the same '
-               'shape as the input data.')
-        raise ValueError(msg)
+    if np.ndim(background) != 0:
+        validate_array(background, 'background', ndim=None,
+                       shape=data.shape)
 
     if error is None:
         error = nanstd(clipped_data)
-    if np.ndim(error) != 0 and error.shape != data.shape:
-        msg = ('If input error is 2D, then it must have the same shape '
-               'as the input data.')
-        raise ValueError(msg)
+    if np.ndim(error) != 0:
+        validate_array(error, 'error', ndim=None, shape=data.shape)
 
     threshold = (np.broadcast_to(background, data.shape)
                  + np.broadcast_to(error * n_sigma, data.shape))
@@ -327,10 +327,13 @@ def detect_sources(data, threshold, n_pixels, *, connectivity=8, mask=None):
 
     Parameters
     ----------
-    data : 2D `~numpy.ndarray`
+    data : 2D `~numpy.ndarray`, `~numpy.ma.MaskedArray`, or \
+            `~astropy.utils.masked.Masked`
         The 2D array of the image. If filtering is desired, please input
         a convolved image. Pixels with NaN values are never included in
-        a source.
+        a source. If ``data`` is a `~numpy.ma.MaskedArray` or an
+        `~astropy.utils.masked.Masked` array, its mask is combined with
+        the input ``mask``.
 
     threshold : float or 2D `~numpy.ndarray`
         The data value or pixel-wise data values to be used for the
@@ -367,6 +370,9 @@ def detect_sources(data, threshold, n_pixels, *, connectivity=8, mask=None):
 
     Raises
     ------
+    TypeError
+        If ``mask`` is not a boolean array.
+
     ValueError
         If ``n_pixels`` is not a positive integer, if ``connectivity``
         is not 4 or 8, if ``data`` and ``threshold`` do not have the
@@ -396,12 +402,15 @@ def detect_sources(data, threshold, n_pixels, *, connectivity=8, mask=None):
         from astropy.convolution import convolve
         from astropy.visualization import simple_norm
         from photutils.background import Background2D, MedianBackground
-        from photutils.datasets import make_100gaussians_image
+        from photutils.psf import CircularGaussianPRF
+        from photutils.simulation import make_galaxy_image, make_gaussian_noise
         from photutils.segmentation import (detect_sources,
                                             make_2dgaussian_kernel)
 
         # Make a simulated image
-        data = make_100gaussians_image()
+        psf_model = CircularGaussianPRF(fwhm=2.5)
+        data, _ = make_galaxy_image((300, 500), psf_model, 100, rng=0)
+        data += 5.0 + make_gaussian_noise(data.shape, sigma=2.0, rng=1)
 
         # Estimate the background using Background2D and subtract it
         bkg_estimator = MedianBackground()
@@ -424,17 +433,14 @@ def detect_sources(data, threshold, n_pixels, *, connectivity=8, mask=None):
         segment_map.imshow(ax=ax2)
         fig.tight_layout()
     """
+    data, mask = split_masked_array(data, mask)
     check_units((data, threshold), ('data', 'threshold'))
     _warn_negative_threshold(threshold)
 
-    if (n_pixels <= 0) or (int(n_pixels) != n_pixels):
-        msg = f'n_pixels must be a positive integer, got {n_pixels!r}'
-        raise ValueError(msg)
+    n_pixels = validate_int(n_pixels, 'n_pixels')
 
+    validate_array(mask, 'mask', ndim=None, shape=data.shape)
     if mask is not None:
-        if mask.shape != data.shape:
-            msg = 'mask must have the same shape as the input image'
-            raise ValueError(msg)
         if mask.all():
             msg = ('mask must not be True for every pixel. There are no '
                    'unmasked pixels in the image to detect sources.')

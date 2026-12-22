@@ -1,6 +1,7 @@
 //! `pynecore.transformers._native`: the native transform, called from the Python pipeline.
 
 mod convert;
+mod edge_gate;
 mod fold;
 mod qualifier;
 mod rules;
@@ -189,6 +190,14 @@ impl pyne_transform::Host for PyHost<'_> {
         .transpose()
     }
 
+    fn rejection(
+        &self,
+        path: &str,
+    ) -> Result<Option<pyne_transform::Rejection>, pyne_ast::Unsupported> {
+        let found: Option<(String, bool)> = self.ask("rejection", (path,))?;
+        Ok(found.map(|(reason, raises)| pyne_transform::Rejection { reason, raises }))
+    }
+
     fn closes_cycle(&self, path: &str) -> Result<bool, pyne_ast::Unsupported> {
         self.ask("closes_cycle", (path,))
     }
@@ -203,6 +212,10 @@ impl pyne_transform::Host for PyHost<'_> {
 
     fn module_spec_origin(&self, dotted: &str) -> Result<Option<String>, pyne_ast::Unsupported> {
         self.ask("module_spec_origin", (dotted,))
+    }
+
+    fn module_found(&self, dotted: &str) -> Result<bool, pyne_ast::Unsupported> {
+        self.ask("module_found", (dotted,))
     }
 
     fn package_member(
@@ -409,6 +422,8 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(dump, m)?)?;
     m.add_function(wrap_pyfunction!(run, m)?)?;
     m.add_function(wrap_pyfunction!(steps, m)?)?;
+    m.add_function(wrap_pyfunction!(edge_gate::checks, m)?)?;
+    m.add_function(wrap_pyfunction!(edge_gate::edge_gate, m)?)?;
     m.add_function(wrap_pyfunction!(layout_steps, m)?)?;
     m.add_function(wrap_pyfunction!(pipeline, m)?)?;
     m.add_function(wrap_pyfunction!(phases, m)?)?;

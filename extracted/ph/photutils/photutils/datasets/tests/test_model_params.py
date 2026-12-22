@@ -12,6 +12,11 @@ from photutils.datasets import (make_model_params, make_random_models_table,
                                 params_table_to_models)
 from photutils.psf import CircularGaussianPSF
 
+# These tests cover the deprecated functions, so the deprecation
+# warning is ignored.
+pytestmark = pytest.mark.filterwarnings(
+    'ignore:The .* function was deprecated in version 3.2')
+
 
 def test_make_model_params():
     """
@@ -58,9 +63,12 @@ def test_make_model_params():
     with pytest.raises(ValueError, match=match):
         make_model_params(shape, n_sources, flux=(1, 2), alpha=(1, 2, 3))
 
-    match = 'n_sources must be >= 0'
+    match = 'n_sources must be a nonnegative integer'
     with pytest.raises(ValueError, match=match):
         make_model_params(shape, -1, flux=(1, 2))
+    match = 'n_sources must be an integer'
+    with pytest.raises(TypeError, match=match):
+        make_model_params(shape, 2.0, flux=(1, 2))
 
 
 def test_make_model_params_meta():
@@ -85,6 +93,24 @@ def test_make_model_params_nsources():
                                    amplitude=(100, 500), x_stddev=(1, 5),
                                    y_stddev=(1, 5), theta=(0, np.pi))
     assert len(params) < 100
+
+
+def test_make_model_params_no_min_separation():
+    """
+    Test that all of the sources are made in a crowded image if
+    ``min_separation`` is zero.
+    """
+    params = make_model_params((10, 10), 500, min_separation=0)
+    assert len(params) == 500
+
+
+def test_make_model_params_no_sources():
+    """
+    Test that zero sources gives an empty table with all of the columns.
+    """
+    params = make_model_params((200, 500), 0, flux=(100, 500))
+    assert len(params) == 0
+    assert params.colnames == ['id', 'x_0', 'y_0', 'flux']
 
 
 def test_make_model_params_border_size():
@@ -148,9 +174,12 @@ def test_make_random_models_table_inputs():
     with pytest.raises(ValueError, match=match):
         make_random_models_table(3, {'amplitude': 5})
 
-    match = 'n_sources must be >= 0'
+    match = 'n_sources must be a nonnegative integer'
     with pytest.raises(ValueError, match=match):
         make_random_models_table(-1, {'amplitude': (1, 2)})
+    match = 'n_sources must be an integer'
+    with pytest.raises(TypeError, match=match):
+        make_random_models_table(2.0, {'amplitude': (1, 2)})
 
     match = "param_ranges cannot contain an 'id' key"
     with pytest.raises(ValueError, match=match):

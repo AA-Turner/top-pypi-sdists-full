@@ -200,6 +200,7 @@ class ProviderRegistry:
             from agntspace.llm.factory import (
                 _load_ollama_context_policy,
                 _load_ollama_keep_alive,
+                _load_ollama_readiness_policy,
                 _load_structured_outputs_config,
                 _load_thinking_config,
                 _resolve_ollama_model,
@@ -211,6 +212,7 @@ class ProviderRegistry:
             thinking = _load_thinking_config(skills_dir)
             structured = _load_structured_outputs_config(skills_dir)
             ollama_context = _load_ollama_context_policy(skills_dir)
+            ollama_readiness = _load_ollama_readiness_policy(skills_dir)
             llm_cfg = getattr(self._settings, "llm", None)
             fallback = (getattr(llm_cfg, "fallback_model", "") or None) if llm_cfg else None
 
@@ -229,6 +231,7 @@ class ProviderRegistry:
                     thinking_config=thinking,
                     structured_outputs_config=structured,
                     ollama_context=ollama_context,
+                    ollama_readiness=ollama_readiness,
                 )
 
             # Cloud provider — key from the encrypted store.
@@ -249,6 +252,7 @@ class ProviderRegistry:
                 thinking_config=thinking,
                 structured_outputs_config=structured,
                 ollama_context=ollama_context,
+                ollama_readiness=ollama_readiness,
             )
         except Exception:
             log.exception("ProviderRegistry: failed to build provider %r; using stub", key)

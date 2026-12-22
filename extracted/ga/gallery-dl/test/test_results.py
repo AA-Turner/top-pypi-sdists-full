@@ -217,6 +217,9 @@ class TestExtractorResults(unittest.TestCase):
         if "#log" in result:
             self.assertLogsEqual(result["#log"], log_info.output)
 
+        self.assertEqual(
+            result.get("#status", 0), tjob.extractor.status, "#status")
+
         if result.get("#archive", True):
             self.assertEqual(
                 len(set(tjob.archive_list)),

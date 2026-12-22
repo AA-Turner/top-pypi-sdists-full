@@ -4,7 +4,6 @@ Tests for the AperturePhotometry class.
 """
 
 from concurrent.futures import ThreadPoolExecutor
-from unittest.mock import patch
 
 import astropy.units as u
 import numpy as np
@@ -13,6 +12,7 @@ from astropy.coordinates import SkyCoord
 from astropy.nddata import NDData, StdDevUncertainty
 from astropy.stats import SigmaClip
 from astropy.utils.exceptions import AstropyUserWarning
+from astropy.utils.masked import Masked
 from numpy.testing import assert_allclose, assert_equal
 
 from photutils.aperture.circle import (CircularAnnulus, CircularAperture,
@@ -24,9 +24,13 @@ from photutils.aperture.polygon import PolygonAperture
 from photutils.aperture.stats import ApertureStats
 from photutils.aperture.tests.conftest import (NoBatchCircularAperture,
                                                make_scene)
-from photutils.datasets import make_wcs
 from photutils.segmentation import SegmentationImage
+from photutils.simulation import make_wcs
 from photutils.utils._optional_deps import HAS_REGIONS
+from photutils.utils.exceptions import PhotutilsDeprecationWarning
+from photutils.utils.tests.thread_test_helpers import check_concurrent_deepcopy
+from photutils.utils.tests.wcs_test_helpers import (INVALID_NDDATA_WCS_PARAMS,
+                                                    INVALID_WCS_PARAMS)
 
 
 class TestAperturePhotometryParity:
@@ -126,7 +130,7 @@ class TestListOfApertures:
 
 class TestSkyApertures:
     def test_sky_center_from_pixel_wcs(self, data):
-        wcs = make_wcs(data.shape)
+        wcs = make_wcs(data.shape, position_angle=60 * u.deg)
         aper = CircularAperture((150, 25), 8)
         phot = AperturePhotometry(data, aper, wcs=wcs)
         assert isinstance(phot.sky_center, SkyCoord)
@@ -139,7 +143,7 @@ class TestSkyApertures:
         assert 'sky_center' not in phot.to_table().colnames
 
     def test_sky_aperture(self, data):
-        wcs = make_wcs(data.shape)
+        wcs = make_wcs(data.shape, position_angle=60 * u.deg)
         skycoord = wcs.pixel_to_world(150, 25)
         sky_aper = SkyCircularAperture(skycoord, r=0.7 * u.arcsec)
         pix_aper = sky_aper.to_pixel(wcs)
@@ -150,7 +154,7 @@ class TestSkyApertures:
         assert phot.sky_center.isscalar is True
 
     def test_sky_aperture_multiple_positions(self, data):
-        wcs = make_wcs(data.shape)
+        wcs = make_wcs(data.shape, position_angle=60 * u.deg)
         skycoord = wcs.pixel_to_world([150, 90], [25, 60])
         sky_aper = SkyCircularAperture(skycoord, r=0.7 * u.arcsec)
         pix_aper = sky_aper.to_pixel(wcs)
@@ -162,11 +166,84 @@ class TestSkyApertures:
 
     def test_sky_aperture_requires_wcs(self):
         data = np.ones((11, 11))
-        wcs = make_wcs(data.shape)
+        wcs = make_wcs(data.shape, position_angle=60 * u.deg)
         sky_aper = CircularAperture((5, 5), r=3).to_sky(wcs=wcs)
         match = 'A WCS transform must be defined'
         with pytest.raises(ValueError, match=match):
             AperturePhotometry(data, sky_aper)
+
+    @pytest.mark.parametrize(('bad_wcs', 'error', 'match'),
+                             INVALID_WCS_PARAMS, indirect=['bad_wcs'])
+    def test_invalid_wcs(self, data, bad_wcs, error, match):
+        """
+        Test that an invalid WCS is deprecated and ignored for a pixel
+        aperture and is rejected for a sky aperture.
+        """
+        aper = CircularAperture((150, 25), 8)
+        expected = AperturePhotometry(data, aper).flux
+        with pytest.warns(PhotutilsDeprecationWarning, match=match) as record:
+            phot = AperturePhotometry(data, aper, wcs=bad_wcs)
+        assert record[0].filename == __file__
+        message = str(record[0].message)
+        assert (f'deprecated in version 3.2 and will raise a '
+                f'{error.__name__} in version 4.0') in message
+        assert_allclose(phot.flux, expected)
+        assert phot.sky_center is None
+        assert 'sky_center' not in phot.to_table().colnames
+
+        # The WCS is needed to convert a sky aperture
+        wcs = make_wcs(data.shape, position_angle=60 * u.deg)
+        sky_aper = aper.to_sky(wcs)
+        with pytest.raises(error, match=match):
+            AperturePhotometry(data, sky_aper, wcs=bad_wcs)
+
+        ignored_match = "The 'wcs' keyword is ignored"
+        with (pytest.warns(PhotutilsDeprecationWarning, match=match),
+              pytest.warns(AstropyUserWarning, match=ignored_match)):
+            AperturePhotometry(NDData(data, wcs=wcs), aper, wcs=bad_wcs)
+
+        # The ignored wcs keyword is not needed for a sky aperture
+        with (pytest.warns(PhotutilsDeprecationWarning, match=match),
+              pytest.warns(AstropyUserWarning, match=ignored_match)):
+            phot = AperturePhotometry(NDData(data, wcs=wcs), sky_aper,
+                                      wcs=bad_wcs)
+        assert_allclose(phot.flux, expected, rtol=1e-6)
+
+    @pytest.mark.skipif(not HAS_REGIONS, reason='regions is required')
+    @pytest.mark.parametrize(('bad_wcs', 'error', 'match'),
+                             INVALID_WCS_PARAMS, indirect=['bad_wcs'])
+    def test_sky_region_invalid_wcs(self, data, bad_wcs, error, match):
+        """
+        Test that an invalid WCS is rejected for a sky region.
+        """
+        # regions is an optional dependency
+        from regions import CircleSkyRegion
+
+        region = CircleSkyRegion(SkyCoord(10.0, 30.0, unit='deg'),
+                                 radius=1.0 * u.arcsec)
+        with pytest.raises(error, match=match):
+            AperturePhotometry(data, region, wcs=bad_wcs)
+
+    @pytest.mark.parametrize(('bad_wcs', 'error', 'match'),
+                             INVALID_NDDATA_WCS_PARAMS, indirect=['bad_wcs'])
+    def test_nddata_invalid_wcs(self, data, bad_wcs, error, match):
+        """
+        Test that an invalid NDData WCS is deprecated and ignored for a
+        pixel aperture and is rejected for a sky aperture.
+        """
+        nddata = NDData(data, wcs=bad_wcs)
+        aper = CircularAperture((150, 25), 8)
+        expected = AperturePhotometry(data, aper).flux
+        with pytest.warns(PhotutilsDeprecationWarning, match=match) as record:
+            phot = AperturePhotometry(nddata, aper)
+        assert record[0].filename == __file__
+        assert_allclose(phot.flux, expected)
+        assert phot.sky_center is None
+
+        # The WCS is needed to convert a sky aperture
+        sky_aper = aper.to_sky(make_wcs(data.shape, position_angle=60 * u.deg))
+        with pytest.raises(error, match=match):
+            AperturePhotometry(nddata, sky_aper)
 
 
 class TestNDDataInput:
@@ -322,7 +399,7 @@ class TestToTable:
                                 'flux_err', 'area', 'flags']
 
     def test_default_columns_with_wcs(self, data):
-        wcs = make_wcs(data.shape)
+        wcs = make_wcs(data.shape, position_angle=60 * u.deg)
         aper = CircularAperture((150, 25), 8)
         tbl = AperturePhotometry(data, aper, wcs=wcs).to_table()
         assert tbl.colnames == ['id', 'x_center', 'y_center', 'sky_center',
@@ -372,6 +449,83 @@ class TestToTable:
         match = "the 'sky_center' column requires a WCS"
         with pytest.raises(ValueError, match=match):
             phot.to_table(columns=['id', 'sky_center'])
+
+
+@pytest.mark.parametrize('aperture_cls',
+                         [CircularAperture, NoBatchCircularAperture])
+class TestMaskedArrayInput:
+    """
+    Tests for aperture photometry with a `~numpy.ma.MaskedArray` or
+    `~astropy.utils.masked.Masked` input, on both the batch and the
+    mask-based code paths.
+    """
+
+    @pytest.fixture(autouse=True, params=[np.ma.MaskedArray, Masked])
+    def setup(self, request):
+        self.data = np.ones((50, 50))
+        self.error = np.ones((50, 50))
+        self.mask = np.zeros(self.data.shape, dtype=bool)
+        self.mask[:, :25] = True
+        self.data_ma = request.param(self.data, mask=self.mask)
+        # The apertures are partly masked, fully masked, and unmasked
+        self.positions = [(25, 25), (10, 25), (40, 25)]
+
+    def test_aperture_photometry_class(self, aperture_cls):
+        """
+        Test that AperturePhotometry uses the mask of a masked array
+        input for the flux, flux error, area, and flags.
+        """
+        aper = aperture_cls(self.positions, r=4)
+        phot0 = AperturePhotometry(self.data, aper, error=self.error,
+                                   mask=self.mask)
+        phot1 = AperturePhotometry(self.data_ma, aper, error=self.error)
+        assert phot1.flux[1] == 0.0
+        assert phot1.area[0] < aper.area * u.pix**2
+        for attr in ('flux', 'flux_err', 'area'):
+            assert_allclose(getattr(phot1, attr), getattr(phot0, attr))
+        assert_equal(phot1.flags, phot0.flags)
+
+    def test_aperture_photometry_func(self, aperture_cls):
+        """
+        Test that aperture_photometry uses the mask of a masked array
+        input and combines it with the input mask.
+        """
+        aper = aperture_cls(self.positions, r=4)
+        mask2 = np.zeros(self.data.shape, dtype=bool)
+        mask2[25, 37:44] = True
+        tbl0 = aperture_photometry(self.data, aper, error=self.error,
+                                   mask=self.mask | mask2)
+        tbl1 = aperture_photometry(self.data_ma, aper, error=self.error,
+                                   mask=mask2)
+        for col in ('aperture_sum', 'aperture_sum_err'):
+            assert_allclose(tbl1[col], tbl0[col])
+
+    def test_area_overlap(self, aperture_cls):
+        """
+        Test that area_overlap uses the mask of a masked array input.
+        """
+        aper = aperture_cls(self.positions, r=4)
+        area0 = aper.area_overlap(self.data, mask=self.mask)
+        area1 = aper.area_overlap(self.data_ma)
+        assert area1[1] == 0.0
+        assert_allclose(area1, area0)
+
+
+def test_masked_quantity_input():
+    """
+    Test that a masked Quantity input gives the same photometry as the
+    equivalent Quantity and mask inputs.
+    """
+    data = np.ones((50, 50)) << u.Jy
+    error = np.ones((50, 50)) << u.Jy
+    mask = np.zeros(data.shape, dtype=bool)
+    mask[:, :25] = True
+    aper = CircularAperture([(25, 25), (10, 25), (40, 25)], r=4)
+    tbl0 = aperture_photometry(data, aper, error=error, mask=mask)
+    tbl1 = aperture_photometry(Masked(data, mask=mask), aper, error=error)
+    for col in ('aperture_sum', 'aperture_sum_err'):
+        assert tbl1[col].unit == u.Jy
+        assert_allclose(tbl1[col], tbl0[col])
 
 
 class TestFlagsAndArea:
@@ -492,14 +646,14 @@ class TestScalarBehavior:
         assert phot.flux.shape == (2, 2)
 
     def test_sky_center_scalar(self, data):
-        wcs = make_wcs(data.shape)
+        wcs = make_wcs(data.shape, position_angle=60 * u.deg)
         phot = AperturePhotometry(data, CircularAperture((150, 25), r=8),
                                   wcs=wcs)
         assert isinstance(phot.sky_center, SkyCoord)
         assert phot.sky_center.isscalar is True
 
     def test_sky_center_array(self, data):
-        wcs = make_wcs(data.shape)
+        wcs = make_wcs(data.shape, position_angle=60 * u.deg)
         phot = AperturePhotometry(data, CircularAperture([(150, 25)], r=8),
                                   wcs=wcs)
         assert phot.sky_center.isscalar is False
@@ -579,18 +733,17 @@ class TestNonFiniteData:
         assert phot.decode_flags()[1] == ['non_finite_data']
 
     def test_mask_path_masks_nonfinite(self):
-        # Disable the batch Cython driver to exercise the slower
-        # mask-based code path (via a spec of None).
+        # Disable the batch Cython driver on this instance to exercise
+        # the slower mask-based code path (via a spec of None).
         aper = CircularAperture((12, 12), r=5)
+        aper._batch_shape_params = lambda: None
         data = np.ones((25, 25))
         data[12, 12] = np.nan
         data[11, 11] = np.inf
-        with patch.object(CircularAperture, '_batch_shape_params',
-                          lambda _self: None):
-            phot = AperturePhotometry(data, aper)
-            flux = phot.flux
-            flags = phot.flags
-            decoded = phot.decode_flags()[1]
+        phot = AperturePhotometry(data, aper)
+        flux = phot.flux
+        flags = phot.flags
+        decoded = phot.decode_flags()[1]
         assert np.isfinite(flux)
         assert_allclose(flux, aper.area_overlap(data) - 2)
         assert flags == APERTURE_FLAGS.NON_FINITE_DATA
@@ -680,14 +833,14 @@ class TestInputValidation:
     def test_error_shape_mismatch(self):
         data = np.ones((11, 11))
         aper = CircularAperture((5, 5), r=3)
-        match = 'data and error must have the same shape'
+        match = 'error must have the same shape as data'
         with pytest.raises(ValueError, match=match):
             AperturePhotometry(data, aper, error=np.ones((5, 5)))
 
     def test_mask_shape_mismatch(self):
         data = np.ones((11, 11))
         aper = CircularAperture((5, 5), r=3)
-        match = 'data and mask must have the same shape'
+        match = 'mask must have the same shape as data'
         with pytest.raises(ValueError, match=match):
             AperturePhotometry(data, aper, mask=np.zeros((5, 5), dtype=bool))
 
@@ -716,10 +869,10 @@ class TestInputValidation:
         """
         data = np.ones((11, 11))
         aper = CircularAperture((5, 5), r=3)
-        match = f'Invalid method: {method!r}'
+        match = f'method must be .*, got {method!r}'
         with pytest.raises(ValueError, match=match):
             AperturePhotometry(data, aper, method=method)
-        match = f'Invalid sum_method: {method!r}'
+        match = f'sum_method must be .*, got {method!r}'
         with pytest.raises(ValueError, match=match):
             ApertureStats(data, aper, sum_method=method)
 
@@ -741,26 +894,32 @@ class TestInputValidation:
         mask = aper.to_mask(method='subpixel', subpixels=int_type(5))
         assert_allclose(mask.data.sum(), expected.flux)
 
-    @pytest.mark.parametrize('subpixels', [0, -1, 2.5, True, np.True_])
-    def test_invalid_subpixels_at_init(self, subpixels):
+    @pytest.mark.parametrize(('subpixels', 'error', 'match'), [
+        (0, ValueError, 'subpixels must be a positive integer'),
+        (-1, ValueError, 'subpixels must be a positive integer'),
+        (2.0, TypeError, 'subpixels must be an integer'),
+        (2.5, TypeError, 'subpixels must be an integer'),
+        (True, TypeError, 'subpixels must be an integer'),
+        (np.True_, TypeError, 'subpixels must be an integer'),
+    ])
+    def test_invalid_subpixels_at_init(self, subpixels, error, match):
         """
         Test that an invalid subpixels value is reported at
         construction.
         """
         data = np.ones((11, 11))
         aper = CircularAperture((5, 5), r=3)
-        match = 'subpixels must be a strictly positive integer'
-        with pytest.raises(ValueError, match=match):
+        with pytest.raises(error, match=match):
             AperturePhotometry(data, aper, method='subpixel',
                                subpixels=subpixels)
-        with pytest.raises(ValueError, match=match):
+        with pytest.raises(error, match=match):
             ApertureStats(data, aper, sum_method='subpixel',
                           subpixels=subpixels)
 
     def test_invalid_mask_method_at_init(self):
         data = np.ones((11, 11))
         aper = CircularAperture((5, 5), r=3)
-        match = 'mask_method must be one of'
+        match = "mask_method must be 'none', 'mask', 'source_only'"
         with pytest.raises(ValueError, match=match):
             AperturePhotometry(data, aper, mask_method='invalid')
         with pytest.raises(ValueError, match=match):
@@ -975,8 +1134,9 @@ class TestReprAndImmutability:
     def test_repr(self, data):
         aper = CircularAperture((150, 25), 8)
         phot = AperturePhotometry(data, aper)
-        assert 'AperturePhotometry' in repr(phot)
-        assert "method='exact'" in repr(phot)
+        expected = ("<AperturePhotometry(method='exact', subpixels=5, "
+                    "mask_method='none', n_threads=1)>")
+        assert repr(phot) == expected
 
     def test_str(self, data):
         aper = CircularAperture((150, 25), 8)
@@ -989,8 +1149,9 @@ class TestReprAndImmutability:
         which is required for the instance to be thread-safe.
         """
         aper = CircularAperture(((150, 25), (90, 60)), 8)
+        wcs = make_wcs(data.shape, position_angle=60 * u.deg)
         phot = AperturePhotometry(data, aper, error=np.ones_like(data),
-                                  wcs=make_wcs(data.shape))
+                                  wcs=wcs)
         init_keys = set(vars(phot).keys())
 
         # Touch every public and private lazy property/attribute
@@ -1031,6 +1192,7 @@ class TestReprAndImmutability:
 @pytest.mark.skipif(not HAS_REGIONS, reason='regions is required')
 class TestRegionInput:
     def test_region_matches_aperture(self):
+        # regions is an optional dependency
         from regions import CirclePixelRegion, PixCoord
 
         data = np.ones((40, 40), dtype=float)
@@ -1045,6 +1207,7 @@ class TestRegionInput:
         assert_allclose(phot.flux_err, ref.flux_err)
 
     def test_annulus_region(self):
+        # regions is an optional dependency
         from regions import CircleAnnulusPixelRegion, PixCoord
 
         data = np.ones((40, 40), dtype=float)
@@ -1186,8 +1349,12 @@ class TestNThreads:
         data = np.ones((40, 40))
         aper = CircularAperture((20, 20), r=5.0)
         match = 'n_threads must be a positive integer'
-        for n_threads in (0, -1, 2.5, True):
+        for n_threads in (0, -1):
             with pytest.raises(ValueError, match=match):
+                AperturePhotometry(data, aper, n_threads=n_threads)
+        match = 'n_threads must be an integer'
+        for n_threads in (2.0, 2.5, True, np.True_):
+            with pytest.raises(TypeError, match=match):
                 AperturePhotometry(data, aper, n_threads=n_threads)
 
     def test_repr_and_meta(self):
@@ -1201,3 +1368,14 @@ class TestNThreads:
         assert 'n_threads=4' in repr(phot)
         assert 'n_threads=4' in phot.to_table().meta[
             'aperture_photometry_args']
+
+
+def test_concurrent_deepcopy():
+    """
+    Regression test that a shared AperturePhotometry object can be deep
+    copied while other threads compute its cached properties.
+    """
+    data = np.random.default_rng(0).normal(10.0, 1.0, (60, 60))
+    aperture = CircularAperture([(20.0, 20.0), (40.0, 35.0)], r=5.0)
+    check_concurrent_deepcopy(lambda: AperturePhotometry(
+        data, aperture, error=np.ones_like(data)))

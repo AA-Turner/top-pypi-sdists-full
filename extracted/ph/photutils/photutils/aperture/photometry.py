@@ -11,8 +11,8 @@ from astropy.nddata import NDData
 from astropy.table import QTable
 
 from photutils.aperture._common import (SCALAR_COLLAPSE_TYPES,
-                                        collapse_scalar_value, unpack_nddata,
-                                        validate_array, validate_mask_method)
+                                        collapse_scalar_value, is_sky_aperture,
+                                        unpack_nddata, validate_mask_method)
 from photutils.aperture._segmentation import process_segmentation_inputs
 from photutils.aperture.core import (Aperture, SkyAperture, _aperture_metadata,
                                      _update_method_subpixels_docstring)
@@ -20,10 +20,12 @@ from photutils.aperture.flags import decode_aperture_flags
 from photutils.aperture.region_converters import region_to_aperture
 from photutils.utils._deprecation import (create_empty_deprecated_qtable,
                                           deprecated_positional_kwargs)
-from photutils.utils._misc import _get_meta
-from photutils.utils._parameters import validate_table_columns
+from photutils.utils._misc import _get_meta, deepcopy_instance
 from photutils.utils._quantity_helpers import process_quantities
-from photutils.utils._repr import make_repr
+from photutils.utils._repr import make_repr, make_str
+from photutils.utils._validation import (validate_array, validate_int,
+                                         validate_mask, validate_table_columns)
+from photutils.utils._wcs_helpers import ignore_invalid_wcs, validate_wcs
 
 __all__ = ['AperturePhotometry', 'aperture_photometry']
 
@@ -72,9 +74,11 @@ class AperturePhotometry:
         background-subtracted. If ``data`` is a `~astropy.units.Quantity`
         array, then ``error`` (if input) must also be a
         `~astropy.units.Quantity` array with the same units. Nonfinite
-        ``data`` values (NaN and inf) are automatically masked. See the
-        Notes section below for more information about
-        `~astropy.nddata.NDData` input.
+        ``data`` values (NaN and inf) are automatically masked. If
+        ``data`` is a `~numpy.ma.MaskedArray` or an
+        `~astropy.utils.masked.Masked` array, its mask is combined with
+        the input ``mask``. See the Notes section below for more
+        information about `~astropy.nddata.NDData` input.
 
     apertures : `~photutils.aperture.Aperture`, supported `regions.Region`, \
         list of `~photutils.aperture.Aperture` or `regions.Region`
@@ -107,7 +111,9 @@ class AperturePhotometry:
         A world coordinate system (WCS) transformation that
         supports the `astropy shared interface for WCS
         <https://docs.astropy.org/en/stable/wcs/wcsapi.html>`_ (e.g.,
-        `astropy.wcs.WCS`, `gwcs.wcs.WCS`). If provided, the `sky_center`
+        `astropy.wcs.WCS`, `gwcs.wcs.WCS`). The WCS must be a
+        two-dimensional celestial WCS. An invalid WCS is deprecated and
+        is ignored for a pixel aperture. If provided, the `sky_center`
         attribute and the ``'sky_center'`` column of `to_table` will
         contain the sky coordinates of the input aperture center(s).
         This keyword is required if the input ``apertures`` contains a
@@ -146,7 +152,9 @@ class AperturePhotometry:
     `~astropy.utils.exceptions.AstropyUserWarning` is issued for each
     one that is input. The uncertainty is used as ``error`` only if it
     is a `~astropy.nddata.StdDevUncertainty`. Any other uncertainty
-    type is ignored.
+    type is ignored. Like the ``wcs`` keyword, a ``wcs`` attribute must
+    be a two-dimensional celestial WCS. An invalid ``wcs`` attribute is
+    deprecated and is ignored for a pixel aperture.
 
     The measured `flux`, `flux_err`, `area`, and `flags` attributes
     (as well as `id`, `x_center`, `y_center`, and `sky_center`) are
@@ -182,22 +190,34 @@ class AperturePhotometry:
     Examples
     --------
     >>> import numpy as np
-    >>> from photutils.datasets import make_4gaussians_image
+    >>> from astropy.table import QTable
+    >>> from photutils.psf import GaussianPRF
+    >>> from photutils.simulation import make_gaussian_noise, make_image
     >>> from photutils.aperture import AperturePhotometry, CircularAperture
-    >>> data = make_4gaussians_image()
+    >>> sources = QTable({'x': [25, 90, 150, 160],
+    ...                   'y': [40, 60, 25, 70],
+    ...                   'flux': [5600, 50000, 8500, 12000],
+    ...                   'x_fwhm': [12, 19, 7, 36],
+    ...                   'y_fwhm': [6, 11, 7, 6],
+    ...                   'theta': [20, 60, 0, 145]})
+    >>> data = make_image((100, 200), GaussianPRF(), sources)
+    >>> data += make_gaussian_noise(data.shape, sigma=5.0, rng=0)
     >>> error = 0.1 * np.ones(data.shape)  # simple background-only error
     >>> aper = CircularAperture([(25, 40), (90, 60), (150, 25)], r=8)
     >>> phot = AperturePhotometry(data, aper, error=error)
     >>> print(phot.flux)
-    [ 5853.59627292 28440.27461471  9286.70920641]
+    [ 4829.15088243 27430.42681903  8306.35752045]
     >>> print(phot.flux_err)
     [1.38553058 1.38553058 1.38553058]
-    >>> print(phot.to_table(columns=['id', 'flux', 'flux_err']))
-     id        flux             flux_err
-    --- ------------------ ------------------
-      1  5853.596272924398 1.3855305772442865
-      2 28440.274614708058 1.3855305772442865
-      3  9286.709206410273 1.3855305772442865
+    >>> tbl = phot.to_table(columns=['id', 'flux', 'flux_err'])
+    >>> for col in ('flux', 'flux_err'):
+    ...     tbl[col].info.format = '%.8g'  # for consistent table output
+    >>> print(tbl)
+     id    flux    flux_err
+    --- --------- ---------
+      1 4829.1509 1.3855306
+      2 27430.427 1.3855306
+      3 8306.3575 1.3855306
     """
 
     _repr_params = ('method', 'subpixels', 'mask_method', 'n_threads')
@@ -206,8 +226,16 @@ class AperturePhotometry:
                  method='exact', subpixels=5, segmentation_image=None,
                  labels=None, mask_method='none', n_threads=1):
 
+        # Remove in 4.0, and validate the wcs instead. An invalid wcs
+        # is ignored unless it is needed to convert a sky aperture.
+        wcs_required = is_sky_aperture(apertures)
         if isinstance(data, NDData):
-            data, error, mask, wcs = unpack_nddata(data, error, mask, wcs)
+            # The wcs keyword is ignored for NDData input.
+            ignore_invalid_wcs(wcs)
+            data, error, mask, wcs = unpack_nddata(
+                data, error, mask, wcs, wcs_required=wcs_required)
+        else:
+            wcs = ignore_invalid_wcs(wcs, required=wcs_required)
 
         (data, error), unit = process_quantities(
             (data, error), ('data', 'error'))
@@ -215,7 +243,8 @@ class AperturePhotometry:
         self._data_unit = unit
         data_shape = self._data.shape
         self._error = validate_array(error, 'error', shape=data_shape)
-        self._mask = validate_array(mask, 'mask', shape=data_shape)
+        self._mask = validate_array(validate_mask(mask), 'mask',
+                                    shape=data_shape)
         self._wcs = wcs
 
         # Validate the mask-method keywords here so that an invalid
@@ -226,12 +255,7 @@ class AperturePhotometry:
         self.subpixels = subpixels
         self.mask_method = mask_method
 
-        if (isinstance(n_threads, bool)
-                or not isinstance(n_threads, (int, np.integer))
-                or n_threads < 1):
-            msg = 'n_threads must be a positive integer'
-            raise ValueError(msg)
-        self.n_threads = int(n_threads)
+        self.n_threads = validate_int(n_threads, 'n_threads')
 
         single_aperture = False
         if not isinstance(apertures, (list, tuple, np.ndarray)):
@@ -297,11 +321,16 @@ class AperturePhotometry:
         default_columns += ['flux', 'flux_err', 'area', 'flags']
         self.default_columns = default_columns
 
+    def __deepcopy__(self, memo):
+        # Other threads may add cached properties while the copy runs
+        return deepcopy_instance(self, memo)
+
     def __repr__(self):
-        return make_repr(self, self._repr_params)
+        # Brackets because the data and apertures are not shown
+        return make_repr(self, self._repr_params, brackets=True)
 
     def __str__(self):
-        return make_repr(self, self._repr_params, long=True)
+        return make_str(self, self._repr_params)
 
     def __getattribute__(self, name):
         # Collapse the leading position axis of the public array-valued
@@ -603,8 +632,10 @@ def aperture_photometry(data, apertures, error=None, mask=None,
         must also be a `~astropy.units.Quantity` array with the same
         units. Nonfinite ``data`` values (NaN and inf) are not masked
         automatically. An aperture that contains one has a nonfinite
-        sum. See the Notes section below for more information about
-        `~astropy.nddata.NDData` input.
+        sum. If ``data`` is a `~numpy.ma.MaskedArray` or an
+        `~astropy.utils.masked.Masked` array, its mask is combined with
+        the input ``mask``. See the Notes section below for more
+        information about `~astropy.nddata.NDData` input.
 
     apertures : `~photutils.aperture.Aperture`, supported `regions.Region`, \
         list of `~photutils.aperture.Aperture` or `regions.Region`
@@ -637,7 +668,8 @@ def aperture_photometry(data, apertures, error=None, mask=None,
         A world coordinate system (WCS) transformation that
         supports the `astropy shared interface for WCS
         <https://docs.astropy.org/en/stable/wcs/wcsapi.html>`_ (e.g.,
-        `astropy.wcs.WCS`, `gwcs.wcs.WCS`). If provided, the output
+        `astropy.wcs.WCS`, `gwcs.wcs.WCS`). The WCS must be a
+        two-dimensional celestial WCS. If provided, the output
         table will include a ``'sky_center'`` column with the sky
         coordinates of the input aperture center(s). This keyword is
         required if the input ``apertures`` contains a `SkyAperture` or
@@ -694,6 +726,14 @@ def aperture_photometry(data, apertures, error=None, mask=None,
         or `~regions.SkyRegion` and no WCS is input, or if the input
         apertures do not all have identical positions.
 
+    See Also
+    --------
+    photutils.aperture.AperturePhotometry : Aperture fluxes,
+        uncertainties, unmasked overlap areas, and quality flags.
+    photutils.aperture.ApertureStats : Per-source statistics (e.g.,
+        centroid, min, max, median, standard deviation, and
+        morphological properties) of the pixels within an aperture.
+
     Notes
     -----
     `~regions.Region` objects are converted to `Aperture` objects using
@@ -705,19 +745,28 @@ def aperture_photometry(data, apertures, error=None, mask=None,
     `~astropy.utils.exceptions.AstropyUserWarning` is issued for each
     one that is input. The uncertainty is used as ``error`` only if it
     is a `~astropy.nddata.StdDevUncertainty`. Any other uncertainty
-    type is ignored.
+    type is ignored. Like the ``wcs`` keyword, a ``wcs`` attribute must
+    be a two-dimensional celestial WCS. An invalid ``wcs`` keyword is
+    then deprecated and is ignored.
     """
     if isinstance(data, NDData):
+        # The wcs keyword is ignored for NDData input. Remove in 4.0,
+        # and validate the wcs keyword instead.
+        ignore_invalid_wcs(wcs)
         data, error, mask, wcs = unpack_nddata(data, error, mask, wcs)
         return aperture_photometry(data, apertures, error=error, mask=mask,
                                    method=method, subpixels=subpixels,
                                    wcs=wcs)
 
+    if wcs is not None:
+        validate_wcs(wcs)
+
     # The aperture-list handling, sky-to-pixel conversion, and
     # position-equality checking below duplicate the equivalent code in
-    # AperturePhotometry.__init__. The duplication is intentional. This
-    # function is frozen and must not gain new behavior, so it must not
-    # be refactored to share the class logic.
+    # AperturePhotometry.__init__. The duplication is intentional. The
+    # measurements and the output table of this function are frozen, so
+    # it must not be refactored to share the class logic. Only the
+    # validation of its inputs follows the class.
     single_aperture = False
     if not isinstance(apertures, (list, tuple, np.ndarray)):
         single_aperture = True

@@ -36,4 +36,12 @@ def normalize_core_tool_identifier(value: str) -> str:
     return f"_{normalized}"
 
 
-__all__ = ["normalize_core_tool_identifier", "normalize_source_identifier"]
+def direct_tool_name(source_name: str, remote_tool_name: str) -> str:
+    """The name the model calls a source's direct tool by, before any suffix that tells apart two
+    of the source's tools whose names meet."""
+    return normalize_core_tool_identifier(
+        f"{normalize_source_identifier(source_name)}_{remote_tool_name}"
+    )
+
+
+__all__ = ["direct_tool_name", "normalize_core_tool_identifier", "normalize_source_identifier"]

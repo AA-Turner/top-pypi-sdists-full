@@ -188,6 +188,7 @@ class GenAITelemetrySink:
             "openai_responses": self._genai.PROVIDER_NAME_OPENAI,
             "vertex_anthropic": self._genai.PROVIDER_NAME_GCP_VERTEX_AI,
             "bedrock_anthropic": self._genai.PROVIDER_NAME_AWS_BEDROCK,
+            "gemini": self._genai.PROVIDER_NAME_GCP_GEMINI,
         }
 
     def _error_text(self, message: str | None) -> str | None:

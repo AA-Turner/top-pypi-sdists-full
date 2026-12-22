@@ -1,8 +1,8 @@
 Metadata-Version: 2.4
 Name: tag-publish
-Version: 1.6.1
+Version: 1.6.4
 Summary: Tools used to publish Python packages, Docker images and Helm charts for GitHub tag and branch
-License: FreeBSD
+License-Expression: BSD-2-Clause
 License-File: LICENSE
 Keywords: ci
 Author: Camptocamp
@@ -11,7 +11,6 @@ Requires-Python: >=3.11
 Classifier: Development Status :: 5 - Production/Stable
 Classifier: Environment :: Console
 Classifier: Intended Audience :: Developers
-Classifier: License :: OSI Approved :: MIT License
 Classifier: Operating System :: OS Independent
 Classifier: Programming Language :: Python
 Classifier: Programming Language :: Python :: 3
@@ -284,8 +283,10 @@ pypi:
 The non-tag versions (dev versions of the branches, timestamped versions of the rebuilds)
 can collide with files already published on PyPI, especially when a new tag resets the
 distance used to compute them, then pypi refuses the upload with a 400 File already exists.
-Before uploading, tag-publish checks on PyPI if the version is already published, and if it
-is, the upload is skipped and the publication is considered as successful.
+Before uploading, tag-publish checks on PyPI if the versions of the built distributions are
+already published (the version of the publication is the branch name for a publication of a
+branch, not the version of the built distributions), and if they are, the upload is skipped
+and the publication is considered as successful.
 This never applies to the publications on a tag, for which the version must be unique.
 
 #### Integration if the package directly in a Docker image
@@ -378,6 +379,12 @@ The SBOM can be verified and retrieved with:
 ```bash
 cosign verify-attestation --type cyclonedx ghcr.io/<owner>/<image>:<version>
 ```
+
+The transparency log entry is posted to the public Rekor instance, which answers **502 Bad Gateway**
+to request bodies above ~24 Mio. The SBOM is embedded in the DSSE envelope with a base64 overhead, so an
+image with very many files can exceed this limit. Setting the syft environment variable
+`SYFT_FILE_METADATA_SELECTION=none` removes the per-file entries from the SBOM and keeps only the
+packages and their relationships, which divides its size by more than two.
 
 #### Use Renovate to trigger a new build instead of the legacy rebuild
 

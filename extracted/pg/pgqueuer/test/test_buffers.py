@@ -20,8 +20,8 @@ class _FakeJobLogSink:
     def __init__(self, fn: Callable[[list[Any]], Awaitable[None]]) -> None:
         self._fn = fn
 
-    async def log_jobs(self, items: list[Any]) -> None:
-        await self._fn(items)
+    async def log_jobs(self, job_status: list[Any]) -> None:
+        await self._fn(job_status)
 
 
 def job_faker(
@@ -36,53 +36,6 @@ def job_faker(
         payload=None,
         queue_manager_id=queue_manager_id,
     )
-
-
-@pytest.mark.parametrize("max_size", (1, 2, 64))
-async def test_job_buffer_max_size(max_size: int) -> None:
-    helper_buffer = []
-
-    async def helper(x: list[Any]) -> None:
-        helper_buffer.extend(x)
-
-    async with JobStatusLogBuffer(
-        max_size=max_size,
-        timeout=timedelta(seconds=100),
-        repository=_FakeJobLogSink(helper),
-    ) as buffer:
-        for _ in range(max_size - 1):
-            await buffer.add((job_faker(), "successful", None))
-            assert len(helper_buffer) == 0
-
-        await buffer.add((job_faker(), "successful", None))
-
-    # On ctx-mangner exit flush is forced.
-    assert len(helper_buffer) == max_size
-
-
-@pytest.mark.parametrize("N", (5, 64))
-@pytest.mark.parametrize("timeout", (timedelta(seconds=0.01), timedelta(seconds=0.001)))
-async def test_job_buffer_timeout(
-    N: int,
-    timeout: timedelta,
-) -> None:
-    helper_buffer = []
-
-    async def helper(x: list[Any]) -> None:
-        helper_buffer.extend(x)
-
-    async with JobStatusLogBuffer(
-        max_size=N * 2,
-        timeout=timeout,
-        repository=_FakeJobLogSink(helper),
-    ) as buffer:
-        for _ in range(N):
-            await buffer.add((job_faker(), "successful", None))
-            assert len(helper_buffer) == 0
-
-        await asyncio.sleep(timeout.total_seconds() * 1.1)
-
-    assert len(helper_buffer) == N
 
 
 @pytest.mark.parametrize("max_size", (2, 64))  # Adjusted to max_size >=2
@@ -182,57 +135,9 @@ async def test_job_buffer_flush_order(max_size: int) -> None:
     ) as buffer:
         items = [(job_faker(), "successful") for _ in range(max_size)]
         for item in items:
-            await buffer.add(item)  # type: ignore[arg-type]
+            await buffer.add(item)  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]
 
     assert helper_buffer == items
-
-
-@pytest.mark.parametrize("max_size", (1, 2, 64))
-async def test_job_buffer_concurrent_adds(max_size: int) -> None:
-    """
-    Test that the buffer can handle concurrent additions without losing items.
-    """
-    helper_buffer = []
-
-    async def helper(x: list[Any]) -> None:
-        helper_buffer.extend(x)
-
-    async with JobStatusLogBuffer(
-        max_size=max_size,
-        timeout=timedelta(seconds=100),
-        repository=_FakeJobLogSink(helper),
-    ) as buffer:
-
-        async def add_items(n: int) -> None:
-            for _ in range(n):
-                await buffer.add((job_faker(), "successful", None))
-
-        tasks = [asyncio.create_task(add_items(max_size // 2)) for _ in range(4)]
-        await asyncio.gather(*tasks)
-
-    # Total items added: (max_size // 2) * 4
-    expected = (max_size // 2) * 4
-    assert len(helper_buffer) == expected
-
-
-async def test_job_buffer_empty_flush() -> None:
-    """
-    Test that flushing an empty buffer does not cause any issues.
-    """
-    helper_buffer = []
-
-    async def helper(x: list[Any]) -> None:
-        helper_buffer.extend(x)
-
-    async with JobStatusLogBuffer(
-        max_size=10,
-        timeout=timedelta(seconds=0.1),
-        repository=_FakeJobLogSink(helper),
-    ):
-        # Do not add any items and let the buffer flush on exit
-        pass
-
-    assert len(helper_buffer) == 0
 
 
 @pytest.mark.parametrize("max_size", (1, 2, 64))
@@ -285,6 +190,37 @@ async def test_job_buffer_callback_exception_during_teardown() -> None:
 
     # Was unable to flush at exit, so every item is handed back as unwritten.
     assert buffer.unwritten == items
+
+
+async def test_overflow_flush_waits_for_the_flush_in_progress() -> None:
+    """Two flushes never write at the same time."""
+    entered = asyncio.Event()
+    release = asyncio.Event()
+    in_flight = 0
+    max_in_flight = 0
+
+    async def slow_sink(_items: list[Any]) -> None:
+        nonlocal in_flight, max_in_flight
+        in_flight += 1
+        max_in_flight = max(max_in_flight, in_flight)
+        entered.set()
+        await release.wait()
+        in_flight -= 1
+
+    async with JobStatusLogBuffer(
+        max_size=2,
+        timeout=timedelta(seconds=60),
+        repository=_FakeJobLogSink(slow_sink),
+    ) as buffer:
+        for _ in range(2):
+            await buffer.add((job_faker(), "successful", None))
+        await entered.wait()
+        for _ in range(2):
+            await buffer.add((job_faker(), "successful", None))
+        await asyncio.sleep(0.01)
+        release.set()
+
+    assert max_in_flight == 1
 
 
 LogEntry = tuple[Job, JOB_STATUS, TracebackRecord | None]

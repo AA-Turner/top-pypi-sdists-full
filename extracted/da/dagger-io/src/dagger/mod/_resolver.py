@@ -7,15 +7,16 @@ from typing import (
     Any,
     Generic,
     ParamSpec,
+    Self,
     TypeAlias,
+    TypeVar,
     cast,
     get_type_hints,
     overload,
 )
 
-from beartype.door import TypeHint
 from cattrs.preconf.json import JsonConverter, make_converter
-from typing_extensions import Self, TypeVar, override
+from typing_extensions import override
 
 from dagger.mod._arguments import Parameter
 from dagger.mod._exceptions import (
@@ -23,7 +24,13 @@ from dagger.mod._exceptions import (
     InvalidInputError,
     RegistrationError,
 )
-from dagger.mod._types import APIName, FieldDefinition, FunctionDefinition, PythonName
+from dagger.mod._types import (
+    COLLECTION_BASE_ATTR,
+    APIName,
+    FieldDefinition,
+    FunctionDefinition,
+    PythonName,
+)
 from dagger.mod._utils import (
     get_alt_constructor,
     get_alt_name,
@@ -41,11 +48,12 @@ from dagger.mod._utils import (
 CHECK_DEF_KEY: str = "__dagger_check__"
 GENERATOR_DEF_KEY: str = "__dagger_generate__"
 UP_DEF_KEY: str = "__dagger_up__"
+AGENT_DEF_KEY: str = "__dagger_agent__"
 
 logger = logging.getLogger(__package__)
 
 T = TypeVar("T")
-R = TypeVar("R", infer_variance=True)
+R = TypeVar("R")
 P = ParamSpec("P")
 
 Func: TypeAlias = Callable[P, R]
@@ -117,6 +125,12 @@ class Function(Generic[P, R]):
         # Check both the metadata and the attribute to support either decorator order
         return self.meta.service or getattr(self.wrapped, UP_DEF_KEY, False)
 
+    @property
+    def agent(self) -> bool:
+        """Indicates whether the function is configured as an agent middleware."""
+        # Check both the metadata and the attribute to support either decorator order
+        return self.meta.agent or getattr(self.wrapped, AGENT_DEF_KEY, False)
+
     @cached_property
     def cache_policy(self):
         return self.meta.cache
@@ -149,7 +163,7 @@ class Function(Generic[P, R]):
         for param in self.signature.parameters.values():
             # Skip `self` parameter on instance methods.
             # It will be added manually on `get_result`.
-            if param.name == "self":
+            if param.name in ("self", COLLECTION_BASE_ATTR):
                 continue
 
             if param.kind is inspect.Parameter.POSITIONAL_ONLY:
@@ -185,7 +199,7 @@ class Function(Generic[P, R]):
             name=get_alt_name(annotated_type) or normalize_name(param.name),
             signature=param,
             resolved_type=annotation,
-            is_nullable=is_nullable(TypeHint(annotation)),
+            is_nullable=is_nullable(annotation),
             doc=get_doc(annotated_type),
             ignore=get_ignore(annotated_type),
             default_path=get_default_path(annotated_type),

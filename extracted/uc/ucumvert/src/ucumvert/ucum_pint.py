@@ -41,10 +41,10 @@ MAPPINGS_UCUM_TO_PINT = {
     # all good!
     # === metric units ===
     "cal_[20]": "cal_20",
-    "cal_[15]": "cal_15",
+    "cal_[15]": "fifteen_degC_calorie",
     "m[H2O]": "meter_H2O",
     "m[Hg]": "meter_Hg",
-    "g%": "g%",  # invalid as unit name but correctly parsed as <Unit('gram * percent')>
+    "g%": "gram_percent",
     "B[SPL]": "B_SPL",
     "B[V]": "B_V",
     "B[mV]": "B_mV",
@@ -56,8 +56,8 @@ MAPPINGS_UCUM_TO_PINT = {
     "10*": "_10",
     "10^": "_10",
     "%": "%",  # invalid as unit name but correctly parsed as <Unit('percent')>
-    "'": "minute",
-    "''": "second",
+    "'": "arcminute",
+    "''": "arcsecond",
     "[in_i'H2O]": "in_i_H2O",
     "[in_i'Hg]": "in_i_Hg",
     "[wood'U]": "wood_U",
@@ -102,6 +102,12 @@ MAPPINGS_UCUM_TO_PINT = {
     "[EU]": "Ehrlich_unit",
     "R": "roentgen",
     "ph": "phot",
+    "[Btu]": "thermochemical_british_thermal_unit",
+    "[didot]": "didot_ucum",
+    "[cicero]": "cicero_ucum",
+    "G": "gauss_ucum",
+    "Mx": "maxwell_ucum",
+    "Oe": "oersted_ucum",
     "[g]": "standard_gravity",
     "[G]": "gravitational_constant",
     "[h]": "planck_constant",
@@ -155,16 +161,17 @@ class UcumToPintTransformer(Transformer):
 
     def main_term(self, args):
         # print("DBGmt>", repr(args), len(args))
-        if len(args) == 2:  # unary DIVIDE  # noqa: PLR2004
-            if getattr(args[1], "type", None):  # no unit, only an ANNOTATION
-                return self.ureg("")  # return <Quantity(1, 'dimensionless')>
-            return self._one() / args[1]
         if getattr(args[0], "type", None) == "ANNOTATION":  # annotation alone is unity
             return self._one()
         return args[0]
 
     def term(self, args):
         # print("DBGt>", repr(args), len(args))
+        # A leading DIVIDE inverts the first component.
+        if len(args) == 2:  # noqa: PLR2004
+            if getattr(args[1], "type", None) == "ANNOTATION":
+                return self._one()
+            return self._one() / args[1]
         if len(args) == 3:  # noqa: PLR2004
             if (
                 getattr(args[0], "type", None) == "ANNOTATION"
@@ -216,16 +223,17 @@ class UcumToPintTransformer(Transformer):
 class UcumToPintStrTransformer(Transformer):
     def main_term(self, args):
         # print("DBGmt>", repr(args), len(args))
-        if len(args) == 2:  # unary DIVIDE  # noqa: PLR2004
-            if getattr(args[1], "type", None):  # no unit, only an ANNOTATION
-                return "1"  # will create <Quantity(1, 'dimensionless')>
-            return f"(1 / {args[1]})"
         if getattr(args[0], "type", None) == "ANNOTATION":  # annotation alone is unity
             return "1"
         return f"({args[0]})"
 
     def term(self, args):
         # print("DBGt>", repr(args), len(args))
+        # A leading DIVIDE inverts the first component.
+        if len(args) == 2:  # noqa: PLR2004
+            if getattr(args[1], "type", None) == "ANNOTATION":
+                return "1"
+            return f"(1 / {args[1]})"
         if len(args) == 3:  # noqa: PLR2004
             if (
                 getattr(args[0], "type", None) == "ANNOTATION"
@@ -369,7 +377,7 @@ def find_matching_pint_definitions(report_file: Path | None = None) -> None:
                         "meter"
                     )
                     report.append(
-                        f"# {lookup_str:>10} --> {pint_prefix} (default registry)"
+                        f"# {ucum_code:>10} --> {pint_prefix} (default registry)"
                     )
                 else:
                     info = format_unit_as_pint_definition(details_by_unit[ucum_code])

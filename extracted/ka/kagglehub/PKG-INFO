@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: kagglehub
-Version: 1.0.3
+Version: 1.0.4
 Summary: Access Kaggle resources anywhere
 Project-URL: Homepage, https://github.com/Kaggle/kagglehub
 Project-URL: Bug Tracker, https://github.com/Kaggle/kagglehub/issues
@@ -213,7 +213,7 @@ Classifier: Operating System :: OS Independent
 Classifier: Programming Language :: Python :: 3
 Requires-Python: >=3.11
 Requires-Dist: certifi>=2026.10.19
-Requires-Dist: kagglesdk<1.0,>=0.1.38
+Requires-Dist: kagglesdk<1.0,>=0.1.40
 Requires-Dist: packaging
 Requires-Dist: pyyaml
 Requires-Dist: requests

@@ -29,7 +29,7 @@ from cmpnd_ingest import sender as process_sender
 from cmpnd_ingest.bodies import SealedBody, completed_trace_body, span_body, trace_finalize_body, trace_start_body
 from cmpnd_ingest.endpoints import Endpoints
 from cmpnd_ingest.trace_records import ClosedSpan, CompletedTrace
-from tests._exporter_helpers import decode_body, send_now
+from tests._exporter_helpers import decode_body
 from tests._lifecycle import T0, lone_span, start_of
 
 # ---------------------------------------------------------------------------
@@ -1766,10 +1766,10 @@ def test_rejected_full_trace_logs_embedded_span_loss(caplog):
     capture = ContractCapture([(422, {"error": "invalid span", "retryable": False}, {})])
     exporter = _make_seq_exporter(capture)
     tid = uuid4()
-    payload = completed_trace_body(_make_trace(tid, [_make_span(tid), _make_span(tid)]))
+    trace = _make_trace(tid, [_make_span(tid), _make_span(tid)])
     try:
         with caplog.at_level(logging.ERROR, logger="cmpnd.exporter"):
-            send_now(exporter, "_send_traces", [payload], [1])
+            assert not exporter._flush_batch([_item("trace", trace)])
         assert "dropped 3 records (1 trace, 2 spans)" in caplog.text
         assert exporter.health().dropped_by_type == {"trace": 1, "span": 2}
         assert exporter._exported_count == 0

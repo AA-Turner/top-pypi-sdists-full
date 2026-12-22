@@ -11,6 +11,11 @@ from numpy.testing import assert_equal
 
 from photutils.psf import CircularGaussianPRF, make_psf_model_image
 
+# These tests cover the deprecated functions, so the deprecation
+# warning is ignored.
+pytestmark = pytest.mark.filterwarnings(
+    'ignore:The .* function was deprecated in version 3.2')
+
 
 def make_compound_psf_model():
     """
@@ -84,6 +89,22 @@ def test_make_psf_model_image_flux_mapping():
     assert flux_name in params.colnames
     assert np.min(params[flux_name]) >= flux[0]
     assert np.max(params[flux_name]) <= flux[1]
+
+
+def test_make_psf_model_image_border_size():
+    """
+    Test that an input border size is used instead of the default one.
+    """
+    shape = (100, 120)
+    border_size = (30, 40)
+    model = CircularGaussianPRF(fwhm=2.7)
+    _, params = make_psf_model_image(shape, model, 50, min_separation=0,
+                                     border_size=border_size)
+    assert len(params) == 50
+    for name, size, border in zip(('y_0', 'x_0'), shape, border_size,
+                                  strict=True):
+        assert np.min(params[name]) >= border
+        assert np.max(params[name]) <= size - border
 
 
 def test_make_psf_model_image_inputs():

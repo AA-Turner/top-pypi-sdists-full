@@ -10,7 +10,7 @@ from pgqueuer.adapters.drivers.asyncpg import AsyncpgDriver, AsyncpgPoolDriver
 from pgqueuer.adapters.drivers.psycopg import PsycopgDriver
 from pgqueuer.adapters.inmemory import InMemoryDriver, InMemoryQueries
 from pgqueuer.adapters.persistence.queries import Queries
-from pgqueuer.core import logconfig
+from pgqueuer.core import listeners, logconfig
 from pgqueuer.core.buffers import JobLogEntry
 from pgqueuer.core.executors import (
     AbstractEntrypointExecutor,
@@ -23,7 +23,7 @@ from pgqueuer.core.executors import (
 from pgqueuer.core.qm import QueueManager
 from pgqueuer.core.sm import SchedulerManager
 from pgqueuer.domain.settings import DBSettings
-from pgqueuer.domain.types import Channel, OnFailure, QueueExecutionMode
+from pgqueuer.domain.types import Channel, ListenerMode, OnFailure, QueueExecutionMode
 from pgqueuer.ports import RepositoryPort
 from pgqueuer.ports.driver import Driver
 from pgqueuer.ports.tracing import TracedRepository, TracingProtocol
@@ -47,7 +47,7 @@ class PgQueuer:
     """
 
     connection: Driver
-    # Empty: use ``queries.qbe.settings.channel``, where the queries notify.
+    # Empty: use the channel of ``queries``, where the queries notify.
     channel: Channel = Channel("")
     # Shared resources mapping passed to QueueManager and propagated into each job Context.
     resources: MutableMapping[str, object] = dataclasses.field(
@@ -84,7 +84,7 @@ class PgQueuer:
         )
         if self.tracer is not None and not queries_carry_tracer:
             raise ValueError("Give your queries the same tracer as PgQueuer.")
-        self.channel = self.channel or Channel(self.queries.qbe.settings.channel)
+        self.channel = self.channel or listeners.channel_of(self.queries)
         self.qm = QueueManager(
             self.queries,
             self.channel,
@@ -207,11 +207,15 @@ class PgQueuer:
         batch_size: int = 10,
         mode: QueueExecutionMode = QueueExecutionMode.continuous,
         max_concurrent_tasks: int | None = None,
-        shutdown_on_listener_failure: bool = False,
+        shutdown_on_listener_failure: bool | None = None,
         heartbeat_timeout: timedelta = timedelta(seconds=30),
         log_aggregation_interval: timedelta = timedelta(seconds=30),
+        listener_mode: ListenerMode | None = None,
     ) -> None:
         """Run QueueManager and SchedulerManager concurrently."""
+        resolved_listener_mode = listeners.resolve_listener_mode(
+            listener_mode, shutdown_on_listener_failure
+        )
         tasks = [
             asyncio.create_task(
                 self.qm.run(
@@ -219,9 +223,9 @@ class PgQueuer:
                     dequeue_timeout=dequeue_timeout,
                     mode=mode,
                     max_concurrent_tasks=max_concurrent_tasks,
-                    shutdown_on_listener_failure=shutdown_on_listener_failure,
                     heartbeat_timeout=heartbeat_timeout,
                     log_aggregation_interval=log_aggregation_interval,
+                    listener_mode=resolved_listener_mode,
                 )
             ),
             asyncio.create_task(self.sm.run()),
@@ -237,7 +241,8 @@ class PgQueuer:
             for t in tasks:
                 t.cancel()
             for outcome in await asyncio.gather(*tasks, return_exceptions=True):
-                if isinstance(outcome, Exception) and outcome is not raised:
+                # ty drops the except branch's `raised = exc` (it re-raises), so it sees None here.
+                if isinstance(outcome, Exception) and outcome is not raised:  # ty: ignore[redundant-condition-strict]
                     logconfig.logger.error("Manager failed during shutdown", exc_info=outcome)
 
     def entrypoint(

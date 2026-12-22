@@ -14,7 +14,7 @@ from photutils.aperture.circle import (CircularAnnulus, CircularAperture,
                                        SkyCircularAnnulus, SkyCircularAperture)
 from photutils.aperture.tests.test_aperture_common import (
     BaseTestAnnulusMutation, BaseTestAperture, BaseTestPixelAperture)
-from photutils.datasets import make_wcs
+from photutils.simulation import make_wcs
 
 POSITIONS = [(10, 20), (30, 40), (50, 60), (70, 80)]
 RA, DEC = np.transpose(POSITIONS)
@@ -82,7 +82,7 @@ class TestSkyCircularAperture(BaseTestAperture):
         Test that a position the projection cannot reach is reported
         by its sky coordinate rather than as a NaN pixel position.
         """
-        wcs = make_wcs((100, 100))
+        wcs = make_wcs((100, 100), position_angle=60 * u.deg)
         center = wcs.pixel_to_world(50, 50)
         antipode = SkyCoord(center.ra + 180 * u.deg, -center.dec)
         aperture = SkyCircularAperture(antipode, r=3.0 * UNIT)
@@ -222,7 +222,7 @@ class TestAreaOverlap:
         assert_allclose(areas, areas_exp)
 
         mask = np.zeros((3, 3), dtype=bool)
-        match = 'mask and data must have the same shape'
+        match = 'mask must have the same shape as data'
         with pytest.raises(ValueError, match=match):
             aper.area_overlap(data, mask=mask)
 
@@ -249,13 +249,15 @@ class TestToPolygon:
         radii = np.hypot(*poly.vertex_offsets.T)
         assert_allclose(radii, 5.0)
 
-    def test_pixel_float_n_vertices(self):
+    @pytest.mark.parametrize('n_vertices', [50.0, 4.5, True])
+    def test_pixel_float_n_vertices(self, n_vertices):
         """
-        Test that a float n_vertices is coerced to an integer.
+        Test that a non-integer n_vertices is rejected.
         """
         aper = CircularAperture((10.0, 20.0), r=1.0)
-        poly = aper.to_polygon(n_vertices=50.0)
-        assert poly.n_vertices == 50
+        match = 'n_vertices must be an integer'
+        with pytest.raises(TypeError, match=match):
+            aper.to_polygon(n_vertices=n_vertices)
 
     def test_pixel_multi_position(self):
         aper = CircularAperture([(10.0, 20.0), (30.0, 40.0)], r=3.0)
@@ -264,7 +266,7 @@ class TestToPolygon:
 
     def test_pixel_invalid_n_vertices(self):
         aper = CircularAperture((0.0, 0.0), r=1.0)
-        match = 'n_vertices must be at least 3'
+        match = 'n_vertices must be an integer >= 3'
         with pytest.raises(ValueError, match=match):
             aper.to_polygon(n_vertices=2)
 
@@ -287,7 +289,7 @@ class TestToPolygon:
     def test_sky_invalid_n_vertices(self):
         pos = SkyCoord(ra=0.0, dec=0.0, unit='deg')
         aper = SkyCircularAperture(pos, r=1.0 * u.arcsec)
-        match = 'n_vertices must be at least 3'
+        match = 'n_vertices must be an integer >= 3'
         with pytest.raises(ValueError, match=match):
             aper.to_polygon(n_vertices=2)
 

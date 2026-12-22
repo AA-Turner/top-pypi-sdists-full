@@ -61,8 +61,9 @@ class OPCUAProtocol(asyncio.Protocol):
             transport.close()
             return
         _logger.info("New connection from %s", self.peer_name)
-        self.transport = transport  # type: ignore[assignment]
-        self.processor = UaProcessor(self.iserver, self.transport, self.limits)
+        stream_transport: asyncio.Transport = transport  # type: ignore[assignment]
+        self.transport = stream_transport
+        self.processor = UaProcessor(self.iserver, stream_transport, self.limits)
         self.processor.set_policies(self.policies)
         self.iserver.asyncio_transports.append(transport)
         self.clients.append(self)
@@ -70,8 +71,8 @@ class OPCUAProtocol(asyncio.Protocol):
         if self.iserver.max_pending_activation_seconds > 0:
             self._activation_watchdog_task = asyncio.create_task(self._activation_watchdog())
 
-    def connection_lost(self, ex: BaseException | None) -> None:
-        _logger.info("Lost connection from %s, %s", self.peer_name, ex)
+    def connection_lost(self, exc: BaseException | None) -> None:
+        _logger.info("Lost connection from %s, %s", self.peer_name, exc)
         if self.transport is not None:
             self.transport.close()
             self.iserver.asyncio_transports.remove(self.transport)
@@ -181,8 +182,8 @@ class BinaryServer:
     def __init__(
         self,
         internal_server: InternalServer,
-        hostname: str,
-        port: int,
+        hostname: str | None,
+        port: int | None,
         limits: TransportLimits,
     ) -> None:
         self.logger = logging.getLogger(__name__)
@@ -210,7 +211,9 @@ class BinaryServer:
         )
 
     async def start(self) -> None:
-        self._server = await asyncio.get_running_loop().create_server(self._make_protocol, self.hostname, self.port)
+        self._server = await asyncio.get_running_loop().create_server(
+            self._make_protocol, self.hostname, self.port or 0
+        )
         # get the port and the hostname from the created server socket
         # only relevant for dynamic port asignment (when self.port == 0)
         if self.port == 0 and len(self._server.sockets) == 1:

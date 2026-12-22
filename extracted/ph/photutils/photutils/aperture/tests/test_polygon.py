@@ -20,8 +20,10 @@ from photutils.aperture.polygon import (PolygonAperture, SkyPolygonAperture,
                                         _validate_simple_polygon,
                                         _vertices_centroid)
 from photutils.aperture.rectangle import RectangularAperture
-from photutils.aperture.tests.test_aperture_common import BaseTestAperture
+from photutils.aperture.tests.test_aperture_common import (BaseTestAperture,
+                                                           BaseTestPlotOrigin)
 from photutils.utils._optional_deps import HAS_MATPLOTLIB, HAS_REGIONS
+from photutils.utils.tests.wcs_test_helpers import INVALID_WCS_PARAMS
 
 POSITIONS = [(10.0, 20.0), (30.0, 40.0), (50.0, 60.0), (70.0, 80.0)]
 RA, DEC = np.transpose(POSITIONS)
@@ -67,7 +69,7 @@ def _concave_star():
     return np.column_stack([radius * np.cos(ang), radius * np.sin(ang)])
 
 
-class TestPolygonAperture(BaseTestAperture):
+class TestPolygonAperture(BaseTestAperture, BaseTestPlotOrigin):
     aperture = PolygonAperture(POSITIONS, SQUARE_OFFSETS)
 
     def test_index(self):
@@ -91,8 +93,22 @@ class TestPolygonAperture(BaseTestAperture):
         assert aper != self.aperture
 
     def test_repr(self):
-        assert 'PolygonAperture' in repr(self.aperture)
-        assert 'PolygonAperture' in str(self.aperture)
+        """
+        Test that the vertex offsets are formatted like the positions,
+        with their rows aligned.
+        """
+        aper = PolygonAperture((10, 10), [(0, 0), (5, 0), (5, 5)])
+        expected = ('PolygonAperture([10., 10.], vertex_offsets=[[0., 0.],\n'
+                    '                                            [5., 0.],\n'
+                    '                                            [5., 5.]])')
+        assert repr(aper) == expected
+
+        expected = ('<photutils.aperture.PolygonAperture>\n'
+                    'positions: [10., 10.]\n'
+                    'vertex_offsets: [[0., 0.],\n'
+                    '                 [5., 0.],\n'
+                    '                 [5., 5.]]')
+        assert str(aper) == expected
 
     def test_perimeter(self):
         # Unit square (side 2) has perimeter 8.
@@ -111,6 +127,7 @@ class TestPolygonAperture(BaseTestAperture):
 
     @pytest.mark.skipif(not HAS_MATPLOTLIB, reason='matplotlib is required')
     def test_plot(self):
+        # matplotlib is an optional dependency
         import matplotlib.pyplot as plt
 
         fig, ax = plt.subplots()
@@ -119,6 +136,7 @@ class TestPolygonAperture(BaseTestAperture):
 
     @pytest.mark.skipif(not HAS_MATPLOTLIB, reason='matplotlib is required')
     def test_plot_returns_patches(self):
+        # matplotlib is an optional dependency
         from matplotlib.patches import Patch
 
         patches = self.aperture._to_patch()
@@ -129,6 +147,19 @@ class TestPolygonAperture(BaseTestAperture):
 
 class TestSkyPolygonAperture(BaseTestAperture):
     aperture = SkyPolygonAperture(SKYCOORD, SQUARE_OFFSETS * UNIT)
+
+    def test_repr(self):
+        """
+        Test that the unit of the vertex offsets follows their values.
+        """
+        positions = SkyCoord(10, 20, unit='deg')
+        offsets = [(0, 0), (1, 0), (1, 1)] * u.arcsec
+        aper = SkyPolygonAperture(positions, offsets)
+        expected = ('SkyPolygonAperture(<SkyCoord (ICRS): (ra, dec) in deg\n'
+                    '    (10., 20.)>, vertex_offsets=[[0., 0.],\n'
+                    '                                 [1., 0.],\n'
+                    '                                 [1., 1.]] arcsec)')
+        assert repr(aper) == expected
 
     def test_index(self):
         aper = self.aperture[2]
@@ -683,7 +714,7 @@ class TestPolygonMasks:
 
     def test_invalid_mask_method(self):
         aper = PolygonAperture((0.0, 0.0), SQUARE_OFFSETS)
-        match = "Invalid mask method: 'nonsense'"
+        match = "mask method must be .*, got 'nonsense'"
         with pytest.raises(ValueError, match=match):
             aper.to_mask(method='nonsense')
 
@@ -853,6 +884,7 @@ class TestPolygonIndexing:
 
     @pytest.mark.skipif(not HAS_MATPLOTLIB, reason='matplotlib is required')
     def test_to_patch_scalar(self):
+        # matplotlib is an optional dependency
         import matplotlib.patches as mpatches
         aper = PolygonAperture((0.0, 0.0), SQUARE_OFFSETS)
         patch = aper._to_patch()
@@ -900,9 +932,15 @@ class TestRegularPolygon:
                         (-np.sqrt(2) / 2, np.sqrt(2) / 2), atol=1e-12)
 
     def test_invalid_n_vertices(self):
-        match = 'n_vertices must be at least 3, got 2'
+        match = 'n_vertices must be an integer >= 3, got 2'
         with pytest.raises(ValueError, match=match):
             PolygonAperture.from_regular_polygon((0.0, 0.0), 2, 1.0)
+
+        match = 'n_vertices must be an integer'
+        for n_vertices in (4.0, 4.5, True):
+            with pytest.raises(TypeError, match=match):
+                PolygonAperture.from_regular_polygon((0.0, 0.0), n_vertices,
+                                                     1.0)
 
     def test_invalid_radius(self):
         match = 'radius must be a finite positive number'
@@ -912,6 +950,9 @@ class TestRegularPolygon:
             PolygonAperture.from_regular_polygon((0.0, 0.0), 4, -1.0)
         with pytest.raises(ValueError, match=match):
             PolygonAperture.from_regular_polygon((0.0, 0.0), 4, np.nan)
+        match = 'radius must be a real number'
+        with pytest.raises(TypeError, match=match):
+            PolygonAperture.from_regular_polygon((0.0, 0.0), 4, radius=True)
 
     def test_is_regular_false_cases(self):
         aper = PolygonAperture.from_vertices(
@@ -946,6 +987,7 @@ class TestRegularPolygon:
 
     @pytest.mark.skipif(not HAS_REGIONS, reason='regions is required')
     def test_matches_regions(self):
+        # regions is an optional dependency
         from regions import PixCoord, RegularPolygonPixelRegion
 
         for n in (3, 5, 6, 8):
@@ -966,7 +1008,7 @@ class TestRegularPolygon:
         """
         xypos = (5, 5)
 
-        match = 'n_spikes must be at least 2, got 1'
+        match = 'n_spikes must be an integer >= 2, got 1'
         with pytest.raises(ValueError, match=match):
             PolygonAperture._from_star(xypos, 1, 5.0, inner_radius=2.0)
 
@@ -1147,9 +1189,13 @@ class TestSkyRegularPolygon:
 
     def test_invalid_n_vertices(self):
         pos = SkyCoord(ra=10.0 * u.deg, dec=30.0 * u.deg)
-        match = 'n_vertices must be at least 3, got 2'
+        match = 'n_vertices must be an integer >= 3, got 2'
         with pytest.raises(ValueError, match=match):
             SkyPolygonAperture.from_regular_polygon(pos, 2, 1.0 * u.arcsec)
+
+        match = 'n_vertices must be an integer'
+        with pytest.raises(TypeError, match=match):
+            SkyPolygonAperture.from_regular_polygon(pos, 4.0, 1.0 * u.arcsec)
 
     def test_invalid_radius(self):
         pos = SkyCoord(ra=10.0 * u.deg, dec=30.0 * u.deg)
@@ -1213,6 +1259,16 @@ class TestPolygonPixelSkyConversion:
         back = sky.to_pixel(wcs)
         assert_allclose(back.positions, aper.positions, atol=1e-9)
         assert_allclose(back.vertex_offsets, aper.vertex_offsets, atol=1e-9)
+
+    @pytest.mark.parametrize(('bad_wcs', 'error', 'match'),
+                             INVALID_WCS_PARAMS, indirect=['bad_wcs'])
+    def test_invalid_wcs(self, bad_wcs, error, match):
+        aper = PolygonAperture((50.0, 50.0), SQUARE_OFFSETS)
+        with pytest.raises(error, match=match):
+            aper.to_sky(bad_wcs)
+        sky = SkyPolygonAperture(SKYCOORD, SQUARE_OFFSETS * UNIT)
+        with pytest.raises(error, match=match):
+            sky.to_pixel(bad_wcs)
 
     def test_pixel_to_sky_scalar(self):
         wcs = _make_wcs()

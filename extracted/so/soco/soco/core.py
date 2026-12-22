@@ -938,7 +938,13 @@ class SoCo(_SocoSingletonBase):
 
     @only_on_master
     def pause(self):
-        """Pause the currently playing track."""
+        """Pause the currently playing track.
+
+        Raises:
+            SoCoUPnPException: UPnP Error 701 (Transition not available) if
+                there is nothing to pause, e.g. the speaker is stopped. See
+                :ref:`upnp_errors`.
+        """
         self.avTransport.Pause([("InstanceID", 0), ("Speed", 1)])
 
     @only_on_master
@@ -1833,15 +1839,20 @@ class SoCo(_SocoSingletonBase):
         This blog shows the initial research responsible for this:
         http://blog.travelmarx.com/2010/06/exploring-sonos-via-upnp.html
 
-        The trick seems to be (only tested on a two-speaker setup) to tell each
-        speaker which to join. There's probably a bit more to it if multiple
-        groups have been defined.
-        Args:
-            kwargs: additional arguments such as timeout.
+        Every visible zone that is not already in this zone's group is told to
+        join the group's coordinator. Zones that are already in the group are
+        left alone, so calling this when all zones are already grouped does
+        nothing.
         """
-        # Tell every other visible zone to join this one
-        # pylint: disable = expression-not-assigned
-        [zone.join(self) for zone in self.visible_zones if zone is not self]
+        group = self.group
+        if group is None:
+            # A stereo pair slave has no group of its own
+            coordinator, members = self, {self}
+        else:
+            coordinator, members = group.coordinator, group.members
+        for zone in self.visible_zones:
+            if zone not in members:
+                zone.join(coordinator)
 
     def join(self, master, **kwargs):
         """Join this speaker to another "master" speaker."""
@@ -1924,7 +1935,7 @@ class SoCo(_SocoSingletonBase):
         Args:
             channel_map (str): The channel mapping string.
         """
-        self.deviceProperties.AddHTSatellite([("ChannelMapSet", channel_map)])
+        self.deviceProperties.AddHTSatellite([("HTSatChanMapSet", channel_map)])
 
     @only_on_soundbars
     def add_satellite_speakers(self, left_rear, right_rear):
@@ -2128,7 +2139,10 @@ class SoCo(_SocoSingletonBase):
         Returns:
             dict: A dictionary containing information about the currently
             playing track: playlist_position, duration, title, artist, album,
-            position and an album_art link.
+            position and an album_art link. ``playlist_position`` is the
+            1-based position of the track in the queue, as a string. Convert
+            it with ``int()`` and subtract one before passing it to
+            `play_from_queue`, which takes a 0-based index.
 
         If we're unable to return data for a field, we'll return an empty
         string. This can happen for all kinds of reasons so be sure to check
@@ -2171,8 +2185,18 @@ class SoCo(_SocoSingletonBase):
             if not title:
                 return False
 
-            if self.music_source_from_uri(track["uri"]) == MUSIC_SRC_LIBRARY:
+            source = self.music_source_from_uri(track["uri"])
+            if source == MUSIC_SRC_LIBRARY:
                 return False
+
+            # HTTP files can have a zero duration (notably Ogg on S2).
+            # A tag matching part of the filename is still a valid title.
+            if source == MUSIC_SRC_WEB_FILE:
+                path = urllib.parse.urlsplit(track["uri"]).path
+                filename = urllib.parse.unquote(path.rsplit("/", 1)[-1])
+                stem, _, extension = filename.rpartition(".")
+                if extension and title in stem:
+                    return False
 
             return title in track["uri"] or title in urllib.parse.unquote(track["uri"])
 
@@ -2496,7 +2520,9 @@ class SoCo(_SocoSingletonBase):
             kwargs: additional arguments such as timeout.
 
         Returns:
-            int: The index of the new item in the queue.
+            int: The 1-based position of the new item in the queue. Subtract
+            one before passing it to `play_from_queue`, which takes a
+            0-based index.
         """
         if mime_type:
             item = _create_uri_didl_item(uri, title, mime_type)
@@ -2518,7 +2544,9 @@ class SoCo(_SocoSingletonBase):
                 track in shuffle mode. This only works if ``play_mode=SHUFFLE``.
 
         Returns:
-            int: The index of the new item in the queue.
+            int: The 1-based position of the new item in the queue. Subtract
+            one before passing it to `play_from_queue`, which takes a
+            0-based index.
         """
         metadata = to_didl_string(queueable_item)
         response = self.avTransport.AddURIToQueue(
@@ -3149,9 +3177,11 @@ class SoCo(_SocoSingletonBase):
             position_list = [str(x) if x is not None else "" for x in new_pos]
         # track_list = ','.join(track_list)
         # position_list = ','.join(position_list)
+        length = None
         if update_id == 0:  # retrieve the update id for the object
-            response, _ = self.music_library._music_lib_search(object_id, 0, 1)
-            update_id = response["UpdateID"]
+            _, metadata = self.music_library._music_lib_search(object_id, 0, 1)
+            update_id = metadata["update_id"]
+            length = metadata["total_matches"]
         change = 0
 
         for track, position in zip(track_list, position_list):
@@ -3168,7 +3198,12 @@ class SoCo(_SocoSingletonBase):
             )
             change += int(response["QueueLengthChange"])
             update_id = int(response["NewUpdateID"])
-        length = int(response["NewQueueLength"])
+            length = int(response["NewQueueLength"])
+        if length is None:
+            # Every requested move was a no-op, so the playlist is unchanged
+            _, metadata = self.music_library._music_lib_search(object_id, 0, 1)
+            update_id = metadata["update_id"]
+            length = metadata["total_matches"]
         response = {"change": change, "update_id": update_id, "length": length}
         return response
 

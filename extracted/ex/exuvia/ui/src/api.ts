@@ -24,6 +24,17 @@ export interface Column {
   rows?: number | null;
 }
 
+/** Live application progress reported by a running Python node (`exuvia.progress(...)`). */
+export interface RunProgressSnapshot {
+  completed: number;
+  total: number | null;
+  unit: string | null;
+  phase: string | null;
+  attempt: number;
+  seq: number;
+  updated_at: number;
+}
+
 export interface RunRow {
   id: string;
   node: string;
@@ -37,12 +48,26 @@ export interface RunRow {
   error?: string | null;
   log?: string;
   artifact_id?: string | null;
+  /** Current or latest attempt number (1-indexed) while running or retrying. */
+  attempt?: number | null;
+  /** Live application progress while running (`exuvia.progress(...)`), null otherwise. */
+  progress?: RunProgressSnapshot | null;
   /** The signed-in person who started it, or whose run cascaded into it. */
   started_by?: string | null;
   /** Delegated schedule: the person who authorized the scheduled run (separate from trigger). */
   authorized_by?: string | null;
   /** Delegated schedule: the authorizing user's stable hub ID. */
   authorized_by_user?: string | null;
+}
+
+/** `POST /api/run`: the targets asked for, the batch created (null when nothing needed running), and its queued run IDs. */
+export interface RunBatchResponse {
+  ok: boolean;
+  targets: string[];
+  params: Record<string, unknown>;
+  batch_id: string | null;
+  run_ids: Record<string, string>;
+  started: string[];
 }
 
 /** Who can view a project's saved outputs, for delegated schedule warnings (#576). */
@@ -376,6 +401,8 @@ export interface GraphNode {
   code_hash: string;
   finished_at: number | null;
   last_run: RunRow | null;
+  /** Live application progress while the node is running (`exuvia.progress(...)`). */
+  progress?: RunProgressSnapshot | null;
   schedule: { cron: string; paused: boolean; next: number | null } | null;
   /** Re-run when a view that depends on it is opened: null when not live, else the seconds an output stays recent enough. */
   live?: number | null;
@@ -389,6 +416,8 @@ export interface GraphNode {
   merge?: boolean;
   /** The last run failed importing something not installed: the package that likely provides it. */
   missing_package?: { module: string; package: string } | null;
+  /** Its output is uploaded with `exuvia push`, never computed here. */
+  push?: boolean;
   /** Its newest post to the timeline from a run exuvia started (`at`, epoch seconds) and how many it has; null: none. */
   posted?: { at: number; count: number } | null;
 }
@@ -941,11 +970,19 @@ const paramsQuery = (params?: Record<string, unknown>) =>
   params && Object.keys(params).length ? `?params=${encodeURIComponent(JSON.stringify(params))}` : "";
 
 /** A node's output through the view-scoped route (403 unless the view reads it);
- * `part` picks one output of a node with several. */
-async function viewData(view: string, node: string, params?: Record<string, unknown>, part?: string): Promise<ViewData> {
+ * `part` picks one output of a node with several; `version` (artifact id) lets
+ * the server mark the answer immutable when it matches the current output. */
+async function viewData(
+  view: string,
+  node: string,
+  params?: Record<string, unknown>,
+  part?: string,
+  version?: string,
+): Promise<ViewData> {
   const q = new URLSearchParams();
   if (params && Object.keys(params).length) q.set("params", JSON.stringify(params));
   if (part) q.set("part", part);
+  if (version) q.set("v", version);
   const qs = q.toString();
   const url = `/api/views/${view}/data/${encodeURIComponent(node)}${qs ? `?${qs}` : ""}`;
   const res = await send("GET", url, undefined, `${ARROW_STREAM}, application/json`);
@@ -954,6 +991,20 @@ async function viewData(view: string, node: string, params?: Record<string, unkn
   if (body.kind === "json") return { kind: "json", value: body.value };
   if (body.kind === "table") throw new Error("expected an Arrow answer");
   return { kind: null };
+}
+
+/** Short view SQL queries go over GET so browsers can revalidate with ETag / 304;
+ * longer ones fall back to POST to stay well below proxy URL length limits. */
+const VIEW_QUERY_GET_MAX = 2048;
+
+async function viewQuery(view: string, sql: string, params?: Record<string, unknown>): Promise<ArrayBuffer> {
+  const q = new URLSearchParams({ sql });
+  if (params && Object.keys(params).length) q.set("params", JSON.stringify(params));
+  const qs = q.toString();
+  if (qs.length <= VIEW_QUERY_GET_MAX) {
+    return (await send("GET", `/api/views/${view}/query?${qs}`, undefined, ARROW_STREAM)).arrayBuffer();
+  }
+  return (await send("POST", `/api/views/${view}/query`, { sql, params: params ?? null }, ARROW_STREAM)).arrayBuffer();
 }
 
 /** A node's output at the run a post's view pinned. */
@@ -967,9 +1018,38 @@ async function postData(post: string, node: string, part?: string): Promise<View
   return { kind: null };
 }
 
+/** Conditional GET /api/project using ETag / 304 so polling skips unchanged payloads. */
+async function projectPoll(
+  params?: Record<string, unknown>,
+  etag?: string | null,
+): Promise<{ changed: true; project: Project; etag: string | null } | { changed: false; etag: string | null }> {
+  const headers: Record<string, string> = { "X-Exuvia-Origin": UI_ORIGIN };
+  if (etag) headers["If-None-Match"] = etag;
+  const res = await fetch(apiUrl(`/api/project${paramsQuery(params)}`), { method: "GET", headers });
+  if (res.status === 304) {
+    noteAnswer(200);
+    return { changed: false, etag: res.headers.get("ETag") ?? etag ?? null };
+  }
+  noteAnswer(res.status);
+  if (!res.ok) {
+    let msg = res.statusText;
+    let detail: unknown;
+    try {
+      detail = (await res.json()).detail;
+      if (typeof detail === "string") msg = detail;
+      else if (detail && typeof (detail as { message?: unknown }).message === "string") msg = (detail as { message: string }).message;
+    } catch {
+      /* not json */
+    }
+    throw new ApiError(msg, res.status, detail);
+  }
+  return { changed: true, project: (await res.json()) as Project, etag: res.headers.get("ETag") };
+}
+
 export const api = {
   config: () => req<{ ai_enabled: boolean; model: string; project: string }>("GET", "/api/config"),
   project: (params?: Record<string, unknown>) => req<Project>("GET", `/api/project${paramsQuery(params)}`),
+  projectPoll,
   /** Rename the project (its display name; empty: its id). */
   rename: (name: string) => req<Project>("PATCH", "/api/project", { name }),
   view: (name: string) => req<ViewSources>("GET", `/api/views/${name}`),
@@ -981,7 +1061,8 @@ export const api = {
     (await req<{ source: string }>("GET", `/api/views/${name}/files/${path.split("/").map(encodeURIComponent).join("/")}`)).source,
   viewData,
   /** The npm modules a view imports, for its frame (see views/loader.ts). */
-  viewPackages: (name: string) => req<PackageModules>("GET", `/api/views/${name}/packages`),
+  viewPackages: (name: string, version?: string) =>
+    req<PackageModules>("GET", `/api/views/${name}/packages${version ? `?v=${encodeURIComponent(version)}` : ""}`),
   /** What this page saw rendering a version (`hash`) of a view: how its errors reach the server and the agent. */
   reportView: (name: string, report: ViewReport) => req<{ ok: boolean }>("POST", `/api/views/${name}/report`, report),
   logView: (name: string, log: ViewLog) => req<{ ok: boolean }>("POST", `/api/views/${name}/log`, log),
@@ -992,8 +1073,7 @@ export const api = {
   refreshView: (name: string, params: Record<string, unknown>) =>
     req<ViewRefresh>("POST", `/api/views/${name}/refresh`, { params: Object.keys(params).length ? params : null }),
   /** DuckDB SQL that sees only the view's `reads`; the whole result as Arrow bytes. */
-  viewQuery: async (view: string, sql: string, params?: Record<string, unknown>) =>
-    (await send("POST", `/api/views/${view}/query`, { sql, params: params ?? null }, ARROW_STREAM)).arrayBuffer(),
+  viewQuery,
   /** The timeline: posts newest first, filtered by node or stage; `by_hand` adds posts from runs someone asked for. */
   timeline: (f: { nodes?: string[]; stage?: string | null; run?: string; byHand?: boolean; before?: number; limit?: number } = {}) => {
     const q = new URLSearchParams();
@@ -1059,13 +1139,18 @@ export const api = {
   // Runs wait for the page's confirmation when the project asks for one (runGate.ts).
   run: (name: string, force = true, fullRefresh = false) =>
     runReq("POST", `/api/nodes/${name}/run`, { force, ...(fullRefresh && { full_refresh: true }), params: graphParamsBody() }),
-  /** Bring `targets` up to date (stale ancestors included) for one parameter set. */
-  runWith: (targets: string[], params: Record<string, unknown>) =>
-    runReq("POST", "/api/run", { targets, force: false, params: Object.keys(params).length ? params : null }),
+  /** Bring `targets` up to date (stale ancestors included) for one parameter set; with `forceUpstream`, re-run fresh targets and their required upstream sources too. */
+  runWith: (targets: string[], params: Record<string, unknown>, opts?: { force?: boolean; forceUpstream?: boolean }) =>
+    runReq<RunBatchResponse>("POST", "/api/run", {
+      targets,
+      force: Boolean(opts?.force || opts?.forceUpstream),
+      ...(opts?.forceUpstream ? { force_upstream: true } : {}),
+      params: Object.keys(params).length ? params : null,
+    }),
   /** Run every stale, new or failed node, at the graph's parameters. */
-  runStale: () => runReq<{ targets: string[] }>("POST", "/api/run", { force: false, params: graphParamsBody() }),
+  runStale: () => runReq<RunBatchResponse>("POST", "/api/run", { force: false, params: graphParamsBody() }),
   /** Run every node, fresh ones too, at the graph's parameters. */
-  runAll: () => runReq<{ targets: string[] }>("POST", "/api/run", { force: true, params: graphParamsBody() }),
+  runAll: () => runReq<RunBatchResponse>("POST", "/api/run", { force: true, params: graphParamsBody() }),
   /** Replay the graph for a list (or date range) of one parameter's values (`POST /api/backfill`). */
   backfill: (b: { param: string; values?: unknown[]; start?: string; end?: string; weekdays?: boolean; targets?: string[] | null; force?: boolean }) =>
     runReq<Backfill>("POST", "/api/backfill", { ...b, params: graphParamsBody() }),
@@ -1098,6 +1183,7 @@ export const api = {
     (await req<{ where: string }>("POST", `/api/nodes/${name}/filter`, { prompt, part: part ?? null, params: graphParamsBody() })).where,
   runs: (name: string) => req<RunRow[]>("GET", `/api/nodes/${name}/runs`),
   recentRuns: () => req<RunRow[]>("GET", "/api/runs"),
+  batchRuns: (batchId: string) => req<RunRow[]>("GET", `/api/runs?batch=${encodeURIComponent(batchId)}`),
   runDetail: (id: string) => req<RunRow>("GET", `/api/runs/${id}`),
   cancel: (id: string) => req("POST", `/api/runs/${id}/cancel`),
   /** `limit` rows of a query's result (500 unless given), from row `offset` on. */

@@ -5,7 +5,6 @@ segmentation image.
 """
 
 import functools
-import inspect
 import warnings
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
@@ -36,29 +35,27 @@ from photutils.aperture._batch_results import BatchApertureSums
 from photutils.aperture._common import batch_image_dtype
 from photutils.aperture._segmentation import (SEG_METHOD_CODES,
                                               batch_segmentation_image)
-from photutils.segmentation._batch_catalog import (batch_central_moments,
-                                                   batch_centroid_win,
-                                                   batch_flux_radius_prepare,
-                                                   batch_flux_radius_solve,
-                                                   batch_kron_radius,
-                                                   batch_local_background,
-                                                   batch_minmax_index,
-                                                   batch_moment_err,
-                                                   batch_perimeter,
-                                                   batch_quad_boxes,
-                                                   batch_raw_moments,
-                                                   batch_segment_gather)
+from photutils.segmentation._batch_catalog import (
+    batch_adaptive_flux, batch_adaptive_masked_fraction,
+    batch_adaptive_moments, batch_central_moments, batch_centroid_win,
+    batch_flux_radius_prepare, batch_flux_radius_solve, batch_kron_radius,
+    batch_local_background, batch_minmax_index, batch_moment_err,
+    batch_perimeter, batch_quad_boxes, batch_raw_moments, batch_segment_gather)
 from photutils.segmentation._batch_results import BatchFluxRadiusArgs
 from photutils.segmentation.core import SegmentationImage
 from photutils.segmentation.flags import (SEGMENTATION_FLAGS,
                                           decode_segmentation_flags)
-from photutils.utils._deprecation import (create_empty_deprecated_qtable,
+from photutils.utils._deprecation import (DeprecatedDimensionlessArray,
+                                          create_empty_deprecated_qtable,
                                           deprecated, deprecated_getattr,
                                           deprecated_positional_kwargs,
                                           deprecated_renamed_argument)
 from photutils.utils._flags import update_flag_docstring
-from photutils.utils._misc import _get_meta
-from photutils.utils._moments import (PIXEL_VARIANCE, centroid_from_moments,
+from photutils.utils._misc import (_get_meta, deepcopy_instance,
+                                   get_cached_property_names,
+                                   split_masked_array)
+from photutils.utils._moments import (PIXEL_VARIANCE, adaptive_moments_errors,
+                                      centroid_from_moments,
                                       covariance_determinant,
                                       covariance_from_moments,
                                       eigvals_from_covariance,
@@ -70,8 +67,13 @@ from photutils.utils._moments import (PIXEL_VARIANCE, centroid_from_moments,
                                       pixel_to_sky_covariance,
                                       regularize_covariance,
                                       sky_orientation_from_covariance)
-from photutils.utils._parameters import validate_table_columns
 from photutils.utils._quantity_helpers import process_quantities
+from photutils.utils._repr import Placeholder, make_repr, make_str
+from photutils.utils._validation import (validate_array, validate_choice,
+                                         validate_int, validate_number,
+                                         validate_origin,
+                                         validate_table_columns)
+from photutils.utils._wcs_helpers import ignore_invalid_wcs
 from photutils.utils.cutouts import CutoutImage
 from photutils.utils.exceptions import PhotutilsDeprecationWarning
 
@@ -85,6 +87,13 @@ _DEFAULT_COLUMNS = ('label', 'x_centroid', 'y_centroid', 'sky_centroid',
                     'max_value', 'segment_flux', 'segment_flux_err',
                     'kron_flux', 'kron_flux_err', 'flags')
 
+# The centroid property selected by each value of the ``centroid``
+# keyword of the circular aperture methods
+_APERTURE_CENTROIDS = {'isophotal': 'centroid',
+                       'windowed': 'centroid_win',
+                       'quadratic': 'centroid_quad',
+                       'adaptive': 'centroid_adaptive'}
+
 # The inner rectangle of the local background annulus is this factor
 # times the segment bounding box size
 _LOCAL_BKG_SCALE = 1.5
@@ -92,6 +101,35 @@ _LOCAL_BKG_SCALE = 1.5
 # The minimum number of usable local background annulus pixels. The
 # local background of a source with fewer pixels is zero.
 _LOCAL_BKG_MIN_PIXELS = 10
+
+# The default limits of the adaptive moments fit (the SourceCatalog
+# ``adaptive_max_iter``, ``adaptive_max_shift``, and
+# ``adaptive_max_moment`` keywords). They are the maximum number of
+# iterations, the maximum drift of the center from its starting
+# position along either axis in pixels, and the maximum absolute value
+# of a second moment in pixels**2. These are the default
+# ``max_mom2_iter``, ``max_ashift``, and ``max_amoment`` of
+# ``galsim.hsm.HSMParams``.
+_ADAPTIVE_MAX_ITER = 400
+_ADAPTIVE_MAX_SHIFT = 15.0
+_ADAPTIVE_MAX_MOMENT = 8000.0
+
+# The largest ``adaptive_max_iter``, which the adaptive moments kernel
+# takes as a C int
+_ADAPTIVE_MAX_ITER_LIMIT = 2**31 - 1
+
+# The record of one source in the adaptive moments kernel output, with
+# the fit ``(x, y, mxx, myy, mxy, rho4)``, the status code, and the
+# number of iterations. A structured array, unlike a tuple of arrays,
+# is sliced per source when a catalog is indexed.
+_ADAPTIVE_DTYPE = np.dtype([('moments', np.float64, (6,)),
+                            ('status', np.intp), ('n_iter', np.intp)])
+
+# The record of one source in the propagated errors of the adaptive
+# moments fit, with the flux variance and the covariance matrix of the
+# fit parameters ``(x, y, mxx, mxy, myy)``
+_ADAPTIVE_ERROR_DTYPE = np.dtype([('flux_var', np.float64),
+                                  ('param_cov', np.float64, (5, 5))])
 
 
 class _SegmentValues:
@@ -397,12 +435,27 @@ _DEPRECATED_ATTRIBUTES = {
     'segment_ma': 'segment_cutout_masked',
     'semimajor_sigma': 'semimajor_axis',
     'semiminor_sigma': 'semiminor_axis',
+    'sky_centroid_dec_err': 'sky_centroid_lat_err',
+    'sky_centroid_quad_dec_err': 'sky_centroid_quad_lat_err',
+    'sky_centroid_quad_ra_err': 'sky_centroid_quad_lon_err',
+    'sky_centroid_ra_err': 'sky_centroid_lon_err',
+    'sky_centroid_win_dec_err': 'sky_centroid_win_lat_err',
+    'sky_centroid_win_ra_err': 'sky_centroid_win_lon_err',
     'xcentroid': 'x_centroid',
     'xcentroid_quad': 'x_centroid_quad',
     'xcentroid_win': 'x_centroid_win',
     'ycentroid': 'y_centroid',
     'ycentroid_quad': 'y_centroid_quad',
     'ycentroid_win': 'y_centroid_win',
+}
+
+# The version in which each attribute name was deprecated
+_DEPRECATED_SINCE = {
+    **dict.fromkeys(_DEPRECATED_ATTRIBUTES, '3.0'),
+    **dict.fromkeys(('sky_centroid_dec_err', 'sky_centroid_quad_dec_err',
+                     'sky_centroid_quad_ra_err', 'sky_centroid_ra_err',
+                     'sky_centroid_win_dec_err', 'sky_centroid_win_ra_err'),
+                    '3.2'),
 }
 
 _DEPRECATED_META_KEYS = {
@@ -470,7 +523,8 @@ class SourceCatalog:
 
     Parameters
     ----------
-    data : 2D `~numpy.ndarray` or `~astropy.units.Quantity`
+    data : 2D `~numpy.ndarray`, `~numpy.ma.MaskedArray`, \
+            `~astropy.utils.masked.Masked`, or `~astropy.units.Quantity`
         The 2D array from which to calculate the source photometry and
         properties. If ``convolved_data`` is input, then a convolved
         version of ``data`` will be used instead of ``data`` to
@@ -478,13 +532,17 @@ class SourceCatalog:
         Source photometry is always measured from ``data``. For
         accurate source properties and photometry, ``data`` should be
         background-subtracted. Nonfinite ``data`` values (NaN and inf)
-        are automatically masked.
+        are automatically masked. If ``data`` is a
+        `~numpy.ma.MaskedArray` or an `~astropy.utils.masked.Masked`
+        array, its mask is combined with the input ``mask``.
 
     segmentation_image : `~photutils.segmentation.SegmentationImage`
         A `~photutils.segmentation.SegmentationImage` object defining
         the sources.
 
-    convolved_data : 2D `~numpy.ndarray` or `~astropy.units.Quantity`, optional
+    convolved_data : 2D `~numpy.ndarray`, `~numpy.ma.MaskedArray`, \
+            `~astropy.utils.masked.Masked`, or `~astropy.units.Quantity`, \
+            optional
         The 2D array used to calculate the source centroid and
         morphological properties. Typically, ``convolved_data``
         should be the input ``data`` array convolved by the
@@ -508,7 +566,12 @@ class SourceCatalog:
         the ``mask`` keyword. It does not contribute to the errors of
         the isophotal centroid. To exclude such pixels from these
         properties, include them in the input ``mask`` (e.g.,
-        ``mask=~np.isfinite(data)``).
+        ``mask=~np.isfinite(data)``). A source whose ``data`` values
+        are all nonfinite is completely masked, so these properties
+        are NaN for it, also where its ``convolved_data`` values are
+        finite. If ``convolved_data`` is a `~numpy.ma.MaskedArray` or an
+        `~astropy.utils.masked.Masked` array, its mask is combined with
+        the input ``mask``.
 
     error : 2D `~numpy.ndarray` or `~astropy.units.Quantity`, optional
         The total error array corresponding to the input ``data``
@@ -550,9 +613,11 @@ class SourceCatalog:
         A world coordinate system (WCS) transformation that
         supports the `astropy shared interface for WCS
         <https://docs.astropy.org/en/stable/wcs/wcsapi.html>`_ (e.g.,
-        `astropy.wcs.WCS`, `gwcs.wcs.WCS`). If `None`, then all
-        sky-based properties will be set to `None`. This keyword will be
-        ignored if ``detection_catalog`` is input.
+        `astropy.wcs.WCS`, `gwcs.wcs.WCS`). The WCS must be a
+        two-dimensional celestial WCS. An invalid WCS is deprecated and
+        is ignored. If `None`, then all sky-based properties will be
+        set to `None`. This keyword will be ignored if
+        ``detection_catalog`` is input.
 
     local_bkg_width : int, optional
         The width of the rectangular annulus used to compute a
@@ -561,14 +626,18 @@ class SourceCatalog:
         affects the ``min_value``, ``max_value``, ``segment_flux``,
         ``kron_flux``, and ``flux_radius`` properties. It is also used
         when calculating circular and Kron aperture photometry (i.e.,
-        `circular_photometry` and `kron_photometry`). It does not affect
-        the moment-based morphological properties of the source.
+        `circular_photometry` and `kron_photometry`). It is subtracted
+        in the adaptive moments fit and its flux (e.g.,
+        `covariance_adaptive` and `flux_adaptive`). It does not affect
+        the isophotal moment-based morphological properties of the
+        source.
 
     aperture_mask_method : {'correct', 'mask', 'none'}, optional
         The method used to handle neighboring sources when performing
         aperture photometry (e.g., circular apertures or elliptical Kron
         apertures). This parameter also affects the Kron radius, the
-        windowed centroids, and `flux_radius`. The options are:
+        windowed centroids, `flux_radius`, and the adaptive moments
+        properties (e.g., `covariance_adaptive`). The options are:
 
         * 'correct': replace pixels assigned to neighboring sources
           with the pixels on the opposite side of the source center
@@ -579,6 +648,9 @@ class SourceCatalog:
 
         * 'none': do not mask any pixels (equivalent to MASK_TYPE=NONE
           in SourceExtractor).
+
+        The `circular_photometry` and `kron_photometry` methods can
+        use another method for a single call.
 
         This keyword will be ignored if ``detection_catalog`` is
         input. In that case, the ``aperture_mask_method`` set in the
@@ -595,17 +667,53 @@ class SourceCatalog:
         will be a circle with this minimum radius. This keyword will be
         ignored if ``detection_catalog`` is input.
 
+    adaptive_max_iter : int, optional
+        The maximum number of iterations of the adaptive moments fit
+        (see `covariance_adaptive`). A fit that does not converge
+        within this number of iterations has an `adaptive_status` of
+        2. The default of 400 is the default ``max_mom2_iter`` of
+        ``galsim.hsm.HSMParams``. The value must be no larger than
+        ``2**31 - 1``. This keyword will be ignored if
+        ``detection_catalog`` is input.
+
+    adaptive_max_shift : float, optional
+        The maximum distance in pixels, along either axis, that the
+        center of the adaptive moments fit may move from its starting
+        position (the isophotal `centroid`). A fit that exceeds it has
+        an `adaptive_status` of 3. The default of 15 pixels is the
+        default ``max_ashift`` of ``galsim.hsm.HSMParams``. A very
+        large source may need a larger value. This keyword will be
+        ignored if ``detection_catalog`` is input.
+
+    adaptive_max_moment : float, optional
+        The maximum absolute value of the second moments of the
+        adaptive moments fit, in pixels squared. A fit that exceeds it
+        has an `adaptive_status` of 4. The default of 8000 pixels
+        squared is the default ``max_amoment`` of
+        ``galsim.hsm.HSMParams``. It limits the standard deviation of
+        the fitted Gaussian along the x and y axes to about 89 pixels,
+        so a larger source needs a larger value. The value must be
+        finite. This keyword will be ignored if ``detection_catalog``
+        is input.
+
     detection_catalog : `SourceCatalog`, optional
         A `SourceCatalog` object for the detection image. The
         segmentation image used to create the detection catalog must be
         the same one input to ``segmentation_image``. If input, then
         the detection catalog source centroids and morphological/shape
         properties will be returned instead of calculating them from
-        the input ``data``. The detection catalog centroids and shape
-        properties will also be used to perform aperture photometry
-        (i.e., circular and Kron). If ``detection_catalog`` is
-        input, then the input ``wcs``, ``aperture_mask_method``, and
-        ``kron_params`` keywords will be ignored. This keyword affects
+        the input ``data``. The `gini` coefficient is not one of
+        them. It describes the distribution of the pixel values, so
+        it is measured from the input ``data``. The `area` is that
+        of the detection catalog, while `segment_flux_area` is the
+        unmasked area in the input ``data``. The detection catalog
+        centroids and shape properties will also be used to perform
+        aperture photometry (i.e., circular and Kron). If
+        ``detection_catalog`` is input, then the input ``wcs``,
+        ``aperture_mask_method``, ``kron_params``,
+        ``adaptive_max_iter``, ``adaptive_max_shift``, and
+        ``adaptive_max_moment`` keywords will be ignored. This
+        keyword affects
         `circular_photometry` (including returned apertures), all Kron
         parameters (Kron radius, flux, flux errors, apertures, and
         custom `kron_photometry`), and `flux_radius`. The aperture
@@ -615,22 +723,26 @@ class SourceCatalog:
         of the Kron flux measured in the input ``data``, so it is not
         the ``flux_radius`` of the detection catalog. The windowed
         centroids are those of the detection catalog, which uses its
-        own half-light radius to compute them.
+        own half-light radius to compute them. The adaptive moments
+        properties are also those of the detection catalog, except for
+        `flux_adaptive`, `flux_adaptive_err`, and
+        `masked_fraction_adaptive`, which are measured in the input
+        ``data`` using the detection catalog adaptive moments.
 
     n_threads : int, optional
         The number of threads to use for the compiled per-source
         measurements: the isophotal moments and their errors, the
         segment pixel statistics (e.g., `segment_flux`), the windowed
         and quadratic centroids, `perimeter`, the local background,
-        the Kron radii and photometry, `circular_photometry`, and
-        `flux_radius`, and thus every property derived from them. The
-        default is 1 (no multithreading). When ``n_threads`` > 1, the
-        sources are divided into chunks that are processed
-        concurrently. The per-source results are independent, so they
-        are identical to the single-threaded computation. The
-        underlying kernels release the Python global interpreter lock
-        (GIL), so multithreading can significantly speed up these
-        measurements for many sources.
+        the Kron radii and photometry, `circular_photometry`,
+        `flux_radius`, and the adaptive moments, and thus every
+        property derived from them. The default is 1 (no
+        multithreading). When ``n_threads`` > 1, the sources are
+        divided into chunks that are processed concurrently. The
+        per-source results are independent, so they are identical to
+        the single-threaded computation. The underlying kernels release
+        the Python global interpreter lock (GIL), so multithreading can
+        significantly speed up these measurements for many sources.
 
     progress_bar : bool, optional
         Whether to display a progress bar when calculating properties.
@@ -768,8 +880,17 @@ class SourceCatalog:
     def __init__(self, data, segmentation_image, *, convolved_data=None,
                  error=None, mask=None, background=None, wcs=None,
                  local_bkg_width=0, aperture_mask_method='correct',
-                 kron_params=(2.5, 1.4, 0.0), detection_catalog=None,
-                 n_threads=1, progress_bar=False):
+                 kron_params=(2.5, 1.4, 0.0),
+                 adaptive_max_iter=_ADAPTIVE_MAX_ITER,
+                 adaptive_max_shift=_ADAPTIVE_MAX_SHIFT,
+                 adaptive_max_moment=_ADAPTIVE_MAX_MOMENT,
+                 detection_catalog=None, n_threads=1, progress_bar=False):
+
+        # Remove in 4.0, and validate the wcs instead
+        wcs = ignore_invalid_wcs(wcs)
+
+        data, mask = split_masked_array(data, mask)
+        convolved_data, mask = split_masked_array(convolved_data, mask)
 
         inputs = (data, convolved_data, error, background)
         names = ('data', 'convolved_data', 'error', 'background')
@@ -777,28 +898,35 @@ class SourceCatalog:
         (data, convolved_data, error, background) = inputs
 
         self._data_unit = unit
-        self._data = self._validate_array(data, 'data', shape=False)
-        self._convolved_data = self._validate_array(convolved_data,
-                                                    'convolved_data')
+        self._data = validate_array(data, 'data')
+        data_shape = self._data.shape
+        self._convolved_data = validate_array(convolved_data,
+                                              'convolved_data',
+                                              shape=data_shape)
         self._segmentation_image = self._validate_segmentation_image(
             segmentation_image)
-        self._error = self._validate_array(error, 'error')
-        self._mask = self._validate_array(mask, 'mask')
-        self._background = self._validate_array(background, 'background')
+        self._error = validate_array(error, 'error', shape=data_shape)
+        self._mask = validate_array(mask, 'mask', shape=data_shape)
+        self._background = validate_array(background, 'background',
+                                          shape=data_shape)
         self.wcs = wcs
-        self.local_bkg_width = self._validate_local_bkg_width(
-            local_bkg_width)
+        self.local_bkg_width = validate_int(
+            local_bkg_width, 'local_bkg_width', minimum=0)
         self.aperture_mask_method = self._validate_aperture_mask_method(
             aperture_mask_method)
         self.kron_params = self._validate_kron_params(kron_params)
+        # The upper limit is the largest value of the C int that the
+        # adaptive moments kernel takes
+        self.adaptive_max_iter = validate_int(
+            adaptive_max_iter, 'adaptive_max_iter',
+            maximum=_ADAPTIVE_MAX_ITER_LIMIT)
+        self.adaptive_max_shift = validate_number(
+            adaptive_max_shift, 'adaptive_max_shift', finite=False)
+        self.adaptive_max_moment = validate_number(
+            adaptive_max_moment, 'adaptive_max_moment')
         self.progress_bar = progress_bar
 
-        if (isinstance(n_threads, bool)
-                or not isinstance(n_threads, (int, np.integer))
-                or n_threads < 1):
-            msg = 'n_threads must be a positive integer'
-            raise ValueError(msg)
-        self.n_threads = int(n_threads)
+        self.n_threads = validate_int(n_threads, 'n_threads')
 
         # Needed for ordering and isscalar
         # NOTE: calculate slices before labels for performance.
@@ -813,7 +941,9 @@ class SourceCatalog:
 
         self._detection_catalog = self._validate_detection_catalog(
             detection_catalog)
-        attrs = ('wcs', 'aperture_mask_method', 'kron_params')
+        attrs = ('wcs', 'aperture_mask_method', 'kron_params',
+                 'adaptive_max_iter', 'adaptive_max_shift',
+                 'adaptive_max_moment')
         if self._detection_catalog is not None:
             for attr in attrs:
                 setattr(self, attr, getattr(self._detection_catalog, attr))
@@ -846,46 +976,14 @@ class SourceCatalog:
         if not isinstance(segmentation_image, SegmentationImage):
             msg = 'segmentation_image must be a SegmentationImage'
             raise TypeError(msg)
-        if segmentation_image.shape != self._data.shape:
-            msg = 'segmentation_image and data must have the same shape'
-            raise ValueError(msg)
+        validate_array(segmentation_image.data, 'segmentation_image',
+                       ndim=None, shape=self._data.shape)
         return segmentation_image
-
-    def _validate_array(self, array, name, *, shape=True):
-        if name == 'mask' and array is np.ma.nomask:
-            array = None
-        if array is not None:
-            # UFuncTypeError is raised when subtracting float
-            # local_background from int data, so convert to float
-            array = np.asanyarray(array)
-            if array.ndim != 2:
-                msg = f'{name} must be a 2D array'
-                raise ValueError(msg)
-            if shape and array.shape != self._data.shape:
-                msg = f'data and {name} must have the same shape'
-                raise ValueError(msg)
-            if name == 'mask':
-                # A nonboolean mask would be used as a fancy index
-                array = array.astype(bool, copy=False)
-        return array
-
-    @staticmethod
-    def _validate_local_bkg_width(local_bkg_width):
-        if local_bkg_width < 0:
-            msg = 'local_bkg_width must be >= 0'
-            raise ValueError(msg)
-        local_bkg_width_int = int(local_bkg_width)
-        if local_bkg_width_int != local_bkg_width:
-            msg = 'local_bkg_width must be an integer'
-            raise ValueError(msg)
-        return local_bkg_width_int
 
     @staticmethod
     def _validate_aperture_mask_method(aperture_mask_method):
-        if aperture_mask_method not in ('none', 'mask', 'correct'):
-            msg = 'Invalid aperture_mask_method value'
-            raise ValueError(msg)
-        return aperture_mask_method
+        return validate_choice(aperture_mask_method, 'aperture_mask_method',
+                               ('none', 'mask', 'correct'))
 
     @staticmethod
     def _validate_kron_params(kron_params):
@@ -896,15 +994,11 @@ class SourceCatalog:
         if n_params not in (2, 3):
             msg = 'kron_params must have 2 or 3 elements'
             raise ValueError(msg)
-        if kron_params[0] <= 0:
-            msg = 'kron_params[0] must be > 0'
-            raise ValueError(msg)
-        if kron_params[1] <= 0:
-            msg = 'kron_params[1] must be > 0'
-            raise ValueError(msg)
-        if n_params == 3 and kron_params[2] < 0:
-            msg = 'kron_params[2] must be >= 0'
-            raise ValueError(msg)
+        validate_number(kron_params[0], 'kron_params[0]')
+        validate_number(kron_params[1], 'kron_params[1]')
+        if n_params == 3:
+            validate_number(kron_params[2], 'kron_params[2]',
+                            allow_zero=True)
         return tuple(kron_params)
 
     def _validate_detection_catalog(self, detection_catalog):
@@ -923,14 +1017,15 @@ class SourceCatalog:
 
     def _update_meta(self):
         meta_values = {}
-        attrs = ('local_bkg_width', 'aperture_mask_method', 'kron_params')
+        attrs = ('local_bkg_width', 'aperture_mask_method', 'kron_params',
+                 'adaptive_max_iter', 'adaptive_max_shift',
+                 'adaptive_max_moment')
         for attr in attrs:
             meta_values[attr] = getattr(self, attr)
 
         if not get_future_column_names():
             for old_name, new_name in _DEPRECATED_META_KEYS.items():
-                if new_name in meta_values:
-                    meta_values[old_name] = meta_values[new_name]
+                meta_values[old_name] = meta_values[new_name]
 
         self.meta.update(meta_values)
 
@@ -956,25 +1051,12 @@ class SourceCatalog:
         cached_properties.sort()
         return cached_properties
 
-    @property
-    def _cached_properties(self):
-        """
-        A list of all class cached properties (even in superclasses).
-
-        The result is cached on the class to avoid repeated
-        introspection via `inspect.getmembers`.
-        """
-        cls = self.__class__
-        attr = '_cached_properties_cache'
-        # Subclasses get their own cached-property list
-        if attr not in cls.__dict__:
-            def is_cached_property(obj):
-                return isinstance(obj, cached_property)
-
-            setattr(cls, attr,
-                    [i[0] for i in inspect.getmembers(
-                        cls, predicate=is_cached_property)])
-        return getattr(cls, attr)
+    def __init_subclass__(cls, **kwargs):
+        super().__init_subclass__(**kwargs)
+        # The cached-property names are found once, when the class is
+        # created, so the class is never modified while other threads
+        # may read it
+        cls._cached_properties = get_cached_property_names(cls)
 
     @staticmethod
     def _index_object_list(lst, index):
@@ -1021,8 +1103,9 @@ class SourceCatalog:
         init_attr = ('_data', '_segmentation_image', '_error', '_mask',
                      '_background', 'wcs', '_data_unit', '_convolved_data',
                      'local_bkg_width', 'aperture_mask_method',
-                     'kron_params', 'n_threads', 'progress_bar',
-                     '_batch_arrays_cache')
+                     'kron_params', 'adaptive_max_iter',
+                     'adaptive_max_shift', 'adaptive_max_moment',
+                     'n_threads', 'progress_bar', '_batch_arrays_cache')
         for attr in init_attr:
             setattr(newcls, attr, getattr(self, attr))
 
@@ -1105,14 +1188,13 @@ class SourceCatalog:
             newcls.__dict__[key] = val
         return newcls
 
-    def __str__(self):
-        cls_name = f'<{self.__class__.__module__}.{self.__class__.__name__}>'
-        with np.printoptions(threshold=25, edgeitems=5):
-            fmt = [f'Length: {self.n_labels}', f'labels: {self.labels}']
-        return f'{cls_name}\n' + '\n'.join(fmt)
-
     def __repr__(self):
-        return self.__str__()
+        return make_repr(self, 'n_labels', brackets=True)
+
+    def __str__(self):
+        labels = np.array2string(self.labels, threshold=25, edgeitems=5)
+        return make_str(self, ('n_labels', 'labels'),
+                        overrides={'labels': Placeholder(labels)})
 
     def __len__(self):
         if self.isscalar:
@@ -1127,7 +1209,7 @@ class SourceCatalog:
     # Remove in 4.0
     def __getattr__(self, name):
         return deprecated_getattr(self, name, _DEPRECATED_ATTRIBUTES,
-                                  since='3.0', until='4.0')
+                                  since=_DEPRECATED_SINCE, until='4.0')
 
     def __getattribute__(self, name):
         # Centralized scalar collapse. For a scalar (single-source)
@@ -1174,8 +1256,8 @@ class SourceCatalog:
         applies the scalar collapse performed by `__getattribute__`
         (e.g., ``moments`` becomes a ``(4, 4)`` array and ``centroid`` a
         length-2 array). A single leading length-1 axis is then restored
-        (``ndarray`` values are reshaped, while other objects are
-        wrapped in a length-1 list).
+        (``ndarray`` values and NumPy scalars are returned as arrays,
+        while other objects are wrapped in a length-1 list).
 
         Reading the collapsed value rather than the raw stored value
         is important. A per-source array can be stored either with
@@ -1191,6 +1273,8 @@ class SourceCatalog:
             return value
         if isinstance(value, np.ndarray):
             return value[np.newaxis, ...]
+        if isinstance(value, np.generic):
+            return np.asarray(value)[np.newaxis]
         return [value]
 
     def _get_batch_arrays(self):
@@ -1412,6 +1496,13 @@ class SourceCatalog:
         """
         return deepcopy(self)
 
+    def __deepcopy__(self, memo):
+        # Other threads may add cached properties and cache entries
+        # while the copy runs
+        return deepcopy_instance(
+            self, memo,
+            cache_names=('_flux_radius_cache', '_batch_arrays_cache'))
+
     def release_cache(self):
         """
         Release the cached full-image working arrays.
@@ -1482,10 +1573,20 @@ class SourceCatalog:
 
         Examples
         --------
-        >>> from photutils.datasets import make_4gaussians_image
+        >>> from astropy.table import QTable
+        >>> from photutils.psf import GaussianPRF
+        >>> from photutils.simulation import make_gaussian_noise, make_image
         >>> from photutils.segmentation import (SourceCatalog,
         ...                                     detect_sources)
-        >>> data = make_4gaussians_image().astype('float32')
+        >>> sources = QTable({'x': [25, 90, 150, 160],
+        ...                   'y': [40, 60, 25, 70],
+        ...                   'flux': [5600, 50000, 8500, 12000],
+        ...                   'x_fwhm': [12, 19, 7, 36],
+        ...                   'y_fwhm': [6, 11, 7, 6],
+        ...                   'theta': [20, 60, 0, 145]})
+        >>> data = make_image((100, 200), GaussianPRF(), sources)
+        >>> data += make_gaussian_noise(data.shape, sigma=5.0, rng=0)
+        >>> data = data.astype('float32')
         >>> segment_img = detect_sources(data, 50.0, n_pixels=10)
         >>> cat = SourceCatalog(data, segment_img)
         >>> tbl = cat.to_table()
@@ -1923,11 +2024,18 @@ class SourceCatalog:
 
         # Replace with QTable() in 4.0
         tbl = create_empty_deprecated_qtable(
-            _DEPRECATED_ATTRIBUTES, since='3.0', until='4.0')
+            _DEPRECATED_ATTRIBUTES, since=_DEPRECATED_SINCE, until='4.0')
 
         tbl.meta.update(self.meta)  # keep tbl.meta type
         for column in table_columns:
             values = getattr(self, column)
+
+            # The dimensionless shape ratios are Quantity columns
+            # until 4.0. A custom property that is an integer array
+            # made from one (e.g., by argsort) is a plain column.
+            if (isinstance(values, DeprecatedDimensionlessArray)
+                    and values.dtype.kind == 'f'):
+                values = u.Quantity(values)
 
             # Column assignment requires an object with a length
             if self.isscalar:
@@ -2094,7 +2202,7 @@ class SourceCatalog:
         array for a single-source catalog.
         """
         if self._error is None:
-            return self._null_objects
+            return [None] * self.n_labels
         return self._prepare_cutouts(self._error_cutouts, units=True,
                                      masked=False)
 
@@ -2118,7 +2226,7 @@ class SourceCatalog:
         array for a single-source catalog.
         """
         if self._error is None:
-            return self._null_objects
+            return [None] * self.n_labels
         return self._prepare_cutouts(self._error_cutouts, units=False,
                                      masked=True)
 
@@ -2136,7 +2244,7 @@ class SourceCatalog:
         array for a single-source catalog.
         """
         if self._background is None:
-            return self._null_objects
+            return [None] * self.n_labels
         return self._prepare_cutouts(self._background_cutouts, units=True,
                                      masked=False)
 
@@ -2160,7 +2268,7 @@ class SourceCatalog:
         array for a single-source catalog.
         """
         if self._background is None:
-            return self._null_objects
+            return [None] * self.n_labels
         return self._prepare_cutouts(self._background_cutouts, units=False,
                                      masked=True)
 
@@ -2278,12 +2386,10 @@ class SourceCatalog:
 
         # Nonpositive net flux (the zeroth image moment over the
         # source segment). The moment-derived shape properties are
-        # undefined. Fully-masked sources and sources with no positive
-        # (convolved) data values have a zero net flux, so they are also
-        # flagged here. The ``~(m00 > 0)`` form is defensive against
-        # a nonfinite net flux, which cannot currently occur because
-        # the moment cutouts are zero-filled for masked and nonfinite
-        # pixels, but the form would still catch it.
+        # undefined. Sources with no positive (convolved) data values
+        # have a zero net flux, so they are also flagged here. The
+        # ``~(m00 > 0)`` form also flags the fully masked sources, whose
+        # moments are NaN.
         m00 = self._array('moments')[:, 0, 0]
         flags[~(m00 > 0)] |= SEGMENTATION_FLAGS.UNDEFINED_SHAPE
 
@@ -2462,12 +2568,29 @@ class SourceCatalog:
     def moments(self):
         """
         Spatial moments up to 3rd order of the source.
+
+        The moments are NaN for a completely masked source (a
+        source with no unmasked finite ``data`` values). They are
+        zero for a source that is not completely masked but has no
+        positive finite ``convolved_data`` values in the pixels that
+        are not masked by the input ``mask``.
+
+        If ``detection_catalog`` is input, then its moments are
+        returned, so a completely masked source is one that is
+        completely masked in the detection catalog.
         """
         arrays = self._get_batch_arrays()
-        return self._threaded_batch(
+        moments = self._threaded_batch(
             batch_raw_moments, self._batch_bbox_args(),
             convdata=self._get_batch_convdata(), mask=arrays['mask'],
             segm=arrays['segm'])
+        # A completely masked source has no measurement, so its moments
+        # are NaN and not the sums over the pixels that the kernel used.
+        # The sums are zero if no pixels are used, but they can be
+        # nonzero for a source whose data are all nonfinite and whose
+        # convolved data are finite.
+        moments[self._all_masked] = np.nan
+        return moments
 
     @cached_property
     @use_detcat
@@ -2475,16 +2598,29 @@ class SourceCatalog:
         """
         Central moments (translation invariant) of the source up to 3rd
         order.
+
+        The moments are NaN for a completely masked source (a
+        source with no unmasked finite ``data`` values). For a
+        source that is not completely masked but has no positive
+        finite ``convolved_data`` values in the pixels that are not
+        masked by the input ``mask``, the zeroth moment is zero and
+        the other moments are NaN.
+
+        If ``detection_catalog`` is input, then its moments are
+        returned, so a completely masked source is one that is
+        completely masked in the detection catalog.
         """
         arrays = self._get_batch_arrays()
         cutout_centroid = self._array('cutout_centroid')
         per_source = self._batch_bbox_args()
         per_source['xcen'] = np.ascontiguousarray(cutout_centroid[:, 0])
         per_source['ycen'] = np.ascontiguousarray(cutout_centroid[:, 1])
-        return self._threaded_batch(
+        moments = self._threaded_batch(
             batch_central_moments, per_source,
             convdata=self._get_batch_convdata(), mask=arrays['mask'],
             segm=arrays['segm'])
+        moments[self._all_masked] = np.nan
+        return moments
 
     @cached_property
     @use_detcat
@@ -2537,14 +2673,17 @@ class SourceCatalog:
 
     @cached_property
     @use_detcat
-    def _centroid_err_cov(self):
+    def centroid_err_covariance(self):
         """
-        The ``(n_labels, 2, 2)`` pixel error covariance matrices of the
-        isophotal centroid, ``[[var_x, cov_xy], [cov_xy, var_y]]``.
+        The ``(2, 2)`` pixel error covariance matrix of the `centroid`
+        position, ``[[var_x, cov_xy], [cov_xy, var_y]]``, in units of
+        pixels squared.
 
-        The matrices are all-NaN where the errors cannot be computed (no
-        ``error`` input or nonpositive total flux). See `centroid_err`
-        for the propagation details.
+        See `centroid_err` for the propagation details. The
+        diagonal elements are the squares of `x_centroid_err` and
+        `y_centroid_err`. The matrix is NaN where the errors cannot be
+        computed (no ``error`` input or a nonpositive or nonfinite total
+        flux).
         """
         if self._error is None:
             return np.full((self.n_labels, 2, 2), np.nan)
@@ -2607,13 +2746,23 @@ class SourceCatalog:
         cov[bad] = np.nan
         return cov
 
-    def _sky_err_from_cov(self, pix_cov, xycen):
+    @cached_property
+    @use_detcat
+    def centroid_err_covariance_xy(self):
         """
-        Transport pixel error covariances to sky position errors.
+        The covariance between the ``x`` and ``y`` errors of the
+        `centroid` position, in units of pixels squared.
 
-        The returned errors are the square roots of the tangent-plane
-        variances along East and North (see ``pixel_to_sky_covariance``
-        in ``photutils.utils._moments``).
+        This is the off-diagonal element of `centroid_err_covariance`.
+        If ``error`` was not input, then the values are NaN.
+        """
+        return self._array('centroid_err_covariance')[:, 0, 1]
+
+    def _sky_covariance(self, pix_cov, xycen):
+        """
+        Transport pixel error covariances to the local tangent plane.
+
+        See ``pixel_to_sky_covariance`` in ``photutils.utils._moments``.
 
         Parameters
         ----------
@@ -2626,15 +2775,16 @@ class SourceCatalog:
 
         Returns
         -------
-        sky_err : `~astropy.units.Quantity`
-            The ``(N, 2)`` array of 1-sigma errors in arcsec, with
-            columns ``(east_err, north_err)``. Rows are NaN where the
-            position or covariance is not finite.
+        sky_cov : `~astropy.units.Quantity`
+            The ``(N, 2, 2)`` error covariance matrices in arcsec**2,
+            with rows and columns ordered ``(lon, lat)``, the longitude
+            and latitude directions of the celestial frame of the
+            ``wcs``. Matrices are NaN where the position or covariance
+            is not finite or where the position is outside the bounding
+            box of a gwcs.
         """
         sky_cov = pixel_to_sky_covariance(self.wcs, pix_cov, xycen)
-        sky_err = np.sqrt(np.stack((sky_cov[:, 0, 0], sky_cov[:, 1, 1]),
-                                   axis=1))
-        return sky_err << u.arcsec
+        return sky_cov << u.arcsec**2
 
     @cached_property
     @use_detcat
@@ -2664,8 +2814,19 @@ class SourceCatalog:
         error close to zero along an axis where the pixels that carry
         the error span less than a pixel (e.g., an unresolved source).
         An error variance that already exceeds this value is unchanged.
+
+        If ``convolved_data`` was input, the isophotal `centroid` is
+        measured from the convolved data, but the errors are still
+        propagated from the input ``error`` array as if the pixels of
+        the convolved data were independent. The convolution reduces the
+        noise and correlates neighboring pixels, so the errors are then
+        overestimated, especially for segments that are not much larger
+        than the kernel. SourceExtractor computes its isophotal position
+        errors in the same way. The errors of the windowed centroid
+        (`centroid_win_err`) are not affected, because the windowed
+        centroid is always measured from ``data``.
         """
-        cov = self._centroid_err_cov
+        cov = self._array('centroid_err_covariance')
         return np.sqrt(np.stack((cov[:, 0, 0], cov[:, 1, 1]), axis=1))
 
     @cached_property
@@ -2701,10 +2862,10 @@ class SourceCatalog:
         nonfinite ``weighted_flux`` have ``np.nan`` variances.
 
         No separate singularity correction is needed (compare
-        ``_centroid_err_cov``). The pixel-size correction is added to
-        both variances of a positive semidefinite matrix, so the error
-        variance along every principal axis is already at least that
-        correction.
+        `centroid_err_covariance`). The pixel-size correction is added
+        to both variances of a positive semidefinite matrix, so the
+        error variance along every principal axis is already at least
+        that correction.
 
         Parameters
         ----------
@@ -2849,7 +3010,7 @@ class SourceCatalog:
             ycen_win[reset] = y_centroid[reset]
             # Fallback sources use the isophotal centroid, so also
             # use the isophotal centroid error covariance
-            iso_cov = self._centroid_err_cov
+            iso_cov = self._array('centroid_err_covariance')
             win_err_var_x[reset] = iso_cov[reset, 0, 0]
             win_err_var_y[reset] = iso_cov[reset, 1, 1]
             win_err_cov_xy[reset] = iso_cov[reset, 0, 1]
@@ -3024,14 +3185,18 @@ class SourceCatalog:
 
     @cached_property
     @use_detcat
-    def _centroid_win_err_cov(self):
+    def centroid_win_err_covariance(self):
         """
-        The ``(n_labels, 2, 2)`` pixel error covariance matrices of the
-        windowed centroid, ``[[var_x, cov_xy], [cov_xy, var_y]]``.
+        The ``(2, 2)`` pixel error covariance matrix of the "windowed"
+        centroid (`centroid_win`) position, ``[[var_x, cov_xy], [cov_xy,
+        var_y]]``, in units of pixels squared.
 
-        Fallback sources hold the isophotal covariance (see
-        ``_centroid_err_cov``). The matrices are all-NaN where errors
-        are unavailable.
+        See `centroid_win_err` for the propagation details. The
+        diagonal elements are the squares of `x_centroid_win_err` and
+        `y_centroid_win_err`. Sources where the windowed centroid fell
+        back to the isophotal `centroid` hold the isophotal covariance
+        (see `centroid_err_covariance`). The matrix is NaN where the
+        errors are unavailable.
         """
         results = self._centroid_win_results
         cov = np.empty((len(results), 2, 2))
@@ -3040,6 +3205,20 @@ class SourceCatalog:
         cov[:, 0, 1] = results[:, 4]
         cov[:, 1, 0] = results[:, 4]
         return cov
+
+    @cached_property
+    @use_detcat
+    def centroid_win_err_covariance_xy(self):
+        """
+        The covariance between the ``x`` and ``y`` errors of the
+        "windowed" centroid (`centroid_win`) position, in units of
+        pixels squared.
+
+        This is the off-diagonal element of
+        `centroid_win_err_covariance`. If ``error`` was not input, then
+        the values are NaN.
+        """
+        return self._array('centroid_win_err_covariance')[:, 0, 1]
 
     @cached_property
     @use_detcat
@@ -3081,6 +3260,920 @@ class SourceCatalog:
 
     @cached_property
     @use_detcat
+    def _adaptive_moments_batch(self):
+        """
+        The adaptive moments kernel output.
+
+        A structured array of length ``n_labels`` with the fields
+        ``'moments'``, the fit ``(x, y, mxx, myy, mxy, rho4)`` of each
+        source, ``'status'``, the integer status code of each source,
+        and ``'n_iter'``, the integer number of iterations of each
+        source.
+
+        This is the single computation behind the adaptive moments
+        properties. See `covariance_adaptive` for the algorithm
+        details.
+        """
+        x_centroid = np.ascontiguousarray(np.atleast_1d(self.x_centroid),
+                                          dtype=np.float64)
+        y_centroid = np.ascontiguousarray(np.atleast_1d(self.y_centroid),
+                                          dtype=np.float64)
+
+        # The starting circular sigma is the isophotal sigma, or 2
+        # pixels where it is not finite and positive
+        sigma0 = np.sqrt(np.atleast_1d(self.semimajor_axis.value)
+                         * np.atleast_1d(self.semiminor_axis.value))
+        invalid = ~np.isfinite(sigma0) | (sigma0 <= 0)
+        sigma0[invalid] = 2.0
+
+        skip = (~np.isfinite(x_centroid)
+                | ~np.isfinite(y_centroid)).astype(np.uint8)
+        local_bkg = np.ascontiguousarray(self._local_background,
+                                         dtype=np.float64)
+        arrays = self._get_batch_arrays()
+        moments, status, n_iter = self._threaded_batch(
+            batch_adaptive_moments,
+            {'labels': self._batch_labels(), 'xcen0': x_centroid,
+             'ycen0': y_centroid,
+             'sigma0': np.ascontiguousarray(sigma0, dtype=np.float64),
+             'local_bkg': local_bkg, 'skip': skip},
+            merge=_concatenate_arrays,
+            data=arrays['data'], mask=arrays['mask'], segm=arrays['segm'],
+            seg_method=SEG_METHOD_CODES[self.aperture_mask_method],
+            max_iter=self.adaptive_max_iter,
+            max_shift=self.adaptive_max_shift,
+            max_moment=self.adaptive_max_moment)
+        result = np.empty(len(status), dtype=_ADAPTIVE_DTYPE)
+        result['moments'] = moments
+        result['status'] = status
+        result['n_iter'] = n_iter
+        return result
+
+    @cached_property
+    @use_detcat
+    def _adaptive_moments_results(self):
+        """
+        The adaptive moments fit as a 2D array with columns ``(x, y,
+        mxx, myy, mxy, rho4)`` and shape ``(n_labels, 6)``.
+
+        The rows are NaN where the fit failed (see `adaptive_status`).
+        """
+        return self._adaptive_moments_batch['moments']
+
+    @cached_property
+    @use_detcat
+    def adaptive_status(self):
+        """
+        The status code of the adaptive moments fit (see
+        `covariance_adaptive`) as an integer array.
+
+        The codes are:
+
+        * 0: The fit converged.
+
+        * 1: The fit converged, but the weight window of the final
+          iteration extends past the image edge. The window is clipped
+          at the edge, so the properties can be biased (for example,
+          the centroid is pulled inward and the size is
+          underestimated). The window extends to about 5.7 sigma, so
+          the bias is small unless the edge also cuts the 3-sigma
+          ellipse (see `masked_fraction_adaptive`).
+
+        * 2: The fit did not converge within ``adaptive_max_iter``
+          iterations (400 by default).
+
+        * 3: The centroid drifted more than ``adaptive_max_shift``
+          pixels (15 by default) from its starting position along
+          either axis.
+
+        * 4: A second moment exceeded ``adaptive_max_moment`` pixels
+          squared (8000 by default).
+
+        * 5: There were no usable pixels, or the weighted flux was not
+          finite or not positive.
+
+        * 6: The moments were not positive definite, were singular
+          (the source is too small), or were NaN. The fit of an
+          undersampled source, with a standard deviation smaller than
+          about 0.8 pixels, can collapse to a singular matrix,
+          depending on where its center lies within a pixel.
+
+        * 7: The source was skipped because its starting centroid is
+          not finite.
+
+        The fit failed for the codes 2 through 7, and the other
+        adaptive moments properties are then NaN, except for
+        `n_iter_adaptive`. This status is not part of `flags`. The
+        limits for the codes 2, 3, and 4 are set with the
+        ``adaptive_max_iter``, ``adaptive_max_shift``, and
+        ``adaptive_max_moment`` keywords of `SourceCatalog`. Their
+        defaults are those of GalSim (see `covariance_adaptive`).
+        """
+        return self._adaptive_moments_batch['status'].copy()
+
+    @cached_property
+    @use_detcat
+    def centroid_adaptive(self):
+        """
+        The ``(x, y)`` coordinate of the center of the adaptive
+        moments weight function.
+
+        See `covariance_adaptive` for details about the algorithm.
+        """
+        return self._adaptive_moments_results[:, 0:2].copy()
+
+    @cached_property
+    @use_detcat
+    def x_centroid_adaptive(self):
+        """
+        The ``x`` coordinate of the adaptive moments centroid
+        (`centroid_adaptive`).
+        """
+        return self._adaptive_moments_results[:, 0].copy()
+
+    @cached_property
+    @use_detcat
+    def y_centroid_adaptive(self):
+        """
+        The ``y`` coordinate of the adaptive moments centroid
+        (`centroid_adaptive`).
+        """
+        return self._adaptive_moments_results[:, 1].copy()
+
+    @cached_property
+    @use_detcat
+    def centroid_adaptive_err(self):
+        """
+        The ``(x, y)`` 1-sigma errors on the adaptive moments centroid
+        (`centroid_adaptive`) position.
+
+        The errors are the linear propagation of the input ``error``
+        array through the converged fit of the center and covariance
+        of the weight function. For a symmetric source, the error
+        covariance is ``4 * sum((W * error)**2 * d d^T) / sum(W * (I -
+        local_bkg))**2``, where ``W`` is the weight function and ``d``
+        is the offset of each pixel from `centroid_adaptive`. For other
+        sources it also includes the coupling of the centroid to the
+        fitted covariance. The pixel errors are assumed to be
+        independent, and the error of the local background is not
+        propagated. Unlike `centroid_win_err`, no pixel-size variance
+        term is added.
+
+        If ``error`` was not input, then the errors are NaN. The errors
+        are also NaN where the fit failed (see `adaptive_status`) and
+        where the ``error`` array is not finite at a pixel that
+        contributes. If a ``detection_catalog`` was input, then the
+        errors are those of the detection catalog, computed from its
+        ``error`` array.
+        """
+        cov = self._array('centroid_adaptive_err_covariance')
+        return np.sqrt(np.transpose((cov[:, 0, 0], cov[:, 1, 1])))
+
+    @cached_property
+    @use_detcat
+    def centroid_adaptive_err_covariance(self):
+        """
+        The ``(2, 2)`` pixel error covariance matrix of the adaptive
+        moments centroid (`centroid_adaptive`) position, ``[[var_x,
+        cov_xy], [cov_xy, var_y]]``, in units of pixels squared.
+
+        See `centroid_adaptive_err` for the propagation details. The
+        diagonal elements are the squares of `x_centroid_adaptive_err`
+        and `y_centroid_adaptive_err`. The matrix is NaN where the
+        errors are unavailable (e.g., no ``error`` input or a failed
+        fit).
+        """
+        return self._adaptive_error_results['param_cov'][:, :2, :2].copy()
+
+    @cached_property
+    @use_detcat
+    def centroid_adaptive_err_covariance_xy(self):
+        """
+        The covariance between the ``x`` and ``y`` errors of the
+        adaptive moments centroid (`centroid_adaptive`) position, in
+        units of pixels squared.
+
+        This is the off-diagonal element of
+        `centroid_adaptive_err_covariance`. If ``error`` was not input,
+        then the values are NaN.
+        """
+        return self._array('centroid_adaptive_err_covariance')[:, 0, 1]
+
+    @cached_property
+    @use_detcat
+    def x_centroid_adaptive_err(self):
+        """
+        The 1-sigma error on the ``x`` coordinate of the adaptive
+        moments centroid (`centroid_adaptive`).
+
+        See `centroid_adaptive_err` for details. If ``error`` was not
+        input, then the errors are NaN.
+        """
+        return self._array('centroid_adaptive_err')[:, 0]
+
+    @cached_property
+    @use_detcat
+    def y_centroid_adaptive_err(self):
+        """
+        The 1-sigma error on the ``y`` coordinate of the adaptive
+        moments centroid (`centroid_adaptive`).
+
+        See `centroid_adaptive_err` for details. If ``error`` was not
+        input, then the errors are NaN.
+        """
+        return self._array('centroid_adaptive_err')[:, 1]
+
+    @cached_property
+    @use_detcat
+    def cutout_centroid_adaptive(self):
+        """
+        The ``(x, y)`` coordinate, relative to the cutout data, of the
+        adaptive moments centroid (`centroid_adaptive`).
+        """
+        origin = np.transpose((self.bbox_xmin, self.bbox_ymin))
+        return self.centroid_adaptive - origin
+
+    @cached_property
+    @use_detcat
+    def sky_centroid_adaptive(self):
+        """
+        The sky coordinate of the adaptive moments centroid
+        (`centroid_adaptive`), returned as a
+        `~astropy.coordinates.SkyCoord` object.
+
+        The output coordinate frame is the same as the input ``wcs``.
+        The coordinate is NaN where the fit failed (see
+        `adaptive_status`).
+
+        `None` if ``wcs`` is not input.
+        """
+        if self.wcs is None:
+            return self._null_objects
+        return self.wcs.pixel_to_world(self.x_centroid_adaptive,
+                                       self.y_centroid_adaptive)
+
+    @cached_property
+    @use_detcat
+    def sky_centroid_adaptive_err(self):
+        """
+        The 1-sigma errors on the `sky_centroid_adaptive` position as a
+        ``(lon, lat)`` `~astropy.units.Quantity` in arcsec.
+
+        The pixel error covariance of the `centroid_adaptive` (see
+        `centroid_adaptive_err`) is transported to the local tangent
+        plane with the WCS Jacobian evaluated at each source position.
+        The first column is the error along the longitude direction of
+        the celestial frame of the ``wcs``, as a great-circle angle
+        (i.e., including the cos(lat) factor), and the second column is
+        the error along its latitude direction. For an equatorial frame
+        (e.g., ICRS), these are the Right Ascension and Declination
+        directions.
+
+        `None` if ``wcs`` is not input. NaN where the pixel errors are
+        unavailable (e.g., no ``error`` input or a failed fit) or where
+        the centroid is outside the bounding box of a ``gwcs`` WCS.
+        """
+        if self.wcs is None:
+            return self._null_objects
+        cov = self._array('sky_centroid_adaptive_err_covariance')
+        return np.sqrt(np.stack((cov[:, 0, 0], cov[:, 1, 1]), axis=1))
+
+    @cached_property
+    @use_detcat
+    def sky_centroid_adaptive_lon_err(self):
+        """
+        The 1-sigma error on the `sky_centroid_adaptive` position along
+        the longitude direction of the celestial frame of the ``wcs``,
+        as a great-circle angle in arcsec (i.e., including the cos(lat)
+        factor).
+
+        For an equatorial frame (e.g., ICRS), this is the error along
+        the Right Ascension direction.
+
+        `None` if ``wcs`` is not input.
+        """
+        if self.wcs is None:
+            return self._null_objects
+        return self._array('sky_centroid_adaptive_err')[:, 0]
+
+    @cached_property
+    @use_detcat
+    def sky_centroid_adaptive_lat_err(self):
+        """
+        The 1-sigma error on the `sky_centroid_adaptive` position along
+        the latitude direction of the celestial frame of the ``wcs``, in
+        arcsec.
+
+        For an equatorial frame (e.g., ICRS), this is the error along
+        the Declination direction.
+
+        `None` if ``wcs`` is not input.
+        """
+        if self.wcs is None:
+            return self._null_objects
+        return self._array('sky_centroid_adaptive_err')[:, 1]
+
+    @cached_property
+    @use_detcat
+    def sky_centroid_adaptive_err_covariance(self):
+        """
+        The ``(2, 2)`` error covariance matrix of the
+        `sky_centroid_adaptive` position in the local tangent plane, in
+        units of arcsec squared.
+
+        The rows and columns are ordered ``(lon, lat)``, the longitude
+        and latitude directions of the celestial frame of the ``wcs``
+        (e.g., Right Ascension and Declination for an equatorial frame).
+        The pixel `centroid_adaptive_err_covariance` is transported to
+        the local tangent plane with the WCS Jacobian evaluated at each
+        source position. The diagonal elements are the squares of
+        `sky_centroid_adaptive_lon_err` and
+        `sky_centroid_adaptive_lat_err`.
+
+        `None` if ``wcs`` is not input. NaN where the pixel errors are
+        unavailable (e.g., no ``error`` input) or where the centroid is
+        outside the bounding box of a ``gwcs`` WCS.
+        """
+        if self.wcs is None:
+            return self._null_objects
+        pix_cov = self._array('centroid_adaptive_err_covariance')
+        return self._sky_covariance(pix_cov, self._array('centroid_adaptive'))
+
+    @cached_property
+    @use_detcat
+    def sky_centroid_adaptive_err_covariance_lon_lat(self):
+        """
+        The covariance between the longitude and latitude errors of the
+        `sky_centroid_adaptive` position, in units of arcsec squared.
+
+        This is the off-diagonal element of
+        `sky_centroid_adaptive_err_covariance`. The longitude and
+        latitude are those of the celestial frame of the ``wcs`` (e.g.,
+        Right Ascension and Declination for an equatorial frame), and
+        the longitude error is a great-circle angle (i.e., it includes
+        the cos(lat) factor).
+
+        `None` if ``wcs`` is not input. NaN where the pixel errors are
+        unavailable (e.g., no ``error`` input) or where the centroid is
+        outside the bounding box of a ``gwcs`` WCS.
+        """
+        if self.wcs is None:
+            return self._null_objects
+        return self._array('sky_centroid_adaptive_err_covariance')[:, 0, 1]
+
+    @cached_property
+    @use_detcat
+    def _covariance_adaptive(self):
+        """
+        The ``(n_labels, 2, 2)`` adaptive moments covariance matrices
+        without units.
+        """
+        results = self._adaptive_moments_results
+        cov = np.empty((len(results), 2, 2))
+        cov[:, 0, 0] = results[:, 2]
+        cov[:, 1, 1] = results[:, 3]
+        cov[:, 0, 1] = results[:, 4]
+        cov[:, 1, 0] = results[:, 4]
+        return cov
+
+    @cached_property
+    @use_detcat
+    def covariance_adaptive(self):
+        """
+        The covariance matrix of the adaptive moments Gaussian weight
+        function.
+
+        The matrix is NaN where the fit failed (see `adaptive_status`).
+
+        Notes
+        -----
+        The adaptive moments are measured with an iterative algorithm
+        introduced by `Bernstein & Jarvis (2002, AJ 123, 583)
+        <https://scixplorer.org/abs/2002AJ....123..583B/abstract>`_ and
+        used by `Hirata & Seljak (2003, MNRAS 343, 459)
+        <https://scixplorer.org/abs/2003MNRAS.343..459H/abstract>`_ and
+        GalSim's ``FindAdaptiveMom``. The pixel values, minus the local
+        background, are weighted by an elliptical Gaussian function
+        with peak value 1. Its center and covariance are updated from
+        the weighted first and second moments of the pixels until they
+        stop changing. At convergence, the weight function is the
+        best-fit elliptical Gaussian to the source.
+
+        The fit starts at the isophotal `centroid`, with a circular
+        weight function whose sigma is the geometric mean of the
+        `semimajor_axis` and `semiminor_axis`. It uses the unconvolved
+        ``data`` and masks the pixels that are masked or nonfinite. The
+        ``aperture_mask_method`` keyword controls the treatment of
+        neighboring sources. With ``'correct'``, the neighbor pixels
+        are mirrored across the pixel nearest to the isophotal
+        `centroid`. This mirror center stays fixed while the center of
+        the weight function moves, because a mirror center that
+        followed it could keep the fit from converging. The
+        ``aperture_mask_method`` keyword handles only the pixels of
+        other segments, so two blended sources in one segment are fit
+        as a single source. Use a deblended segmentation image. The
+        data are assumed to be background subtracted. If a
+        ``detection_catalog`` was input, the fit is that of the
+        detection catalog.
+
+        The iteration, its step bound of 0.25, its convergence
+        threshold of 1e-6, and its default limits of 400 iterations, a
+        15 pixel centroid drift, and a second moment of 8000 pixels
+        squared are those of the ``galsim.hsm.FindAdaptiveMom``
+        function and the default ``galsim.hsm.HSMParams`` of GalSim
+        (`Rowe et al. 2015, Astronomy and Computing, 10, 121
+        <https://scixplorer.org/abs/2015A%26C....10..121R/abstract>`_).
+        GalSim's HSM module, which implements this method, is described
+        by Hirata & Seljak (2003) and `Mandelbaum et al. (2005, MNRAS
+        361, 1287)
+        <https://scixplorer.org/abs/2005MNRAS.361.1287M/abstract>`_.
+
+        The three limits are set with the ``adaptive_max_iter``,
+        ``adaptive_max_shift``, and ``adaptive_max_moment`` keywords of
+        `SourceCatalog`. The drift and second moment limits are in
+        pixels, so with their default values the fit of a very large
+        source fails with an `adaptive_status` of 3 or 4. A source
+        whose standard deviation along the x or y axis is larger than
+        about 89 pixels always exceeds the default second moment limit.
+        Increase the limits to fit such sources.
+
+        A failed fit is reported as NaN and is not replaced with the
+        isophotal values. See `adaptive_status` for the codes.
+
+        The weight window is clipped at the image edge, and masked
+        pixels do not contribute. The adaptive moments of sources near
+        the image edge or near masked pixels are therefore biased. A
+        converged fit whose weight window extends past the image edge
+        has an `adaptive_status` of 1. The window extends to about 5.7
+        sigma, where the weight is 1e-7, so the bias is small unless
+        pixels within the 3-sigma ellipse are lost. For a Gaussian
+        source, the size is underestimated by about 1 part in 10,000
+        or less when the edge is 3 sigma from the center, by up to
+        about 1 percent at 2 sigma, and by 5 to 10 percent at 1 sigma.
+        The `masked_fraction_adaptive` property gives the fraction of
+        the pixels within the 3-sigma ellipse that do not contribute to
+        the fit.
+        """
+        return self._covariance_adaptive * u.pix**2
+
+    @cached_property
+    @use_detcat
+    def sigma_adaptive(self):
+        """
+        The adaptive moments size, ``det(M)**0.25``, where ``M`` is
+        the `covariance_adaptive` matrix.
+
+        This is the geometric mean of `semimajor_axis_adaptive` and
+        `semiminor_axis_adaptive`. The `fwhm` property instead uses the
+        quadratic mean of the unweighted `semimajor_axis` and
+        `semiminor_axis`. For an elongated Gaussian source, ``2.355 *
+        sigma_adaptive`` is therefore smaller than `fwhm`, for example
+        by a factor of 1.12 for an axis ratio of 0.5.
+
+        This is GalSim's ``moments_sigma``. See `covariance_adaptive`
+        for details about the algorithm.
+
+        For a Gaussian source, this is the standard deviation of the
+        source. For other profiles, it is the standard deviation of the
+        Gaussian that best matches the core of the source, and it is
+        not the FWHM divided by 2.355, the half-light radius divided by
+        1.177, or the standard deviation of all the light. Converting
+        it to a half-light radius as if the source were Gaussian
+        underestimates the radius by a factor of about 1.12 for a
+        Moffat profile with a beta of 3, 1.23 for an exponential
+        profile, and 7.7 for a de Vaucouleurs profile, for sources that
+        are not convolved with a PSF. For sources with the same
+        profile, such as stars with a common PSF, the factor is the
+        same for every source.
+        """
+        determinant = covariance_determinant(self._covariance_adaptive)
+        with warnings.catch_warnings():
+            warnings.simplefilter('ignore', RuntimeWarning)
+            return determinant**0.25 * u.pix
+
+    @cached_property
+    @use_detcat
+    def _covariance_eigvals_adaptive(self):
+        """
+        The ``(n_labels, 2)`` eigenvalues of the adaptive moments
+        covariance matrix in decreasing order.
+        """
+        return eigvals_from_covariance(self._covariance_adaptive)
+
+    @cached_property
+    @use_detcat
+    def semimajor_axis_adaptive(self):
+        """
+        The 1-sigma standard deviation along the semimajor axis of the
+        adaptive moments Gaussian weight function.
+
+        See `covariance_adaptive` for details about the algorithm.
+        """
+        with warnings.catch_warnings():
+            warnings.simplefilter('ignore', RuntimeWarning)
+            return np.sqrt(self._covariance_eigvals_adaptive[:, 0]) * u.pix
+
+    @cached_property
+    @use_detcat
+    def semiminor_axis_adaptive(self):
+        """
+        The 1-sigma standard deviation along the semiminor axis of the
+        adaptive moments Gaussian weight function.
+
+        See `covariance_adaptive` for details about the algorithm.
+        """
+        with warnings.catch_warnings():
+            warnings.simplefilter('ignore', RuntimeWarning)
+            return np.sqrt(self._covariance_eigvals_adaptive[:, 1]) * u.pix
+
+    @cached_property
+    @use_detcat
+    def orientation_adaptive(self):
+        """
+        The angle between the x-axis and the major axis of the
+        adaptive moments Gaussian weight function.
+
+        The angle increases in the counterclockwise direction and is
+        in the range (-90, 90] degrees. See `covariance_adaptive` for
+        details about the algorithm.
+        """
+        return orientation_from_covariance(self._covariance_adaptive) * u.deg
+
+    @cached_property
+    @use_detcat
+    def sky_orientation_adaptive(self):
+        """
+        The position angle on the sky of the major axis of the adaptive
+        moments Gaussian weight function.
+
+        The pixel `covariance_adaptive` matrix is transported to the
+        local tangent plane with the WCS Jacobian evaluated at each
+        source `centroid_adaptive`, which accounts for the WCS
+        rotation, parity, and any local distortion. The position angle
+        is measured from North toward East (i.e., counterclockwise on
+        the sky) in the celestial frame of the input ``wcs`` and is in
+        the range (-90, 90] degrees. It is NaN where the fit failed
+        (see `adaptive_status`) and where the `centroid_adaptive` is
+        outside the bounding box of a ``gwcs`` WCS.
+
+        `None` if ``wcs`` is not input.
+        """
+        if self.wcs is None:
+            return self._null_objects
+        sky_cov = pixel_to_sky_covariance(
+            self.wcs, self._covariance_adaptive,
+            self._array('centroid_adaptive'))
+        return sky_orientation_from_covariance(sky_cov) * u.deg
+
+    @cached_property
+    @use_detcat
+    def e1_adaptive(self):
+        """
+        The first component of the adaptive moments distortion,
+        ``(Mxx - Myy) / (Mxx + Myy)``.
+
+        ``Mxx`` and ``Myy`` are the variances along the x and y axes,
+        and ``Mxy`` is the x-y covariance, of the adaptive moments
+        Gaussian weight function. They are the ``[0, 0]``, ``[1, 1]``,
+        and ``[0, 1]`` elements of `covariance_adaptive`.
+
+        This is GalSim's ``observed_e1``. See `covariance_adaptive`
+        for details about the algorithm.
+        """
+        results = self._adaptive_moments_results
+        return (results[:, 2] - results[:, 3]) / (results[:, 2]
+                                                  + results[:, 3])
+
+    @cached_property
+    @use_detcat
+    def e2_adaptive(self):
+        """
+        The second component of the adaptive moments distortion,
+        ``2 Mxy / (Mxx + Myy)``.
+
+        ``Mxx`` and ``Myy`` are the variances along the x and y axes,
+        and ``Mxy`` is the x-y covariance, of the adaptive moments
+        Gaussian weight function. They are the ``[0, 0]``, ``[1, 1]``,
+        and ``[0, 1]`` elements of `covariance_adaptive`.
+
+        This is GalSim's ``observed_e2``. See `covariance_adaptive`
+        for details about the algorithm.
+        """
+        results = self._adaptive_moments_results
+        return 2.0 * results[:, 4] / (results[:, 2] + results[:, 3])
+
+    @cached_property
+    @use_detcat
+    def rho4_adaptive(self):
+        """
+        The weighted radial fourth moment of the source, from the last
+        iteration of the adaptive moments fit.
+
+        It is 2 for a Gaussian source. See `covariance_adaptive` for
+        details about the algorithm.
+        """
+        return self._adaptive_moments_results[:, 5].copy()
+
+    def _adaptive_forced_args(self):
+        """
+        The per-source arguments of the forced adaptive moments kernels
+        (see `_threaded_batch`).
+
+        These are the labels, the center and covariance of the fit,
+        and the center that the ``'correct'`` method mirrors the
+        neighbor pixels across. The mirror center is the starting
+        center of the fit (the isophotal `centroid`), so that the
+        forced measurements replace the same pixels as the fit.
+        """
+        fit = self._adaptive_moments_results
+        return {'labels': self._batch_labels(),
+                'xcen': np.ascontiguousarray(fit[:, 0]),
+                'ycen': np.ascontiguousarray(fit[:, 1]),
+                'mxx': np.ascontiguousarray(fit[:, 2]),
+                'myy': np.ascontiguousarray(fit[:, 3]),
+                'mxy': np.ascontiguousarray(fit[:, 4]),
+                'xmirror': np.ascontiguousarray(
+                    np.atleast_1d(self.x_centroid), dtype=np.float64),
+                'ymirror': np.ascontiguousarray(
+                    np.atleast_1d(self.y_centroid), dtype=np.float64)}
+
+    @cached_property
+    def _adaptive_flux_results(self):
+        """
+        The forced adaptive moments flux and the sums for its errors
+        as a 2D array with shape ``(n_labels, 32)``.
+
+        The first two columns are the flux and its error with the
+        weight function held fixed. The next 15 columns are the sums of
+        ``W * (I - local_bkg)`` and the last 15 are the sums of ``(W *
+        error)**2``, each times the monomials of the pixel offsets in
+        ``ADAPTIVE_MONOMIALS`` (see ``photutils.utils._moments``).
+        This is the single computation behind `flux_adaptive`,
+        `flux_adaptive_err`, and the adaptive centroid errors (see
+        `centroid_adaptive_err`). The sum columns are NaN if ``error``
+        was not input.
+        """
+        arrays = self._get_batch_arrays()
+        return self._threaded_batch(
+            batch_adaptive_flux,
+            {**self._adaptive_forced_args(),
+             'local_bkg': np.ascontiguousarray(self._local_background,
+                                               dtype=np.float64)},
+            data=arrays['data'], error=arrays['error'],
+            mask=arrays['mask'], segm=arrays['segm'],
+            seg_method=SEG_METHOD_CODES[self.aperture_mask_method])
+
+    @cached_property
+    def _adaptive_error_results(self):
+        """
+        The errors of the adaptive moments fit, propagated from the
+        ``error`` array (see ``adaptive_moments_errors`` in
+        ``photutils.utils._moments``).
+
+        A structured array of length ``n_labels`` with the fields
+        ``'flux_var'``, the variance of `flux_adaptive`, and
+        ``'param_cov'``, the ``(5, 5)`` covariance matrix of the fit
+        parameters ``(x, y, mxx, mxy, myy)``. They are valid only for
+        a catalog whose weight function was fit on its own data, i.e.,
+        without a ``detection_catalog``.
+        """
+        results = self._adaptive_flux_results
+        flux_var, param_cov = adaptive_moments_errors(
+            results[:, 2:17], results[:, 17:32], self._covariance_adaptive)
+        errors = np.empty(len(results), dtype=_ADAPTIVE_ERROR_DTYPE)
+        errors['flux_var'] = flux_var
+        errors['param_cov'] = param_cov
+        return errors
+
+    @cached_property
+    def flux_adaptive(self):
+        """
+        The flux of the best-fit adaptive moments Gaussian, ``2 *
+        sum(W * (I - local_bkg))``.
+
+        This is a forced measurement. The weight function ``W`` is
+        defined by the `centroid_adaptive` and `covariance_adaptive` of
+        the fit (those of the detection catalog if a
+        ``detection_catalog`` was input), and the pixel values ``I``
+        and the local background are those of this catalog. It is
+        local-background subtracted. See `covariance_adaptive` for
+        details about the algorithm.
+
+        The flux equals the total flux only for a Gaussian source. For
+        other profiles it is less than the total flux. For example, it
+        is about 87% of the total flux of a Moffat profile with a beta
+        of 3, 81% of an exponential profile, and 20% of a de Vaucouleurs
+        profile, for sources that are not convolved with a PSF. For
+        sources with the same profile, such as stars with a common PSF,
+        the ratio is the same for every source.
+
+        The flux is NaN where the fit failed, where the segment of the
+        source is completely masked in this catalog, and where no pixel
+        of the weight window contributes. The weight window extends to
+        about 5.7 sigma, where the weight falls to 1e-7, which is
+        beyond the 3-sigma ellipse of `masked_fraction_adaptive`. A
+        masked fraction of 1 therefore does not imply a NaN flux. Such
+        a flux can be finite, but it is measured only from the wings of
+        the weight function and is not meaningful.
+        """
+        flux = self._adaptive_flux_results[:, 0].copy()
+        if self._data_unit is not None:
+            flux <<= self._data_unit
+        return flux
+
+    @cached_property
+    def flux_adaptive_err(self):
+        """
+        The 1-sigma error of the adaptive moments flux
+        (`flux_adaptive`).
+
+        The weight function ``W`` is fit on the same data, so its
+        center and covariance also respond to the noise. The error is
+        the linear propagation of the input ``error`` array through the
+        whole fit, including the change of the flux with the fitted
+        covariance. It is larger than the error with ``W`` held fixed,
+        ``2 * sqrt(sum((W * error)**2))``, by a factor of about sqrt(2)
+        for a Gaussian source and more for a source with extended
+        wings. The pixel errors are assumed to be independent, and the
+        error of the local background is not propagated.
+
+        If a ``detection_catalog`` was input, then ``W`` comes from the
+        fit of the detection catalog and is treated as fixed, as are
+        its Kron apertures for `kron_flux_err`. The error is then ``2 *
+        sqrt(sum((W * error)**2))`` with the ``error`` values of this
+        catalog, and it does not include the noise of the detection
+        image.
+
+        If ``error`` was not input, then the errors are NaN. The error
+        is also NaN where `flux_adaptive` is NaN and where the ``error``
+        array is not finite at a pixel that contributes.
+        """
+        if self._detection_catalog is None:
+            with warnings.catch_warnings():
+                warnings.simplefilter('ignore', RuntimeWarning)
+                flux_err = np.sqrt(self._adaptive_error_results['flux_var'])
+        else:
+            flux_err = self._adaptive_flux_results[:, 1].copy()
+        if self._data_unit is not None:
+            flux_err <<= self._data_unit
+        return flux_err
+
+    @cached_property
+    def masked_fraction_adaptive(self):
+        """
+        The fraction of the pixels within the 3-sigma ellipse of the
+        adaptive moments Gaussian that do not contribute to the fit and
+        to `flux_adaptive`.
+
+        The 3-sigma ellipse holds the pixel centers with ``rho**2 <=
+        9``, where ``rho**2 = (x - mu)^T M^-1 (x - mu)`` for the
+        `centroid_adaptive` ``mu`` and the `covariance_adaptive` ``M``.
+        The pixels that do not contribute are those that lie outside
+        the image, are masked by the input ``mask``, have nonfinite
+        data values, or belong to neighboring sources and are excluded
+        by the ``aperture_mask_method``. With ``'correct'``, a neighbor
+        pixel replaced by its mirrored value contributes. A nonzero
+        value means the fit and `flux_adaptive` may be biased (see
+        `covariance_adaptive`).
+
+        Like `flux_adaptive`, this is a forced measurement. If a
+        ``detection_catalog`` was input, the ellipse is that of the
+        detection catalog fit, and the pixels that do not contribute
+        are those of this catalog (its ``mask`` and its nonfinite data
+        values, with the ``aperture_mask_method`` of the detection
+        catalog). The fraction then describes the `flux_adaptive` of
+        this catalog. Use the ``masked_fraction_adaptive`` of the
+        detection catalog for the fit itself. The fraction is NaN where
+        the fit failed (see `adaptive_status`).
+        """
+        arrays = self._get_batch_arrays()
+        return self._threaded_batch(
+            batch_adaptive_masked_fraction, self._adaptive_forced_args(),
+            data=arrays['data'], mask=arrays['mask'], segm=arrays['segm'],
+            seg_method=SEG_METHOD_CODES[self.aperture_mask_method])
+
+    @cached_property
+    @use_detcat
+    def n_iter_adaptive(self):
+        """
+        The number of iterations of the adaptive moments fit as an
+        integer array.
+
+        A fit that did not converge (`adaptive_status` of 2) has
+        ``adaptive_max_iter`` iterations (400 by default). A failed fit
+        has the number of iterations completed before it failed, and a
+        skipped fit (`adaptive_status` of 7) has 0. See
+        `covariance_adaptive` for details about the algorithm.
+
+        A fit that needs hundreds of iterations is sensitive to
+        floating-point rounding. A tiny change in the data or in the
+        starting position can change its number of iterations and, in
+        rare cases, whether it converges. Treat such a fit with
+        caution, even if its `adaptive_status` is 0.
+        """
+        return self._adaptive_moments_batch['n_iter'].copy()
+
+    def _make_adaptive_apertures(self, scale):
+        """
+        Make the adaptive moments elliptical apertures for each source,
+        always returned as a list.
+        """
+        scale = validate_number(scale, 'scale')
+
+        # A failed fit has NaN parameters, so no sources are skipped
+        xycen = self._array('centroid_adaptive')
+        return self._make_elliptical_apertures(
+            xcen=xycen[:, 0], ycen=xycen[:, 1],
+            semimajor=self._array('semimajor_axis_adaptive').value,
+            semiminor=self._array('semiminor_axis_adaptive').value,
+            theta=self._array('orientation_adaptive').to_value(u.radian),
+            scale=scale, min_circ_radius=0.0, skip=None)
+
+    def make_adaptive_apertures(self, *, scale=1.0):
+        """
+        Make an elliptical aperture from the adaptive moments of each
+        source.
+
+        Each aperture is the ellipse of the best-fit adaptive moments
+        Gaussian. It is centered at `centroid_adaptive`, its semimajor
+        and semiminor axes are ``scale`` times `semimajor_axis_adaptive`
+        and `semiminor_axis_adaptive`, and its orientation is
+        `orientation_adaptive`. If a ``detection_catalog`` was input to
+        `SourceCatalog`, then its adaptive moments will be used.
+
+        Parameters
+        ----------
+        scale : float, optional
+            The scale factor applied to the semimajor and semiminor
+            axes, in units of the Gaussian standard deviation. The
+            default of 1 gives the 1-sigma ellipse of the fitted
+            Gaussian. A scale of ``sqrt(2 ln 2)`` (about 1.18) gives its
+            half-maximum contour. Must be a finite positive number.
+
+        Returns
+        -------
+        result : `~photutils.aperture.EllipticalAperture` or \
+                 list of `~photutils.aperture.EllipticalAperture`
+            The elliptical aperture for each source. The aperture will
+            be `None` where the adaptive moments fit failed (see
+            `adaptive_status`).
+        """
+        return self._make_scalar(self._make_adaptive_apertures(scale))
+
+    def plot_adaptive_apertures(self, *, scale=1.0, ax=None, origin=(0, 0),
+                                **kwargs):
+        """
+        Plot the adaptive moments elliptical aperture of each source on
+        a matplotlib `~matplotlib.axes.Axes` instance.
+
+        See `make_adaptive_apertures` for the definition of the
+        apertures. An aperture is not plotted where the adaptive
+        moments fit failed (see `adaptive_status`).
+
+        Parameters
+        ----------
+        scale : float, optional
+            The scale factor applied to the semimajor and semiminor
+            axes, in units of the Gaussian standard deviation. Must be a
+            finite positive number.
+
+        ax : `matplotlib.axes.Axes` or `None`, optional
+            The matplotlib axes on which to plot. If `None`, then the
+            current `~matplotlib.axes.Axes` instance is used.
+
+        origin : array_like, optional
+            The ``(x, y)`` pixel position of the ``(0, 0)`` pixel of the
+            displayed image, in the same pixel frame as the input data.
+            The aperture positions are shifted by ``-origin`` before
+            plotting, which is useful when the displayed image is a
+            cutout of a larger image. For a slice
+            ``data[y0:y1, x0:x1]``, use ``(x0, y0)``. For a
+            `~photutils.utils.CutoutImage`, use its ``xyorigin``
+            attribute. For an `~astropy.nddata.Cutout2D`, use its
+            ``origin_original`` attribute minus its ``origin_cutout``
+            attribute. It must contain two finite real numbers, which do
+            not need to be integers.
+
+        **kwargs : dict, optional
+            Any keyword arguments accepted by
+            `matplotlib.patches.Patch`.
+
+        Returns
+        -------
+        patch : `~matplotlib.patches.Patch` or \
+                list of `~matplotlib.patches.Patch`
+            The matplotlib patch for each plotted aperture. The patches
+            can be used, for example, when adding a plot legend.
+        """
+        origin = validate_origin(origin)
+        patches = []
+        for aperture in self._make_adaptive_apertures(scale):
+            if aperture is not None:
+                patches.extend(aperture.plot(ax=ax, origin=origin, **kwargs))
+        return self._make_scalar(patches)
+
+    @cached_property
+    @use_detcat
     def _centroid_quad_results(self):
         """
         The quadratic centroid coordinates, relative to the cutout
@@ -3089,8 +4182,8 @@ class SourceCatalog:
         cov_xy, fallback)`` and shape ``(n_labels, 6)``.
 
         The ``fallback`` column is 1.0 for sources whose centroid is not
-        the maximum of a quadratic fit (the peak pixel position, the
-        isophotal centroid, or NaN), and 0.0 otherwise.
+        the maximum of a quadratic fit (the isophotal centroid or NaN),
+        and 0.0 otherwise.
 
         This is the single computation behind `cutout_centroid_quad`,
         `centroid_quad`, `centroid_quad_err`, and
@@ -3131,13 +4224,8 @@ class SourceCatalog:
 
         results = np.full((n_src, 6), np.nan)
 
-        # If the peak is at the edge of the cutout, return the peak
-        # position. No fit is performed, so no errors can be propagated.
-        edge = status == 3
-        results[edge, 0] = peak[edge, 0]
-        results[edge, 1] = peak[edge, 1]
-
-        # Fit the quadratic to the 3x3 box of the remaining sources.
+        # Fit the quadratic to the 3x3 box. A source whose peak pixel
+        # is at the edge of the cutout has no fit and stays NaN here.
         fit = status == 0
         xidx0 = peak[:, 0] - 1
         yidx0 = peak[:, 1] - 1
@@ -3215,14 +4303,15 @@ class SourceCatalog:
                 results[fit, 3] = np.sum(u_y**2 * box_var, axis=1)[fit]
                 results[fit, 4] = np.sum(u_x * u_y * box_var, axis=1)[fit]
 
-        # Use the segment barycenter if the fit returned NaN. Fallback
-        # sources use the isophotal centroid, so also use the isophotal
-        # centroid error covariance.
+        # Use the segment barycenter if there is no fit result, either
+        # because the fit failed or because the peak pixel is at the
+        # edge of the cutout. Fallback sources use the isophotal
+        # centroid, so also use the isophotal centroid error covariance.
         nan_mask = (np.isnan(results[:, 0]) | np.isnan(results[:, 1]))
         if np.any(nan_mask):
             cutout_centroid = self._array('cutout_centroid')
             results[nan_mask, 0:2] = cutout_centroid[nan_mask]
-            iso_cov = self._centroid_err_cov
+            iso_cov = self._array('centroid_err_covariance')
             results[nan_mask, 2] = iso_cov[nan_mask, 0, 0]
             results[nan_mask, 3] = iso_cov[nan_mask, 1, 1]
             results[nan_mask, 4] = iso_cov[nan_mask, 0, 1]
@@ -3255,17 +4344,39 @@ class SourceCatalog:
 
         * the bounding box of the source is smaller than 3 pixels along
           either axis
+
+        * the peak pixel is at the edge of the bounding-box cutout (no
+          fit is made)
+
         * the pixels left in the fit do not determine the quadratic
           polynomial, which requires at least 6 pixels that are not all
           in two rows or two columns of the box
+
         * the quadratic fit does not have a maximum
+
         * the quadratic fit maximum falls on or outside the outermost
           pixel centers of the bounding-box cutout
+
         * there are no unmasked pixels within the source segment
 
-        A fit is not performed if the peak pixel is at the edge of the
-        bounding-box cutout. In this case, the position of the peak
-        pixel is returned.
+        In contrast, `~photutils.centroids.centroid_quadratic` emits a
+        warning and returns the position of the maximum pixel when that
+        pixel is at the edge of the data.
+
+        The fit is always made on the unconvolved ``data``, even when
+        ``convolved_data`` was input. The centroid of a source that is
+        not centered on a pixel is biased, and the centroid is sensitive
+        to the noise of the few pixels in the fit (see
+        `~photutils.centroids.centroid_quadratic`). For the best
+        precision on isolated sources, use the windowed centroid
+        (`centroid_win`).
+
+        Because the fit uses only the 3x3 box around the peak, the
+        quadratic centroid is less affected by a close neighbor than
+        the windowed centroid, so it can be the better choice for
+        blended sources. Smoothing the data would spread the light of
+        the neighbor into the fitting box and remove most of this
+        advantage.
         """
         return self._centroid_quad_results[:, 0:2].copy()
 
@@ -3294,20 +4405,42 @@ class SourceCatalog:
 
         * the bounding box of the source is smaller than 3 pixels along
           either axis
+
+        * the peak pixel is at the edge of the bounding-box cutout (no
+          fit is made)
+
         * the pixels left in the fit do not determine the quadratic
           polynomial, which requires at least 6 pixels that are not all
           in two rows or two columns of the box
+
         * the quadratic fit does not have a maximum
+
         * the quadratic fit maximum falls on or outside the outermost
           pixel centers of the bounding-box cutout
+
         * there are no unmasked pixels within the source segment
 
-        A fit is not performed if the peak pixel is at the edge of the
-        bounding-box cutout. In this case, the position of the peak
-        pixel is returned.
+        In contrast, `~photutils.centroids.centroid_quadratic` emits a
+        warning and returns the position of the maximum pixel when that
+        pixel is at the edge of the data.
 
         The `centroid_quad_fallback` property is `True` for sources
         without a quadratic-fit centroid.
+
+        The fit is always made on the unconvolved ``data``, even when
+        ``convolved_data`` was input. The centroid of a source that is
+        not centered on a pixel is biased, and the centroid is sensitive
+        to the noise of the few pixels in the fit (see
+        `~photutils.centroids.centroid_quadratic`). For the best
+        precision on isolated sources, use the windowed centroid
+        (`centroid_win`).
+
+        Because the fit uses only the 3x3 box around the peak, the
+        quadratic centroid is less affected by a close neighbor than
+        the windowed centroid, so it can be the better choice for
+        blended sources. Smoothing the data would spread the light of
+        the neighbor into the fitting box and remove most of this
+        advantage.
         """
         origin = np.transpose((self.bbox_xmin, self.bbox_ymin))
         return self.cutout_centroid_quad + origin
@@ -3319,11 +4452,10 @@ class SourceCatalog:
         A boolean array that is `True` where the quadratic centroid
         (`centroid_quad`) is not the maximum of a quadratic fit.
 
-        This is the case where the maximum data value is at the edge
-        of the bounding-box cutout (the position of the maximum pixel is
-        returned), where the fit failed (the isophotal `centroid` is
-        returned), or where the centroid is NaN. See `centroid_quad`
-        for details.
+        This is the case where the isophotal `centroid` is returned
+        instead (e.g., the peak pixel is at the edge of the bounding-box
+        cutout or the fit failed) or where the centroid is NaN. See
+        `centroid_quad` for details.
         """
         return self._centroid_quad_results[:, 5].astype(bool)
 
@@ -3364,9 +4496,11 @@ class SourceCatalog:
 
         Sources where the quadratic centroid fell back to the
         isophotal `centroid` have the isophotal centroid errors (see
-        `centroid_err`). The errors are NaN for sources where the
-        peak pixel is at the edge of the bounding-box cutout (where the
-        position of the peak pixel is returned instead of a fit).
+        `centroid_err`). These are the statistical errors of the
+        isophotal centroid only. They do not include its offset from
+        the true position, which can be much larger for a source that
+        is truncated by the image edge or by a mask. Use
+        `centroid_quad_fallback` to identify these sources.
 
         The delta method linearizes the peak solution at the fitted
         coefficients, whose curvature terms are noisy for faint peaks.
@@ -3378,15 +4512,18 @@ class SourceCatalog:
 
     @cached_property
     @use_detcat
-    def _centroid_quad_err_cov(self):
+    def centroid_quad_err_covariance(self):
         """
-        The ``(n_labels, 2, 2)`` pixel error covariance matrices of the
-        quadratic centroid, ``[[var_x, cov_xy], [cov_xy, var_y]]``.
+        The ``(2, 2)`` pixel error covariance matrix of the quadratic
+        centroid (`centroid_quad`) position, ``[[var_x, cov_xy],
+        [cov_xy, var_y]]``, in units of pixels squared.
 
-        Sources whose centroid fell back to the isophotal centroid hold
-        the isophotal covariance (see ``_centroid_err_cov``). The
-        matrices are all-NaN where the errors are unavailable, including
-        sources whose peak pixel position is returned instead of a fit.
+        See `centroid_quad_err` for the propagation details. The
+        diagonal elements are the squares of `x_centroid_quad_err` and
+        `y_centroid_quad_err`. Sources where the quadratic centroid fell
+        back to the isophotal `centroid` hold the isophotal covariance
+        (see `centroid_err_covariance`). The matrix is NaN where the
+        errors are unavailable.
         """
         results = self._centroid_quad_results
         cov = np.empty((len(results), 2, 2))
@@ -3395,6 +4532,20 @@ class SourceCatalog:
         cov[:, 0, 1] = results[:, 4]
         cov[:, 1, 0] = results[:, 4]
         return cov
+
+    @cached_property
+    @use_detcat
+    def centroid_quad_err_covariance_xy(self):
+        """
+        The covariance between the ``x`` and ``y`` errors of the
+        quadratic centroid (`centroid_quad`) position, in units of
+        pixels squared.
+
+        This is the off-diagonal element of
+        `centroid_quad_err_covariance`. If ``error`` was not input,
+        then the values are NaN.
+        """
+        return self._array('centroid_quad_err_covariance')[:, 0, 1]
 
     @cached_property
     @use_detcat
@@ -3439,40 +4590,38 @@ class SourceCatalog:
     @use_detcat
     def sky_centroid_err(self):
         """
-        The 1-sigma errors on the `sky_centroid` position as a ``(east,
-        north)`` `~astropy.units.Quantity` in arcsec.
+        The 1-sigma errors on the `sky_centroid` position as a ``(lon,
+        lat)`` `~astropy.units.Quantity` in arcsec.
 
-        The pixel error covariance of the `centroid` is transported
-        to the local tangent plane with the WCS Jacobian evaluated
-        at each source position. The first column is the error
-        along East (the Right Ascension direction as a great-circle
-        angle, i.e., including the cos(dec) factor) and the second
-        is along North (Declination).
-
-        The directions are those of the longitude and latitude axes
-        of the celestial frame of the ``wcs``. They are Right Ascension
-        and Declination only for an equatorial frame (e.g., ICRS).
-        For another frame (e.g., Galactic), the errors are along the
-        longitude and latitude of that frame.
+        The pixel error covariance of the `centroid` is transported to
+        the local tangent plane with the WCS Jacobian evaluated at each
+        source position. The first column is the error along the
+        longitude direction of the celestial frame of the ``wcs``, as a
+        great-circle angle (i.e., including the cos(lat) factor), and
+        the second column is the error along its latitude direction. For
+        an equatorial frame (e.g., ICRS), these are the Right Ascension
+        and Declination directions.
 
         `None` if ``wcs`` is not input. NaN where the pixel errors are
-        unavailable (e.g., no ``error`` input).
+        unavailable (e.g., no ``error`` input) or where the centroid is
+        outside the bounding box of a ``gwcs`` WCS.
         """
         if self.wcs is None:
             return self._null_objects
-        xycen = self._array('centroid')
-        return self._sky_err_from_cov(self._centroid_err_cov, xycen)
+        cov = self._array('sky_centroid_err_covariance')
+        return np.sqrt(np.stack((cov[:, 0, 0], cov[:, 1, 1]), axis=1))
 
     @cached_property
     @use_detcat
-    def sky_centroid_ra_err(self):
+    def sky_centroid_lon_err(self):
         """
-        The 1-sigma error on the `sky_centroid` position along the Right
-        Ascension direction, as a great-circle angle in arcsec (i.e.,
-        including the cos(dec) factor).
+        The 1-sigma error on the `sky_centroid` position along the
+        longitude direction of the celestial frame of the ``wcs``, as a
+        great-circle angle in arcsec (i.e., including the cos(lat)
+        factor).
 
-        If the celestial frame of the ``wcs`` is not equatorial, this is
-        the error along the longitude direction of that frame.
+        For an equatorial frame (e.g., ICRS), this is the error along
+        the Right Ascension direction.
 
         `None` if ``wcs`` is not input.
         """
@@ -3482,19 +4631,66 @@ class SourceCatalog:
 
     @cached_property
     @use_detcat
-    def sky_centroid_dec_err(self):
+    def sky_centroid_lat_err(self):
         """
         The 1-sigma error on the `sky_centroid` position along the
-        Declination direction, in arcsec.
+        latitude direction of the celestial frame of the ``wcs``, in
+        arcsec.
 
-        If the celestial frame of the ``wcs`` is not equatorial, this is
-        the error along the latitude direction of that frame.
+        For an equatorial frame (e.g., ICRS), this is the error along
+        the Declination direction.
 
         `None` if ``wcs`` is not input.
         """
         if self.wcs is None:
             return self._null_objects
         return self._array('sky_centroid_err')[:, 1]
+
+    @cached_property
+    @use_detcat
+    def sky_centroid_err_covariance(self):
+        """
+        The ``(2, 2)`` error covariance matrix of the `sky_centroid`
+        position in the local tangent plane, in units of arcsec squared.
+
+        The rows and columns are ordered ``(lon, lat)``, the longitude
+        and latitude directions of the celestial frame of the ``wcs``
+        (e.g., Right Ascension and Declination for an equatorial frame).
+        The pixel `centroid_err_covariance` is transported to the local
+        tangent plane with the WCS Jacobian evaluated at each source
+        position. The diagonal elements are the squares of
+        `sky_centroid_lon_err` and `sky_centroid_lat_err`.
+
+        `None` if ``wcs`` is not input. NaN where the pixel errors are
+        unavailable (e.g., no ``error`` input) or where the centroid is
+        outside the bounding box of a ``gwcs`` WCS.
+        """
+        if self.wcs is None:
+            return self._null_objects
+        pix_cov = self._array('centroid_err_covariance')
+        return self._sky_covariance(pix_cov, self._array('centroid'))
+
+    @cached_property
+    @use_detcat
+    def sky_centroid_err_covariance_lon_lat(self):
+        """
+        The covariance between the longitude and latitude errors of the
+        `sky_centroid` position, in units of arcsec squared.
+
+        This is the off-diagonal element of
+        `sky_centroid_err_covariance`. The longitude and latitude
+        are those of the celestial frame of the ``wcs`` (e.g., Right
+        Ascension and Declination for an equatorial frame), and the
+        longitude error is a great-circle angle (i.e., it includes the
+        cos(lat) factor).
+
+        `None` if ``wcs`` is not input. NaN where the pixel errors are
+        unavailable (e.g., no ``error`` input) or where the centroid is
+        outside the bounding box of a ``gwcs`` WCS.
+        """
+        if self.wcs is None:
+            return self._null_objects
+        return self._array('sky_centroid_err_covariance')[:, 0, 1]
 
     @cached_property
     @use_detcat
@@ -3532,41 +4728,38 @@ class SourceCatalog:
     def sky_centroid_win_err(self):
         """
         The 1-sigma errors on the `sky_centroid_win` position as a
-        ``(east, north)`` `~astropy.units.Quantity` in arcsec.
+        ``(lon, lat)`` `~astropy.units.Quantity` in arcsec.
 
         The pixel error covariance of the `centroid_win` is transported
         to the local tangent plane with the WCS Jacobian evaluated at
-        each source position. The first column is the error along East
-        (the Right Ascension direction as a great-circle angle, i.e.,
-        including the cos(dec) factor) and the second is along North
-        (Declination). Fallback sources use the isophotal centroid error
-        covariance.
-
-        The directions are those of the longitude and latitude axes
-        of the celestial frame of the ``wcs``. They are Right Ascension
-        and Declination only for an equatorial frame (e.g., ICRS).
-        For another frame (e.g., Galactic), the errors are along the
-        longitude and latitude of that frame.
+        each source position. The first column is the error along the
+        longitude direction of the celestial frame of the ``wcs``, as a
+        great-circle angle (i.e., including the cos(lat) factor), and
+        the second column is the error along its latitude direction. For
+        an equatorial frame (e.g., ICRS), these are the Right Ascension
+        and Declination directions. Fallback sources use the isophotal
+        centroid error covariance.
 
         `None` if ``wcs`` is not input. NaN where the pixel errors are
-        unavailable (e.g., no ``error`` input).
+        unavailable (e.g., no ``error`` input) or where the centroid is
+        outside the bounding box of a ``gwcs`` WCS.
         """
         if self.wcs is None:
             return self._null_objects
-        xycen = self._array('centroid_win')
-        return self._sky_err_from_cov(self._centroid_win_err_cov,
-                                      xycen)
+        cov = self._array('sky_centroid_win_err_covariance')
+        return np.sqrt(np.stack((cov[:, 0, 0], cov[:, 1, 1]), axis=1))
 
     @cached_property
     @use_detcat
-    def sky_centroid_win_ra_err(self):
+    def sky_centroid_win_lon_err(self):
         """
         The 1-sigma error on the `sky_centroid_win` position along the
-        Right Ascension direction, as a great-circle angle in arcsec
-        (i.e., including the cos(dec) factor).
+        longitude direction of the celestial frame of the ``wcs``, as a
+        great-circle angle in arcsec (i.e., including the cos(lat)
+        factor).
 
-        If the celestial frame of the ``wcs`` is not equatorial, this is
-        the error along the longitude direction of that frame.
+        For an equatorial frame (e.g., ICRS), this is the error along
+        the Right Ascension direction.
 
         `None` if ``wcs`` is not input.
         """
@@ -3576,19 +4769,66 @@ class SourceCatalog:
 
     @cached_property
     @use_detcat
-    def sky_centroid_win_dec_err(self):
+    def sky_centroid_win_lat_err(self):
         """
         The 1-sigma error on the `sky_centroid_win` position along the
-        Declination direction, in arcsec.
+        latitude direction of the celestial frame of the ``wcs``, in
+        arcsec.
 
-        If the celestial frame of the ``wcs`` is not equatorial, this is
-        the error along the latitude direction of that frame.
+        For an equatorial frame (e.g., ICRS), this is the error along
+        the Declination direction.
 
         `None` if ``wcs`` is not input.
         """
         if self.wcs is None:
             return self._null_objects
         return self._array('sky_centroid_win_err')[:, 1]
+
+    @cached_property
+    @use_detcat
+    def sky_centroid_win_err_covariance(self):
+        """
+        The ``(2, 2)`` error covariance matrix of the `sky_centroid_win`
+        position in the local tangent plane, in units of arcsec squared.
+
+        The rows and columns are ordered ``(lon, lat)``, the longitude
+        and latitude directions of the celestial frame of the ``wcs``
+        (e.g., Right Ascension and Declination for an equatorial frame).
+        The pixel `centroid_win_err_covariance` is transported to the
+        local tangent plane with the WCS Jacobian evaluated at each
+        source position. The diagonal elements are the squares of
+        `sky_centroid_win_lon_err` and `sky_centroid_win_lat_err`.
+
+        `None` if ``wcs`` is not input. NaN where the pixel errors are
+        unavailable (e.g., no ``error`` input) or where the centroid is
+        outside the bounding box of a ``gwcs`` WCS.
+        """
+        if self.wcs is None:
+            return self._null_objects
+        pix_cov = self._array('centroid_win_err_covariance')
+        return self._sky_covariance(pix_cov, self._array('centroid_win'))
+
+    @cached_property
+    @use_detcat
+    def sky_centroid_win_err_covariance_lon_lat(self):
+        """
+        The covariance between the longitude and latitude errors of the
+        `sky_centroid_win` position, in units of arcsec squared.
+
+        This is the off-diagonal element of
+        `sky_centroid_win_err_covariance`. The longitude and latitude
+        are those of the celestial frame of the ``wcs`` (e.g., Right
+        Ascension and Declination for an equatorial frame), and the
+        longitude error is a great-circle angle (i.e., it includes the
+        cos(lat) factor).
+
+        `None` if ``wcs`` is not input. NaN where the pixel errors are
+        unavailable (e.g., no ``error`` input) or where the centroid is
+        outside the bounding box of a ``gwcs`` WCS.
+        """
+        if self.wcs is None:
+            return self._null_objects
+        return self._array('sky_centroid_win_err_covariance')[:, 0, 1]
 
     @cached_property
     @use_detcat
@@ -3613,43 +4853,39 @@ class SourceCatalog:
     def sky_centroid_quad_err(self):
         """
         The 1-sigma errors on the `sky_centroid_quad` position as a
-        ``(east, north)`` `~astropy.units.Quantity` in arcsec.
+        ``(lon, lat)`` `~astropy.units.Quantity` in arcsec.
 
         The pixel error covariance of the `centroid_quad` is transported
         to the local tangent plane with the WCS Jacobian evaluated at
-        each source position. The first column is the error along East
-        (the Right Ascension direction as a great-circle angle, i.e.,
-        including the cos(dec) factor) and the second is along North
-        (Declination). Sources where the quadratic centroid fell back
-        to the isophotal `centroid` use the isophotal centroid error
-        covariance. The errors are NaN for sources where the peak pixel
-        position is returned instead of a fit.
-
-        The directions are those of the longitude and latitude axes
-        of the celestial frame of the ``wcs``. They are Right Ascension
-        and Declination only for an equatorial frame (e.g., ICRS).
-        For another frame (e.g., Galactic), the errors are along the
-        longitude and latitude of that frame.
+        each source position. The first column is the error along the
+        longitude direction of the celestial frame of the ``wcs``, as a
+        great-circle angle (i.e., including the cos(lat) factor), and
+        the second column is the error along its latitude direction. For
+        an equatorial frame (e.g., ICRS), these are the Right Ascension
+        and Declination directions. Sources where the quadratic centroid
+        fell back to the isophotal `centroid` use the isophotal centroid
+        error covariance.
 
         `None` if ``wcs`` is not input. NaN where the pixel errors are
-        unavailable (e.g., no ``error`` input).
+        unavailable (e.g., no ``error`` input) or where the centroid is
+        outside the bounding box of a ``gwcs`` WCS.
         """
         if self.wcs is None:
             return self._null_objects
-        xycen = self._array('centroid_quad')
-        return self._sky_err_from_cov(self._centroid_quad_err_cov,
-                                      xycen)
+        cov = self._array('sky_centroid_quad_err_covariance')
+        return np.sqrt(np.stack((cov[:, 0, 0], cov[:, 1, 1]), axis=1))
 
     @cached_property
     @use_detcat
-    def sky_centroid_quad_ra_err(self):
+    def sky_centroid_quad_lon_err(self):
         """
         The 1-sigma error on the `sky_centroid_quad` position along the
-        Right Ascension direction, as a great-circle angle in arcsec
-        (i.e., including the cos(dec) factor).
+        longitude direction of the celestial frame of the ``wcs``, as a
+        great-circle angle in arcsec (i.e., including the cos(lat)
+        factor).
 
-        If the celestial frame of the ``wcs`` is not equatorial, this is
-        the error along the longitude direction of that frame.
+        For an equatorial frame (e.g., ICRS), this is the error along
+        the Right Ascension direction.
 
         `None` if ``wcs`` is not input.
         """
@@ -3659,19 +4895,67 @@ class SourceCatalog:
 
     @cached_property
     @use_detcat
-    def sky_centroid_quad_dec_err(self):
+    def sky_centroid_quad_lat_err(self):
         """
         The 1-sigma error on the `sky_centroid_quad` position along the
-        Declination direction, in arcsec.
+        latitude direction of the celestial frame of the ``wcs``, in
+        arcsec.
 
-        If the celestial frame of the ``wcs`` is not equatorial, this is
-        the error along the latitude direction of that frame.
+        For an equatorial frame (e.g., ICRS), this is the error along
+        the Declination direction.
 
         `None` if ``wcs`` is not input.
         """
         if self.wcs is None:
             return self._null_objects
         return self._array('sky_centroid_quad_err')[:, 1]
+
+    @cached_property
+    @use_detcat
+    def sky_centroid_quad_err_covariance(self):
+        """
+        The ``(2, 2)`` error covariance matrix of the
+        `sky_centroid_quad` position in the local tangent plane, in
+        units of arcsec squared.
+
+        The rows and columns are ordered ``(lon, lat)``, the longitude
+        and latitude directions of the celestial frame of the ``wcs``
+        (e.g., Right Ascension and Declination for an equatorial frame).
+        The pixel `centroid_quad_err_covariance` is transported to the
+        local tangent plane with the WCS Jacobian evaluated at each
+        source position. The diagonal elements are the squares of
+        `sky_centroid_quad_lon_err` and `sky_centroid_quad_lat_err`.
+
+        `None` if ``wcs`` is not input. NaN where the pixel errors are
+        unavailable (e.g., no ``error`` input) or where the centroid is
+        outside the bounding box of a ``gwcs`` WCS.
+        """
+        if self.wcs is None:
+            return self._null_objects
+        pix_cov = self._array('centroid_quad_err_covariance')
+        return self._sky_covariance(pix_cov, self._array('centroid_quad'))
+
+    @cached_property
+    @use_detcat
+    def sky_centroid_quad_err_covariance_lon_lat(self):
+        """
+        The covariance between the longitude and latitude errors of the
+        `sky_centroid_quad` position, in units of arcsec squared.
+
+        This is the off-diagonal element of
+        `sky_centroid_quad_err_covariance`. The longitude and latitude
+        are those of the celestial frame of the ``wcs`` (e.g., Right
+        Ascension and Declination for an equatorial frame), and the
+        longitude error is a great-circle angle (i.e., it includes the
+        cos(lat) factor).
+
+        `None` if ``wcs`` is not input. NaN where the pixel errors are
+        unavailable (e.g., no ``error`` input) or where the centroid is
+        outside the bounding box of a ``gwcs`` WCS.
+        """
+        if self.wcs is None:
+            return self._null_objects
+        return self._array('sky_centroid_quad_err_covariance')[:, 0, 1]
 
     @cached_property
     @use_detcat
@@ -3931,7 +5215,9 @@ class SourceCatalog:
 
         The coordinates are integers. If any source in the catalog is
         completely masked, then the coordinates are returned as floats
-        and are ``np.nan`` for that source.
+        and are ``np.nan`` for that source. The coordinates of a sliced
+        catalog are also floats if the property was computed for such a
+        catalog before it was sliced.
         """
         return self._extreme_value_index(slice(0, 2), origin=False)
 
@@ -3946,7 +5232,9 @@ class SourceCatalog:
 
         The coordinates are integers. If any source in the catalog is
         completely masked, then the coordinates are returned as floats
-        and are ``np.nan`` for that source.
+        and are ``np.nan`` for that source. The coordinates of a sliced
+        catalog are also floats if the property was computed for such a
+        catalog before it was sliced.
         """
         return self._extreme_value_index(slice(2, 4), origin=False)
 
@@ -3961,7 +5249,9 @@ class SourceCatalog:
 
         The coordinates are integers. If any source in the catalog is
         completely masked, then the coordinates are returned as floats
-        and are ``np.nan`` for that source.
+        and are ``np.nan`` for that source. The coordinates of a sliced
+        catalog are also floats if the property was computed for such a
+        catalog before it was sliced.
         """
         return self._extreme_value_index(slice(0, 2), origin=True)
 
@@ -3976,7 +5266,9 @@ class SourceCatalog:
 
         The coordinates are integers. If any source in the catalog is
         completely masked, then the coordinates are returned as floats
-        and are ``np.nan`` for that source.
+        and are ``np.nan`` for that source. The coordinates of a sliced
+        catalog are also floats if the property was computed for such a
+        catalog before it was sliced.
         """
         return self._extreme_value_index(slice(2, 4), origin=True)
 
@@ -3988,6 +5280,12 @@ class SourceCatalog:
 
         If there are multiple occurrences of the minimum value, only the
         first occurrence is returned.
+
+        The coordinates are integers. If any source in the catalog is
+        completely masked, then the coordinates are returned as floats
+        and are ``np.nan`` for that source. The coordinates of a sliced
+        catalog are also floats if this property or `min_value_index`
+        was computed for such a catalog before it was sliced.
         """
         return self._array('min_value_index')[:, 1]
 
@@ -3999,6 +5297,12 @@ class SourceCatalog:
 
         If there are multiple occurrences of the minimum value, only the
         first occurrence is returned.
+
+        The coordinates are integers. If any source in the catalog is
+        completely masked, then the coordinates are returned as floats
+        and are ``np.nan`` for that source. The coordinates of a sliced
+        catalog are also floats if this property or `min_value_index`
+        was computed for such a catalog before it was sliced.
         """
         return self._array('min_value_index')[:, 0]
 
@@ -4010,6 +5314,12 @@ class SourceCatalog:
 
         If there are multiple occurrences of the maximum value, only the
         first occurrence is returned.
+
+        The coordinates are integers. If any source in the catalog is
+        completely masked, then the coordinates are returned as floats
+        and are ``np.nan`` for that source. The coordinates of a sliced
+        catalog are also floats if this property or `max_value_index`
+        was computed for such a catalog before it was sliced.
         """
         return self._array('max_value_index')[:, 1]
 
@@ -4021,6 +5331,12 @@ class SourceCatalog:
 
         If there are multiple occurrences of the maximum value, only the
         first occurrence is returned.
+
+        The coordinates are integers. If any source in the catalog is
+        completely masked, then the coordinates are returned as floats
+        and are ``np.nan`` for that source. The coordinates of a sliced
+        catalog are also floats if this property or `max_value_index`
+        was computed for such a catalog before it was sliced.
         """
         return self._array('max_value_index')[:, 0]
 
@@ -4043,7 +5359,8 @@ class SourceCatalog:
 
         If ``local_bkg_width`` > 0, the local background times the
         number of unmasked pixels is also subtracted. The flux is NaN
-        for a completely masked source.
+        for a completely masked source. The area of the unmasked pixels
+        is `segment_flux_area`.
         """
         values = self._data_values
         source_sum = values.reduce(np.add)
@@ -4090,6 +5407,30 @@ class SourceCatalog:
         if self._data_unit is not None:
             err <<= self._data_unit
         return err
+
+    @cached_property
+    def segment_flux_area(self):
+        """
+        The area of the unmasked pixels that are summed in
+        `segment_flux`, in units of pixels**2.
+
+        This is the number of pixels within the source segment that
+        are not masked in this catalog, either by the input ``mask`` or
+        because their ``data`` values are nonfinite (NaN and inf). The
+        mean surface brightness of the source is ``segment_flux /
+        segment_flux_area``.
+
+        The area is NaN for a completely masked source.
+
+        The area is always measured from the ``data`` and ``mask`` of
+        this catalog, even if a ``detection_catalog`` was input. In
+        that case, `area` is the unmasked area of the source in the
+        detection catalog, which differs where the two catalogs have
+        different masked pixels.
+        """
+        areas = self._data_values.counts.astype(float)
+        areas[self._all_masked] = np.nan
+        return areas << (u.pix**2)
 
     @cached_property
     def background_sum(self):
@@ -4189,22 +5530,32 @@ class SourceCatalog:
 
         Note that the source area may be smaller than its `segment_area`
         if a mask is input to `SourceCatalog` or if the ``data`` within
-        the segment contains invalid values (NaN and inf).
+        the segment contains invalid values (NaN and inf). Otherwise,
+        `area` equals `segment_area`.
 
         The area is NaN for a completely masked source. If
         ``detection_catalog`` is input, then its area is returned,
         which reflects the mask and ``data`` of the detection catalog.
+        Use `segment_flux_area` for the unmasked area in this catalog
+        (e.g., to compute the mean surface brightness from
+        `segment_flux`).
         """
-        areas = self._data_values.counts.astype(float)
-        areas[self._all_masked] = np.nan
-        return areas << (u.pix**2)
+        return self.segment_flux_area.copy()
 
     @cached_property
     @use_detcat
     def equivalent_radius(self):
         """
-        The radius of a circle with the same `area` as the source
-        segment.
+        The radius of a circle with the same area as the unmasked
+        source, i.e., ``sqrt(area / pi)``.
+
+        Masked pixels and invalid ``data`` values (NaN and inf) are
+        excluded from `area`. The equivalent radius is NaN for a
+        completely masked source.
+
+        If ``detection_catalog`` is input, then its equivalent radius
+        is returned, which reflects the mask and ``data`` of the
+        detection catalog.
         """
         return np.sqrt(self.area / np.pi)
 
@@ -4219,6 +5570,11 @@ class SourceCatalog:
         If any masked pixels make holes within the source segment, then
         the perimeter around the inner hole (e.g., an annulus) will also
         contribute to the total perimeter.
+
+        The perimeter is NaN for a completely masked source. If
+        ``detection_catalog`` is input, then its perimeter is returned,
+        which reflects the mask and ``data`` of the detection
+        catalog.
 
         References
         ----------
@@ -4246,7 +5602,7 @@ class SourceCatalog:
         return np.array(perimeter) * u.pix
 
     @property
-    @deprecated('3.1', until='4.0')
+    @deprecated('3.1', until='4.0', obj_type='attribute')
     def inertia_tensor(self):
         """
         The inertia tensor of the source for the rotation around its
@@ -4366,7 +5722,6 @@ class SourceCatalog:
         moments as the source.
         """
         eigvals = self._array('covariance_eigvals')
-        # This matches SourceExtractor's A parameter
         return np.sqrt(eigvals[:, 0])
 
     @cached_property
@@ -4378,7 +5733,6 @@ class SourceCatalog:
         moments as the source.
         """
         eigvals = self._array('covariance_eigvals')
-        # This matches SourceExtractor's B parameter
         return np.sqrt(eigvals[:, 1])
 
     @cached_property
@@ -4397,7 +5751,24 @@ class SourceCatalog:
 
         where :math:`a` and :math:`b` are the 1-sigma lengths of the
         semimajor (`semimajor_axis`) and semiminor (`semiminor_axis`)
-        axes, respectively.
+        axes, respectively. The FWHM is circularized with the quadratic
+        mean of the two axes, not with their geometric mean, ``sqrt(a *
+        b)``, which gives the circle with the same area as the ellipse.
+        For an elongated source, it is therefore larger than the
+        equal-area FWHM.
+
+        This is the width of the source at half its peak value only for
+        a Gaussian source whose segment contains nearly all of its
+        light. The moments are computed from the pixels in the source
+        segment, so the value depends on the detection threshold and
+        the signal-to-noise ratio. The extended wings of a star-like
+        profile increase it, and truncation at the segment edge
+        decreases it. For example, it is larger than the true FWHM by
+        a factor of about 1.6 for an untruncated Moffat profile with a
+        beta of 3, and it is smaller by about 12% for a Gaussian source
+        whose segment is cut at 10% of its peak value. To measure the
+        FWHM of star-like sources, fit a PSF model to their cores
+        instead, for example with `~photutils.psf.fit_fwhm`.
         """
         return 2.0 * np.sqrt(np.log(2.0) * (self.semimajor_axis**2
                                             + self.semiminor_axis**2))
@@ -4431,7 +5802,8 @@ class SourceCatalog:
         celestial frame of the input ``wcs`` and is in the range (-90,
         90] degrees.
 
-        `None` if ``wcs`` is not input.
+        `None` if ``wcs`` is not input. NaN where the `centroid` is
+        outside the bounding box of a ``gwcs`` WCS.
         """
         if self.wcs is None:
             return self._null_objects
@@ -4455,9 +5827,18 @@ class SourceCatalog:
 
         where :math:`a` and :math:`b` are the lengths of the semimajor
         and semiminor axes, respectively.
+
+        .. versionchanged:: 3.2
+           The eccentricity is a plain `~numpy.ndarray`. It was a
+           dimensionless `~astropy.units.Quantity`. The ``value`` and
+           ``unit`` attributes and the ``to`` and ``to_value`` methods
+           of the array are deprecated and will be removed in version
+           4.0.
         """
         semimajor_var, semiminor_var = np.transpose(self.covariance_eigvals)
-        return np.sqrt(1.0 - (semiminor_var / semimajor_var))
+        ratio = np.sqrt(1.0 - (semiminor_var / semimajor_var))
+        return DeprecatedDimensionlessArray(ratio, name='eccentricity',
+                                            since='3.2', until='4.0')
 
     @cached_property
     @use_detcat
@@ -4471,8 +5852,17 @@ class SourceCatalog:
 
         where :math:`a` and :math:`b` are the lengths of the semimajor
         and semiminor axes, respectively.
+
+        .. versionchanged:: 3.2
+           The elongation is a plain `~numpy.ndarray`. It was a
+           dimensionless `~astropy.units.Quantity`. The ``value`` and
+           ``unit`` attributes and the ``to`` and ``to_value`` methods
+           of the array are deprecated and will be removed in version
+           4.0.
         """
-        return self.semimajor_axis / self.semiminor_axis
+        ratio = self.semimajor_axis / self.semiminor_axis
+        return DeprecatedDimensionlessArray(ratio, name='elongation',
+                                            since='3.2', until='4.0')
 
     @cached_property
     @use_detcat
@@ -4487,8 +5877,17 @@ class SourceCatalog:
 
         where :math:`a` and :math:`b` are the lengths of the semimajor
         and semiminor axes, respectively.
+
+        .. versionchanged:: 3.2
+           The ellipticity is a plain `~numpy.ndarray`. It was a
+           dimensionless `~astropy.units.Quantity`. The ``value`` and
+           ``unit`` attributes and the ``to`` and ``to_value`` methods
+           of the array are deprecated and will be removed in version
+           4.0.
         """
-        return 1.0 - (self.semiminor_axis / self.semimajor_axis)
+        ratio = 1.0 - (self.semiminor_axis / self.semimajor_axis)
+        return DeprecatedDimensionlessArray(ratio, name='ellipticity',
+                                            since='3.2', until='4.0')
 
     @cached_property
     @use_detcat
@@ -4535,8 +5934,8 @@ class SourceCatalog:
         where :math:`R` is a parameter which scales the ellipse (in
         units of the axes lengths).
 
-        `SourceExtractor`_ reports that the isophotal limit of a source
-        is well represented by :math:`R \approx 3`.
+        Generally, the isophotal limit of a source is well represented
+        by :math:`R \approx 3`.
         """
         return ((np.cos(self.orientation) / self.semimajor_axis)**2
                 + (np.sin(self.orientation) / self.semiminor_axis)**2)
@@ -4558,8 +5957,8 @@ class SourceCatalog:
         where :math:`R` is a parameter which scales the ellipse (in
         units of the axes lengths).
 
-        `SourceExtractor`_ reports that the isophotal limit of a source
-        is well represented by :math:`R \approx 3`.
+        Generally, the isophotal limit of a source is well represented
+        by :math:`R \approx 3`.
         """
         return ((np.sin(self.orientation) / self.semimajor_axis)**2
                 + (np.cos(self.orientation) / self.semiminor_axis)**2)
@@ -4581,15 +5980,14 @@ class SourceCatalog:
         where :math:`R` is a parameter which scales the ellipse (in
         units of the axes lengths).
 
-        `SourceExtractor`_ reports that the isophotal limit of a source
-        is well represented by :math:`R \approx 3`.
+        Generally, the isophotal limit of a source is well represented
+        by :math:`R \approx 3`.
         """
         return (2.0 * np.cos(self.orientation) * np.sin(self.orientation)
                 * ((1.0 / self.semimajor_axis**2)
                    - (1.0 / self.semiminor_axis**2)))
 
     @cached_property
-    @use_detcat
     def gini(self):
         r"""
         The `Gini coefficient
@@ -4616,6 +6014,10 @@ class SourceCatalog:
         from the calculation. If only a single finite pixel remains
         after filtering, the Gini coefficient is 0.0. The Gini
         coefficient is NaN for a completely masked source.
+
+        The Gini coefficient describes the distribution of the pixel
+        values, so it is always measured from the ``data`` and ``mask``
+        of this catalog, even if a ``detection_catalog`` was input.
         """
         return _batch_gini(self._data_values)
 
@@ -4626,7 +6028,7 @@ class SourceCatalog:
         estimate the local background.
         """
         if self.local_bkg_width == 0:
-            return self._null_objects
+            return [None] * self.n_labels
 
         apertures = []
         for bbox_ in self._bbox:
@@ -4725,40 +6127,78 @@ class SourceCatalog:
             bkg <<= self._data_unit
         return bkg
 
-    def _make_circular_apertures(self, radius):
+    def _aperture_centers(self, centroid):
+        """
+        Return the ``(x, y)`` centers of the circular apertures for the
+        given centroid choice.
+
+        Parameters
+        ----------
+        centroid : {'isophotal', 'windowed', 'quadratic', 'adaptive'}
+            The centroid on which the apertures are centered.
+
+        Returns
+        -------
+        centers : 2D `~numpy.ndarray`
+            The aperture centers as a new float array of shape
+            ``(n_labels, 2)``, also for a scalar catalog. The isophotal
+            `centroid` is used where the selected centroid is not
+            finite. If a ``detection_catalog`` was input, the centroids
+            are those of the detection catalog.
+        """
+        validate_choice(centroid, 'centroid', tuple(_APERTURE_CENTROIDS))
+
+        centers = np.column_stack(
+            (np.atleast_1d(self.x_centroid),
+             np.atleast_1d(self.y_centroid))).astype(float)
+        if centroid != 'isophotal':
+            selected = self._array(_APERTURE_CENTROIDS[centroid])
+            finite = np.all(np.isfinite(selected), axis=1)
+            centers[finite] = selected[finite]
+        return centers
+
+    def _make_circular_apertures(self, radius, *, centroid='isophotal'):
         """
         Make a circular aperture for each source.
 
-        The aperture for each source will be centered at its
-        `centroid` position. If a ``detection_catalog`` was input to
-        `SourceCatalog`, it will be used for the source centroids.
+        The aperture for each source will be centered at the position
+        selected by ``centroid``. If a ``detection_catalog`` was input
+        to `SourceCatalog`, it will be used for the source centroids.
 
         Parameters
         ----------
         radius : float, 1D `~numpy.ndarray`
             The radius of the circle in pixels.
 
+        centroid : {'isophotal', 'windowed', 'quadratic', 'adaptive'}, optional
+            The centroid on which the apertures are centered (see
+            ``_aperture_centers``).
+
         Returns
         -------
         result : list of `~photutils.aperture.CircularAperture`
             A list of `~photutils.aperture.CircularAperture` instances.
-            The aperture will be `None` where the source `centroid`
+            The aperture will be `None` where the isophotal `centroid`
             position is not finite or where the source is completely
-            masked.
+            masked. If a ``detection_catalog`` was input to
+            `SourceCatalog`, the apertures are made by the detection
+            catalog, so that they do not depend on the mask of this
+            catalog.
         """
-        x_centroid = np.atleast_1d(self.x_centroid)
-        y_centroid = np.atleast_1d(self.y_centroid)
-        radius = np.broadcast_to(radius, len(x_centroid))
+        if self._detection_catalog is not None:
+            return self._detection_catalog._make_circular_apertures(
+                radius, centroid=centroid)
+
+        centers = self._aperture_centers(centroid)
+        radius = np.broadcast_to(radius, len(centers))
         if np.any(radius <= 0):
             msg = 'radius must be > 0'
             raise ValueError(msg)
 
         apertures = []
-        for (xcen, ycen, radius_, all_masked) in zip(x_centroid,
-                                                     y_centroid,
-                                                     radius,
-                                                     self._all_masked,
-                                                     strict=True):
+        for ((xcen, ycen), radius_, all_masked) in zip(centers, radius,
+                                                       self._all_masked,
+                                                       strict=True):
             if all_masked or np.any(~np.isfinite((xcen, ycen, radius_))):
                 apertures.append(None)
                 continue
@@ -4767,13 +6207,14 @@ class SourceCatalog:
 
         return apertures
 
-    def make_circular_apertures(self, radius):
+    def make_circular_apertures(self, radius, *, centroid='isophotal'):
         """
         Make a circular aperture for each source.
 
-        The aperture for each source will be centered at its
+        The aperture for each source will be centered at the position
+        selected by the ``centroid`` keyword, by default its isophotal
         `centroid` position. If a ``detection_catalog`` was input to
-        `SourceCatalog`, then its `centroid` values will be used.
+        `SourceCatalog`, then its centroid values will be used.
 
         Parameters
         ----------
@@ -4781,30 +6222,70 @@ class SourceCatalog:
             The radius of the circle in pixels, either a single value
             or one value per source.
 
+        centroid : {'isophotal', 'windowed', 'quadratic', 'adaptive'}, optional
+            The centroid on which the apertures are centered:
+
+            * ``'isophotal'``: the isophotal `centroid` (default).
+
+            * ``'windowed'``: the windowed centroid (`centroid_win`).
+              It is usually more accurate than the isophotal
+              centroid, in particular for small apertures on blended
+              sources. Its first use also computes the Kron
+              photometry, which the windowed centroid requires.
+
+            * ``'quadratic'``: the quadratic centroid
+              (`centroid_quad`). It is fit to the 3x3 pixel box
+              centered on the peak pixel, so it does not suit
+              extended sources.
+
+            * ``'adaptive'``: the adaptive moments centroid
+              (`centroid_adaptive`). Like the windowed centroid, it
+              is usually more accurate than the isophotal centroid.
+              Its first use also computes the adaptive moments fit.
+
+            With ``aperture_mask_method='none'``, the windowed and
+            adaptive centroids of a blended source can move onto a
+            neighboring source.
+
+            The isophotal centroid is used for a source whose
+            selected centroid is not finite or fell back to the
+            isophotal centroid (see `centroid_win_fallback`,
+            `centroid_quad_fallback`, and `adaptive_status`). If a
+            ``detection_catalog`` was input, the centroids are those
+            of the detection catalog. The Kron aperture and
+            `flux_radius` are always centered on the isophotal
+            centroid.
+
         Returns
         -------
         result : `~photutils.aperture.CircularAperture` or \
                  list of `~photutils.aperture.CircularAperture`
             The circular aperture for each source. The aperture will be
-            `None` where the source `centroid` position is not finite or
-            where the source is completely masked.
+            `None` where the isophotal `centroid` position is not finite
+            or where the source is completely masked. If a
+            ``detection_catalog`` was input to `SourceCatalog`, then
+            these are the conditions of the detection catalog.
         """
-        return self._make_scalar(self._make_circular_apertures(radius))
+        return self._make_scalar(
+            self._make_circular_apertures(radius, centroid=centroid))
 
     @deprecated_positional_kwargs(since='3.0', until='4.0')
-    def plot_circular_apertures(self, radius, ax=None, origin=(0, 0),
-                                **kwargs):
+    def plot_circular_apertures(self, radius, ax=None, origin=(0, 0), *,
+                                centroid='isophotal', **kwargs):
         """
         Plot circular apertures for each source on a matplotlib
         `~matplotlib.axes.Axes` instance.
 
-        The aperture for each source will be centered at its
+        The aperture for each source will be centered at the position
+        selected by the ``centroid`` keyword, by default its isophotal
         `centroid` position. If a ``detection_catalog`` was input to
-        `SourceCatalog`, then its `centroid` values will be used.
+        `SourceCatalog`, then its centroid values will be used.
 
-        An aperture will not be plotted for sources where the source
+        An aperture will not be plotted for sources where the isophotal
         `centroid` position is not finite or where the source is
-        completely masked.
+        completely masked. If a ``detection_catalog`` was input to
+        `SourceCatalog`, then these are the conditions of the detection
+        catalog.
 
         Parameters
         ----------
@@ -4816,8 +6297,51 @@ class SourceCatalog:
             current `~matplotlib.axes.Axes` instance is used.
 
         origin : array_like, optional
-            The ``(x, y)`` position of the origin of the displayed
-            image.
+            The ``(x, y)`` pixel position of the ``(0, 0)`` pixel of the
+            displayed image, in the same pixel frame as the input data.
+            The aperture positions are shifted by ``-origin`` before
+            plotting, which is useful when the displayed image is a
+            cutout of a larger image. For a slice
+            ``data[y0:y1, x0:x1]``, use ``(x0, y0)``. For a
+            `~photutils.utils.CutoutImage`, use its ``xyorigin``
+            attribute. For an `~astropy.nddata.Cutout2D`, use its
+            ``origin_original`` attribute minus its ``origin_cutout``
+            attribute. It must contain two finite real numbers, which do
+            not need to be integers.
+
+        centroid : {'isophotal', 'windowed', 'quadratic', 'adaptive'}, optional
+            The centroid on which the apertures are centered:
+
+            * ``'isophotal'``: the isophotal `centroid` (default).
+
+            * ``'windowed'``: the windowed centroid (`centroid_win`).
+              It is usually more accurate than the isophotal
+              centroid, in particular for small apertures on blended
+              sources. Its first use also computes the Kron
+              photometry, which the windowed centroid requires.
+
+            * ``'quadratic'``: the quadratic centroid
+              (`centroid_quad`). It is fit to the 3x3 pixel box
+              centered on the peak pixel, so it does not suit
+              extended sources.
+
+            * ``'adaptive'``: the adaptive moments centroid
+              (`centroid_adaptive`). Like the windowed centroid, it
+              is usually more accurate than the isophotal centroid.
+              Its first use also computes the adaptive moments fit.
+
+            With ``aperture_mask_method='none'``, the windowed and
+            adaptive centroids of a blended source can move onto a
+            neighboring source.
+
+            The isophotal centroid is used for a source whose
+            selected centroid is not finite or fell back to the
+            isophotal centroid (see `centroid_win_fallback`,
+            `centroid_quad_fallback`, and `adaptive_status`). If a
+            ``detection_catalog`` was input, the centroids are those
+            of the detection catalog. The Kron aperture and
+            `flux_radius` are always centered on the isophotal
+            centroid.
 
         **kwargs : dict, optional
             Any keyword arguments accepted by
@@ -4830,22 +6354,25 @@ class SourceCatalog:
             The matplotlib patch for each plotted aperture. The patches
             can be used, for example, when adding a plot legend.
         """
-        apertures = self._make_circular_apertures(radius)
+        origin = validate_origin(origin)
+        apertures = self._make_circular_apertures(radius, centroid=centroid)
         patches = []
         for aperture in apertures:
             if aperture is not None:
-                aperture.plot(ax=ax, origin=origin, **kwargs)
-                patches.append(aperture._to_patch(origin=origin, **kwargs))
+                patches.extend(aperture.plot(ax=ax, origin=origin, **kwargs))
         return self._make_scalar(patches)
 
     @deprecated_positional_kwargs(since='3.0', until='4.0')
-    def circular_photometry(self, radius, name=None, overwrite=False):
+    def circular_photometry(self, radius, name=None, overwrite=False, *,
+                            centroid='isophotal',
+                            aperture_mask_method=None):
         """
         Perform circular aperture photometry for each source.
 
-        The circular aperture for each source will be centered at its
-        `centroid` position. If a ``detection_catalog`` was input to
-        `SourceCatalog`, then its `centroid` values will be used.
+        The circular aperture for each source will be centered at the
+        position selected by the ``centroid`` keyword, by default its
+        isophotal `centroid` position. If a ``detection_catalog`` was
+        input to `SourceCatalog`, then its centroid values will be used.
 
         See the `SourceCatalog` ``aperture_mask_method`` keyword for
         options to mask neighboring sources.
@@ -4867,21 +6394,68 @@ class SourceCatalog:
             If True, overwrite the attributes ``[name]_flux`` and
             ``[name]_flux_err`` if they exist.
 
+        centroid : {'isophotal', 'windowed', 'quadratic', 'adaptive'}, optional
+            The centroid on which the apertures are centered:
+
+            * ``'isophotal'``: the isophotal `centroid` (default).
+
+            * ``'windowed'``: the windowed centroid (`centroid_win`).
+              It is usually more accurate than the isophotal
+              centroid, in particular for small apertures on blended
+              sources. Its first use also computes the Kron
+              photometry, which the windowed centroid requires.
+
+            * ``'quadratic'``: the quadratic centroid
+              (`centroid_quad`). It is fit to the 3x3 pixel box
+              centered on the peak pixel, so it does not suit
+              extended sources.
+
+            * ``'adaptive'``: the adaptive moments centroid
+              (`centroid_adaptive`). Like the windowed centroid, it
+              is usually more accurate than the isophotal centroid.
+              Its first use also computes the adaptive moments fit.
+
+            With ``aperture_mask_method='none'``, the windowed and
+            adaptive centroids of a blended source can move onto a
+            neighboring source.
+
+            The isophotal centroid is used for a source whose
+            selected centroid is not finite or fell back to the
+            isophotal centroid (see `centroid_win_fallback`,
+            `centroid_quad_fallback`, and `adaptive_status`). If a
+            ``detection_catalog`` was input, the centroids are those
+            of the detection catalog. The Kron aperture and
+            `flux_radius` are always centered on the isophotal
+            centroid.
+
+        aperture_mask_method : {'correct', 'mask', 'none'} or `None`, \
+                optional
+            The method used to handle neighboring sources in this
+            photometry (see the `SourceCatalog` ``aperture_mask_method``
+            keyword for the options). If `None`, the catalog's
+            ``aperture_mask_method`` is used. Only the pixels summed
+            in the apertures are affected. The windowed and adaptive
+            centroids are always those measured with the catalog's
+            ``aperture_mask_method``.
+
         Returns
         -------
         flux, flux_err : float, `~numpy.ndarray`, or \
                          `~astropy.units.Quantity`
             The aperture fluxes and flux errors, in the units of the
-            input ``data``. NaN will be returned where the aperture is
-            `None` (e.g., where the source `centroid` position is not
-            finite or the source is completely masked). If ``error``
-            was not input, then the flux errors are NaN.
+            input ``data``. NaN will be returned where the isophotal
+            `centroid` position is not finite or where the source is
+            completely masked in this catalog. If ``error`` was not
+            input, then the flux errors are NaN.
         """
-        if radius <= 0:
-            msg = 'radius must be > 0'
-            raise ValueError(msg)
+        validate_number(radius, 'radius')
 
-        flux, flux_err = self._calc_circular_photometry(radius)
+        if aperture_mask_method is not None:
+            self._validate_aperture_mask_method(aperture_mask_method)
+
+        flux, flux_err = self._calc_circular_photometry(
+            radius, centroid=centroid,
+            aperture_mask_method=aperture_mask_method)
 
         if self._data_unit is not None:
             flux <<= self._data_unit
@@ -4900,13 +6474,12 @@ class SourceCatalog:
 
         return flux, flux_err
 
-    def _make_elliptical_apertures(self, *, scale, min_circ_radius):
+    def _make_elliptical_apertures(self, *, xcen, ycen, semimajor,
+                                   semiminor, theta, scale,
+                                   min_circ_radius, skip):
         """
-        Return a list of elliptical apertures based on the scaled
-        isophotal shape of the sources.
-
-        If a ``detection_catalog`` was input to `SourceCatalog`, then
-        its source `centroid` and shape parameters will be used.
+        Return a list of elliptical apertures from the scaled shape
+        parameters of the sources.
 
         If the scaled axes of a source are zero (its ``scale`` is zero
         due to a minimum circular radius set in ``kron_params``) then
@@ -4915,6 +6488,15 @@ class SourceCatalog:
 
         Parameters
         ----------
+        xcen, ycen : 1D `~numpy.ndarray`
+            The ``x`` and ``y`` aperture centers in pixels.
+
+        semimajor, semiminor : 1D `~numpy.ndarray`
+            The unscaled semimajor and semiminor axes in pixels.
+
+        theta : 1D `~numpy.ndarray`
+            The orientation of the semimajor axis in radians.
+
         scale : float or `~numpy.ndarray`
             The scale factor to apply to the ellipse major and minor
             axes. A `~numpy.ndarray` input must be a 1D array of length
@@ -4926,24 +6508,31 @@ class SourceCatalog:
             axes are zero only for a positive minimum circular radius,
             so a value of zero never makes an aperture.
 
+        skip : 1D bool `~numpy.ndarray` or `None`
+            `True` for the sources that get no aperture (e.g., the
+            sources that are completely masked). If `None`, no sources
+            are skipped.
+
         Returns
         -------
         result : list of `~photutils.aperture.PixelAperture`
             A list of `~photutils.aperture.EllipticalAperture` or
             `~photutils.aperture.CircularAperture` instances. The
-            aperture will be `None` where the source `centroid`
-            position or scaled elliptical shape parameters are not
-            finite or where the source is completely masked.
+            aperture will be `None` where the aperture center or scaled
+            elliptical shape parameters are not finite or where
+            ``skip`` is `True`.
         """
-        xcen = np.atleast_1d(self.x_centroid)
-        ycen = np.atleast_1d(self.y_centroid)
-        major_size = np.atleast_1d(self.semimajor_axis.value) * scale
-        minor_size = np.atleast_1d(self.semiminor_axis.value) * scale
-        theta = np.atleast_1d(self.orientation.to_value(u.radian))
+        xcen = np.atleast_1d(xcen)
+        ycen = np.atleast_1d(ycen)
+        major_size = np.atleast_1d(semimajor) * scale
+        minor_size = np.atleast_1d(semiminor) * scale
+        theta = np.atleast_1d(theta)
+        if skip is None:
+            skip = np.zeros(len(xcen), dtype=bool)
 
         aperture = []
         for values in zip(xcen, ycen, major_size, minor_size, theta,
-                          self._all_masked, strict=True):
+                          skip, strict=True):
             if values[-1] or np.any(~np.isfinite(values[:-1])):
                 aperture.append(None)
                 continue
@@ -5180,13 +6769,24 @@ class SourceCatalog:
     def _make_kron_apertures(self, kron_params):
         """
         Make Kron apertures for each source, always returned as a list.
+
+        If a ``detection_catalog`` was input to `SourceCatalog`, the
+        apertures are made by the detection catalog, so that they do
+        not depend on the mask of this catalog.
         """
+        if self._detection_catalog is not None:
+            return self._detection_catalog._make_kron_apertures(kron_params)
+
         # NOTE: if kron_radius = NaN, scale = NaN and kron_aperture = None
         kron_radius = self._calc_kron_radius(kron_params)
         scale = kron_radius.value * kron_params[0]
         min_circ_radius = kron_params[2] if len(kron_params) == 3 else 0.0
         return self._make_elliptical_apertures(
-            scale=scale, min_circ_radius=min_circ_radius)
+            xcen=self.x_centroid, ycen=self.y_centroid,
+            semimajor=self.semimajor_axis.value,
+            semiminor=self.semiminor_axis.value,
+            theta=self.orientation.to_value(u.radian), scale=scale,
+            min_circ_radius=min_circ_radius, skip=self._all_masked)
 
     @cached_property
     @use_detcat
@@ -5203,6 +6803,10 @@ class SourceCatalog:
         `semiminor_axis`) is less than or equal to the minimum circular
         radius (``kron_params[2]``), then the Kron aperture will be a
         circle with this minimum radius.
+
+        The Kron aperture is always centered on the isophotal
+        `centroid`, which is measured from the same pixels as its shape
+        parameters.
 
         The aperture will be `None` where the source `centroid`
         position, elliptical shape parameters, or `kron_radius` are not
@@ -5222,8 +6826,9 @@ class SourceCatalog:
         Make Kron apertures for each source.
 
         The aperture for each source will be centered at its
-        `centroid` position. If a ``detection_catalog`` was input to
-        `SourceCatalog`, then its `centroid` values will be used.
+        isophotal `centroid` position. If a ``detection_catalog`` was
+        input to `SourceCatalog`, then its `centroid` values will be
+        used.
 
         Note that changing ``kron_params`` from the values
         input into `SourceCatalog` does not change the Kron
@@ -5256,7 +6861,9 @@ class SourceCatalog:
             `~photutils.aperture.CircularAperture`, or `None`. The
             aperture will be `None` where the source `centroid`
             position, elliptical shape parameters, or `kron_radius` are
-            not finite or where the source is completely masked.
+            not finite or where the source is completely masked. If a
+            ``detection_catalog`` was input to `SourceCatalog`, then
+            these are the conditions of the detection catalog.
         """
         if kron_params is None:
             return self.kron_aperture
@@ -5271,13 +6878,15 @@ class SourceCatalog:
         `~matplotlib.axes.Axes` instance.
 
         The aperture for each source will be centered at its
-        `centroid` position. If a ``detection_catalog`` was input to
-        `SourceCatalog`, then its `centroid` values will be used.
+        isophotal `centroid` position. If a ``detection_catalog`` was
+        input to `SourceCatalog`, then its `centroid` values will be
+        used.
 
         An aperture will not be plotted for sources where the source
         `centroid` position, elliptical shape parameters, or
         `kron_radius` are not finite or where the source is completely
-        masked.
+        masked. If a ``detection_catalog`` was input to `SourceCatalog`,
+        then these are the conditions of the detection catalog.
 
         Note that changing ``kron_params`` from the values
         input into `SourceCatalog` does not change the Kron
@@ -5306,8 +6915,17 @@ class SourceCatalog:
             current `~matplotlib.axes.Axes` instance is used.
 
         origin : array_like, optional
-            The ``(x, y)`` position of the origin of the displayed
-            image.
+            The ``(x, y)`` pixel position of the ``(0, 0)`` pixel of the
+            displayed image, in the same pixel frame as the input data.
+            The aperture positions are shifted by ``-origin`` before
+            plotting, which is useful when the displayed image is a
+            cutout of a larger image. For a slice
+            ``data[y0:y1, x0:x1]``, use ``(x0, y0)``. For a
+            `~photutils.utils.CutoutImage`, use its ``xyorigin``
+            attribute. For an `~astropy.nddata.Cutout2D`, use its
+            ``origin_original`` attribute minus its ``origin_cutout``
+            attribute. It must contain two finite real numbers, which do
+            not need to be integers.
 
         **kwargs : dict, optional
             Any keyword arguments accepted by
@@ -5320,6 +6938,7 @@ class SourceCatalog:
             The matplotlib patch for each plotted aperture. The patches
             can be used, for example, when adding a plot legend.
         """
+        origin = validate_origin(origin)
         if kron_params is None:
             apertures = self._array('kron_aperture')
         else:
@@ -5329,8 +6948,7 @@ class SourceCatalog:
         patches = []
         for aperture in apertures:
             if aperture is not None:
-                aperture.plot(ax=ax, origin=origin, **kwargs)
-                patches.append(aperture._to_patch(origin=origin, **kwargs))
+                patches.extend(aperture.plot(ax=ax, origin=origin, **kwargs))
         return self._make_scalar(patches)
 
     @staticmethod
@@ -5358,7 +6976,8 @@ class SourceCatalog:
             return 0, 1
         return 0, kwargs.get('subpixels', 5)
 
-    def _calc_circular_photometry(self, radius):
+    def _calc_circular_photometry(self, radius, *, centroid='isophotal',
+                                  aperture_mask_method=None):
         """
         Calculate the flux and flux error (without units) in a circular
         aperture of the given radius centered on each source centroid.
@@ -5366,13 +6985,22 @@ class SourceCatalog:
         See the `SourceCatalog` ``aperture_mask_method`` keyword for
         options to mask neighboring sources.
 
-        If ``detection_catalog`` is input, then its `centroid` values
+        If ``detection_catalog`` is input, then its centroid values
         will be used.
 
         Parameters
         ----------
         radius : float
             The radius of the circle in pixels.
+
+        centroid : {'isophotal', 'windowed', 'quadratic', 'adaptive'}, optional
+            The centroid on which the apertures are centered (see
+            ``_aperture_centers``).
+
+        aperture_mask_method : {'correct', 'mask', 'none'} or `None`, \
+                optional
+            The method used to handle neighboring sources. If `None`,
+            the catalog's ``aperture_mask_method`` is used.
 
         Returns
         -------
@@ -5382,8 +7010,7 @@ class SourceCatalog:
             aperture does not overlap the data or has no contributing
             pixels, or the aperture is unreasonably large.
         """
-        xcen = np.atleast_1d(self.x_centroid).astype(float)
-        ycen = np.atleast_1d(self.y_centroid).astype(float)
+        xcen, ycen = self._aperture_centers(centroid).T
         n_src = len(xcen)
         flux = np.full(n_src, np.nan)
         flux_err = np.full(n_src, np.nan)
@@ -5405,8 +7032,10 @@ class SourceCatalog:
         if idx.size == 0:
             return flux, flux_err
 
+        if aperture_mask_method is None:
+            aperture_mask_method = self.aperture_mask_method
         arrays = self._get_batch_arrays()
-        seg_code = SEG_METHOD_CODES[self.aperture_mask_method]
+        seg_code = SEG_METHOD_CODES[aperture_mask_method]
         seg_arr = None
         seg_labels = None
         if seg_code != 0:
@@ -5503,7 +7132,8 @@ class SourceCatalog:
         circular = defined & (major == 0) & (minor == 0)
         return xcen, ycen, major, minor, theta, circular, defined
 
-    def _calc_kron_photometry(self, *, kron_params=None):
+    def _calc_kron_photometry(self, *, kron_params=None,
+                              aperture_mask_method=None):
         """
         Calculate the flux and flux error in the Kron aperture (without
         units).
@@ -5524,6 +7154,13 @@ class SourceCatalog:
         kron_params : tuple or `None`, optional
             The Kron parameters. If `None`, the apertures are those
             of `kron_aperture` (from the detection catalog, if input).
+
+        aperture_mask_method : {'correct', 'mask', 'none'} or `None`, \
+                optional
+            The method used to handle neighboring sources in the
+            photometry. If `None`, the catalog's
+            ``aperture_mask_method`` is used. The Kron radius is always
+            that of the catalog's ``aperture_mask_method``.
 
         Returns
         -------
@@ -5582,8 +7219,10 @@ class SourceCatalog:
         ell_params = np.column_stack((major, minor, theta))[ell_idx]
         positions = np.column_stack((xcen, ycen)).astype(float)
 
+        if aperture_mask_method is None:
+            aperture_mask_method = self.aperture_mask_method
         arrays = self._get_batch_arrays()
-        seg_code = SEG_METHOD_CODES[self.aperture_mask_method]
+        seg_code = SEG_METHOD_CODES[aperture_mask_method]
         seg_arr = arrays['segm'] if seg_code != 0 else None
         labels_arr = self._batch_labels()
         local_bkg = np.ascontiguousarray(self._local_background,
@@ -5655,7 +7294,8 @@ class SourceCatalog:
         return flux, flux_err, kron_flags
 
     @deprecated_positional_kwargs(since='3.0', until='4.0')
-    def kron_photometry(self, kron_params, name=None, overwrite=False):
+    def kron_photometry(self, kron_params, name=None, overwrite=False, *,
+                        aperture_mask_method=None):
         """
         Perform photometry for each source using an elliptical Kron
         aperture.
@@ -5663,6 +7303,9 @@ class SourceCatalog:
         This method can be used to calculate the Kron photometry using
         alternate ``kron_params`` (e.g., different scalings of the Kron
         radius).
+
+        The Kron apertures are always centered on the isophotal
+        `centroid` (see `kron_aperture`).
 
         See the `SourceCatalog` ``aperture_mask_method`` keyword for
         options to mask neighboring sources.
@@ -5692,6 +7335,19 @@ class SourceCatalog:
             If True, overwrite the attributes ``[name]_flux`` and
             ``[name]_flux_err`` if they exist.
 
+        aperture_mask_method : {'correct', 'mask', 'none'} or `None`, \
+                optional
+            The method used to handle neighboring sources in this
+            photometry (see the `SourceCatalog` ``aperture_mask_method``
+            keyword for the options). If `None`, the catalog's
+            ``aperture_mask_method`` is used. Only the pixels summed in
+            the Kron apertures are affected. The Kron apertures, and
+            the Kron radius that sets their size, are always those
+            measured with the catalog's ``aperture_mask_method``.
+            For example, the difference between the ``'none'`` flux
+            and `kron_flux` estimates the flux from neighboring
+            sources within the same apertures.
+
         Returns
         -------
         flux, flux_err : float, `~numpy.ndarray`, or \
@@ -5705,8 +7361,12 @@ class SourceCatalog:
             pixels within the data. If ``error`` was not input, then
             the flux errors are NaN.
         """
+        if aperture_mask_method is not None:
+            self._validate_aperture_mask_method(aperture_mask_method)
+
         kron_flux, kron_flux_err, _ = self._calc_kron_photometry(
-            kron_params=kron_params)
+            kron_params=kron_params,
+            aperture_mask_method=aperture_mask_method)
         if self._data_unit is not None:
             kron_flux <<= self._data_unit
             kron_flux_err <<= self._data_unit
@@ -5879,10 +7539,11 @@ class SourceCatalog:
 
         The radius is measured in the ``data`` of this catalog, after
         subtracting its local background, in circular apertures centered
-        on the source `centroid`. It encloses the given fraction of the
-        `kron_flux` of this catalog. The largest radius that is searched
-        is the semimajor axis of the Kron aperture (or its radius for a
-        circular Kron aperture).
+        on the isophotal `centroid` (also when `circular_photometry` is
+        called with another ``centroid``). It encloses the given
+        fraction of the `kron_flux` of this catalog. The largest radius
+        that is searched is the semimajor axis of the Kron aperture (or
+        its radius for a circular Kron aperture).
 
         If a ``detection_catalog`` was input to `SourceCatalog`, the
         radius is still measured in the ``data`` of this catalog, with
@@ -5915,9 +7576,7 @@ class SourceCatalog:
             single-source catalog. NaN is returned where no solution
             was found or where the Kron flux is zero or nonfinite.
         """
-        if fraction <= 0 or fraction > 1:
-            msg = 'fraction must be > 0 and <= 1'
-            raise ValueError(msg)
+        validate_number(fraction, 'fraction', maximum=1)
 
         # Return cached result if available
         if fraction in self._flux_radius_cache:
@@ -5987,24 +7646,28 @@ class SourceCatalog:
                   or list of `~photutils.utils.CutoutImage`
             The `~photutils.utils.CutoutImage` for each source. The
             cutout will be `None` where the source `centroid` position
-            is not finite or where the source is completely masked.
+            is not finite or where the source is completely masked. If
+            a ``detection_catalog`` was input to `SourceCatalog`, then
+            these are the conditions of the detection catalog.
         """
         if array is None:
             array = self._data
-        elif array.shape != self._data.shape:
-            msg = 'array must have the same shape as data'
-            raise ValueError(msg)
+        else:
+            array = validate_array(array, 'array', shape=self._data.shape)
 
-        if mode not in ('partial', 'trim'):
-            msg = "mode must be 'partial' or 'trim'"
-            raise ValueError(msg)
+        validate_choice(mode, 'mode', ('partial', 'trim'))
+
+        # The centroids are those of the detection catalog, if input, so
+        # its mask defines the completely masked sources
+        detcat = self._detection_catalog
+        all_masked = (self if detcat is None else detcat)._all_masked
 
         cutouts = []
-        for (xcen, ycen, all_masked) in zip(np.atleast_1d(self.x_centroid),
-                                            np.atleast_1d(self.y_centroid),
-                                            self._all_masked, strict=True):
+        for (xcen, ycen, all_masked_) in zip(np.atleast_1d(self.x_centroid),
+                                             np.atleast_1d(self.y_centroid),
+                                             all_masked, strict=True):
 
-            if all_masked or np.any(~np.isfinite((xcen, ycen))):
+            if all_masked_ or np.any(~np.isfinite((xcen, ycen))):
                 cutouts.append(None)
                 continue
 
@@ -6014,13 +7677,17 @@ class SourceCatalog:
         return self._make_scalar(cutouts)
 
 
+# Subclasses get their names from __init_subclass__
+SourceCatalog._cached_properties = get_cached_property_names(SourceCatalog)
+
+
 def __getattr__(name):
     # DEFAULT_COLUMNS is a deprecated public name for the 3.0 default
     # to_table() columns, which did not include the flags column.
     if name == 'DEFAULT_COLUMNS':
-        msg = ('DEFAULT_COLUMNS is deprecated and will be removed in '
-               'version 4.0. Use the SourceCatalog.default_columns attribute '
-               'instead.')
+        msg = ('DEFAULT_COLUMNS was deprecated in version 3.1 and will be '
+               'removed in version 4.0. Use the '
+               'SourceCatalog.default_columns attribute instead.')
         warnings.warn(msg, PhotutilsDeprecationWarning, stacklevel=2)
         return ['label', 'x_centroid', 'y_centroid', 'sky_centroid',
                 'bbox_xmin', 'bbox_xmax', 'bbox_ymin', 'bbox_ymax', 'area',

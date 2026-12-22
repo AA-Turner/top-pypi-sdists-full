@@ -21,6 +21,8 @@ from astropy.utils.exceptions import AstropyUserWarning
 
 from photutils.aperture._segmentation import (SEG_METHOD_CODES,
                                               batch_segmentation_image)
+from photutils.utils._validation import validate_choice, validate_int
+from photutils.utils._wcs_helpers import ignore_invalid_wcs
 
 __all__ = []
 
@@ -30,14 +32,15 @@ __all__ = []
 SCALAR_COLLAPSE_TYPES = (np.ndarray, SkyCoord, list, tuple)
 
 
-def unpack_nddata(data, error, mask, wcs):
+def unpack_nddata(data, error, mask, wcs, *, wcs_required=True):
     """
     Extract the data, error, mask, and WCS from a
     `~astropy.nddata.NDData` object.
 
     A warning is emitted for each of the ``error``, ``mask``, and
     ``wcs`` keywords that was also input directly, because the
-    `~astropy.nddata.NDData` attributes take precedence.
+    `~astropy.nddata.NDData` attributes take precedence. The NDData
+    WCS is checked in the same way as a ``wcs`` keyword.
 
     Parameters
     ----------
@@ -47,6 +50,12 @@ def unpack_nddata(data, error, mask, wcs):
     error, mask, wcs : object
         The values input directly by the user. These are ignored and
         are used only to emit the warnings.
+
+    wcs_required : bool, optional
+        Whether the NDData WCS is needed for the results. If `True`,
+        an NDData WCS that is not a two-dimensional celestial WCS
+        raises an error. If `False`, it emits a deprecation warning
+        and is ignored.
 
     Returns
     -------
@@ -62,7 +71,7 @@ def unpack_nddata(data, error, mask, wcs):
         The NDData mask.
 
     wcs : WCS object or `None`
-        The NDData WCS.
+        The NDData WCS, or `None` if it is invalid and not required.
     """
     nddata_attr = {'error': error, 'mask': mask, 'wcs': wcs}
     for key, value in nddata_attr.items():
@@ -72,7 +81,8 @@ def unpack_nddata(data, error, mask, wcs):
             warnings.warn(msg, AstropyUserWarning)
 
     mask = data.mask
-    wcs = data.wcs
+    # Remove wcs_required in 4.0, and always validate the wcs
+    wcs = ignore_invalid_wcs(data.wcs, required=wcs_required)
 
     error = None
     if isinstance(data.uncertainty, StdDevUncertainty):
@@ -89,42 +99,41 @@ def unpack_nddata(data, error, mask, wcs):
     return data, error, mask, wcs
 
 
-def validate_array(array, name, *, ndim=2, shape=None):
+# Remove in 4.0
+def is_sky_aperture(apertures):
     """
-    Validate the dimensionality and shape of an input array.
+    Determine whether an aperture or region is defined in sky
+    coordinates.
 
     Parameters
     ----------
-    array : array_like or `None`
-        The array to validate. `None` is returned unchanged. For a
-        mask, `numpy.ma.nomask` is converted to `None`.
-
-    name : str
-        The name of the array, used in the error messages.
-
-    ndim : int, optional
-        The required number of dimensions.
-
-    shape : tuple of int or `None`, optional
-        The required shape. If `None`, the shape is not checked.
+    apertures : `Aperture`, `~regions.Region`, or list
+        The aperture or region, or a list of them. For a list, the
+        first element is checked.
 
     Returns
     -------
-    array : `~numpy.ndarray` or `None`
-        The input array as an ndarray (subclasses are preserved), or
-        `None`.
+    result : bool
+        Whether the aperture or region is a
+        `~photutils.aperture.SkyAperture` or a `~regions.SkyRegion`.
     """
-    if name == 'mask' and array is np.ma.nomask:
-        array = None
-    if array is not None:
-        array = np.asanyarray(array)
-        if array.ndim != ndim:
-            msg = f'{name} must be a {ndim}D array'
-            raise ValueError(msg)
-        if shape is not None and array.shape != shape:
-            msg = f'data and {name} must have the same shape'
-            raise ValueError(msg)
-    return array
+    # Imported here because photutils.aperture.core imports this
+    # module
+    from photutils.aperture.core import Aperture, SkyAperture
+
+    if isinstance(apertures, (list, tuple, np.ndarray)):
+        if len(apertures) == 0:
+            return False
+        apertures = apertures[0]
+    if isinstance(apertures, Aperture):
+        return isinstance(apertures, SkyAperture)
+
+    try:
+        # regions is an optional dependency
+        from regions import SkyRegion
+    except ImportError:
+        return False
+    return isinstance(apertures, SkyRegion)
 
 
 def collapse_scalar_value(value):
@@ -174,18 +183,10 @@ def validate_mask_method(method, subpixels, *, method_name='mask method'):
         ``'subpixel'``, or if ``subpixels`` is not a strictly positive
         integer when ``method='subpixel'``.
     """
-    if method not in ('center', 'subpixel', 'exact'):
-        msg = f'Invalid {method_name}: {method!r}'
-        raise ValueError(msg)
+    validate_choice(method, method_name, ('center', 'subpixel', 'exact'))
 
-    # bool is a subclass of int, so it is rejected explicitly to
-    # prevent subpixels=True from being silently used as 1
-    if ((method == 'subpixel')
-            and (isinstance(subpixels, bool)
-                 or not isinstance(subpixels, (int, np.integer))
-                 or subpixels <= 0)):
-        msg = 'subpixels must be a strictly positive integer'
-        raise ValueError(msg)
+    if method == 'subpixel':
+        validate_int(subpixels, 'subpixels')
 
 
 def batch_array_supported(array):

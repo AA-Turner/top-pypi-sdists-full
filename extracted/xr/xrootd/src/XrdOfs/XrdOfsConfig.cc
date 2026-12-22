@@ -202,7 +202,11 @@ int XrdOfs::Configure(XrdSysError &Eroute, XrdOucEnv *EnvInfo) {
 
 // Establish the network interface that the caller must provide
 //
-   if (!EnvInfo || !(myIF = (XrdNetIF *)EnvInfo->GetPtr("XrdNetIF*")))
+   if (!EnvInfo)
+      {Eroute.Emsg("Config", "Environment undefined; unable to configure.");
+       return 1;
+      }
+   if (!(myIF = (XrdNetIF *)EnvInfo->GetPtr("XrdNetIF*")))
       {Eroute.Emsg("Finder", "Network i/f undefined; unable to self-locate.");
        NoGo = 1;
       }
@@ -1836,7 +1840,7 @@ int XrdOfs::xrole(XrdOucStream &Config, XrdSysError &Eroute)
                                          [require {all|client|dest} <auth>[+]]
                                          [restrict <path>]
                                          [streams <num>[,<max>]]
-                                         [echo] [scan {stderr | stdout}]
+                                         [echo] [scan {all | stderr | stdout}]
                                          [autorm] [pgm <path> [parms]]
                                          [fcreds  [?]<auth> =<evar>]
                                          [fcpath <path>] [oids]
@@ -1860,12 +1864,14 @@ int XrdOfs::xrole(XrdOucStream &Config, XrdSysError &Eroute)
                      use the specified authentication protocol. Additional
                      require statements may be specified to add additional
                      valid authentication mechanisms. If the <auth> is suffixed
-                     by a plus, then the request must also be encrypted using
-                     the authentication's session key.
+                     by a plus, then the request must also be encrypted, thus
+                     the connection must use TLS.
              echo    echo the pgm's output to the log.
              autorm  Remove file when copy fails.
-             scan    scan fr error messages either in stderr or stdout. The
-                     default is to scan both.
+             scan    scan for error messages in stderr, in stdout, or in both
+                     (all). The default is all. xrdcp writes its error
+                     messages and the IP stack for the TPC monitoring to
+                     stderr, thus with stdout the server gets neither.
              pgm     specifies the transfer command with optional paramaters.
                      It must be the last parameter on the line.
              fcreds  Forward destination credentials for protocol <auth>. The
@@ -1890,17 +1896,24 @@ int XrdOfs::xtpc(XrdOucStream &Config, XrdSysError &Eroute)
    XrdOfsTPCConfig &Parms = XrdOfsTPCParms::Cfg;
    *pgm = 0;
    int  reqType;
-   bool rdrok = true;
+   bool rdrok = true, afterAllow = false;
 
    while((val =  Config.GetWord()))
-        {if (!strcmp(val, "redirect"))
+        {const bool wasAllow = afterAllow;
+         afterAllow = false;
+         if (!strcmp(val, "redirect"))
             {if (rdrok) return xtpcr(Config, Eroute);
              Eroute.Emsg("Config", "tpc redirect must be seprately specified.");
              return 1;
             }
          rdrok = false;
          if (!strcmp(val, "allow"))
-            {if (!xtpcal(Config, Eroute)) return 1;
+            {const int rc = xtpcal(Config, Eroute);
+             if (!rc) return 1;
+             // At the end of the line, another GetWord() reads the next line
+             //
+             if (rc == 1) break;
+             afterAllow = true;
              continue;
             }
          if (!strcmp(val, "cksum"))
@@ -1913,9 +1926,9 @@ int XrdOfs::xtpc(XrdOucStream &Config, XrdSysError &Eroute)
          if (!strcmp(val, "scan"))
             {if (!(val = Config.GetWord()))
                 {Eroute.Emsg("Config","scan type not specified"); return 1;}
-                  if (strcmp(val, "stderr")) Parms.errMon = -2;
-             else if (strcmp(val, "stdout")) Parms.errMon = -1;
-             else if (strcmp(val, "all"   )) Parms.errMon =  0;
+                  if (!strcmp(val, "stderr")) Parms.errMon = -2;
+             else if (!strcmp(val, "stdout")) Parms.errMon = -1;
+             else if (!strcmp(val, "all"   )) Parms.errMon = -3;
              else {Eroute.Emsg("Config","invalid scan type -",val); return 1;}
              continue;
             }
@@ -1939,7 +1952,6 @@ int XrdOfs::xtpc(XrdOucStream &Config, XrdSysError &Eroute)
              else if (!strcmp(val, "client")) reqType = XrdOfsTPC::reqORG;
              else if (!strcmp(val, "dest"))   reqType = XrdOfsTPC::reqDST;
              else {Eroute.Emsg("Config", "invalid tpc require type -", val); return 1;}
-             break;
              if (!(val = Config.GetWord()))
                 {Eroute.Emsg("Config","tpc require auth not specified"); return 1;}
              XrdOfsTPC::Require(val, reqType);
@@ -2005,6 +2017,13 @@ int XrdOfs::xtpc(XrdOucStream &Config, XrdSysError &Eroute)
              Parms.cPath = strdup(val);
              continue;
             }
+         // An unknown word after the parameters of allow can be a misspelled
+         // parameter, and to ignore it would make the rule allow more.
+         //
+         if (wasAllow)
+            {Eroute.Emsg("Config", "invalid tpc allow parameter -", val);
+             return 1;
+            }
          Eroute.Say("Config warning: ignoring invalid tpc option '",val,"'.");
         }
 
@@ -2016,18 +2035,36 @@ int XrdOfs::xtpc(XrdOucStream &Config, XrdSysError &Eroute)
 /*                                x t p c a l                                 */
 /******************************************************************************/
 
+/* Function: xtpcal
+
+   Purpose:  Parse the parameters of the allow option of the tpc directive.
+
+   Output: 0 upon failure, 1 at the end of the line, or 2 when a word which
+           is not a parameter of allow follows. The caller reads that word as
+           the next option of the tpc directive.
+*/
+
 int XrdOfs::xtpcal(XrdOucStream &Config, XrdSysError &Eroute)
 {
    struct tpcalopts {const char *opname; char *opval;} tpopts[] =
          {{"dn", 0}, {"group", 0}, {"host", 0}, {"vo", 0}};
    int i, spec = 0, numopts = sizeof(tpopts)/sizeof(struct tpcalopts);
+   int rc = 1;
    char *val;
 
+// A word which is not a parameter of allow ends the parameters, and the
+// caller takes it as the next option of the tpc directive.
+//
    while((val =  Config.GetWord()))
         {for (i = 0; i < numopts && strcmp(tpopts[i].opname, val); i++) {}
-         if (i > numopts) {Config.RetToken(); break;}
-            {Eroute.Emsg("Config", "invalid tpc allow parameter -", val);
-             return 0;
+         if (i >= numopts)
+            {if (!spec)
+                {Eroute.Emsg("Config", "invalid tpc allow parameter -", val);
+                 return 0;
+                }
+             Config.RetToken();
+             rc = 2;
+             break;
             }
          if (!(val = Config.GetWord()))
             {Eroute.Emsg("Config","tpc allow",tpopts[i].opname,"value not specified");
@@ -2038,11 +2075,11 @@ int XrdOfs::xtpcal(XrdOucStream &Config, XrdSysError &Eroute)
          spec = 1;
         }
 
-   if (!spec) {Eroute.Emsg("Config","tpc allow parms not specified"); return 1;}
+   if (!spec) {Eroute.Emsg("Config","tpc allow parms not specified"); return 0;}
 
    XrdOfsTPC::Allow(tpopts[0].opval, tpopts[1].opval,
                     tpopts[2].opval, tpopts[3].opval);
-   return 1;
+   return rc;
 }
 
 /******************************************************************************/

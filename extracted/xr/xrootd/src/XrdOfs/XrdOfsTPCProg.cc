@@ -28,6 +28,8 @@
 /* specific prior written permission of the institution or contributor.       */
 /******************************************************************************/
 
+#include <cerrno>
+#include <csignal>
 #include <cstdio>
 #include <strings.h>
 #include <unistd.h>
@@ -116,6 +118,35 @@ int         credFile::cSeq = 0;
 }
   
 /******************************************************************************/
+/*                                C a n c e l                                 */
+/******************************************************************************/
+
+void XrdOfsTPCProg::Cancel()
+{
+// Only kill the copy program. The thread of the job reaps it in RunDone()
+// and gets its status. If this thread reaped it, RunDone() would find no
+// program and status 0, and the job would count as a success. The mutex
+// makes sure that the process ID is still the one of the program.
+//
+   XrdSysMutexHelper runMon(&runMutex);
+   canceled = true;
+   JobStream.Kill(SIGKILL);
+}
+
+/******************************************************************************/
+/*                           C l e a r C a n c e l                            */
+/******************************************************************************/
+
+void XrdOfsTPCProg::ClearCancel()
+{
+// The job calls this when it ends, with its mutex held. Thus no cancel of the
+// job can come later, and no cancel of the next job can come before.
+//
+   XrdSysMutexHelper runMon(&runMutex);
+   canceled = false;
+}
+
+/******************************************************************************/
 /*                           C o n s t r u c t o r                            */
 /******************************************************************************/
   
@@ -190,7 +221,7 @@ void XrdOfsTPCProg::Run()
    XrdXrootdTpcMon::TpcInfo monInfo;
    struct stat Stat;
    const char *clID, *at;
-   char *questSrc, *questLfn, *questDst;
+   char *questSrc, *questLfn;
    int rc;
    bool isIPv4 = false, doMon = Cfg.tpcMon != 0;
    char clBuff[592];
@@ -225,9 +256,11 @@ do{if (doMon)
           }
        monInfo.clID = clID;
 
-       if ((questDst = index(Job->Info.Dst, '?'))) *questDst = 0;
-       if (!XrdOfsOss->Stat(Job->Info.Dst, &Stat)) monInfo.fSize = Stat.st_size;
-       if (questDst) *questDst = '?';
+       // The size of the copy is the size of the destination file. Stat()
+       // takes the logical name: Info.Dst is the physical name, which the
+       // storage system would translate a second time (oss.localroot) and
+       // then not find. The opaque part of Info.Lfn is cut off above.
+       if (!XrdOfsOss->Stat(Job->Info.Lfn, &Stat)) monInfo.fSize = Stat.st_size;
        Cfg.tpcMon->Report(monInfo);
        if (questLfn) *questLfn = '?';
        if (questSrc) *questSrc = '?';
@@ -365,10 +398,16 @@ int XrdOfsTPCProg::Xeq(bool &isIPv4)
    if (Cfg.allowLocal) eVec[i++] = "XRD_RESTRICTEDALLOWLOCAL=1";
    eVec[i] = 0;
 
-// Start the job.
+// Start the job, unless the client went away before. Then Cancel() found no
+// program to kill.
 //
-   if ((rc = Prog.Run(&JobStream, Args, aNum, envArg)))
-      {strcpy(eRec, "Copy failed; unable to start job.");
+   runMutex.Lock();
+   const bool wasCanceled = canceled;
+   rc = (wasCanceled ? ECANCELED : Prog.Run(&JobStream, Args, aNum, envArg));
+   runMutex.UnLock();
+   if (rc)
+      {strcpy(eRec, (wasCanceled ? "Copy canceled before it started."
+                                 : "Copy failed; unable to start job."));
        OfsEroute.Emsg("TPC", Job->Info.Org, Job->Info.Lfn, eRec);
        return rc;
       }
@@ -389,7 +428,10 @@ int XrdOfsTPCProg::Xeq(bool &isIPv4)
 
 // The job has completed. So, we must get the ending status.
 //
-   if ((rc = Prog.RunDone(JobStream)) < 0) rc = -rc;
+   runMutex.Lock();
+   rc = Prog.RunDone(JobStream);
+   runMutex.UnLock();
+   if (rc < 0) rc = -rc;
    DEBUG(Pname <<"ended with rc=" <<rc);
 
 // Check if we should generate a message

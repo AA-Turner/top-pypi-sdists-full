@@ -74,14 +74,14 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[CrawlerBlock | Error]:
-    """Get a site's blocked-crawler selection.
+    """Deprecated: get a site's blocked-crawler selection (use getCrawlerPolicy).
 
-     A second representation of the same policy as `crawler-policy`, not a second setting: this one
-    carries just the customer-facing selection, while `crawler-policy` additionally returns the rendered
-    server rules that MCP and the hosting worker consume. `available_bots` is the catalog of blockable
-    SEO crawlers, which by construction contains no search engine — so a customer cannot de-index
-    themselves here, because Googlebot and Bingbot are not in the list to choose from. Requires
-    `sites.view`.
+     Deprecated: `crawler-policy` is the one crawler endpoint and the dashboard calls only that. A second
+    representation of the same policy as `crawler-policy`, not a second setting: this one carries just
+    the customer-facing selection, while `crawler-policy` additionally returns the rendered server rules
+    that MCP and the hosting worker consume. `available_bots` is the catalog of blockable SEO crawlers,
+    which by construction contains no search engine — so a customer cannot de-index themselves here,
+    because Googlebot and Bingbot are not in the list to choose from. Requires `sites.view`.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -111,14 +111,14 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
 ) -> CrawlerBlock | Error | None:
-    """Get a site's blocked-crawler selection.
+    """Deprecated: get a site's blocked-crawler selection (use getCrawlerPolicy).
 
-     A second representation of the same policy as `crawler-policy`, not a second setting: this one
-    carries just the customer-facing selection, while `crawler-policy` additionally returns the rendered
-    server rules that MCP and the hosting worker consume. `available_bots` is the catalog of blockable
-    SEO crawlers, which by construction contains no search engine — so a customer cannot de-index
-    themselves here, because Googlebot and Bingbot are not in the list to choose from. Requires
-    `sites.view`.
+     Deprecated: `crawler-policy` is the one crawler endpoint and the dashboard calls only that. A second
+    representation of the same policy as `crawler-policy`, not a second setting: this one carries just
+    the customer-facing selection, while `crawler-policy` additionally returns the rendered server rules
+    that MCP and the hosting worker consume. `available_bots` is the catalog of blockable SEO crawlers,
+    which by construction contains no search engine — so a customer cannot de-index themselves here,
+    because Googlebot and Bingbot are not in the list to choose from. Requires `sites.view`.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -143,14 +143,14 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[CrawlerBlock | Error]:
-    """Get a site's blocked-crawler selection.
+    """Deprecated: get a site's blocked-crawler selection (use getCrawlerPolicy).
 
-     A second representation of the same policy as `crawler-policy`, not a second setting: this one
-    carries just the customer-facing selection, while `crawler-policy` additionally returns the rendered
-    server rules that MCP and the hosting worker consume. `available_bots` is the catalog of blockable
-    SEO crawlers, which by construction contains no search engine — so a customer cannot de-index
-    themselves here, because Googlebot and Bingbot are not in the list to choose from. Requires
-    `sites.view`.
+     Deprecated: `crawler-policy` is the one crawler endpoint and the dashboard calls only that. A second
+    representation of the same policy as `crawler-policy`, not a second setting: this one carries just
+    the customer-facing selection, while `crawler-policy` additionally returns the rendered server rules
+    that MCP and the hosting worker consume. `available_bots` is the catalog of blockable SEO crawlers,
+    which by construction contains no search engine — so a customer cannot de-index themselves here,
+    because Googlebot and Bingbot are not in the list to choose from. Requires `sites.view`.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -178,14 +178,14 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
 ) -> CrawlerBlock | Error | None:
-    """Get a site's blocked-crawler selection.
+    """Deprecated: get a site's blocked-crawler selection (use getCrawlerPolicy).
 
-     A second representation of the same policy as `crawler-policy`, not a second setting: this one
-    carries just the customer-facing selection, while `crawler-policy` additionally returns the rendered
-    server rules that MCP and the hosting worker consume. `available_bots` is the catalog of blockable
-    SEO crawlers, which by construction contains no search engine — so a customer cannot de-index
-    themselves here, because Googlebot and Bingbot are not in the list to choose from. Requires
-    `sites.view`.
+     Deprecated: `crawler-policy` is the one crawler endpoint and the dashboard calls only that. A second
+    representation of the same policy as `crawler-policy`, not a second setting: this one carries just
+    the customer-facing selection, while `crawler-policy` additionally returns the rendered server rules
+    that MCP and the hosting worker consume. `available_bots` is the catalog of blockable SEO crawlers,
+    which by construction contains no search engine — so a customer cannot de-index themselves here,
+    because Googlebot and Bingbot are not in the list to choose from. Requires `sites.view`.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:

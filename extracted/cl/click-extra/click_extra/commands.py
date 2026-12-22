@@ -26,6 +26,7 @@ import importlib
 import logging
 import os
 import sys
+import weakref
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
@@ -42,7 +43,12 @@ from cloup.formatting import ensure_is_cloup_formatter
 from . import context
 from ._utils import exception_chain
 from .accessibility import ACCESSIBLE_ENVVAR, AccessibleOption
-from .color import ColorOption, NoColorOption, resolve_color_env
+from .color import (
+    ColorOption,
+    NoColorOption,
+    _scan_gnu_optional_values,
+    resolve_color_env,
+)
 from .command_doc import HelpFormatOption, ManOption, normalize_examples
 from .config import (
     ConfigOption,
@@ -65,12 +71,14 @@ from .highlight import HelpFormatter, HelpKeywords, _HelpColorsMixin, highlight
 from .logging import DebugOption, QuietOption, VerboseOption, VerbosityOption
 from .output import force_unicode_output
 from .param_tools import (
+    _CLICK_HAS_MAKE_PARSER,
     child_context,
     iter_subcommands,
     param_spellings,
+    parse_command_line,
     resolve_param_help,
 )
-from .parameters import ExtraOption
+from .parameters import ExtraOption, _lend_run_handler
 from .show_params import ShowParamsOption
 from .spinner import ProgressOption
 from .table import print_table, render_table
@@ -81,6 +89,7 @@ from .version import VersionOption
 
 TYPE_CHECKING = False
 if TYPE_CHECKING:
+    from collections import defaultdict
     from collections.abc import Callable, Generator, Mapping, Sequence
     from types import TracebackType
     from typing import Any, Final, NoReturn, Self, TypeVar
@@ -231,13 +240,48 @@ def _assign_option_groups(params: Sequence[click.Parameter]) -> None:
     for title, flags in DEFAULT_OPTION_GROUPS:
         wanted = set(flags)
         for param in params:
-            # `cloup.Option.__init__` carries no annotation, so mypy skips its
-            # body and never records the `group` attribute it binds.
+            # Only `cloup.Option.__init__` binds `group`: a plain `click.Parameter`
+            # has no such attribute.
             current = getattr(param, "group", None)
             if current is not None and not isinstance(current, ExtraOptionGroup):
                 continue
             if wanted.intersection(param_spellings(param)):
-                param.group = groups[title]  # type: ignore[attr-defined]
+                param.group = groups[title]  # ty: ignore[missing-attribute]
+
+
+_DEFAULT_PARAMS: weakref.WeakSet[click.Parameter] = weakref.WeakSet()
+"""The options {func}`default_params` built, to tell them apart from the others.
+
+Read by {func}`_drop_shadowed_defaults`. The set holds weak references, so an option
+leaves it when the command that holds the option is deleted.
+"""
+
+
+def _drop_shadowed_defaults(params: list[click.Parameter]) -> None:
+    """Remove from `params` each default option that another option names again.
+
+    An option the CLI author declares with a name of a default option replaces that
+    default option, like a `@table_format_option` on a `@command`. One shared name is
+    enough, so a declared `-v` also removes the default `-v`/`--verbose` option.
+
+    Without this, the command holds two options with one name. Its help screen lists
+    both, Click 8 warns and gives the value to the option declared last, and the
+    parser rewrite of Click 9 raises a `TypeError`.
+
+    Two options the author declares with one name are both kept, for Click to report.
+    """
+    declared = {
+        spelling
+        for param in params
+        if param not in _DEFAULT_PARAMS
+        for spelling in param_spellings(param)
+    }
+    params[:] = [
+        param
+        for param in params
+        if param not in _DEFAULT_PARAMS
+        or not declared.intersection(param_spellings(param))
+    ]
 
 
 def default_params(screen: VersionScreen | None = None) -> list[click.Option]:
@@ -345,6 +389,7 @@ def default_params(screen: VersionScreen | None = None) -> list[click.Option]:
         VersionOption(screen=screen),
     ]
     _assign_option_groups(params)
+    _DEFAULT_PARAMS.update(params)
     return params
 
 
@@ -627,7 +672,7 @@ class _WatchedContextMixin:
     ) -> click.Context:
         """Like parent's `make_context`, but watches what the run ends on."""
         return _watched_context(
-            super().make_context,  # type: ignore[misc]
+            super().make_context,  # ty: ignore[missing-attribute]
             info_name,
             args,
             parent,
@@ -635,7 +680,7 @@ class _WatchedContextMixin:
         )
 
 
-class Command(  # type: ignore[misc]
+class Command(  # ty: ignore[incompatible-method-override]
     _HelpColorsMixin, _WatchedContextMixin, cloup.Command
 ):
     """Like `cloup.command`, with sane defaults and extra help screen colorization."""
@@ -828,6 +873,8 @@ class Command(  # type: ignore[misc]
         """
         super().__init__(*args, **kwargs)
 
+        _drop_shadowed_defaults(self.params)
+
         self.report_url = report_url
 
         # Forward keyword overrides to the _HelpColorsMixin attributes.
@@ -869,7 +916,7 @@ class Command(  # type: ignore[misc]
                     # These attributes are specific to options.
                     if isinstance(param, click.Option):
                         setattr(param, setting, value)
-        self.context_settings: dict[str, Any] = default_ctx_settings
+        self.context_settings: dict[str, Any] = default_ctx_settings  # ty: ignore[incompatible-mutable-override]
 
         # Forward version template fields to the version option.
         if version_fields:
@@ -1028,7 +1075,7 @@ class Command(  # type: ignore[misc]
             aligned=self.must_align_option_groups(ctx),
         )
 
-    def main(  # type: ignore[override]
+    def main(  # ty: ignore[incompatible-method-override]
         self,
         args: Sequence[str] | None = None,
         prog_name: str | None = None,
@@ -1274,9 +1321,8 @@ class Command(  # type: ignore[misc]
         if not on_cli and not any(var in os.environ for var in envvars):
             return
 
-        parser = self.make_parser(ctx)
         try:
-            opts, _, param_order = parser.parse_args(args=args.copy())
+            opts, _, param_order = parse_command_line(self, ctx, args)
             # Accessible first: it lowers the color default the color options read.
             # Within each group, respect the relative command-line order so the last
             # of --color / --no-color wins, matching the regular loop's arbitration.
@@ -1297,13 +1343,56 @@ class Command(  # type: ignore[misc]
         `--no-color`, `--accessible` and `--theme` reach the eager help and version
         screens regardless of their position on the command line. See
         `_resolve_presentation_eagerly`.
+
+        Below Click `9.0`,
+        {meth}`~click_extra.parameters.ExtraOption.add_to_parser` gives the `root`
+        logger the handler of Click Extra, and Click `9.0` calls it no more. From
+        that release on, this method gives the handler instead, before any
+        parameter is processed, when the command carries one of the options of
+        Click Extra. It skips a bare invocation that shows the `no_args_is_help`
+        screen, as Click `8` raises that screen before it builds the parser.
         """
         original_args = args.copy()
+        if (
+            not _CLICK_HAS_MAKE_PARSER
+            and (args or not self.no_args_is_help)
+            and any(isinstance(param, ExtraOption) for param in self.params)
+        ):
+            _lend_run_handler(ctx)
         self._resolve_presentation_eagerly(ctx, args)
         try:
             return super().parse_args(ctx, args)
         except click.NoSuchOption as exc:
             _enhance_short_option_error(exc, original_args, ctx)
+
+    if not _CLICK_HAS_MAKE_PARSER:
+
+        def _scan_tokens(
+            self,
+            ctx: click.Context,
+            args: list[str],
+            tables: Any,
+            normalize: Callable[[str], str],
+            values: defaultdict[str, list[Any]],
+            param_order: list[click.Parameter],
+            rest: list[str],
+        ) -> None:
+            """Scan the tokens as Click 9 does, with the GNU rule for optional values.
+
+            A bare option that carries `_gnu_optional_value`, like `--color`, takes
+            no value from the next token. See
+            `click_extra.color._scan_gnu_optional_values`.
+            """
+            _scan_gnu_optional_values(
+                super()._scan_tokens,  # ty: ignore[missing-attribute]
+                ctx,
+                args,
+                tables,
+                normalize,
+                values,
+                param_order,
+                rest,
+            )
 
 
 def _watched_context(
@@ -1401,7 +1490,7 @@ def _enhance_short_option_error(
     raise click.NoSuchOption(original_token, possibilities=possibilities, ctx=ctx)
 
 
-class ColorizedCommand(  # type: ignore[misc]
+class ColorizedCommand(  # ty: ignore[incompatible-method-override]
     _HelpColorsMixin, _WatchedContextMixin, click.Command
 ):
     """Click Command with help colorization but no extra params.
@@ -1419,10 +1508,10 @@ class ColorizedCommand(  # type: ignore[misc]
     monkey-patching third-party CLIs (via {func}`~click_extra.cli_wrapper.patch_click`).
     """
 
-    context_class: type[cloup.Context] = Context
+    context_class: type[cloup.Context] = Context  # ty: ignore[incompatible-mutable-override]
 
 
-class ColorizedGroup(  # type: ignore[misc]
+class ColorizedGroup(  # ty: ignore[incompatible-method-override]
     _HelpColorsMixin, _WatchedContextMixin, click.Group
 ):
     """Click Group with help colorization but no extra params.
@@ -1430,7 +1519,7 @@ class ColorizedGroup(  # type: ignore[misc]
     Same as {class}`ColorizedCommand` but for groups.
     """
 
-    context_class: type[cloup.Context] = Context
+    context_class: type[cloup.Context] = Context  # ty: ignore[incompatible-mutable-override]
 
 
 class _InjectedCommand(ColorizedCommand):
@@ -1576,7 +1665,7 @@ def _make_help_command() -> HelpCommand:
     )
 
 
-class Group(Command, cloup.Group):  # type: ignore[misc]
+class Group(Command, cloup.Group):  # ty: ignore[incompatible-method-override]
     """Like `cloup.Group`, with sane defaults and extra help screen colorization."""
 
     command_class = Command
@@ -1791,7 +1880,7 @@ class Group(Command, cloup.Group):  # type: ignore[misc]
         """
         return super().group(*args, **kwargs)
 
-    def add_command(  # type: ignore[override]
+    def add_command(  # ty: ignore[incompatible-method-override]
         self,
         cmd: click.Command,
         name: str | None = None,

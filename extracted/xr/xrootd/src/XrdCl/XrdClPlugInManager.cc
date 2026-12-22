@@ -343,7 +343,7 @@ namespace XrdCl
     Status st = Utils::ProcessConfig( config, confFile );
     if( !st.IsOK() )
     {
-      log->Debug( PlugInMgrMsg, "Unable process config %s: %s",
+      log->Error( PlugInMgrMsg, "Unable to process config %s: %s",
                   confFile.c_str(), st.ToString().c_str() );
       return;
     }
@@ -398,6 +398,17 @@ namespace XrdCl
 
     if( urls.empty() )
       return;
+
+    //--------------------------------------------------------------------------
+    // Only the first plug-in for all URLs is loaded. Skip the others before
+    // the load, as the plug-in takes the settings of the file when it loads.
+    //--------------------------------------------------------------------------
+    if( url == "*" && pDefaultFactory )
+    {
+      log->Debug( PlugInMgrMsg, "There can be only one default plug-in, "
+                  "skipping %s of %s", lib.c_str(), confFile.c_str() );
+      return;
+    }
 
     std::pair<XrdOucPinLoader*, PlugInFactory *> pg;
     pg.first = 0; pg.second = 0;

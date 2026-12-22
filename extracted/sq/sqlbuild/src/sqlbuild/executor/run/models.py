@@ -8,6 +8,8 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, cast
 
+from dagnet.provider.main.runtime import ProviderContainer, _empty_provider_container
+
 from sqlbuild._native import (
     AuditPlanEntry,
     CompiledRelationLocation,
@@ -58,7 +60,6 @@ from sqlbuild.executor.run.types import (
 from sqlbuild.executor.scheduling.types import ExecutionStatus
 from sqlbuild.microbatches.models import MicrobatchScope
 from sqlbuild.microbatches.types import MicrobatchEventStore
-from sqlbuild.provider.main.runtime import ProviderContainer, _empty_provider_container
 from sqlbuild.python_nodes.models import SqlResourceRef
 
 
@@ -425,6 +426,7 @@ class RuntimeCursorSpec:
     incremental_strategy: str | None = None
     incremental_mode: str | None = None
     append_cursor_inclusive: bool = True
+    allow_partial_period: bool = True
     start_cursor_override: CursorScalar | None = None
     end_cursor_override: CursorScalar | None = None
     lookback: Duration | None = None
@@ -443,6 +445,7 @@ class RuntimeCursorSpec:
             "incremental_strategy": None,
             "incremental_mode": None,
             "append_cursor_inclusive": True,
+            "allow_partial_period": True,
             "start_cursor_override": None,
             "end_cursor_override": None,
             "lookback": None,

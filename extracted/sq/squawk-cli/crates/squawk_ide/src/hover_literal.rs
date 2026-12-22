@@ -29,8 +29,13 @@ pub(crate) fn hover_literal(literal: &ast::Literal) -> Option<LiteralHover> {
         }
         LitKind::BitString(_) => {
             let binary = literal.decoded_value()?.into_text();
-            let hex = binary_to_hex(&binary)?;
-            Some(bit_comment(&hex, &binary))
+            if !binary.bytes().all(|byte| matches!(byte, b'0' | b'1')) {
+                return None;
+            }
+            Some(match binary_to_hex(&binary) {
+                Some(hex) => bit_comment(&hex, &binary),
+                None => format!("value of literal: {}", InlineCode(&format!("b'{binary}'"))),
+            })
         }
         LitKind::HexString(_) => {
             let hex = literal.decoded_value()?.into_text();
@@ -65,7 +70,7 @@ fn integer_comment<T: fmt::Display + fmt::UpperHex + fmt::Binary>(value: T) -> S
     )
 }
 
-const NUMERIC_MAX_DISPLAY_SCALE: isize = 1000;
+const NUMERIC_MAX_DISPLAY_SCALE: usize = 1000;
 
 fn numeric_value(text: &str) -> Option<String> {
     let text = text.replace('_', "");
@@ -73,7 +78,7 @@ fn numeric_value(text: &str) -> Option<String> {
         Some((mantissa, exponent)) => (mantissa, exponent.parse::<isize>().ok()?),
         None => (text.as_str(), 0),
     };
-    if exponent.abs() > NUMERIC_MAX_DISPLAY_SCALE {
+    if exponent.unsigned_abs() > NUMERIC_MAX_DISPLAY_SCALE {
         return None;
     }
     let (int_part, frac_part) = mantissa.split_once('.').unwrap_or((mantissa, ""));
@@ -85,7 +90,9 @@ fn numeric_value(text: &str) -> Option<String> {
         return None;
     }
     let digits_len = int_part.len() + frac_part.len();
-    let point = isize::try_from(int_part.len()).ok()? + exponent;
+    let point = isize::try_from(int_part.len())
+        .ok()?
+        .checked_add(exponent)?;
     let mut value = String::with_capacity(digits_len + exponent.unsigned_abs() + 2);
     let mut digits = int_part.chars().chain(frac_part.chars());
     if point <= 0 {
@@ -136,21 +143,16 @@ impl std::fmt::Display for InlineCode<'_> {
 }
 
 fn binary_to_hex(binary: &str) -> Option<String> {
-    if !binary.bytes().all(|byte| matches!(byte, b'0' | b'1')) {
+    debug_assert!(binary.bytes().all(|byte| matches!(byte, b'0' | b'1')));
+    if !binary.len().is_multiple_of(4) {
         return None;
     }
-    let mut hex = String::with_capacity(binary.len().div_ceil(4));
-    let first = match binary.len() % 4 {
-        0 => 4,
-        len => len,
-    };
-    let mut start = 0;
-    let mut end = first.min(binary.len());
-    while start < binary.len() {
-        let digit = u32::from_str_radix(&binary[start..end], 2).ok()?;
+    let mut hex = String::with_capacity(binary.len() / 4);
+    for nibble in binary.as_bytes().chunks(4) {
+        let digit = nibble
+            .iter()
+            .fold(0, |digit, &bit| digit * 2 + u32::from(bit == b'1'));
         hex.push(char::from_digit(digit, 16)?.to_ascii_uppercase());
-        start = end;
-        end += 4;
     }
     Some(hex)
 }

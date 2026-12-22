@@ -1,8 +1,12 @@
 Metadata-Version: 2.5
 Name: cpex
-Version: 0.1.4
+Version: 0.1.5
 Summary: CPEX - ContextForge Plugin Extensibility Framework
-Project-URL: Repository, https://github.com/contextforge-org/cpex
+Project-URL: Homepage, https://ibm.github.io/cpex/
+Project-URL: Documentation, https://ibm.github.io/cpex/docs/
+Project-URL: Bug Tracker, https://github.com/IBM/cpex/issues
+Project-URL: Changelog, https://github.com/IBM/cpex/blob/0.1.x/CHANGELOG.md
+Project-URL: Repository, https://github.com/IBM/cpex
 Author-email: Fred Araujo <frederico.araujo@ibm.com>, Mihai Criveti <redacted@ibm.com>, Teryl Taylor <terylt@ibm.com>
 Maintainer-email: Fred Araujo <frederico.araujo@ibm.com>, Jonathan Springer <redacted@ibm.com>, Teryl Taylor <terylt@ibm.com>
 License-Expression: Apache-2.0
@@ -11,27 +15,32 @@ Classifier: Topic :: Scientific/Engineering :: Artificial Intelligence
 Classifier: Topic :: Software Development :: Libraries :: Application Frameworks
 Classifier: Topic :: Software Development :: Libraries :: Python Modules
 Requires-Python: >=3.11
+Requires-Dist: certifi>=2026.10.18
 Requires-Dist: fastapi>=0.133.1
 Requires-Dist: httpx2>=2.0.0
 Requires-Dist: inquirer>=3.4.1
 Requires-Dist: jinja2>=3.1.6
-Requires-Dist: mcp-types>=2.0.0
-Requires-Dist: mcp>=2.0.0
-Requires-Dist: orjson>=3.11.7
+Requires-Dist: mcp-types<3,>=2.2.0
+Requires-Dist: mcp<3,>=2.2.0
+Requires-Dist: meteorjson>=3.13.0
+Requires-Dist: opentelemetry-api>=1.45.2
 Requires-Dist: packaging>=26.0
 Requires-Dist: prometheus-client>=0.24.1
 Requires-Dist: prometheus-fastapi-instrumentator>=7.1.0
 Requires-Dist: pydantic-settings>=2.13.1
 Requires-Dist: pydantic>=2.12.5
 Requires-Dist: pygithub>=2.9.0
+Requires-Dist: pyjwt>=2.15.0
 Requires-Dist: pyyaml>=6.0.3
 Requires-Dist: rich>=14.3.3
+Requires-Dist: urllib3>=2.8.0
 Provides-Extra: all
 Requires-Dist: chardet<6,>=3.0.2; extra == 'all'
 Requires-Dist: cookiecutter>=2.6.0; extra == 'all'
 Requires-Dist: grpcio-tools>=1.70.0; extra == 'all'
 Requires-Dist: grpcio>=1.70.0; extra == 'all'
 Requires-Dist: protobuf>=5.29.0; extra == 'all'
+Requires-Dist: setuptools>=84.1.0; extra == 'all'
 Requires-Dist: typer>=0.21.2; extra == 'all'
 Provides-Extra: cli
 Requires-Dist: chardet<6,>=3.0.2; extra == 'cli'
@@ -50,6 +59,7 @@ Requires-Dist: pytest-xdist>=3.8.0; extra == 'dev'
 Requires-Dist: pytest>=8.4.2; extra == 'dev'
 Requires-Dist: radon>=6.0.1; extra == 'dev'
 Requires-Dist: ruff>=0.13.3; extra == 'dev'
+Requires-Dist: setuptools>=84.1.0; extra == 'dev'
 Requires-Dist: twine>=6.2.0; extra == 'dev'
 Requires-Dist: types-pyyaml>=6.0.0; extra == 'dev'
 Requires-Dist: vulture>=2.14; extra == 'dev'
@@ -58,22 +68,23 @@ Provides-Extra: grpc
 Requires-Dist: grpcio-tools>=1.70.0; extra == 'grpc'
 Requires-Dist: grpcio>=1.70.0; extra == 'grpc'
 Requires-Dist: protobuf>=5.29.0; extra == 'grpc'
+Requires-Dist: setuptools>=84.1.0; extra == 'grpc'
 Description-Content-Type: text/markdown
 
 <div>
-  <img alt="ContextForge Plugin Extensibility Framework (CPEX) logo" src="https://github.com/contextforge-org/cpex/blob/main/docs/images/cpex_v1.png?raw=true" height=100">
+  <img alt="ContextForge Plugin Extensibility Framework (CPEX) logo" src="https://github.com/IBM/cpex/blob/main/docs/images/cpex_v1.png?raw=true" height=100">
 </div>
 
 # CPEX — ContextForge Plugin Extensibility Framework
 
 <i>A composable enforcement framework for AI agents and toolchains.</i>
 
-[![CI](https://github.com/contextforge-org/cpex/actions/workflows/ci.yml/badge.svg)](https://github.com/contextforge-org/cpex/actions/workflows/ci.yml)
+[![CI](https://github.com/IBM/cpex/actions/workflows/ci.yml/badge.svg)](https://github.com/IBM/cpex/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
 [![Python](https://img.shields.io/badge/python-3.11%2B-blue.svg)](https://www.python.org/downloads/)
 [![PyPI](https://img.shields.io/pypi/v/cpex.svg?color=blue)](https://pypi.org/project/cpex)
 
-> [**Read the project vision**](https://contextforge-org.github.io/cpex/docs/vision/) to learn why hooks, plugins, and policy are the path to agent security.
+> [**Read the project vision**](https://ibm.github.io/cpex/docs/vision/) to learn why hooks, plugins, and policy are the path to agent security.
 
 ## What's CPEX?
 

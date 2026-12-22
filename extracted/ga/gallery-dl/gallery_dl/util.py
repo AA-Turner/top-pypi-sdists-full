@@ -63,7 +63,7 @@ def b64rencode(s):
 
 
 def b64decode(data_base64):
-    return binascii.a2b_base64(data_base64).decode()
+    return binascii.a2b_base64(data_base64 + "==").decode()
 
 
 b64rdecode = binascii.a2b_base64

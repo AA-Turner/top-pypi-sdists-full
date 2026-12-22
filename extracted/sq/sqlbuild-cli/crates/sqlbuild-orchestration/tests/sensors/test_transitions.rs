@@ -10,9 +10,8 @@ use crate::authorization::tests::location_helpers::create_location;
 use crate::control_store::tests::store_helpers::{close_test_store, open_test_store, run};
 use crate::control_store::tests::store_test_types::Backend;
 use crate::declarations::main::triggers::list_triggers::list_triggers;
-use crate::declarations::models::TriggerChange;
 use crate::runs::main::listings::list_runs::list_runs;
-use crate::runs::models::{NodeOutcome, RunOutcome};
+use crate::runs::models::NodeOutcome;
 use crate::scheduler::tests::contracts::helpers::{acquire_lease, hold_lease};
 use crate::sensors::tests::helpers::{DRAIN_TICKS, drain_sensor};
 use crate::sensors::tests::helpers::{change, finish_run, snapshot};
@@ -20,6 +19,8 @@ use crate::sensors::tests::test_types::SensorTestCase;
 use crate::snapshots::main::publication::publish_snapshot::publish_snapshot;
 use crate::store_migrations::main::migrate_store::migrate_store;
 use crate::store_recall::tests::helpers::read_recall_events;
+use dagnet_server::runs::models::RunOutcome;
+use dagnet_server::scheduler::models::TriggerChange;
 use dagnet_store::store::testing::STATEMENTS;
 
 /// Store statements one trigger's drain issues at most, measured at 1,699 and 1,675 on SQLite and PostgreSQL alike; one more statement per tick makes at least 1,835.

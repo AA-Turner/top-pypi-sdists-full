@@ -65,6 +65,12 @@ class ResumePlan:
             unknown; the checkpoints stamp it on the findings they persist
             (``FindingRecord.placement_merge_base``, #3467) as the final
             round does.
+        changed_anchors: Keys of the prior open findings whose anchored line
+            changed since the head that last placed them
+            (:func:`~lintro.ai.review.anchor_evidence.changed_anchors`,
+            #3836); only those may resolve on absence. ``None`` keeps
+            resolve-on-absence (not a pull request, or a plan built before
+            the round was narrowed).
     """
 
     classified: tuple[ClassifiedFile, ...]
@@ -75,6 +81,7 @@ class ResumePlan:
     coverage: tuple[CoverageRecord, ...] = ()
     relocations: tuple[tuple[str, str, int, str], ...] = ()
     merge_base: str = ""
+    changed_anchors: tuple[str, ...] | None = None
 
     def counts(self, *, reviewed_now: Sequence[str]) -> CoverageCounts:
         """Return counters after the provider finished *reviewed_now*."""
@@ -111,7 +118,10 @@ def plan_resume(
     diffs = split_unified_diff_by_file(unified_diff=context.unified_diff)
     hashes = hashes_for_diffs(diffs=diffs)
     eligible = review_eligible_paths(
-        changed_files=context.changed_files,
+        # Files deferred over the diff ceiling are out of the diff but still
+        # owed a review, so they stay in the denominator: deletions too,
+        # which their DIFF_BUDGET skip record keeps eligible (#3785).
+        changed_files=(*context.changed_files, *context.deferred_files),
         skipped=(*context.skipped_files, *extra_skips),
     )
     coverage = () if prior is None or force_full else prior.coverage

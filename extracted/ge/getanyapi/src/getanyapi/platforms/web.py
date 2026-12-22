@@ -378,7 +378,7 @@ class WebNamespace:
         """Scrape Markdown
 
         Scrape any URL into clean Markdown: a web page's content as LLM-ready
-        Markdown or HTML, with title and metadata.
+        Markdown or HTML, with title and metadata, or the text of a PDF.
 
         Example:
             res = client.web.scrape(formats=["markdown", "html"], onlyMainContent=False, url="https://example.com")
@@ -454,7 +454,7 @@ class AsyncWebNamespace:
         """Scrape Markdown
 
         Scrape any URL into clean Markdown: a web page's content as LLM-ready
-        Markdown or HTML, with title and metadata.
+        Markdown or HTML, with title and metadata, or the text of a PDF.
 
         Example:
             res = client.web.scrape(formats=["markdown", "html"], onlyMainContent=False, url="https://example.com")

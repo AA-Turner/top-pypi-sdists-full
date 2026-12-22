@@ -39,6 +39,8 @@ class RawAttachmentsClient:
         """
         Uploads a file as an attachment. Send either `file` or `file_url` (`file` takes precedence if both are sent); one file per request. Executable and script files are rejected. The returned `url` is a signed link; pass it in `attachment_urls` when creating issues or messages. Files up to 100 MB (104,857,600 bytes) are supported. Larger files may be rejected and should be shared using an externally hosted link. This applies to direct uploads and files fetched through file_url. Downstream delivery channels may impose smaller limits.
 
+        API tokens limited to selected actions need `write:issue` or `write:knowledge_base` to upload. Uploading does not attach the file to anything; the request that uses the URL, such as creating an issue, a message or an article, checks its own permissions.
+
         **Rate limit:** 30 requests per minute
 
         Parameters
@@ -177,6 +179,8 @@ class AsyncRawAttachmentsClient:
     ) -> AsyncHttpResponse[CreateAttachmentResponseBody]:
         """
         Uploads a file as an attachment. Send either `file` or `file_url` (`file` takes precedence if both are sent); one file per request. Executable and script files are rejected. The returned `url` is a signed link; pass it in `attachment_urls` when creating issues or messages. Files up to 100 MB (104,857,600 bytes) are supported. Larger files may be rejected and should be shared using an externally hosted link. This applies to direct uploads and files fetched through file_url. Downstream delivery channels may impose smaller limits.
+
+        API tokens limited to selected actions need `write:issue` or `write:knowledge_base` to upload. Uploading does not attach the file to anything; the request that uses the URL, such as creating an issue, a message or an article, checks its own permissions.
 
         **Rate limit:** 30 requests per minute
 

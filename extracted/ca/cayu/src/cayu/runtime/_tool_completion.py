@@ -53,8 +53,8 @@ async def load_recorded_tool_completion_policy(
     """Read values only when default finalization differs from admitted authority.
 
     The ordinary unconfigured path performs no additional store reads. A hash
-    never supplies configuration: the recorded context must authenticate its
-    complete finalization material before its policy can be reused.
+    never supplies configuration: the recorded step or admission must authenticate
+    its complete finalization material before its policy can be reused.
     An omitted checkpoint is loaded lazily; an explicit None remains an absent
     snapshot and cannot acquire authority from a later checkpoint.
     """
@@ -83,12 +83,15 @@ async def load_recorded_tool_completion_policy(
             if stage is None or stage.logical_step_id != pointer.logical_step_id:
                 raise RuntimeError("Tool completion policy lost its durable model-step evidence.")
             context = model_completion_recovery_context_from_stage(stage)
-    if (
-        context is None
-        or context.interaction_id != active.interaction_id
-        or context.execution_profile_fingerprint != execution_profile.fingerprint
-    ):
+    if context is None or context.interaction_id != active.interaction_id:
         return None
+    if context.execution_profile_fingerprint != execution_profile.fingerprint:
+        # An approval can adopt a new profile without publishing another model step.
+        # Trust only the configuration committed with that admission, not the old step.
+        from cayu.runtime._resume_configuration import recorded_admitted_configuration
+
+        configuration = recorded_admitted_configuration(checkpoint, session)
+        return None if configuration is None else configuration.tool_completion
     recorded = _available_component(
         ExecutionProfileComponentClass.FINALIZATION,
         ExecutionProfileIdentityStrength.STRUCTURAL,
@@ -100,6 +103,11 @@ async def load_recorded_tool_completion_policy(
         ),
     )
     if recorded != expected:
+        if context.execution_profile_fingerprint != execution_profile.fingerprint:
+            return None
+        # The step of an earlier profile of this interaction counts when its complete
+        # finalization is the admitted one: paused work can adopt a changed Cayu, which
+        # leaves that component as it was.
         raise RuntimeError("Tool completion policy conflicts with its admitted execution profile.")
     return context.tool_completion
 

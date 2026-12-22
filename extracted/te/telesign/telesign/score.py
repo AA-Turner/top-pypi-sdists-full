@@ -1,11 +1,11 @@
 from telesign.rest import RestClient
+from telesign.score_adapter import ScoreAdapter
 
 DETECT_HOST = "https://detect.telesign.com"
 INTELLIGENCE_RESOURCE = "/intelligence/phone"
-EMAIL_INTELLIGENCE_RESOURCE = "/intelligence/email"
 
 
-class ScoreClient(RestClient):
+class ScoreClient(ScoreAdapter, RestClient):
     """
     ScoreClient for TeleSign Intelligence Cloud.
     Supports POST /intelligence/phone endpoint(Cloud migration).
@@ -32,21 +32,3 @@ class ScoreClient(RestClient):
         params["account_lifecycle_event"] = account_lifecycle_event
 
         return self.post(INTELLIGENCE_RESOURCE, **params)
-
-    def email_intelligence(self, email_address, account_lifecycle_event, **params):
-        """
-        Obtain a risk recommendation for this email address, as well as other relevant information using Email Intelligence API.
-        Required parameters:
-          - email_address
-          - account_lifecycle_event ("create", "sign-in", "transact", "update", "delete")
-        """
-        if not email_address:
-            raise ValueError("email_address cannot be null or empty")
-
-        if not account_lifecycle_event:
-            raise ValueError("account_lifecycle_event cannot be null or empty")
-
-        params["email_address"] = email_address
-        params["account_lifecycle_event"] = account_lifecycle_event
-
-        return self.post(EMAIL_INTELLIGENCE_RESOURCE, **params)

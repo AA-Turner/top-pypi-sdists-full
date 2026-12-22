@@ -83,6 +83,12 @@ from salt.utils.versions import warn_until
 
 log = logging.getLogger(__name__)
 
+# Default upper bound in seconds for a single publish on the local event
+# bus. A wedged pull side must raise TimeoutError to the caller instead of
+# blocking its worker forever (#69824). Configurable via the master option
+# ``event_publish_timeout``.
+DEFAULT_EVENT_PUBLISH_TIMEOUT = 60
+
 
 def _event_tag_prefix(tag):
     """
@@ -509,7 +515,14 @@ class SaltEvent:
         if hasattr(self, "_connect_task"):
             task = self._connect_task
             if task and not task.done():
-                task.cancel()
+                try:
+                    task.cancel()
+                except RuntimeError:
+                    # The task's loop is already closed (e.g. a minion
+                    # destroy()'d after its io_loop was closed by a
+                    # failed reconnect). Nothing left to cancel
+                    # gracefully. See #70178.
+                    pass
             self._connect_task = None
         # The subscriber may be a SyncWrapper; call close() directly on the wrapper class
         # so its internal event loop is closed, not just the wrapped object.
@@ -575,7 +588,11 @@ class SaltEvent:
             self.cpush = False
         for task in self._publish_tasks:
             if task and not task.done():
-                task.cancel()
+                try:
+                    task.cancel()
+                except RuntimeError:
+                    # See #70178.
+                    pass
         self._publish_tasks.clear()
 
     @classmethod
@@ -622,8 +639,6 @@ class SaltEvent:
 
         :param tag: The tag to search for
         :type tag: str
-        :param tags_regex: List of re expressions to search for also
-        :type tags_regex: list[re.compile()]
         :return:
         """
         if match_func is None:
@@ -931,12 +946,15 @@ class SaltEvent:
         # running asyncio loop and could hit the nested-SyncWrapper
         # deadlock / dead-loop-cache issues it fixes.
         async_mworker = bool(self.opts.get("master_async_mworker", False))
+        publish_timeout = self.opts.get(
+            "event_publish_timeout", DEFAULT_EVENT_PUBLISH_TIMEOUT
+        )
         if not async_mworker:
             if self._run_io_loop_sync:
                 # pusher is a SyncWrapper; publish() runs synchronously.
-                self.pusher.publish(msg)
+                self.pusher.publish(msg, timeout=publish_timeout)
             else:
-                await self.pusher.publish(msg)
+                await self.pusher.publish(msg, timeout=publish_timeout)
         else:
             # ``self.pusher`` may be a ``SyncWrapper`` (constructed with
             # ``io_loop=None`` in ``AESFuncs.__init__`` etc.).  Its
@@ -961,7 +979,7 @@ class SaltEvent:
                 and underlying is not None
                 and hasattr(underlying, "publish")
             ):
-                result = underlying.publish(msg)
+                result = underlying.publish(msg, timeout=publish_timeout)
                 if inspect.isawaitable(result):
                     await result
             elif self._run_io_loop_sync:
@@ -969,9 +987,12 @@ class SaltEvent:
                 # by running it in the default executor so we don't block
                 # our own event loop.
                 loop = asyncio.get_running_loop()
-                await loop.run_in_executor(None, self.pusher.publish, msg)
+                await loop.run_in_executor(
+                    None,
+                    lambda: self.pusher.publish(msg, timeout=publish_timeout),
+                )
             else:
-                await self.pusher.publish(msg)
+                await self.pusher.publish(msg, timeout=publish_timeout)
         if cb is not None:
             warn_until(
                 3009,
@@ -1021,9 +1042,12 @@ class SaltEvent:
         ).add(1, attributes={"tag_prefix": _event_tag_prefix(tag)})
         event = self.pack(tag, data, max_size=self.opts["max_event_size"])
         msg = salt.utils.stringutils.to_bytes(event, "utf-8")
+        publish_timeout = self.opts.get(
+            "event_publish_timeout", DEFAULT_EVENT_PUBLISH_TIMEOUT
+        )
         if self._run_io_loop_sync:
             try:
-                self.pusher.publish(msg)
+                self.pusher.publish(msg, timeout=publish_timeout)
             except Exception as exc:  # pylint: disable=broad-except
                 # LTS default: pre-PR behaviour re-raises the exception
                 # (``fire_event`` returning ``False`` on connect failure but
@@ -1038,6 +1062,7 @@ class SaltEvent:
                         exc,
                         exc_info_on_loglevel=logging.DEBUG,
                     )
+                    self.close_pull()
                     raise
                 # PATCH: do NOT re-raise.  ``fire_event`` is best-effort:
                 # callers use it to publish informational events (job
@@ -1057,9 +1082,31 @@ class SaltEvent:
                     exc,
                 )
         else:
-            task = self.io_loop.create_task(self.pusher.publish(msg))
+            # The publish is scheduled as a bare task; retrieve its
+            # outcome in the done callback so a failed publish is logged
+            # here instead of surfacing as an unhandled "Task exception
+            # was never retrieved" error when the task is GC'd (issue
+            # #71064 -- e.g. ``salt-call`` in pull-only mode, where no
+            # local minion's pull IPC socket exists to publish to).
+            def _publish_done(task):
+                self._publish_tasks.discard(task)
+                # ``close_pull()`` cancels pending tasks; ``exception()``
+                # on a cancelled task re-raises ``CancelledError``.
+                if task.cancelled():
+                    return
+                exc = task.exception()
+                if exc is not None:
+                    log.warning(
+                        "Publisher send failed, dropping event tag=%s: %s",
+                        tag,
+                        exc,
+                    )
+
+            task = self.io_loop.create_task(
+                self.pusher.publish(msg, timeout=publish_timeout)
+            )
             self._publish_tasks.add(task)
-            task.add_done_callback(self._publish_tasks.discard)
+            task.add_done_callback(_publish_done)
         return True
 
     def fire_master(self, data, tag, timeout=1000):
@@ -1106,6 +1153,10 @@ class SaltEvent:
             retcode = load["retcode"]
 
         if not isinstance(ret, dict):
+            # A malformed / stringified return payload from a minion (e.g. an
+            # error string that never got wrapped in the state-return
+            # per-decl dict); ``ret.items()`` would raise. Log and skip so a
+            # single bad return doesn't break the master event loop.
             log.error(
                 "Event with bad payload received from '%s': %s",
                 load.get("id", "UNKNOWN"),
@@ -1443,15 +1494,16 @@ class EventReturn(salt.utils.process.SignalHandlingProcess):
 
         Returns True if event should be stored, else False.
 
-        Any event that has a "__peer_id" id key defined are denied outright
-        because they did not originate from this master in a clustered
+        Any event whose data has a "__peer_id" key defined is denied outright
+        because it did not originate from this master in a clustered
         configuration.
 
         If no allow or deny lists are given the event is allowed. Otherwise the
         event's tag will be checked against the allow list. Then the deny list.
         """
 
-        if "__peer_id" in event:
+        data = event.get("data")
+        if isinstance(data, MutableMapping) and "__peer_id" in data:
             return False
 
         if allow is None:

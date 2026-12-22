@@ -588,12 +588,14 @@ namespace
 
         pCtx->UpdateStatus( *status );
 
-        if( status->IsOK() )
-        {
-          // get the response
-          DirectoryList *dirList = 0;
+        DirectoryList *dirList = nullptr;
+        if( status->IsOK() && response )
           response->Get( dirList );
+        if( status->IsOK() && !dirList )
+          pCtx->UpdateStatus( XRootDStatus( stError, errInvalidResponse ) );
 
+        if( dirList )
+        {
           std::string parent = pCtx->dirList->GetParentName();
 
           DirectoryList::Iterator itr;
@@ -887,7 +889,8 @@ namespace XrdCl
       //------------------------------------------------------------------------
       AssignLBHandler( std::shared_ptr<FileSystemData> &fs,
                        ResponseHandler                 *userHandler ):
-        pFS(fs), pUserHandler(userHandler) {}
+        pFS(fs), pUserHandler(userHandler),
+        pIsSync( dynamic_cast<SyncResponseHandler*>( userHandler ) ) {}
 
       virtual ~AssignLBHandler() {}
 
@@ -901,6 +904,7 @@ namespace XrdCl
     private:
       std::shared_ptr<FileSystemData> pFS;
       ResponseHandler *pUserHandler;
+      bool             pIsSync;
   };
 
   //----------------------------------------------------------------------------
@@ -914,7 +918,8 @@ namespace XrdCl
       //------------------------------------------------------------------------
       AssignLastURLHandler( std::shared_ptr<FileSystemData> &fs,
                             ResponseHandler                 *userHandler ):
-        pFS(fs), pUserHandler(userHandler) {}
+        pFS(fs), pUserHandler(userHandler),
+        pIsSync( dynamic_cast<SyncResponseHandler*>( userHandler ) ) {}
 
       virtual ~AssignLastURLHandler() {}
 
@@ -928,6 +933,7 @@ namespace XrdCl
     private:
       std::shared_ptr<FileSystemData> pFS;
       ResponseHandler *pUserHandler;
+      bool             pIsSync;
   };
 
 
@@ -949,6 +955,13 @@ namespace XrdCl
                               MessageSendParams               &params )
     {
       Log *log = DefaultEnv::GetLog();
+
+      //------------------------------------------------------------------------
+      // Start the post master before the lock of the file system, see
+      // FileStateHandler::OpenImpl()
+      //------------------------------------------------------------------------
+      DefaultEnv::GetPostMaster();
+
       XrdSysMutexHelper scopedLock( fs->pMutex );
 
       log->Dump( FileSystemMsg, "[%p@%s] Sending %s", (void*)fs.get(),
@@ -1048,16 +1061,12 @@ namespace XrdCl
 
     bool finalrsp = !( status->IsOK() && status->code == suContinue );
 
-    SyncResponseHandler * syncHandler = dynamic_cast<SyncResponseHandler*>( pUserHandler );
-    if( !syncHandler )
+    // a SyncResponseHandler takes only the final response
+    if( finalrsp || !pIsSync )
       pUserHandler->HandleResponseWithHosts( status, response, hostList );
 
     if( finalrsp )
-    {
-      if( syncHandler )
-        pUserHandler->HandleResponseWithHosts( status, response, hostList );
       delete this;
-    }
   }
 
   //------------------------------------------------------------------------
@@ -1072,16 +1081,12 @@ namespace XrdCl
 
     bool finalrsp = !( status->IsOK() && status->code == suContinue );
 
-    SyncResponseHandler *syncHandler = dynamic_cast<SyncResponseHandler*>( pUserHandler );
-    if( !syncHandler )
+    // a SyncResponseHandler takes only the final response
+    if( finalrsp || !pIsSync )
       pUserHandler->HandleResponseWithHosts( status, response, hostList );
 
     if( finalrsp )
-    {
-      if( syncHandler )
-        pUserHandler->HandleResponseWithHosts( status, response, hostList );
       delete this;
-    }
   }
 
   //----------------------------------------------------------------------------
@@ -1167,7 +1172,7 @@ namespace XrdCl
                                    time_t              timeout )
   {
     SyncResponseHandler handler;
-    Status st = Locate( path, flags, &handler, timeout );
+    XRootDStatus st = Locate( path, flags, &handler, timeout );
     if( !st.IsOK() )
       return st;
 
@@ -1195,7 +1200,7 @@ namespace XrdCl
                                        time_t              timeout )
   {
     SyncResponseHandler handler;
-    Status st = DeepLocate( path, flags, &handler, timeout );
+    XRootDStatus st = DeepLocate( path, flags, &handler, timeout );
     if( !st.IsOK() )
       return st;
 
@@ -1242,7 +1247,7 @@ namespace XrdCl
                                time_t             timeout )
   {
     SyncResponseHandler handler;
-    Status st = Mv( source, dest, &handler, timeout );
+    XRootDStatus st = Mv( source, dest, &handler, timeout );
     if( !st.IsOK() )
       return st;
 
@@ -1284,7 +1289,7 @@ namespace XrdCl
                                   time_t            timeout )
   {
     SyncResponseHandler handler;
-    Status st = Query( queryCode, arg, &handler, timeout );
+    XRootDStatus st = Query( queryCode, arg, &handler, timeout );
     if( !st.IsOK() )
       return st;
 
@@ -1327,7 +1332,7 @@ namespace XrdCl
                                      time_t             timeout )
   {
     SyncResponseHandler handler;
-    Status st = Truncate( path, size, &handler, timeout );
+    XRootDStatus st = Truncate( path, size, &handler, timeout );
     if( !st.IsOK() )
       return st;
 
@@ -1370,7 +1375,7 @@ namespace XrdCl
                                time_t             timeout )
   {
     SyncResponseHandler handler;
-    Status st = Rm( path, &handler, timeout );
+    XRootDStatus st = Rm( path, &handler, timeout );
     if( !st.IsOK() )
       return st;
 
@@ -1416,7 +1421,7 @@ namespace XrdCl
                                   time_t             timeout )
   {
     SyncResponseHandler handler;
-    Status st = MkDir( path, flags, mode, &handler, timeout );
+    XRootDStatus st = MkDir( path, flags, mode, &handler, timeout );
     if( !st.IsOK() )
       return st;
 
@@ -1456,7 +1461,7 @@ namespace XrdCl
                                   time_t             timeout )
   {
     SyncResponseHandler handler;
-    Status st = RmDir( path, &handler, timeout );
+    XRootDStatus st = RmDir( path, &handler, timeout );
     if( !st.IsOK() )
       return st;
 
@@ -1499,7 +1504,7 @@ namespace XrdCl
                                   time_t             timeout )
   {
     SyncResponseHandler handler;
-    Status st = ChMod( path, mode, &handler, timeout );
+    XRootDStatus st = ChMod( path, mode, &handler, timeout );
     if( !st.IsOK() )
       return st;
 
@@ -1533,7 +1538,7 @@ namespace XrdCl
   XRootDStatus FileSystem::Ping( time_t   timeout  )
   {
     SyncResponseHandler handler;
-    Status st = Ping( &handler, timeout );
+    XRootDStatus st = Ping( &handler, timeout );
     if( !st.IsOK() )
       return st;
 
@@ -1578,7 +1583,7 @@ namespace XrdCl
                                  time_t              timeout )
   {
     SyncResponseHandler handler;
-    Status st = Stat( path, &handler, timeout );
+    XRootDStatus st = Stat( path, &handler, timeout );
     if( !st.IsOK() )
       return st;
 
@@ -1620,7 +1625,7 @@ namespace XrdCl
                                     time_t              timeout )
   {
     SyncResponseHandler handler;
-    Status st = StatVFS( path, &handler, timeout );
+    XRootDStatus st = StatVFS( path, &handler, timeout );
     if( !st.IsOK() )
       return st;
 
@@ -1656,7 +1661,7 @@ namespace XrdCl
                                      time_t         timeout )
   {
     SyncResponseHandler handler;
-    Status st = Protocol( &handler, timeout );
+    XRootDStatus st = Protocol( &handler, timeout );
     if( !st.IsOK() )
       return st;
 
@@ -1857,6 +1862,8 @@ namespace XrdCl
     st = MessageUtils::WaitForResponse( &handler, response );
     if( !st.IsOK() )
       return st;
+    if( !response )
+      return XRootDStatus( stError, errInternal );
 
     //--------------------------------------------------------------------------
     // Do the stats on all the entries if necessary.
@@ -1913,7 +1920,7 @@ namespace XrdCl
                                       time_t              timeout )
   {
     SyncResponseHandler handler;
-    Status st = SendCache( info, &handler, timeout );
+    XRootDStatus st = SendCache( info, &handler, timeout );
     if( !st.IsOK() )
       return st;
 
@@ -1940,7 +1947,7 @@ namespace XrdCl
                                      time_t              timeout )
   {
     SyncResponseHandler handler;
-    Status st = SendInfo( info, &handler, timeout );
+    XRootDStatus st = SendInfo( info, &handler, timeout );
     if( !st.IsOK() )
       return st;
 
@@ -2022,7 +2029,7 @@ namespace XrdCl
                                     time_t                           timeout )
   {
     SyncResponseHandler handler;
-    Status st = Prepare( fileList, flags, priority, &handler, timeout );
+    XRootDStatus st = Prepare( fileList, flags, priority, &handler, timeout );
     if( !st.IsOK() )
       return st;
 

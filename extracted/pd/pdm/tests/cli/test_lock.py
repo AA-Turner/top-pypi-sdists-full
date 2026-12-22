@@ -434,6 +434,19 @@ def test_lock_targets_invalid_target_spec(project):
         _ = project.lock_targets
 
 
+@pytest.mark.parametrize(
+    "targets,message",
+    [
+        (["linux"], r"Invalid lock target at index 0 in pyproject\.toml: expected a table, got 'linux'"),
+        ({"platform": "linux"}, r"`tool\.pdm\.lock\.targets` in pyproject\.toml must be an array of tables"),
+    ],
+)
+def test_lock_targets_must_be_array_of_tables(project, targets, message):
+    project.pyproject.settings["lock"] = {"targets": targets}
+    with pytest.raises(PdmUsageError, match=message):
+        _ = project.lock_targets
+
+
 def test_lock_targets_variants_and_deduplication(project):
     project.pyproject.settings["lock"] = {
         "targets": [
@@ -450,8 +463,7 @@ def test_lock_targets_variants_and_deduplication(project):
     assert targets[2].requires_python == project.environment.allow_all_spec.requires_python
 
 
-@pytest.mark.parametrize("args", [("-S", "static_urls"), ("--static-urls",)])
-def test_lock_refresh(pdm, project, repository, args, core, mocker):
+def test_lock_refresh(pdm, project, repository, core, mocker):
     project.add_dependencies(["requests"])
     result = pdm(["lock"], obj=project)
     assert result.exit_code == 0
@@ -484,7 +496,7 @@ def test_lock_refresh(pdm, project, repository, args, core, mocker):
         {"file": "requests-2.19.1-py3-none-any.whl", "hash": "sha256:abcdef123456"},
     ]
     assert project.is_lockfile_hash_match()
-    result = pdm(["lock", "--refresh", *args, "-v"], obj=project)
+    result = pdm(["lock", "--refresh", "-S", "static_urls", "-v"], obj=project)
     assert result.exit_code == 0
     package = next(p for p in project.lockfile["package"] if p["name"] == "requests")
     assert package["files"] == [{"url": url, "hash": hash} for url, hash in sorted(url_hashes.items())]
@@ -523,6 +535,44 @@ def test_lock_check_no_change_success(pdm, project, repository):
 
     result = pdm(["lock", "--check"], obj=project)
     assert result.exit_code == 0
+
+
+@pytest.mark.parametrize("version_offset", ["older", "newer"])
+def test_lock_check_strict_rejects_other_lockfile_version(pdm, project, repository, version_offset):
+    project.add_dependencies(["requests"])
+    result = pdm(["lock"], obj=project)
+    assert result.exit_code == 0
+
+    spec = project.lockfile.spec_version
+    if version_offset == "older":
+        lock_version = f"{spec.major}.{spec.minor - 1}.0"
+    else:
+        lock_version = f"{spec.major}.{spec.minor}.{spec.micro + 1}"
+    project.lockfile._data["metadata"]["lock_version"] = lock_version
+    project.lockfile.write(show_message=False)
+    project.lockfile.reload()
+
+    # Without --strict a version mismatch only warns.
+    result = pdm(["lock", "--check"], obj=project)
+    assert result.exit_code == 0
+
+    result = pdm(["lock", "--check", "--strict"], obj=project)
+    assert result.exit_code == 1
+
+
+def test_lock_check_strict_accepts_current_lockfile_version(pdm, project, repository):
+    project.add_dependencies(["requests"])
+    result = pdm(["lock"], obj=project)
+    assert result.exit_code == 0
+
+    result = pdm(["lock", "--check", "--strict"], obj=project)
+    assert result.exit_code == 0
+
+
+def test_lock_strict_requires_check(pdm, project):
+    result = pdm(["lock", "--strict"], obj=project)
+    assert result.exit_code != 0
+    assert "--strict can only be used with --check" in result.stderr
 
 
 @pytest.mark.parametrize("lock_format", ["pdm", "pylock"])
@@ -1061,16 +1111,32 @@ def test_parse_lock_strategy_group_options(core):
     core.init_parser()
     parser = core.parser
 
-    ns = parser.parse_args(["lock", "-S", "no_cross_platform"])
-    assert ns.strategy_change == ["no_cross_platform"]
-    ns = parser.parse_args(["lock", "-S", "no_cross_platform", "--static-urls"])
-    assert ns.strategy_change == ["no_cross_platform", "static_urls"]
-    ns = parser.parse_args(["lock", "-S", "no_cross_platform,direct_minimal_versions"])
-    assert ns.strategy_change == ["no_cross_platform", "direct_minimal_versions"]
+    ns = parser.parse_args(["lock", "-S", "no_static_urls"])
+    assert ns.strategy_change == ["no_static_urls"]
+    ns = parser.parse_args(["lock", "-S", "no_static_urls", "-S", "static_urls"])
+    assert ns.strategy_change == ["no_static_urls", "static_urls"]
+    ns = parser.parse_args(["lock", "-S", "no_static_urls,direct_minimal_versions"])
+    assert ns.strategy_change == ["no_static_urls", "direct_minimal_versions"]
+
+
+@pytest.mark.parametrize(
+    "metadata, cross_platform",
+    [
+        ({"lock_version": "4.0"}, True),
+        ({"cross_platform": False}, False),
+        ({"strategy": ["cross_platform", "static_urls"]}, True),
+        ({"strategy": []}, False),
+    ],
+)
+def test_legacy_lock_targets(project, metadata, cross_platform):
+    project.lockfile.set_data({"metadata": metadata})
+    repository = project.get_locked_repository()
+    assert repository.targets == [project.environment.allow_all_spec if cross_platform else project.environment.spec]
+    assert "cross_platform" not in project.lockfile.apply_strategy_change([])
 
 
 def test_apply_lock_strategy_changes(project):
-    assert project.lockfile.apply_strategy_change(["no_cross_platform", "static_urls"]) == {
+    assert project.lockfile.apply_strategy_change(["static_urls"]) == {
         "inherit_metadata",
         "static_urls",
     }
@@ -1078,7 +1144,7 @@ def test_apply_lock_strategy_changes(project):
     assert project.lockfile.apply_strategy_change(["no_inherit_metadata"]) == set()
 
 
-@pytest.mark.parametrize("strategy", [["abc"], ["no_abc", "static_urls"]])
+@pytest.mark.parametrize("strategy", [["abc"], ["no_abc", "static_urls"], ["cross_platform"], ["no_cross_platform"]])
 def test_apply_lock_strategy_changes_invalid(project, strategy):
     with pytest.raises(PdmUsageError):
         project.lockfile.apply_strategy_change(strategy)
@@ -1313,7 +1379,7 @@ def test_lock_all_with_excluded_groups(project, pdm, args):
     [
         ("--append",),
         ("--python", "<3.6"),
-        ("-S", "cross_platform", "--append", "--python", "3.10"),
+        ("-S", "static_urls", "--append", "--python", "3.10"),
         ("--platform", "linux", "--refresh"),
     ],
 )

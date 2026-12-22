@@ -59,6 +59,7 @@ from ..app_server.session.models.configuration import (
 )
 from ..core import protocol as core_protocol
 from ..core import unmatched_permission_tool_patterns
+from ._instructions import IN_CONTEXT
 from .capabilities.identifiers import normalize_core_tool_identifier
 from .capabilities.mcp_stdio_policy import ALLOW_STDIO_MCP_ENV, stdio_mcp_allowed
 from .capabilities.models import (
@@ -92,9 +93,17 @@ from .capabilities.skills import (
     SkillSourceConfiguration,
     SkillSourceFile,
 )
-from .completion.config import parse_completion_config
+from .completion.config import CompletionConfig, parse_completion_config
 from .completion.policy import CompletionRequestPolicy
-from .completion.profile import CatalogueEntry, Source, WarningSink
+from .completion.profile import (
+    CatalogueEntry,
+    CompiledProfile,
+    CompletionWarning,
+    ProfileError,
+    Source,
+    WarningCode,
+    WarningSink,
+)
 from .completion.route_profile import compile_completion_profile, core_model_facts
 from .errors import AgentConfigurationError
 from .hosts.streamable_http_bridge import HEADERS_ENV as STREAMABLE_HTTP_BRIDGE_HEADERS_ENV
@@ -132,6 +141,24 @@ def agent_bash_timeout(agent_config: AgentConfig) -> core_protocol.BashTimeoutSe
     )
 
 
+def agent_large_output(
+    agent_config: AgentConfig, host: core_protocol.LargeOutputPolicy | None
+) -> core_protocol.LargeOutputPolicy | None:
+    """The Host's large-output policy, with the agent's limits when it sets some.
+
+    Only a Host that saves large results to files has limits to replace: under any other
+    policy a result stays inline up to Core's hard limit, whatever the agent sets.
+    """
+
+    limits = agent_config.large_output
+    if limits is None or not isinstance(host, core_protocol.FilesystemLargeOutputPolicy):
+        return host
+    return core_protocol.FilesystemLargeOutputPolicy(
+        max_output_tokens=limits.max_output_tokens,
+        model_visible_output_tokens=limits.model_visible_output_tokens,
+    )
+
+
 def agent_bash_max_timeout(agent_config: AgentConfig) -> DeclaredBashMaxTimeout:
     """The bash maximum a Session running ``agent_config`` declares to its sandbox and its Host."""
 
@@ -160,6 +187,41 @@ def resolve_session_id(agent_config: AgentConfig, session_id: str | None) -> str
     return session_id or agent_config.name
 
 
+def _compile_agent_completion_profile(
+    config: CompletionConfig,
+    *,
+    compaction_threshold: int | None,
+    catalogue: CatalogueEntry | None,
+) -> CompiledProfile:
+    try:
+        return compile_completion_profile(
+            config,
+            compaction_threshold=compaction_threshold,
+            catalogue=catalogue,
+        )
+    except ProfileError:
+        if compaction_threshold is None:
+            raise
+        fallback = compile_completion_profile(
+            config,
+            compaction_threshold=None,
+            catalogue=catalogue,
+        )
+        if fallback.profile.sources.get("context_window") is not Source.DEFAULT:
+            raise
+        warning = CompletionWarning(
+            WarningCode.COMPACTION_THRESHOLD_IGNORED,
+            config.model,
+            f"compaction threshold {compaction_threshold} is outside the assumed "
+            f"{fallback.profile.facts.context_window}-token context window for {config.model}; "
+            f"ignoring it and using the default {fallback.profile.facts.compaction_threshold}",
+        )
+        return CompiledProfile(
+            profile=fallback.profile,
+            warnings=(*fallback.warnings, warning),
+        )
+
+
 def build_harness_config_from_agent_config(
     agent_config: AgentConfig,
     *,
@@ -183,6 +245,9 @@ def build_harness_config_from_agent_config(
     invalid route raises ``ProfileError``, a ``ValueError``. A separate
     ``compaction_completion`` route is compiled the same way, with
     ``compaction_catalogue``, for the input its model reads and its window.
+    ``large_output`` is the Host's, with the agent's limits (see ``agent_large_output``).
+
+    The session tools are on only when the Host ``builtin_policy`` turns them on.
     """
 
     materialized_skills = [
@@ -193,8 +258,9 @@ def build_harness_config_from_agent_config(
             "skill_inline_content_migration_required: "
             "Unified Harness requires materialized SKILL.md paths"
         )
-    compiled = compile_completion_profile(
-        parse_completion_config(agent_config.completion),
+    completion = parse_completion_config(agent_config.completion)
+    compiled = _compile_agent_completion_profile(
+        completion,
         compaction_threshold=agent_config.auto_compact_threshold,
         catalogue=catalogue,
     )
@@ -224,17 +290,26 @@ def build_harness_config_from_agent_config(
             compaction=core_protocol.AutomaticCompactionPolicy(),
             model_facts=core_model_facts(compiled.profile.facts),
             compaction_model=compaction_facts,
+            in_context=IN_CONTEXT.get(
+                (
+                    compaction_facts.instruction_bundle
+                    if compaction_facts is not None
+                    else compiled.profile.instruction_bundle
+                )
+                or ""
+            ),
             turn=core_protocol.TurnSettings(
                 max_iterations=agent_config.max_iterations,
                 max_identical_tool_failures=agent_config.max_identical_tool_failures,
             ),
             command_environment=command_environment,
-            large_output=large_output,
+            large_output=agent_large_output(agent_config, large_output),
             bash_timeout=agent_bash_timeout(agent_config) or bash_timeout,
             file_system=file_system,
             skills=builtins.skills,
             programmatic=builtins.programmatic_enabled,
             programmatic_sleep=builtins.programmatic_sleep,
+            sessions=builtin_policy is not None and builtin_policy.sessions,
             permissions=(
                 core_protocol.PermissionPolicy.model_validate(
                     agent_config.permission_policy.model_dump(mode="json")
@@ -291,6 +366,7 @@ def compaction_model_facts(
             budget = min(budget, room)
     modalities = list(facts.input_modalities)
     return CompactionModelFacts(
+        instruction_bundle=compiled.profile.instruction_bundle,
         # Each InputModality value is the Core literal of the same name.
         input_modalities=(
             None
@@ -703,6 +779,7 @@ def _mcp_source_from_agent_mcp(
             source_ref=config.source_ref or name,
             model_access=config.model_access,
             disabled_tools=list(config.disabled_tools),
+            tool_model_access=dict(config.tool_model_access),
             startup_timeout_seconds=config.startup_timeout_seconds,
             tool_timeout_seconds=config.tool_timeout_seconds,
         )
@@ -723,6 +800,7 @@ def _mcp_source_from_agent_mcp(
             env=dict(config.env),
             model_access=config.model_access,
             disabled_tools=list(config.disabled_tools),
+            tool_model_access=dict(config.tool_model_access),
             startup_timeout_seconds=config.startup_timeout_seconds,
             tool_timeout_seconds=config.tool_timeout_seconds,
         )
@@ -735,6 +813,7 @@ def _mcp_source_from_agent_mcp(
             auth_header_env_vars=dict(config.auth_header_env_vars),
             model_access=config.model_access,
             disabled_tools=list(config.disabled_tools),
+            tool_model_access=dict(config.tool_model_access),
             startup_timeout_seconds=config.startup_timeout_seconds,
             tool_timeout_seconds=config.tool_timeout_seconds,
         )
@@ -760,6 +839,10 @@ def connector_configuration_from_agent_config(
         credential_names=dict(agent_config.connectors.credential_names),
         authentication=agent_config.connectors.authentication,
         execution_identity=agent_config.connectors.execution_identity,
+        tool_model_access={
+            connector_id: dict(tools)
+            for connector_id, tools in agent_config.connectors.tool_model_access.items()
+        },
     )
 
 
@@ -810,6 +893,7 @@ __all__ = [
     "AGENT_BASH_MAX_TIMEOUT_SETTING",
     "agent_bash_max_timeout",
     "agent_bash_timeout",
+    "agent_large_output",
     "build_capability_configuration_from_agent_config",
     "build_harness_config_from_agent_config",
     "connector_configuration_from_agent_config",

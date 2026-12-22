@@ -34,6 +34,7 @@ class StorageBucket:
         region (str | Unset):
         public_base_url (str | Unset): Where a public object is readable. Empty means the bucket is private and its
             objects are reachable only through a presigned URL.
+        dedicated (bool | Unset): A bucket of the organisation's own, made for its S3 access keys.
         bytes_stored (int | Unset):
         objects_stored (int | Unset):
         usage_measured_at (datetime.datetime | None | Unset): When the size above was last measured against the vendor.
@@ -52,6 +53,7 @@ class StorageBucket:
     endpoint: str | Unset = UNSET
     region: str | Unset = UNSET
     public_base_url: str | Unset = UNSET
+    dedicated: bool | Unset = UNSET
     bytes_stored: int | Unset = UNSET
     objects_stored: int | Unset = UNSET
     usage_measured_at: datetime.datetime | None | Unset = UNSET
@@ -80,6 +82,8 @@ class StorageBucket:
         region = self.region
 
         public_base_url = self.public_base_url
+
+        dedicated = self.dedicated
 
         bytes_stored = self.bytes_stored
 
@@ -117,6 +121,8 @@ class StorageBucket:
             field_dict["region"] = region
         if public_base_url is not UNSET:
             field_dict["public_base_url"] = public_base_url
+        if dedicated is not UNSET:
+            field_dict["dedicated"] = dedicated
         if bytes_stored is not UNSET:
             field_dict["bytes_stored"] = bytes_stored
         if objects_stored is not UNSET:
@@ -152,6 +158,8 @@ class StorageBucket:
         region = d.pop("region", UNSET)
 
         public_base_url = d.pop("public_base_url", UNSET)
+
+        dedicated = d.pop("dedicated", UNSET)
 
         bytes_stored = d.pop("bytes_stored", UNSET)
 
@@ -193,6 +201,7 @@ class StorageBucket:
             endpoint=endpoint,
             region=region,
             public_base_url=public_base_url,
+            dedicated=dedicated,
             bytes_stored=bytes_stored,
             objects_stored=objects_stored,
             usage_measured_at=usage_measured_at,

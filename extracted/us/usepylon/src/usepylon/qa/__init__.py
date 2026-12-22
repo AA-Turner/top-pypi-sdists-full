@@ -6,8 +6,14 @@ import typing
 from importlib import import_module
 
 if typing.TYPE_CHECKING:
-    from . import scores
-_dynamic_imports: typing.Dict[str, str] = {"scores": ".scores"}
+    from . import grades, scores
+    from .grades import ListGradesRequestSource, ListGradesRequestTarget
+_dynamic_imports: typing.Dict[str, str] = {
+    "ListGradesRequestSource": ".grades",
+    "ListGradesRequestTarget": ".grades",
+    "grades": ".grades",
+    "scores": ".scores",
+}
 
 
 def __getattr__(attr_name: str) -> typing.Any:
@@ -31,4 +37,4 @@ def __dir__():
     return sorted(lazy_attrs)
 
 
-__all__ = ["scores"]
+__all__ = ["ListGradesRequestSource", "ListGradesRequestTarget", "grades", "scores"]

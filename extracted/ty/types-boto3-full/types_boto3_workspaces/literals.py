@@ -115,6 +115,7 @@ __all__ = (
     "SamlStatusEnumType",
     "ServiceName",
     "SessionConnectionStateType",
+    "SnapshotPropertyNameType",
     "StandbyWorkspaceRelationshipTypeType",
     "StorageConnectorStatusEnumType",
     "StorageConnectorTypeEnumType",
@@ -372,6 +373,9 @@ ResourceOwnerTypeType = Literal["AMAZON", "SELF"]
 RunningModeType = Literal["ALWAYS_ON", "AUTO_STOP", "MANUAL"]
 SamlStatusEnumType = Literal["DISABLED", "ENABLED", "ENABLED_WITH_DIRECTORY_LOGIN_FALLBACK"]
 SessionConnectionStateType = Literal["CONNECTED", "NOT_CONNECTED"]
+SnapshotPropertyNameType = Literal[
+    "FIRMWARE_COMPATIBILITY", "INSTALLED_APPLICATIONS", "PROTOCOL_COMPATIBILITY"
+]
 StandbyWorkspaceRelationshipTypeType = Literal["PRIMARY", "STANDBY"]
 StorageConnectorStatusEnumType = Literal["DISABLED", "ENABLED"]
 StorageConnectorTypeEnumType = Literal["HOME_FOLDER"]

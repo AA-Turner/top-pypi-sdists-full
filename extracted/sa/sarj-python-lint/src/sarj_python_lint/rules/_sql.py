@@ -26,14 +26,14 @@ def is_store_module(path: Path) -> bool:
     return path.name == "store.py" or path.name.endswith("_store.py") or "stores" in path.parts
 
 
-def sql_string_value(node: ast.expr, *, interpolation_placeholder: str = " ") -> str | None:
+def sql_string_value(node: ast.expr, *, interpolation_placeholder: str | None = " ") -> str | None:
     try:
         return _sql_string_value(node, interpolation_placeholder=interpolation_placeholder)
     except RecursionError:
         return None
 
 
-def _sql_string_value(node: ast.expr, *, interpolation_placeholder: str) -> str | None:
+def _sql_string_value(node: ast.expr, *, interpolation_placeholder: str | None) -> str | None:
     match node:
         case ast.Constant() if isinstance(node.value, str):
             return node.value
@@ -42,19 +42,25 @@ def _sql_string_value(node: ast.expr, *, interpolation_placeholder: str) -> str 
             right = _sql_string_value(node.right, interpolation_placeholder=interpolation_placeholder)
             if left is not None and right is not None:
                 return left + right
+        case ast.JoinedStr():
+            return _joined_sql_value(node, interpolation_placeholder=interpolation_placeholder)
         case _:
             pass
-    if isinstance(node, ast.JoinedStr):
-        pieces: list[str] = []
-        for value in node.values:
-            if isinstance(value, ast.Constant) and isinstance(value.value, str):
-                pieces.append(value.value)
-            elif isinstance(value, ast.FormattedValue):
-                pieces.append(interpolation_placeholder)
-            else:  # pragma: no cover - the parser emits only these two forms
-                return None
-        return "".join(pieces)
     return None
+
+
+def _joined_sql_value(node: ast.JoinedStr, *, interpolation_placeholder: str | None) -> str | None:
+    pieces: list[str] = []
+    for value in node.values:
+        if isinstance(value, ast.Constant) and isinstance(value.value, str):
+            pieces.append(value.value)
+        elif isinstance(value, ast.FormattedValue):
+            if interpolation_placeholder is None:
+                return None
+            pieces.append(interpolation_placeholder)
+        else:  # pragma: no cover - the parser emits only these two forms
+            return None
+    return "".join(pieces)
 
 
 def strip_sql_noise(
@@ -62,6 +68,7 @@ def strip_sql_noise(
     *,
     mask_dollar_quotes: bool = True,
     mask_double_quotes: bool = True,
+    mask_hash_comments: bool = True,
     preserve_quoted_tokens: bool = False,
 ) -> str:
     out = list(text)
@@ -70,7 +77,7 @@ def strip_sql_noise(
         if text[i] == '"' and not mask_double_quotes:
             i = _quoted_sql_end(text, i)
             continue
-        end = _sql_noise_end(text, i, mask_dollar_quotes=mask_dollar_quotes)
+        end = _sql_noise_end(text, i, mask_dollar_quotes=mask_dollar_quotes, mask_hash_comments=mask_hash_comments)
         if end is None:
             i += 1
             continue
@@ -110,11 +117,11 @@ def _quoted_sql_end(text: str, start: int) -> int:
     return i
 
 
-def _sql_noise_end(text: str, start: int, *, mask_dollar_quotes: bool) -> int | None:
+def _sql_noise_end(text: str, start: int, *, mask_dollar_quotes: bool, mask_hash_comments: bool) -> int | None:
     ch = text[start]
     if ch in {"'", '"'}:
         return _quoted_sql_end(text, start)
-    if text.startswith("--", start) or (ch == "#" and (start == 0 or text[start - 1].isspace())):
+    if text.startswith("--", start) or (mask_hash_comments and ch == "#" and (start == 0 or text[start - 1].isspace())):
         end = _SQL_LINE_END.search(text, start)
         return len(text) if end is None else end.start()
     if text.startswith("/*", start):

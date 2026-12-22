@@ -908,6 +908,10 @@ fn context_sent_during_the_pre_llm_hook_reaches_the_next_model_call_after_a_rest
         running(turn_id).keep(&hook),
     );
     runtime.restart_from_checkpoint();
+    let checkpoint = runtime.checkpoint_value();
+    let pending_completion_id = checkpoint["turn"]["phase"]["pending"]["completion_action_id"]
+        .as_str()
+        .expect("pending pre-LLM hook stores its completion Action ID");
     let completion = runtime
         .apply(
             hook_completed(&hook, "pre_llm_call", json!({"type": "continue"})),
@@ -916,6 +920,7 @@ fn context_sent_during_the_pre_llm_hook_reaches_the_next_model_call_after_a_rest
         .only_action();
 
     // Assert
+    assert_eq!(action_id(&completion), pending_completion_id);
     runtime.assert_last_model_message_update(
         &completion,
         "replace",

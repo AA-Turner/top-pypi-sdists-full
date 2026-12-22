@@ -14,15 +14,17 @@ from unittest.mock import PropertyMock, patch
 import numpy as np
 import pytest
 from astropy.utils.exceptions import AstropyUserWarning
+from astropy.utils.masked import Masked
 from numpy.testing import assert_allclose, assert_equal
 from scipy.ndimage import find_objects
 
 import photutils.segmentation.core as segm_core
+from photutils.aperture import BoundingBox
 from photutils.segmentation._label_stats import label_stats
 from photutils.segmentation.core import Segment, SegmentationImage
 from photutils.segmentation.deblend import deblend_sources
 from photutils.segmentation.detect import detect_sources
-from photutils.utils import circular_footprint
+from photutils.utils import circular_footprint, make_random_cmap
 from photutils.utils._optional_deps import (HAS_MATPLOTLIB, HAS_RASTERIO,
                                             HAS_REGIONS, HAS_SHAPELY)
 from photutils.utils.exceptions import PhotutilsDeprecationWarning
@@ -52,6 +54,23 @@ class TestSegmentationImage:
         Test array.
         """
         assert_allclose(self.segm.data, self.segm.__array__())
+
+    def test_array_copy(self):
+        """
+        Test the copy and dtype keywords of __array__.
+        """
+        segm = SegmentationImage(self.data.copy())
+        assert np.asarray(segm) is segm.data
+        assert np.shares_memory(np.array(segm, copy=False), segm.data)
+        assert np.shares_memory(np.array(segm, copy=None), segm.data)
+
+        for arr in (np.array(segm), np.array(segm, copy=True)):
+            assert not np.shares_memory(arr, segm.data)
+            assert_equal(arr, segm.data)
+
+        arr = np.asarray(segm, dtype=float)
+        assert arr.dtype == float
+        assert_equal(arr, segm.data)
 
     def test_copy(self):
         """
@@ -457,10 +476,14 @@ class TestSegmentationImage:
         with pytest.raises(TypeError, match=match):
             SegmentationImage(data)
 
-        # Is a masked array
-        data = np.ma.masked_array([[1, 1], [0, 1]],
-                                  mask=[[False, True], [False, False]])
-        match = 'Input data must not be a numpy masked array'
+    @pytest.mark.parametrize('masked_cls', [np.ma.MaskedArray, Masked])
+    def test_masked_array_data(self, masked_cls):
+        """
+        Test that masked array data raise an error.
+        """
+        data = masked_cls([[1, 1], [0, 1]],
+                          mask=[[False, True], [False, False]])
+        match = 'Input data must not be a masked array'
         with pytest.raises(TypeError, match=match):
             SegmentationImage(data)
 
@@ -493,6 +516,7 @@ class TestSegmentationImage:
         assert np.ma.count(self.segm.data_masked) == 18
         assert np.ma.count_masked(self.segm.data_masked) == 18
 
+    @pytest.mark.thread_unsafe(reason='rasterio is not thread-safe')
     def test_segments(self):
         """
         Test segments.
@@ -515,21 +539,30 @@ class TestSegmentationImage:
 
     def test_repr_str(self):
         """
-        Test repr str.
+        Test the one-line repr and the multiline str.
         """
-        assert repr(self.segm) == str(self.segm)
+        expected = '<SegmentationImage(shape=(6, 6), n_labels=5)>'
+        assert repr(self.segm) == expected
 
-        props = ['shape', 'n_labels']
-        for prop in props:
-            assert f'{prop}:' in repr(self.segm)
+        expected = ('<photutils.segmentation.SegmentationImage>\n'
+                    'shape: (6, 6)\n'
+                    'n_labels: 5\n'
+                    'labels: [1 3 4 5 7]')
+        assert str(self.segm) == expected
 
+    @pytest.mark.thread_unsafe(reason='rasterio is not thread-safe')
     def test_segment_repr_str(self):
         """
-        Test segment repr str.
+        Test the one-line repr and the multiline str of a segment.
         """
-        props = ['label', 'slices', 'area']
-        for prop in props:
-            assert f'{prop}:' in repr(self.segm.segments[0])
+        segment = self.segm.segments[0]
+        assert repr(segment) == '<Segment(label=1, area=2)>'
+
+        expected = ('<photutils.segmentation.Segment>\n'
+                    'label: 1\n'
+                    'slices: (slice(0, 1, None), slice(0, 2, None))\n'
+                    'area: 2')
+        assert str(segment) == expected
 
     @pytest.mark.skipif(not HAS_RASTERIO, reason='rasterio is required')
     @pytest.mark.skipif(not HAS_SHAPELY, reason='shapely is required')
@@ -543,6 +576,7 @@ class TestSegmentationImage:
         assert svg is not None
         assert isinstance(svg, str)
 
+    @pytest.mark.thread_unsafe(reason='rasterio is not thread-safe')
     def test_segment_repr_svg_without_polygon(self):
         """
         Test _repr_svg_ returns None when polygon is None.
@@ -554,6 +588,7 @@ class TestSegmentationImage:
                               segment.area, polygon=None)
         assert seg_no_poly._repr_svg_() is None
 
+    @pytest.mark.thread_unsafe(reason='rasterio is not thread-safe')
     def test_segment_array(self):
         """
         Test that Segment.__array__ returns the correct labeled cutout.
@@ -565,6 +600,25 @@ class TestSegmentationImage:
         # Only the label and 0 should appear
         assert set(np.unique(arr)) <= {0, segment.label}
 
+    @pytest.mark.thread_unsafe(reason='rasterio is not thread-safe')
+    def test_segment_array_copy(self):
+        """
+        Test the copy and dtype keywords of Segment.__array__.
+        """
+        segment = self.segm.segments[0]
+        assert np.asarray(segment) is segment.data
+        assert np.shares_memory(np.array(segment, copy=False), segment.data)
+        assert np.shares_memory(np.array(segment, copy=None), segment.data)
+
+        for arr in (np.array(segment), np.array(segment, copy=True)):
+            assert not np.shares_memory(arr, segment.data)
+            assert_equal(arr, segment.data)
+
+        arr = np.asarray(segment, dtype=float)
+        assert arr.dtype == float
+        assert_equal(arr, segment.data)
+
+    @pytest.mark.thread_unsafe(reason='rasterio is not thread-safe')
     def test_segment_data(self):
         """
         Test segment data.
@@ -572,6 +626,7 @@ class TestSegmentationImage:
         assert_allclose(self.segm.segments[3].data.shape, (3, 3))
         assert_allclose(np.unique(self.segm.segments[3].data), [0, 5])
 
+    @pytest.mark.thread_unsafe(reason='rasterio is not thread-safe')
     def test_segment_make_cutout(self):
         """
         Test segment make cutout.
@@ -586,14 +641,16 @@ class TestSegmentationImage:
         assert np.ma.is_masked(cutout)
         assert_allclose(cutout.shape, (3, 3))
 
+    @pytest.mark.thread_unsafe(reason='rasterio is not thread-safe')
     def test_segment_make_cutout_input(self):
         """
         Test segment make cutout input.
         """
         match = 'data must have the same shape as the segmentation array'
         with pytest.raises(ValueError, match=match):
-            self.segm.segments[0].make_cutout(np.arange(10))
+            self.segm.segments[0].make_cutout(np.ones((3, 3)))
 
+    @pytest.mark.thread_unsafe(reason='rasterio is not thread-safe')
     def test_segment_no_full_array_reference(self):
         """
         Test that Segment stores only a cutout copy, not a reference
@@ -620,15 +677,19 @@ class TestSegmentationImage:
         """
         assert self.segm.shape == (6, 6)
 
-    def test_cached_properties_class_cache(self):
+    def test_cached_properties_class_attribute(self):
         """
-        Test that _cached_properties is cached on the class and shared
-        across instances.
+        Test that _cached_properties is a class attribute that is set
+        when the class is created, including for subclasses.
         """
-        segm2 = SegmentationImage(self.data.copy())
-        result1 = self.segm._cached_properties
-        result2 = segm2._cached_properties
-        assert result1 is result2
+        names = SegmentationImage._cached_properties
+        segm = SegmentationImage(self.data.copy())
+        assert segm._cached_properties is names
+        assert '_cached_properties' not in segm.__dict__
+        assert 'areas' in names
+        assert 'value' not in names
+        assert CustomSegm._cached_properties == tuple(sorted(
+            (*names, 'value')))
 
     def test_labels(self):
         """
@@ -755,8 +816,6 @@ class TestSegmentationImage:
         Test that bbox returns correct bounding box coordinates for
         each label.
         """
-        from photutils.aperture import BoundingBox
-
         idx = self.segm.get_index(label)
         bbox = self.segm.bbox[idx]
         assert isinstance(bbox, BoundingBox)
@@ -769,7 +828,7 @@ class TestSegmentationImage:
         """
         segm = self.segm.copy()
         cmap = segm.cmap.copy()
-        segm.reset_cmap(seed=123)
+        segm.reset_cmap(rng=123)
         assert not np.array_equal(cmap.colors, segm.cmap.colors)
 
     @pytest.mark.skipif(not HAS_MATPLOTLIB, reason='matplotlib is required')
@@ -783,7 +842,25 @@ class TestSegmentationImage:
 
         assert_allclose(self.segm.cmap.colors,
                         self.segm.make_cmap(background_color='#000000ff',
-                                            seed=0).colors)
+                                            rng=0).colors)
+
+    @pytest.mark.skipif(not HAS_MATPLOTLIB, reason='matplotlib is required')
+    def test_cmap_seed_deprecated(self):
+        """
+        Test that the deprecated ``seed`` keyword of make_cmap and
+        reset_cmap raises a deprecation warning.
+        """
+        match = "'seed' was deprecated in version 3.2"
+        with pytest.warns(PhotutilsDeprecationWarning, match=match) as record:
+            cmap = self.segm.make_cmap(seed=0)
+        assert record[0].filename == __file__
+        assert_allclose(cmap.colors, self.segm.cmap.colors)
+
+        segm = self.segm.copy()
+        with pytest.warns(PhotutilsDeprecationWarning, match=match) as record:
+            segm.reset_cmap(seed=0)
+        assert record[0].filename == __file__
+        assert_allclose(segm.cmap.colors, self.segm.cmap.colors)
 
     @pytest.mark.skipif(not HAS_MATPLOTLIB, reason='matplotlib is required')
     @pytest.mark.parametrize(('color', 'alpha'), [('#00000000', 0.0),
@@ -797,6 +874,16 @@ class TestSegmentationImage:
         """
         cmap = self.segm.make_cmap(background_color=color)
         assert_allclose(cmap.colors[0], (0, 0, 0, alpha))
+
+    @pytest.mark.skipif(not HAS_MATPLOTLIB, reason='matplotlib is required')
+    def test_make_cmap_no_background_color(self):
+        """
+        Test that make_cmap keeps the first random color when
+        background_color is None.
+        """
+        cmap = self.segm.make_cmap(background_color=None, rng=0)
+        expected = make_random_cmap(n_colors=self.segm.max_label + 1, rng=0)
+        assert_allclose(cmap.colors, expected.colors)
 
     def test_reassign_labels(self):
         """
@@ -846,9 +933,21 @@ class TestSegmentationImage:
         Test relabel consecutive start invalid.
         """
         segm = SegmentationImage(self.data.copy())
-        match = 'start_label must be > 0'
+        match = 'start_label must be a positive integer'
         with pytest.raises(ValueError, match=match):
             segm.relabel_consecutive(start_label=start_label)
+
+    @pytest.mark.parametrize('start_label', [2.0, 2.5, np.nan, True])
+    def test_relabel_consecutive_start_type(self, start_label):
+        """
+        Test that a non-integer start label raises an error and leaves
+        the image unchanged.
+        """
+        segm = SegmentationImage(self.data.copy())
+        match = 'start_label must be an integer'
+        with pytest.raises(TypeError, match=match):
+            segm.relabel_consecutive(start_label=start_label)
+        assert_equal(segm.data, self.data)
 
     def test_keep_labels(self):
         """
@@ -923,29 +1022,60 @@ class TestSegmentationImage:
                              [0, 0, 0, 0, 0, 0],
                              [0, 0, 0, 0, 0, 0]])
         segm = SegmentationImage(self.data.copy())
-        segm.remove_border_labels(border_width=1)
+        segm.remove_border_labels(border=1)
         assert_allclose(segm.data, ref_data)
 
-    def test_remove_border_labels_border_width(self):
+    def test_remove_border_labels_large_border(self):
         """
-        Test remove border labels border width.
+        Test that remove_border_labels raises for a border that covers
+        the array.
         """
         segm = SegmentationImage(self.data.copy())
-        match = 'border_width must be smaller than half the array size'
+        match = 'border must be smaller than half the array size'
         with pytest.raises(ValueError, match=match):
-            segm.remove_border_labels(border_width=3)
+            segm.remove_border_labels(border=3)
 
-    @pytest.mark.parametrize('border_width', [0, -1])
-    def test_remove_border_labels_nonpositive_border_width(self,
-                                                           border_width):
+    @pytest.mark.parametrize('border', [0, -1])
+    def test_remove_border_labels_nonpositive_border(self, border):
         """
-        Test that remove_border_labels raises for nonpositive border
-        widths instead of removing every label.
+        Test that remove_border_labels raises for a nonpositive
+        border instead of removing every label.
         """
         segm = SegmentationImage(self.data.copy())
-        match = 'border_width must be a positive integer'
+        match = 'border must be a positive integer'
         with pytest.raises(ValueError, match=match):
-            segm.remove_border_labels(border_width=border_width)
+            segm.remove_border_labels(border=border)
+
+    @pytest.mark.parametrize('border', [1.0, 1.5, np.nan, True])
+    def test_remove_border_labels_border_type(self, border):
+        """
+        Test that remove_border_labels raises for a non-integer
+        border.
+        """
+        segm = SegmentationImage(self.data.copy())
+        match = 'border must be an integer'
+        with pytest.raises(TypeError, match=match):
+            segm.remove_border_labels(border=border)
+
+    def test_remove_border_labels_border_width_deprecated(self):
+        """
+        Test that the deprecated ``border_width`` keyword raises a
+        deprecation warning.
+        """
+        expected = SegmentationImage(self.data.copy())
+        expected.remove_border_labels(border=1, partial_overlap=False)
+        segm = SegmentationImage(self.data.copy())
+        match = "'border_width' was deprecated in version 3.2"
+        with pytest.warns(PhotutilsDeprecationWarning, match=match) as record:
+            segm.remove_border_labels(border_width=1, partial_overlap=False)
+        assert len(record) == 1
+        assert record[0].filename == __file__
+        assert_equal(segm.data, expected.data)
+
+        # The first argument can still be positional
+        segm = SegmentationImage(self.data.copy())
+        segm.remove_border_labels(1, partial_overlap=False)
+        assert_equal(segm.data, expected.data)
 
     def test_remove_border_labels_no_remaining_segments(self):
         """
@@ -954,7 +1084,7 @@ class TestSegmentationImage:
         alt_data = self.data.copy()
         alt_data[alt_data == 3] = 0
         segm = SegmentationImage(alt_data)
-        segm.remove_border_labels(border_width=1, relabel=True)
+        segm.remove_border_labels(border=1, relabel=True)
         assert segm.n_labels == 0
 
     def test_remove_masked_labels(self):
@@ -999,27 +1129,39 @@ class TestSegmentationImage:
         with pytest.raises(ValueError, match=match):
             segm.remove_masked_labels(mask)
 
-    @pytest.mark.parametrize('as_list', [False, True])
+        match = 'mask must not be None'
+        with pytest.raises(ValueError, match=match):
+            segm.remove_masked_labels(None)
+
     @pytest.mark.parametrize('partial_overlap', [True, False])
-    def test_remove_masked_labels_non_bool_mask(self, as_list,
-                                                partial_overlap):
+    def test_remove_masked_labels_list_mask(self, partial_overlap):
         """
-        Test that a list mask and a 0/1 integer mask are used as a
-        boolean mask and not as a fancy index.
+        Test that a list of bools is used as a boolean mask.
         """
         bool_mask = np.zeros(self.data.shape, dtype=bool)
         bool_mask[2:, 3:] = True
         ref = SegmentationImage(self.data.copy())
         ref.remove_masked_labels(bool_mask, partial_overlap=partial_overlap)
 
-        mask = bool_mask.astype(int)
-        if as_list:
-            mask = mask.tolist()
         segm = SegmentationImage(self.data.copy())
-        segm.remove_masked_labels(mask, partial_overlap=partial_overlap)
+        segm.remove_masked_labels(bool_mask.tolist(),
+                                  partial_overlap=partial_overlap)
         assert_equal(segm.data, ref.data)
         expected = [1, 4, 7] if partial_overlap else [1, 3, 4, 7]
         assert_equal(segm.labels, expected)
+
+    @pytest.mark.parametrize('as_list', [False, True])
+    def test_remove_masked_labels_non_bool_mask(self, as_list):
+        """
+        Test that a nonboolean mask raises an error.
+        """
+        mask = np.zeros(self.data.shape, dtype=int)
+        if as_list:
+            mask = mask.tolist()
+        segm = SegmentationImage(self.data.copy())
+        match = 'mask must be a boolean array'
+        with pytest.raises(TypeError, match=match):
+            segm.remove_masked_labels(mask)
 
     @pytest.mark.parametrize('method', ['reassign_labels', 'remove_labels',
                                         'keep_label', 'keep_labels',
@@ -1083,18 +1225,26 @@ class TestSegmentationImage:
         assert segm.n_labels == 0
         assert_equal(segm.data, 0)
 
-    @pytest.mark.parametrize('new_label', [-1, 2.5, np.nan, 'a', [1, 2],
-                                           None])
-    def test_reassign_labels_invalid_new_label(self, new_label):
+    @pytest.mark.parametrize(('new_label', 'error', 'match'), [
+        (-1, ValueError, 'new_label must be a nonnegative integer'),
+        (2.0, TypeError, 'new_label must be an integer'),
+        (2.5, TypeError, 'new_label must be an integer'),
+        (np.nan, TypeError, 'new_label must be an integer'),
+        (True, TypeError, 'new_label must be an integer'),
+        ('a', TypeError, 'new_label must be an integer'),
+        ([1, 2], TypeError, 'new_label must be an integer'),
+        (None, TypeError, 'new_label must be an integer'),
+    ])
+    def test_reassign_labels_invalid_new_label(self, new_label, error,
+                                               match):
         """
         Test that a negative or noninteger new label raises an error
         and leaves the image unchanged.
         """
         segm = SegmentationImage(self.data.copy())
-        match = 'new_label must be a nonnegative integer'
-        with pytest.raises(ValueError, match=match):
+        with pytest.raises(error, match=match):
             segm.reassign_label(1, new_label)
-        with pytest.raises(ValueError, match=match):
+        with pytest.raises(error, match=match):
             segm.reassign_labels([1, 3], new_label, relabel=True)
         assert_equal(segm.data, self.data)
 
@@ -1121,12 +1271,11 @@ class TestSegmentationImage:
 
     def test_reassign_labels_integer_valued_new_label(self):
         """
-        Test that zero, NumPy integers, and integer-valued floats are
-        valid new labels.
+        Test that zero and NumPy integers are valid new labels.
         """
         segm = SegmentationImage(self.data.copy())
         segm.reassign_label(1, np.int16(9))
-        segm.reassign_label(3, 11.0)
+        segm.reassign_label(3, np.uint8(11))
         segm.reassign_label(4, 0)
         assert_equal(segm.labels, [5, 7, 9, 11])
 
@@ -1172,6 +1321,7 @@ class TestSegmentationImage:
         """
         Test imshow.
         """
+        # matplotlib is an optional dependency
         from matplotlib.image import AxesImage
 
         axim = self.segm.imshow(figsize=(5, 5))
@@ -1180,12 +1330,31 @@ class TestSegmentationImage:
         axim, _ = self.segm.imshow_map(figsize=(5, 5))
         assert isinstance(axim, AxesImage)
 
+    @pytest.mark.skipif(not HAS_MATPLOTLIB, reason='matplotlib is required')
+    def test_imshow_input_ax_cmap(self):
+        """
+        Test imshow and imshow_map with an input axes and colormap.
+        """
+        # matplotlib is an optional dependency
+        import matplotlib.pyplot as plt
+
+        fig, ax = plt.subplots()
+        axim = self.segm.imshow(ax=ax, cmap='viridis')
+        assert axim.axes is ax
+        assert axim.get_cmap().name == 'viridis'
+
+        axim, _ = self.segm.imshow_map(ax=ax, cmap='viridis')
+        assert axim.axes is ax
+        assert axim.get_cmap().name == 'viridis'
+        plt.close(fig)
+
     @pytest.mark.skipif(not HAS_RASTERIO, reason='rasterio is required')
     @pytest.mark.skipif(not HAS_SHAPELY, reason='shapely is required')
     def test_polygons(self):
         """
         Test polygons.
         """
+        # shapely is an optional dependency
         from shapely import Polygon
 
         polygons = self.segm.polygons
@@ -1227,6 +1396,7 @@ class TestSegmentationImage:
         """
         Test regions.
         """
+        # regions is an optional dependency
         from regions import PolygonPixelRegion, Regions
 
         regions = self.segm.to_regions()
@@ -1260,6 +1430,7 @@ class TestSegmentationImage:
         """
         Test patches.
         """
+        # matplotlib is an optional dependency
         from matplotlib.patches import PathPatch
 
         patches = self.segm.to_patches(edgecolor='blue')
@@ -1290,12 +1461,61 @@ class TestSegmentationImage:
     @pytest.mark.skipif(not HAS_RASTERIO, reason='rasterio is required')
     @pytest.mark.skipif(not HAS_SHAPELY, reason='shapely is required')
     @pytest.mark.skipif(not HAS_MATPLOTLIB, reason='matplotlib is required')
+    @pytest.mark.parametrize('scale', [1.0, 2.0, 3.5])
+    def test_patches_origin_slice(self, scale):
+        """
+        Test that the patches of a slice data[y0:y1, x0:x1] match those
+        of the full image with origin=(scale * x0, scale * y0).
+        """
+        data = np.zeros((10, 12), dtype=int)
+        data[3:6, 4:8] = 1
+        data[5:8, 6:7] = 1
+        segm = SegmentationImage(data)
+        y0, x0 = 2, 3
+        segm_slice = SegmentationImage(data[y0:9, x0:10])
+
+        origin = (scale * x0, scale * y0)
+        verts = segm.to_patches(origin=origin, scale=scale)[0].get_verts()
+        verts_slice = segm_slice.to_patches(scale=scale)[0].get_verts()
+        assert_allclose(verts, verts_slice)
+
+        patch = segm.get_patch(1, origin=origin, scale=scale)
+        assert_allclose(patch.get_verts(), verts_slice)
+
+    @pytest.mark.parametrize('origin', [5, (1, 2, 3), (np.nan, 0)])
+    def test_patches_invalid_origin(self, origin):
+        match = 'origin must contain'
+        with pytest.raises(ValueError, match=match):
+            self.segm.to_patches(origin=origin)
+        with pytest.raises(ValueError, match=match):
+            self.segm.get_patches(1, origin=origin)
+
+    @pytest.mark.parametrize('scale', [0.0, -1.0, np.nan, np.inf])
+    def test_patches_invalid_scale(self, scale):
+        match = 'scale must be a finite positive number'
+        with pytest.raises(ValueError, match=match):
+            self.segm.to_patches(scale=scale)
+        with pytest.raises(ValueError, match=match):
+            self.segm.get_patches(1, scale=scale)
+
+    @pytest.mark.parametrize('scale', [np.array([2.0, 1.0]), '2', True])
+    def test_patches_scale_type(self, scale):
+        match = 'scale must be a real number'
+        with pytest.raises(TypeError, match=match):
+            self.segm.to_patches(scale=scale)
+        with pytest.raises(TypeError, match=match):
+            self.segm.get_patches(1, scale=scale)
+
+    @pytest.mark.skipif(not HAS_RASTERIO, reason='rasterio is required')
+    @pytest.mark.skipif(not HAS_SHAPELY, reason='shapely is required')
+    @pytest.mark.skipif(not HAS_MATPLOTLIB, reason='matplotlib is required')
     @pytest.mark.parametrize('labels', [None, 3, (4, 7)])
     def test_plot_patches_returns_added_patches(self, labels):
         """
         Test that plot_patches returns the patches that were added to
         the axes.
         """
+        # matplotlib is an optional dependency
         import matplotlib.pyplot as plt
 
         _, ax = plt.subplots()
@@ -1337,6 +1557,7 @@ class TestSegmentationImage:
         Test polygons, patches, and regions for segments that have holes
         and/or are noncontiguous.
         """
+        # matplotlib, regions, and shapely are optional dependencies
         from matplotlib.patches import PathPatch
         from regions import PolygonPixelRegion, Regions
         from shapely import MultiPolygon, Polygon
@@ -1515,7 +1736,7 @@ class TestDeblendMapsAfterRelabel:
         """
         Test that a removed deblended label is dropped from the maps.
         """
-        segm = deblended_segm
+        segm = deblended_segm.copy()
         segm.remove_label(2, relabel=relabel)
         children = [2, 3] if relabel else [3, 4]
         assert_equal(segm.deblended_labels, children)
@@ -1529,7 +1750,7 @@ class TestDeblendMapsAfterRelabel:
         Test that a parent with no deblended labels left is dropped
         from the maps.
         """
-        segm = deblended_segm
+        segm = deblended_segm.copy()
         segm.remove_labels([2, 3, 4])
         assert_equal(segm.labels, [1])
         assert segm.deblended_labels.size == 0
@@ -1563,7 +1784,7 @@ class TestDeblendMapsAfterRelabel:
         Test that the maps are empty when only a label that was not
         deblended is kept.
         """
-        segm = deblended_segm
+        segm = deblended_segm.copy()
         segm.keep_label(1, relabel=True)
         assert segm.deblended_labels.size == 0
         assert segm.deblended_label_to_parent == {}
@@ -1573,7 +1794,7 @@ class TestDeblendMapsAfterRelabel:
         """
         Test that merged deblended labels appear once in the maps.
         """
-        segm = deblended_segm
+        segm = deblended_segm.copy()
         segm.reassign_labels([2, 3], 4)
         assert_equal(segm.labels, [1, 4])
         assert_equal(segm.deblended_labels, [4])
@@ -1585,7 +1806,7 @@ class TestDeblendMapsAfterRelabel:
         Test that the deblended labels of a parent keep their order
         when two of them are merged.
         """
-        segm = deblended_segm
+        segm = deblended_segm.copy()
         segm.reassign_labels([2, 4], 9)
         assert_equal(segm.parent_to_deblended_labels[1], [9, 3])
         assert_equal(segm.deblended_labels, [3, 9])
@@ -1622,9 +1843,7 @@ def test_segments_no_rasterio(segm_data, monkeypatch):
     Test that segments property works without rasterio/shapely by
     creating Segment objects without polygon info.
     """
-    import photutils.segmentation.core as core_mod
-
-    monkeypatch.setattr(core_mod, 'HAS_RASTERIO', False)
+    monkeypatch.setattr(segm_core, 'HAS_RASTERIO', False)
 
     segm = SegmentationImage(segm_data)
     segments = segm.segments
@@ -1702,6 +1921,7 @@ def test_geojson_polygons_label_mismatch():
 
     # Mock rasterio.features.shapes to return a wrong label
     def fake_shapes(_data, **_kwargs):
+        # shapely is an optional dependency
         from shapely import Polygon
         from shapely.geometry import mapping
 
@@ -1714,6 +1934,7 @@ def test_geojson_polygons_label_mismatch():
             _ = segm._geojson_polygons
 
 
+@pytest.mark.thread_unsafe(reason='unittest.mock.patch affects all threads')
 @pytest.mark.skipif(not HAS_RASTERIO, reason='rasterio is required')
 @pytest.mark.skipif(not HAS_SHAPELY, reason='shapely is required')
 def test_polygons_empty_geopolys():
@@ -1743,6 +1964,7 @@ def test_convert_shapely_to_pathpatch_empty():
     """
     Test _convert_shapely_to_pathpatch returns None for empty geometry.
     """
+    # shapely is an optional dependency
     from shapely import Point
 
     data = np.array([[0, 0, 0],
@@ -1756,6 +1978,7 @@ def test_convert_shapely_to_pathpatch_empty():
     assert result is None
 
 
+@pytest.mark.thread_unsafe(reason='unittest.mock.patch affects all threads')
 @pytest.mark.skipif(not HAS_SHAPELY, reason='shapely is required')
 @pytest.mark.skipif(not HAS_MATPLOTLIB, reason='matplotlib is required')
 def test_convert_shapely_to_pathpatch_empty_geom_collection():
@@ -1763,6 +1986,7 @@ def test_convert_shapely_to_pathpatch_empty_geom_collection():
     Test _convert_shapely_to_pathpatch returns None for a non-Polygon
     geometry type that yields no polygons (empty all_vertices).
     """
+    # shapely is an optional dependency
     from shapely import GeometryCollection
 
     data = np.array([[0, 0, 0],
@@ -1819,6 +2043,7 @@ def test_imshow_map_no_labels():
     Test that imshow_map displays an image with no labels and returns
     no colorbar information.
     """
+    # matplotlib is an optional dependency
     from matplotlib.image import AxesImage
 
     segm = SegmentationImage(np.zeros((4, 5), dtype=int))
@@ -1971,7 +2196,7 @@ class TestGetLabelMapping:
         """
         Test that a non-SegmentationImage other raises a TypeError.
         """
-        match = 'must be a SegmentationImage instance'
+        match = 'other must be a SegmentationImage instance'
         with pytest.raises(TypeError, match=match):
             self.parent.get_label_mapping(self.child.data)
 
@@ -1980,7 +2205,7 @@ class TestGetLabelMapping:
         Test that a shape mismatch raises a ValueError.
         """
         segm = SegmentationImage(np.array([[1, 1], [0, 2]]))
-        match = 'must have the same shape'
+        match = 'other must have the same shape as this segmentation image'
         with pytest.raises(ValueError, match=match):
             self.parent.get_label_mapping(segm)
 
@@ -2048,6 +2273,7 @@ class TestGetLabelMapping:
         assert_equal(mapping[label], expected[label])
 
 
+@pytest.mark.thread_unsafe(reason='rasterio is not thread-safe')
 class TestGetSegment:
     """
     Tests for get_segment and get_segments methods.
@@ -2111,6 +2337,7 @@ class TestGetSegment:
         Test that get_segment returns a MultiPolygon for a
         noncontiguous segment.
         """
+        # shapely is an optional dependency
         from shapely import MultiPolygon
 
         data = np.zeros((10, 10), dtype=int)
@@ -2125,9 +2352,7 @@ class TestGetSegment:
         Test that get_segment returns polygon=None without
         rasterio/shapely.
         """
-        import photutils.segmentation.core as core_mod
-
-        monkeypatch.setattr(core_mod, 'HAS_RASTERIO', False)
+        monkeypatch.setattr(segm_core, 'HAS_RASTERIO', False)
 
         segm = SegmentationImage(self.data.copy())
         seg = segm.get_segment(1)
@@ -2229,6 +2454,7 @@ class TestGetPolygon:
         """
         Test that get_polygon returns a Shapely geometry for each label.
         """
+        # shapely is an optional dependency
         from shapely import MultiPolygon, Polygon
 
         for label in self.segm.labels:
@@ -2264,9 +2490,7 @@ class TestGetPolygon:
         """
         Test that get_polygon returns None without rasterio/shapely.
         """
-        import photutils.segmentation.core as core_mod
-
-        monkeypatch.setattr(core_mod, 'HAS_RASTERIO', False)
+        monkeypatch.setattr(segm_core, 'HAS_RASTERIO', False)
         segm = SegmentationImage(self.data.copy())
         assert segm.get_polygon(1) is None
 
@@ -2274,6 +2498,7 @@ class TestGetPolygon:
         """
         Test that get_polygons returns a list in the correct order.
         """
+        # shapely is an optional dependency
         from shapely import MultiPolygon, Polygon
 
         labels = [7, 3, 1]
@@ -2336,6 +2561,7 @@ class TestGetPatch:
         """
         Test that get_patch returns a PathPatch for each label.
         """
+        # matplotlib is an optional dependency
         from matplotlib.patches import PathPatch
 
         for label in self.segm.labels:
@@ -2370,6 +2596,7 @@ class TestGetPatch:
         """
         Test that get_patches returns a list in the correct order.
         """
+        # matplotlib is an optional dependency
         from matplotlib.patches import PathPatch
 
         labels = [7, 3, 1]
@@ -2511,6 +2738,7 @@ class TestGetRegion:
         """
         Test that get_region returns a PolygonPixelRegion for each label.
         """
+        # regions is an optional dependency
         from regions import PolygonPixelRegion
 
         for label in self.segm.labels:
@@ -2555,6 +2783,7 @@ class TestGetRegion:
         Test that get_region returns a Regions object for a
         noncontiguous (MultiPolygon) segment.
         """
+        # regions is an optional dependency
         from regions import Regions
 
         data = np.zeros((10, 10), dtype=int)
@@ -2568,6 +2797,7 @@ class TestGetRegion:
         """
         Test that get_regions returns a list in the correct order.
         """
+        # regions is an optional dependency
         from regions import PolygonPixelRegion
 
         labels = [7, 3, 1]
@@ -2589,6 +2819,7 @@ class TestGetRegion:
         """
         Test that to_regions passes visual kwargs to the regions.
         """
+        # regions is an optional dependency
         from regions import PolygonPixelRegion
 
         regions = self.segm.to_regions(edgecolor='red', linewidth=2)
@@ -2660,14 +2891,47 @@ class TestThreadSafety:
             assert slices == expected.slices
             assert_equal(missing_labels, expected.missing_labels)
 
+    def test_concurrent_copy_and_property_access(self):
+        """
+        Regression test that a shared segmentation image can be copied
+        while other threads read its cached properties.
+
+        A deep copy iterates the instance dict. On a free-threaded build
+        this raised "dictionary changed size during iteration" when
+        another thread added a cached property at the same time.
+        """
+        names = ('labels', 'areas', 'missing_labels', 'max_label',
+                 'n_labels', 'is_consecutive', 'background_area', 'shape')
+        expected_segm = SegmentationImage(self.data.copy())
+        expected = {name: getattr(expected_segm, name) for name in names}
+
+        n_threads = 8
+        for _ in range(50):
+            segm = SegmentationImage(self.data.copy())
+            barrier = threading.Barrier(n_threads)
+
+            def worker(start, *, segm=segm, barrier=barrier):
+                barrier.wait()
+                result = []
+                for name in names[start:] + names[:start]:
+                    _ = getattr(segm, name)
+                    result.append((name, getattr(segm.copy(), name)))
+                return result
+
+            with ThreadPoolExecutor(max_workers=n_threads) as executor:
+                results = list(executor.map(worker, range(n_threads)))
+
+            for result in results:
+                for name, value in result:
+                    assert_equal(value, expected[name])
+
     def test_concurrent_cached_properties_introspection(self):
         """
-        Test concurrent first access of the class-level
-        _cached_properties introspection cache on a fresh subclass.
+        Test concurrent access of _cached_properties on instances of a
+        fresh subclass.
 
-        The lazy class-level cache is written without a lock. The race
-        is benign because the computed list is identical for every
-        thread.
+        The names are found when the class is created, so the threads
+        only read them.
         """
         class FreshSegm(SegmentationImage):
             pass
@@ -2688,6 +2952,7 @@ class TestThreadSafety:
         assert 'areas' in results[0]
 
 
+@pytest.mark.thread_unsafe(reason='rasterio is not thread-safe')
 def test_segment_deprecations(segm_data):
     segment_map = SegmentationImage(segm_data)
     segments = segment_map.segments
@@ -2909,6 +3174,7 @@ def _make_huge_label_pair(dtype):
     return SegmentationImage(data), SegmentationImage(huge)
 
 
+@pytest.mark.thread_unsafe(reason='rasterio is not thread-safe')
 @pytest.mark.parametrize('dtype', [np.int64, np.uint64])
 def test_huge_labels(dtype):
     """

@@ -46,14 +46,14 @@ from click_extra.config.discovery import _DEFAULT_MAGIC_CHARACTERS
             False,
             ("subdir",),
             True,
-            lambda p: [(str(p / "subdir"), "config.toml")],
+            lambda p, _: [(str(p / "subdir"), "config.toml")],
             id="no-search",
         ),
         pytest.param(
             True,
             ("level1", "level2", "level3"),
             True,
-            lambda p: [
+            lambda p, _: [
                 (str(p / "level1" / "level2" / "level3"), "config.toml"),
                 (str(p / "level1" / "level2"), "config.toml"),
                 (str(p / "level1"), "config.toml"),
@@ -65,11 +65,11 @@ from click_extra.config.discovery import _DEFAULT_MAGIC_CHARACTERS
             True,
             ("level1", "level2", "level3"),
             False,
-            lambda p: [
-                (str(p / "level1" / "level2" / "level3"), ""),
-                (str(p / "level1" / "level2"), ""),
-                (str(p / "level1"), ""),
-                (str(p), ""),
+            lambda p, glob: [
+                (str(p / "level1" / "level2" / "level3"), glob),
+                (str(p / "level1" / "level2"), glob),
+                (str(p / "level1"), glob),
+                (str(p), glob),
             ],
             id="directory-path",
         ),
@@ -77,14 +77,14 @@ from click_extra.config.discovery import _DEFAULT_MAGIC_CHARACTERS
             True,
             (),
             True,
-            lambda p: [(str(p), "config.toml")],
+            lambda p, _: [(str(p), "config.toml")],
             id="shallow-reaches-root",
         ),
         pytest.param(
             True,
             ("a", "b", "c"),
             True,
-            lambda p: [
+            lambda p, _: [
                 (str(p / "a" / "b" / "c"), "config.toml"),
                 (str(p / "a" / "b"), "config.toml"),
                 (str(p / "a"), "config.toml"),
@@ -119,7 +119,8 @@ def test_parent_patterns(
         assert isinstance(config_opt, ConfigOption)
         patterns = list(config_opt.parent_patterns(input_path))
 
-    expected = expected_start(tmp_path)
+    # A folder is searched with the file patterns of the supported formats.
+    expected = expected_start(tmp_path, config_opt._file_pattern_glob)
     for i, exp in enumerate(expected):
         assert patterns[i] == exp, f"Pattern {i} mismatch"
 
@@ -491,6 +492,32 @@ def test_parent_search_goes_on_above_a_missing_folder(tmp_path):
         )
     ]
     assert found == [config_file.resolve()]
+
+
+def test_search_never_reads_a_file_no_format_matches(tmp_path, monkeypatch):
+    """A file whose name matches no file format pattern is never read.
+
+    `DOTGLOB` makes the search find hidden files, which the file patterns reject.
+    An empty one is still returned, with an empty placeholder as its content: it is
+    the blank source an explicit location falls back to.
+    """
+    (tmp_path / "._b.toml").write_text("[orchard]\napples = 7\n", encoding="UTF-8")
+    (tmp_path / ".empty.toml").write_text("", encoding="UTF-8")
+    (tmp_path / "b.toml").write_text("[orchard]\napples = 42\n", encoding="UTF-8")
+    read = []
+    read_text = Path.read_text
+
+    def spy(self, *args, **kwargs):
+        read.append(self.name)
+        return read_text(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", spy)
+    found = list(ConfigOption().search_and_read_file(str(tmp_path / "*.toml")))
+    assert found == [
+        ((tmp_path / ".empty.toml").resolve(), "", None),
+        ((tmp_path / "b.toml").resolve(), "[orchard]\napples = 42\n", None),
+    ]
+    assert read == ["b.toml"]
 
 
 @pytest.mark.once

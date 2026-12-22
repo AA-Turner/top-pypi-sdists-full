@@ -61,7 +61,7 @@ class RawAccountsClient:
         """
         Returns a paginated list of accounts for the organization.
 
-        **Rate limit:** 300 requests per minute
+        **Rate limit:** 600 requests per minute
 
         Parameters
         ----------
@@ -712,7 +712,7 @@ class RawAccountsClient:
         - `external_ids`
         - `owner_id`
 
-        **Rate limit:** 120 requests per minute
+        **Rate limit:** 240 requests per minute
 
         Parameters
         ----------
@@ -861,7 +861,7 @@ class RawAccountsClient:
         """
         Returns a single account by ID or external ID.
 
-        **Rate limit:** 300 requests per minute
+        **Rate limit:** 600 requests per minute
 
         Parameters
         ----------
@@ -967,10 +967,10 @@ class RawAccountsClient:
         raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
 
     def delete(
-        self, id: str, *, request_options: typing.Optional[RequestOptions] = None
+        self, id: str, *, erase: typing.Optional[bool] = OMIT, request_options: typing.Optional[RequestOptions] = None
     ) -> HttpResponse[DeleteAccountResponseBody]:
         """
-        Permanently deletes an account by ID or external ID.
+        Permanently deletes an account by ID or external ID. With `erase`, the account's personal data is erased in the background before the account is deleted.
 
         **Rate limit:** 30 requests per minute
 
@@ -978,6 +978,10 @@ class RawAccountsClient:
         ----------
         id : str
             The ID or external ID of the account to delete.
+
+        erase : typing.Optional[bool]
+            Erase the account's personal data, including its contacts and every issue on the account, before deleting it. Only available to admins.
+            The erasure runs in the background: the response is 202 with the ID of the job that performs it. Erasure can't be undone.
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
@@ -990,7 +994,14 @@ class RawAccountsClient:
         _response = self._client_wrapper.httpx_client.request(
             f"accounts/{encode_path_param(id)}",
             method="DELETE",
+            json={
+                "erase": erase,
+            },
+            headers={
+                "content-type": "application/json",
+            },
             request_options=request_options,
+            omit=OMIT,
         )
         try:
             if 200 <= _response.status_code < 300:
@@ -1002,6 +1013,17 @@ class RawAccountsClient:
                     ),
                 )
                 return HttpResponse(response=_response, data=_data)
+            if _response.status_code == 400:
+                raise BadRequestError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        ErrorApiResponseBody,
+                        parse_obj_as(
+                            type_=ErrorApiResponseBody,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
             if _response.status_code == 401:
                 raise UnauthorizedError(
                     headers=dict(_response.headers),
@@ -1088,7 +1110,7 @@ class RawAccountsClient:
         """
         Updates an existing account by ID or external ID. Only provided fields are modified.
 
-        **Rate limit:** 300 requests per minute
+        **Rate limit:** 450 requests per minute
 
         Parameters
         ----------
@@ -1263,7 +1285,7 @@ class RawAccountsClient:
         """
         Returns the files uploaded to an account, newest first, by account ID or external ID.
 
-        **Rate limit:** 300 requests per minute
+        **Rate limit:** 600 requests per minute
 
         Parameters
         ----------
@@ -1505,7 +1527,7 @@ class AsyncRawAccountsClient:
         """
         Returns a paginated list of accounts for the organization.
 
-        **Rate limit:** 300 requests per minute
+        **Rate limit:** 600 requests per minute
 
         Parameters
         ----------
@@ -2159,7 +2181,7 @@ class AsyncRawAccountsClient:
         - `external_ids`
         - `owner_id`
 
-        **Rate limit:** 120 requests per minute
+        **Rate limit:** 240 requests per minute
 
         Parameters
         ----------
@@ -2311,7 +2333,7 @@ class AsyncRawAccountsClient:
         """
         Returns a single account by ID or external ID.
 
-        **Rate limit:** 300 requests per minute
+        **Rate limit:** 600 requests per minute
 
         Parameters
         ----------
@@ -2417,10 +2439,10 @@ class AsyncRawAccountsClient:
         raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
 
     async def delete(
-        self, id: str, *, request_options: typing.Optional[RequestOptions] = None
+        self, id: str, *, erase: typing.Optional[bool] = OMIT, request_options: typing.Optional[RequestOptions] = None
     ) -> AsyncHttpResponse[DeleteAccountResponseBody]:
         """
-        Permanently deletes an account by ID or external ID.
+        Permanently deletes an account by ID or external ID. With `erase`, the account's personal data is erased in the background before the account is deleted.
 
         **Rate limit:** 30 requests per minute
 
@@ -2428,6 +2450,10 @@ class AsyncRawAccountsClient:
         ----------
         id : str
             The ID or external ID of the account to delete.
+
+        erase : typing.Optional[bool]
+            Erase the account's personal data, including its contacts and every issue on the account, before deleting it. Only available to admins.
+            The erasure runs in the background: the response is 202 with the ID of the job that performs it. Erasure can't be undone.
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
@@ -2440,7 +2466,14 @@ class AsyncRawAccountsClient:
         _response = await self._client_wrapper.httpx_client.request(
             f"accounts/{encode_path_param(id)}",
             method="DELETE",
+            json={
+                "erase": erase,
+            },
+            headers={
+                "content-type": "application/json",
+            },
             request_options=request_options,
+            omit=OMIT,
         )
         try:
             if 200 <= _response.status_code < 300:
@@ -2452,6 +2485,17 @@ class AsyncRawAccountsClient:
                     ),
                 )
                 return AsyncHttpResponse(response=_response, data=_data)
+            if _response.status_code == 400:
+                raise BadRequestError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        ErrorApiResponseBody,
+                        parse_obj_as(
+                            type_=ErrorApiResponseBody,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
             if _response.status_code == 401:
                 raise UnauthorizedError(
                     headers=dict(_response.headers),
@@ -2538,7 +2582,7 @@ class AsyncRawAccountsClient:
         """
         Updates an existing account by ID or external ID. Only provided fields are modified.
 
-        **Rate limit:** 300 requests per minute
+        **Rate limit:** 450 requests per minute
 
         Parameters
         ----------
@@ -2713,7 +2757,7 @@ class AsyncRawAccountsClient:
         """
         Returns the files uploaded to an account, newest first, by account ID or external ID.
 
-        **Rate limit:** 300 requests per minute
+        **Rate limit:** 600 requests per minute
 
         Parameters
         ----------

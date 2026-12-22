@@ -13,18 +13,38 @@ import pytest
 from astropy.coordinates import SkyCoord
 from astropy.nddata import (InverseVariance, NDData, StdDevUncertainty,
                             UnknownUncertainty, VarianceUncertainty)
-from astropy.table import Table
+from astropy.table import MaskedColumn, QTable, Table
 from astropy.utils.exceptions import AstropyUserWarning
+from astropy.utils.masked import Masked
 from astropy.wcs import WCS
+from astropy.wcs.wcsapi import SlicedLowLevelWCS
 from numpy.testing import assert_allclose, assert_array_equal
 
-from photutils.psf import make_psf_model_image
+from photutils.centroids import centroid_com
+from photutils.detection import DAOStarFinder, find_peaks
+from photutils.psf import PSFPhotometry
 from photutils.psf.epsf_stars import (EPSFStar, EPSFStars, LinkedEPSFStar,
                                       _compute_mean_sky_coordinate,
                                       _create_weights_cutout,
                                       _prepare_uncertainty_info, extract_stars)
 from photutils.psf.functional_models import CircularGaussianPRF
 from photutils.psf.image_models import ImagePSF
+from photutils.simulation import Uniform, make_random_image
+from photutils.utils.exceptions import PhotutilsDeprecationWarning
+from photutils.utils.tests.thread_test_helpers import check_concurrent_deepcopy
+from photutils.utils.tests.wcs_test_helpers import (INVALID_NDDATA_WCS_PARAMS,
+                                                    INVALID_WCS_PARAMS,
+                                                    make_cube_wcs)
+
+
+@pytest.fixture
+def offcenter_star_data():
+    """
+    Create an image of a single star that is not centered on a pixel.
+    """
+    model = CircularGaussianPRF(flux=1000, x_0=25.2, y_0=24.7, fwhm=3.0)
+    yy, xx = np.mgrid[:51, :51]
+    return model(xx, yy)
 
 
 @pytest.fixture
@@ -37,16 +57,15 @@ def epsf_test_data():
     model_shape = (9, 9)
     n_sources = 100
     shape = (750, 750)
-    data, true_params = make_psf_model_image(shape, psf_model, n_sources,
-                                             model_shape=model_shape,
-                                             flux=(500, 700),
-                                             min_separation=25,
-                                             border_size=25, seed=0)
+    data, true_params = make_random_image(
+        shape, psf_model, n_sources,
+        params={'flux': Uniform(500, 700)},
+        model_shape=model_shape, min_separation=25, border=25, rng=0)
 
     nddata = NDData(data)
     init_stars = Table()
-    init_stars['x'] = true_params['x_0'].astype(int)
-    init_stars['y'] = true_params['y_0'].astype(int)
+    init_stars['x'] = true_params['x'].astype(int)
+    init_stars['y'] = true_params['y'].astype(int)
 
     return {
         'fwhm': fwhm,
@@ -310,6 +329,30 @@ class TestEPSFStar:
         assert star.weights.shape == data.shape
         assert star.flux > 0
 
+    @pytest.mark.parametrize(('bad_wcs', 'error', 'match'),
+                             INVALID_WCS_PARAMS, indirect=['bad_wcs'])
+    def test_invalid_wcs_large(self, bad_wcs, error, match):
+        """
+        Test that an invalid wcs_large is deprecated and ignored.
+        """
+        with pytest.warns(PhotutilsDeprecationWarning, match=match) as record:
+            star = EPSFStar(np.ones((11, 11)), wcs_large=bad_wcs)
+        assert record[0].filename == __file__
+        message = str(record[0].message)
+        assert message.startswith('wcs_large ')
+        assert (f'An invalid wcs_large input was deprecated in version 3.2 '
+                f'and will raise a {error.__name__} in version 4.0') in message
+        assert star.wcs_large is None
+
+    def test_low_level_wcs_large(self):
+        """
+        Test that a wcs_large with only the low-level WCS interface is
+        accepted.
+        """
+        wcs = SlicedLowLevelWCS(make_cube_wcs(), 0)
+        star = EPSFStar(np.ones((11, 11)), wcs_large=wcs)
+        assert star.wcs_large is wcs
+
     def test_explicit_flux(self):
         """
         Test EPSFStar initialization with explicit flux value.
@@ -326,7 +369,7 @@ class TestEPSFStar:
         Test EPSFStar initialization with invalid data.
         """
         # Test 1D data
-        match = 'Input data must be 2-dimensional'
+        match = 'data must be a 2D array'
         with pytest.raises(ValueError, match=match):
             EPSFStar(np.ones(10))
 
@@ -347,7 +390,7 @@ class TestEPSFStar:
 
         # Test mismatched weights shape
         wrong_weights = np.ones((3, 3))
-        match = 'Weights shape .* must match data shape'
+        match = 'weights must have the same shape as data'
         with pytest.raises(ValueError, match=match):
             EPSFStar(data, weights=wrong_weights)
 
@@ -374,7 +417,7 @@ class TestEPSFStar:
         data[3, 3] = np.nan
         data[4, 4] = np.inf
 
-        match = 'contains invalid data'
+        match = 'Input data contains nonfinite values'
         with pytest.warns(AstropyUserWarning, match=match):
             star = EPSFStar(data)
 
@@ -387,6 +430,25 @@ class TestEPSFStar:
         assert star.weights[2, 2] == 0.0
         assert star.weights[3, 3] == 0.0
         assert star.weights[4, 4] == 0.0
+
+    def test_invalid_data_zero_weight_no_warning(self):
+        """
+        Test that nonfinite data values with zero weight are masked
+        without a warning.
+        """
+        data = np.ones((5, 5))
+        data[1, 1] = np.nan
+        data[2, 2] = np.inf
+        weights = np.ones((5, 5))
+        weights[1, 1] = 0.0
+        weights[2, 2] = 0.0
+
+        star = EPSFStar(data, weights=weights)
+        assert star.mask[1, 1]
+        assert star.mask[2, 2]
+        assert star.weights[1, 1] == 0.0
+        assert star.weights[2, 2] == 0.0
+        assert np.count_nonzero(star.mask) == 2
 
     def test_cutout_center_validation(self):
         """
@@ -548,7 +610,8 @@ class TestEPSFStar:
     def test_array_copy_false(self):
         """
         Test that np.array(star, copy=False) works without warnings
-        (NumPy 2 __array__ signature) and that the default is a copy.
+        (NumPy 2 __array__ signature) and that np.array(star) returns
+        a copy.
         """
         data = np.random.default_rng(42).random((5, 5))
         star = EPSFStar(data)
@@ -559,6 +622,27 @@ class TestEPSFStar:
         arr = np.array(star)
         arr[0, 0] = -100.0
         assert star.data[0, 0] != -100.0
+
+    def test_array_copy_keyword(self):
+        """
+        Test that array conversion copies the data only when a copy is
+        requested or required.
+        """
+        data = np.random.default_rng(42).random((5, 5))
+        star = EPSFStar(data)
+
+        assert np.asarray(star) is star.data
+        assert np.shares_memory(np.array(star, copy=None), star.data)
+        assert np.shares_memory(np.array(star, copy=False), star.data)
+        assert not np.shares_memory(np.array(star, copy=True), star.data)
+
+        arr = np.asarray(star, dtype=np.float32)
+        assert arr.dtype == np.float32
+        assert not np.shares_memory(arr, star.data)
+
+        match = 'Unable to avoid copy'
+        with pytest.raises(ValueError, match=match):
+            np.array(star, dtype=np.float32, copy=False)
 
     def test_properties(self):
         """
@@ -888,6 +972,26 @@ class TestEPSFStars:
         # Mark one star as excluded
         stars[1]._excluded_from_fit = True
         assert stars_obj.n_good_stars == 2
+
+    def test_repr(self, simple_wcs):
+        """
+        Test the repr of a star, a linked star, and a list of stars.
+        """
+        star = EPSFStar(np.ones((5, 7)), flux=10.0, origin=(20, 30),
+                        id_label=3)
+        expected = ('<EPSFStar(id_label=3, center=[23.0, 32.0], '
+                    'flux=10.0, shape=(5, 7))>')
+        assert repr(star) == expected
+
+        linked_star1 = EPSFStar(np.ones((7, 7)), wcs_large=simple_wcs)
+        linked_star2 = EPSFStar(np.ones((9, 9)), wcs_large=simple_wcs)
+        linked = LinkedEPSFStar([linked_star1, linked_star2])
+        expected = '<LinkedEPSFStar(n_stars=2, n_good_stars=2)>'
+        assert repr(linked) == expected
+
+        stars = EPSFStars([star, linked])
+        expected = '<EPSFStars(n_stars=2, n_all_stars=3, n_good_stars=3)>'
+        assert repr(stars) == expected
 
     def test_shape_attribute(self):
         """
@@ -1227,6 +1331,19 @@ class TestLinkedEPSFStar:
         centers = linked.center
         assert centers.shape == (2, 2)
 
+    def test_getattr_list_attribute(self, simple_wcs):
+        """
+        Test that delegated attributes other than the centers and
+        fluxes are returned as a list.
+        """
+        star1 = EPSFStar(np.ones((5, 5)), wcs_large=simple_wcs)
+        star2 = EPSFStar(np.ones((7, 7)), wcs_large=simple_wcs)
+        linked = LinkedEPSFStar([star1, star2])
+
+        origins = linked.origin
+        assert isinstance(origins, list)
+        assert len(origins) == 2
+
     def test_getattr_single_star(self, simple_wcs):
         """
         Test __getattr__ with single star (returns scalar not array).
@@ -1399,6 +1516,18 @@ class TestExtractStars:
         assert stars[0].weights[5, 5] == 0
         assert np.count_nonzero(stars[0].weights == 0) == 1
         assert_array_equal(stars[1].weights, np.ones((11, 11)))
+
+    @pytest.mark.parametrize('dtype', [int, float])
+    def test_non_bool_nddata_mask(self, stars_data, stars_table, dtype):
+        """
+        Test that a nonboolean NDData mask raises an error.
+        """
+        mask = np.zeros(stars_data.shape, dtype=dtype)
+        mask[15, 15] = 1
+        match = 'mask must be a boolean array'
+        with pytest.raises(TypeError, match=match):
+            extract_stars(NDData(stars_data, mask=mask), stars_table,
+                          size=11)
 
     def test_unmasked_masked_array_input(self, stars_data, stars_table):
         """
@@ -1587,6 +1716,47 @@ class TestExtractStars:
         assert len(stars) == 1
         assert_allclose(stars[0].center, (24, 24))
 
+    @pytest.mark.parametrize(('bad_wcs', 'error', 'match'),
+                             INVALID_NDDATA_WCS_PARAMS, indirect=['bad_wcs'])
+    def test_extract_stars_invalid_wcs(self, simple_data, bad_wcs, error,
+                                       match):
+        """
+        Test that an invalid NDData WCS is rejected when the catalog
+        gives sky coordinates, and that it is deprecated and ignored
+        when the catalog gives pixel coordinates.
+        """
+        nddata = NDData(simple_data, wcs=bad_wcs)
+        table = Table()
+        table['skycoord'] = [SkyCoord(0, 0, unit='deg')]
+        with pytest.raises(error, match=match):
+            extract_stars(nddata, table, size=11)
+        with pytest.raises(error, match=match):
+            extract_stars([nddata, nddata], table, size=11)
+
+        table = Table({'x': [25.0], 'y': [25.0]})
+        with pytest.warns(PhotutilsDeprecationWarning, match=match) as record:
+            stars = extract_stars(nddata, table, size=11)
+        assert record[0].filename == __file__
+        assert len(stars) == 1
+        assert stars[0].wcs_large is None
+
+        with pytest.warns(PhotutilsDeprecationWarning, match=match):
+            stars = extract_stars([NDData(simple_data), nddata],
+                                  [table, table], size=11)
+        assert len(stars) == 2
+
+    def test_extract_stars_pixel_catalog_keeps_wcs(self, simple_data,
+                                                   simple_wcs):
+        """
+        Test that a valid NDData WCS is kept as the wcs_large of stars
+        extracted at pixel positions.
+        """
+        nddata = NDData(simple_data, wcs=simple_wcs)
+        table = Table({'x': [25.0], 'y': [25.0]})
+        stars = extract_stars(nddata, table, size=11)
+        assert len(stars) == 1
+        assert stars[0].wcs_large is nddata.wcs
+
     def test_extract_stars_size_validation_coverage(self, simple_nddata):
         """
         Test size validation paths in extract_stars.
@@ -1739,6 +1909,217 @@ class TestExtractStars:
         stars = extract_stars(NDData(data), catalog, size=11)
         assert_allclose(stars[0].flux, 121.0)
 
+    @pytest.mark.parametrize('suffix', ['_fit', 'fit', '_centroid',
+                                        'centroid', '_center', 'center',
+                                        '_cen', 'cen', '_pos', 'pos', '_0',
+                                        '0', '_init', 'init', '_peak'])
+    def test_position_column_names(self, stars_nddata, stars_table, suffix):
+        """
+        Test that alternative position column names give the same stars
+        as the ``x`` and ``y`` columns.
+        """
+        expected = extract_stars(stars_nddata, stars_table, size=11)
+        catalog = stars_table.copy()
+        catalog.rename_columns(['x', 'y'], [f'x{suffix}', f'y{suffix}'])
+        stars = extract_stars(stars_nddata, catalog, size=11)
+        assert_allclose(stars.center, expected.center)
+
+    def test_position_column_priority(self, simple_nddata):
+        """
+        Test the priority order of the position column names.
+        """
+        catalog = Table({'x_peak': [20], 'y_peak': [20]})
+        stars = extract_stars(simple_nddata, catalog, size=11)
+        assert_allclose(stars.center, [20, 20])
+
+        catalog['x_centroid'] = [25.0]
+        catalog['y_centroid'] = [26.0]
+        stars = extract_stars(simple_nddata, catalog, size=11)
+        assert_allclose(stars.center, [25, 26])
+
+        catalog['x'] = [15.0]
+        catalog['y'] = [16.0]
+        stars = extract_stars(simple_nddata, catalog, size=11)
+        assert_allclose(stars.center, [15, 16])
+
+        catalog['x_init'] = [28.0]
+        catalog['y_init'] = [29.0]
+        stars = extract_stars(simple_nddata, catalog, size=11)
+        assert_allclose(stars.center, [28, 29])
+
+        catalog['x_fit'] = [30.0]
+        catalog['y_fit'] = [31.0]
+        stars = extract_stars(simple_nddata, catalog, size=11)
+        assert_allclose(stars.center, [30, 31])
+
+    def test_nonfinite_fit_position_not_extracted(self, simple_nddata):
+        """
+        Test that a star with a nonfinite fitted position is not
+        extracted at its initial position.
+        """
+        catalog = Table({'x_init': [20.0, 30.0], 'y_init': [20.0, 30.0],
+                         'x_fit': [20.5, np.nan], 'y_fit': [20.5, np.nan]})
+        match = '1 star\\(s\\) were not extracted'
+        with pytest.warns(AstropyUserWarning, match=match):
+            stars = extract_stars(simple_nddata, catalog, size=11)
+        assert len(stars) == 1
+        assert_allclose(stars.center, [20.5, 20.5])
+
+    @pytest.mark.parametrize('masked_col', ['x_centroid', 'y_centroid'])
+    def test_masked_position_not_extracted(self, simple_nddata, masked_col):
+        """
+        Test that a star with a masked position is not extracted.
+        """
+        catalog = Table({'x_centroid': [20.0, 30.0],
+                         'y_centroid': [20.0, 30.0]})
+        catalog[masked_col] = MaskedColumn(catalog[masked_col],
+                                           mask=[False, True])
+        match = 'positions were masked or not finite'
+        with pytest.warns(AstropyUserWarning, match=match):
+            stars = extract_stars(simple_nddata, catalog, size=11)
+        assert len(stars) == 1
+        assert_allclose(stars.center, [20, 20])
+
+    def test_masked_quantity_position_not_extracted(self, simple_nddata):
+        """
+        Test that a star with a masked position is not extracted when
+        the position column is a masked `~astropy.units.Quantity`.
+        """
+        xpos = Masked([20.0, 30.0] * u.pix, mask=[False, True])
+        catalog = QTable({'x': xpos, 'y': [20.0, 30.0] * u.pix})
+        match = 'positions were masked or not finite'
+        with pytest.warns(AstropyUserWarning, match=match):
+            stars = extract_stars(simple_nddata, catalog, size=11)
+        assert len(stars) == 1
+        assert_allclose(stars.center, [20, 20])
+
+    def test_masked_flux_not_extracted(self, simple_nddata):
+        """
+        Test that a star with a masked catalog flux is not extracted.
+        """
+        flux = MaskedColumn([100.0, 200.0], mask=[False, True])
+        catalog = Table({'x': [20.0, 30.0], 'y': [20.0, 30.0], 'flux': flux})
+        match = 'flux values were masked or not finite'
+        with pytest.warns(AstropyUserWarning, match=match):
+            stars = extract_stars(simple_nddata, catalog, size=11)
+        assert len(stars) == 1
+        assert_allclose(stars[0].flux, 100.0)
+
+    def test_position_columns_must_match(self, simple_nddata):
+        """
+        Test that x and y columns from different conventions are not
+        combined.
+        """
+        catalog = Table({'x_centroid': [25.0], 'y_peak': [25]})
+        match = "must have either 'x' and 'y' columns or a 'skycoord' column"
+        with pytest.raises(ValueError, match=match):
+            extract_stars(simple_nddata, catalog)
+
+    def test_skycoord_used_before_alternative_names(self, simple_wcs):
+        """
+        Test that a ``skycoord`` column takes precedence over
+        alternative position column names.
+        """
+        nddata = NDData(np.ones((50, 50)), wcs=simple_wcs)
+        skycoord = simple_wcs.pixel_to_world([20.0], [30.0])
+        catalog = Table({'skycoord': skycoord, 'x_centroid': [25.0],
+                         'y_centroid': [25.0]})
+        stars = extract_stars(nddata, catalog, size=11)
+        assert_allclose(stars.center, [20, 30], atol=1e-6)
+
+    def test_skycoord_limits_pixel_columns(self, simple_wcs):
+        """
+        Test that only the ``x`` and ``y`` columns are read as pixel
+        positions when the catalog has a ``skycoord`` column.
+        """
+        nddata = NDData(np.ones((50, 50)), wcs=simple_wcs)
+        skycoord = simple_wcs.pixel_to_world([20.0], [30.0])
+        catalog = Table({'skycoord': skycoord, 'x_fit': [25.0],
+                         'y_fit': [25.0], 'x': [15.0], 'y': [16.0]})
+        stars = extract_stars(nddata, catalog, size=11)
+        assert_allclose(stars.center, [15, 16])
+
+        catalog.remove_column('skycoord')
+        stars = extract_stars(nddata, catalog, size=11)
+        assert_allclose(stars.center, [25, 25])
+
+    def test_skycoord_with_alternative_names_no_wcs(self, simple_wcs):
+        """
+        Test that alternative position column names are not used in
+        place of a ``skycoord`` column when the image has no WCS.
+        """
+        skycoord = simple_wcs.pixel_to_world([20.0], [30.0])
+        catalog = Table({'skycoord': skycoord, 'x_centroid': [25.0],
+                         'y_centroid': [25.0]})
+        match = 'Other pixel position columns are not used'
+        with pytest.raises(ValueError, match=match):
+            extract_stars(np.ones((50, 50)), catalog, size=11)
+
+    def test_alternative_names_multiple_catalogs(self, simple_nddata):
+        """
+        Test alternative position column names with a separate catalog
+        for each image.
+        """
+        catalog1 = Table({'x_centroid': [25.0], 'y_centroid': [25.0]})
+        catalog2 = Table({'x_peak': [20], 'y_peak': [30]})
+        stars = extract_stars([simple_nddata, simple_nddata],
+                              [catalog1, catalog2], size=11)
+        assert_allclose(stars.center, [[25, 25], [20, 30]])
+
+    def test_alternative_names_single_catalog_multiple_images(
+            self, simple_nddata):
+        """
+        Test that a single catalog with multiple images still requires a
+        ``skycoord`` column.
+        """
+        catalog = Table({'x_centroid': [25.0], 'y_centroid': [25.0]})
+        match = "the catalog must have a 'skycoord' column"
+        with pytest.raises(ValueError, match=match):
+            extract_stars([simple_nddata, simple_nddata], catalog)
+
+    def test_finder_tables(self, offcenter_star_data):
+        """
+        Test that source tables from the star finders can be input
+        directly.
+        """
+        data = offcenter_star_data
+        finder_table = DAOStarFinder(threshold=1.0, fwhm=3.0).find_stars(data)
+        stars = extract_stars(data, finder_table, size=11)
+        assert_allclose(stars.center, [finder_table['x_centroid'][0],
+                                       finder_table['y_centroid'][0]])
+        assert_allclose(stars[0].flux, finder_table['flux'][0])
+
+        peaks_table = find_peaks(data, threshold=1.0)
+        stars = extract_stars(data, peaks_table, size=11)
+        assert_allclose(stars.center, [25, 25])
+
+    def test_find_peaks_centroid_table(self, offcenter_star_data):
+        """
+        Test that the centroid columns of a ``find_peaks`` table take
+        priority over its peak columns.
+        """
+        data = offcenter_star_data
+        peaks_table = find_peaks(data, threshold=1.0,
+                                 centroid_func=centroid_com)
+        assert peaks_table['x_centroid'][0] != peaks_table['x_peak'][0]
+        stars = extract_stars(data, peaks_table, size=11)
+        assert_allclose(stars.center, [peaks_table['x_centroid'][0],
+                                       peaks_table['y_centroid'][0]])
+
+    def test_psf_photometry_table(self, offcenter_star_data):
+        """
+        Test that the fitted positions of a PSF photometry results
+        table take priority over its initial positions.
+        """
+        data = offcenter_star_data
+        psfphot = PSFPhotometry(CircularGaussianPRF(fwhm=3.0), (7, 7),
+                                aperture_radius=5)
+        init_params = Table({'x': [25.0], 'y': [25.0]})
+        results = psfphot(data, init_params=init_params)
+        assert_allclose(results['x_init'], 25.0)
+        stars = extract_stars(data, results, size=11)
+        assert_allclose(stars.center, [25.2, 24.7], atol=1e-4)
+
     def test_extract_stars_flux_estimation_failure(self):
         """
         Test that EPSFStar creation failure emits warning for completely
@@ -1861,7 +2242,7 @@ class TestExtractStars:
         """
         table = Table({'x': [25.0, np.nan], 'y': [25.0, 30.0]})
 
-        match = 'positions were not finite'
+        match = 'positions were masked or not finite'
         with pytest.warns(AstropyUserWarning, match=match):
             stars = extract_stars(simple_nddata, table, size=11)
 
@@ -2105,7 +2486,7 @@ def test_extract_stars_nonfinite_flux_column():
     data = np.ones((50, 50))
     catalog = Table({'x': [25.0, 10.0], 'y': [25.0, 10.0],
                      'flux': [100.0, np.nan]})
-    match = 'flux values were not finite'
+    match = 'flux values were masked or not finite'
     with pytest.warns(AstropyUserWarning, match=match):
         stars = extract_stars(NDData(data), catalog, size=11)
     assert len(stars) == 1
@@ -2126,10 +2507,10 @@ def test_zero_flux_star_normalization_no_warning():
     assert np.all(np.isnan(values))
 
 
-def test_masked_array_data_raises():
-    data = np.ma.MaskedArray(np.ones((5, 5)),
-                             mask=np.zeros((5, 5), dtype=bool))
-    match = 'MaskedArray inputs are not supported'
+@pytest.mark.parametrize('masked_cls', [np.ma.MaskedArray, Masked])
+def test_masked_array_data_raises(masked_cls):
+    data = masked_cls(np.ones((5, 5)), mask=np.zeros((5, 5), dtype=bool))
+    match = 'Masked array inputs are not supported'
     with pytest.raises(TypeError, match=match):
         EPSFStar(data)
 
@@ -2174,6 +2555,7 @@ def test_epsfstars_array_conversion():
     single = np.asarray(stars[0])
     assert single.shape == (5, 5)
     assert_array_equal(single, data1)
+    assert np.shares_memory(single, data1)
 
     stacked = np.asarray(stars)
     assert stacked.shape == (2, 5, 5)
@@ -2184,3 +2566,19 @@ def test_epsfstars_array_conversion():
     arr = np.array(stars[0], copy=True)
     arr[0, 0] = -99.0
     assert stars[0].data[0, 0] == 0.0
+
+
+@pytest.mark.parametrize('container', [False, True])
+def test_concurrent_deepcopy(container):
+    """
+    Regression test that a shared EPSFStar or EPSFStars object can be
+    deep copied while other threads compute its cached properties.
+    """
+    data = np.random.default_rng(0).random((11, 11))
+
+    def make_obj():
+        stars = [EPSFStar(data.copy(), cutout_center=(5.0, 5.0),
+                          origin=(10 * i, 0)) for i in range(3)]
+        return EPSFStars(stars) if container else stars[0]
+
+    check_concurrent_deepcopy(make_obj)

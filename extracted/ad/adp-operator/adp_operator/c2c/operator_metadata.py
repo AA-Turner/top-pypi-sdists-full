@@ -67,6 +67,53 @@ def extract_http_routes(operator_class: type) -> list[dict[str, str]]:
     return result
 
 
+def extract_subscription_routes(operator_class: type) -> list[dict[str, Any]]:
+    routes = getattr(operator_class, "subscription_routes", ())
+    if not isinstance(routes, (list, tuple)):
+        raise TypeError("subscription_routes 必须是数组")
+    result = []
+    topics = set()
+    for route in routes:
+        if not isinstance(route, dict):
+            raise TypeError("subscription_routes 的每一项必须是对象")
+        topic = route.get("topic")
+        handler = route.get("handler")
+        if not isinstance(topic, str) or not topic:
+            raise ValueError("订阅主题 topic 必须是非空字符串")
+        if topic in topics:
+            raise ValueError(f"订阅主题重复: {topic}")
+        if (
+            not isinstance(handler, str)
+            or not handler
+            or handler.startswith("_")
+            or not inspect.isfunction(vars(operator_class).get(handler))
+        ):
+            raise ValueError(f"订阅处理方法无效: {handler}")
+        item = {"topic": topic, "handler": handler}
+        interval_values = {}
+        for name in ("default_interval", "min_interval", "max_interval"):
+            value = route.get(name)
+            if value is None:
+                continue
+            if not isinstance(value, (int, float)) or value <= 0:
+                raise ValueError(f"订阅 {name} 必须是正数")
+            interval_values[name] = value
+            item[name] = value
+        minimum = interval_values.get("min_interval")
+        maximum = interval_values.get("max_interval")
+        default = interval_values.get("default_interval")
+        if minimum is not None and maximum is not None and minimum > maximum:
+            raise ValueError("订阅 min_interval 不能大于 max_interval")
+        if default is not None and (
+            minimum is not None and default < minimum
+            or maximum is not None and default > maximum
+        ):
+            raise ValueError("订阅 default_interval 必须位于允许范围内")
+        topics.add(topic)
+        result.append(item)
+    return result
+
+
 def extract_operator_info(operator_class: type) -> dict[str, Any]:
     description = ""
     get_desc = getattr(operator_class, "get_desc", None)
@@ -86,6 +133,7 @@ def extract_operator_info(operator_class: type) -> dict[str, Any]:
         "description": description,
         "call_methods": extract_call_methods(operator_class),
         "http_routes": extract_http_routes(operator_class),
+        "subscription_routes": extract_subscription_routes(operator_class),
     }
 
 
@@ -133,6 +181,7 @@ def extract_operator_source_info(
         )
     description = ""
     http_routes = []
+    subscription_routes = []
     methods = {}
     for item in definition.body:
         if isinstance(item, (ast.Assign, ast.AnnAssign)):
@@ -146,6 +195,28 @@ def extract_operator_source_info(
                 routes = _literal(value, [])
                 if isinstance(routes, (list, tuple)):
                     http_routes = [dict(route) for route in routes if isinstance(route, dict)]
+            if isinstance(target, ast.Name) and target.id == "subscription_routes":
+                routes = _literal(value, [])
+                if isinstance(routes, (list, tuple)):
+                    subscription_routes = [
+                        {
+                            "topic": route.get("topic"),
+                            "handler": route.get("handler"),
+                            **{
+                                name: route[name]
+                                for name in (
+                                    "default_interval",
+                                    "min_interval",
+                                    "max_interval",
+                                )
+                                if isinstance(route.get(name), (int, float))
+                            },
+                        }
+                        for route in routes
+                        if isinstance(route, dict)
+                        and isinstance(route.get("topic"), str)
+                        and route.get("topic")
+                    ]
         if not isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
             continue
         if item.name == "get_desc":
@@ -186,5 +257,6 @@ def extract_operator_source_info(
         "description": description,
         "call_methods": methods,
         "http_routes": http_routes,
+        "subscription_routes": subscription_routes,
     }
 

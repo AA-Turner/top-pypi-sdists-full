@@ -9,7 +9,6 @@ latter silently drops tool_calls in streaming mode.
 
 import json
 from collections.abc import AsyncIterator, Mapping
-from contextvars import ContextVar
 from typing import Annotated, Any, ClassVar, Literal, Self
 
 import httpx
@@ -26,7 +25,6 @@ from ..models import (
     CompletionRequest,
     CompletionRequestDescription,
     CompletionSamplingParams,
-    CompletionStreamItem,
     CompletionToolMessage,
     UnsupportedCompletionRequestError,
 )
@@ -39,14 +37,13 @@ from ..profile import (
     wire_reasoning,
 )
 from ..profile import finish_reason as map_finish_reason
-from ..provider import DescribedCompletionProvider
 from ..retry import RetryConfig
 from . import utils
+from .http_stream import HttpStreamProvider
 from .stream_normalization import (
     ProviderCompletionChunk,
     ProviderEvent,
     ProviderToolCallDelta,
-    provider_events_to_completion_stream,
     response_identity_chunk,
 )
 
@@ -207,13 +204,11 @@ def _completion_messages_to_ollama_messages(
     return converted
 
 
-_ACTIVE_POOLED_CLIENT: ContextVar[HttpRequestClient | None] = ContextVar(
-    "_ollama_active_pooled_client", default=None
-)
-
-
-class OllamaCompletionProvider(DescribedCompletionProvider):
+class OllamaCompletionProvider(HttpStreamProvider):
     """Ollama native API adapter implementing CompletionProvider."""
+
+    _LOG_NAME: ClassVar[str] = "ollama"
+    _CALL_ID_META_KEY: ClassVar[str | None] = None
 
     def __init__(
         self,
@@ -239,9 +234,11 @@ class OllamaCompletionProvider(DescribedCompletionProvider):
         self._model = model
         self._retry = retry or RetryConfig()
 
-    @property
-    def model(self) -> str:
-        return self._model
+    def _stream_path(self) -> str:
+        return "/api/chat"
+
+    def _api_error(self, status_code: int, body: str, headers: Mapping[str, str]) -> OllamaAPIError:
+        return OllamaAPIError(status_code, body, headers=headers)
 
     def describe_request(self, request: CompletionRequest) -> CompletionRequestDescription:
         think = wire_reasoning(
@@ -256,42 +253,6 @@ class OllamaCompletionProvider(DescribedCompletionProvider):
             output_type=utils.output_type(request.response_format),
             request_stream=True,
         )
-
-    @property
-    def client(self) -> httpx.AsyncClient:
-        """Lazy-initialize the HTTP client on first access."""
-        if self._client is None:
-            self._client = httpx.AsyncClient(
-                base_url=self._base_url,
-                timeout=httpx.Timeout(self._timeout),
-                headers={"Content-Type": "application/json"},
-            )
-        return self._client
-
-    async def _open_stream(self, payload: dict[str, Any]) -> httpx.Response:
-        """Open the Ollama streaming response with bounded retry."""
-        active_client = _ACTIVE_POOLED_CLIENT.get() or self.client
-        async for attempt in utils.build_stream_open_retrying(
-            config=self._retry, log_event="ollama_stream_retry", model=self.model
-        ):
-            with attempt:
-                request = active_client.build_request(
-                    "POST",
-                    "/api/chat",
-                    json=payload,
-                    timeout=utils.stream_http_timeout(self._timeout),
-                )
-                response = await active_client.send(request, stream=True)
-                if response.is_success:
-                    return response
-
-                body = (await response.aread()).decode("utf-8", errors="replace")
-                headers = dict(response.headers)
-                await response.aclose()
-                raise OllamaAPIError(response.status_code, body, headers=headers)
-
-        msg = "stream retry loop exited without returning or raising"
-        raise RuntimeError(msg)
 
     def _build_payload(self, request: CompletionRequest) -> dict[str, Any]:
         """Assemble the Ollama /api/chat request payload."""
@@ -313,62 +274,6 @@ class OllamaCompletionProvider(DescribedCompletionProvider):
             payload["format"] = request.response_format
         return payload
 
-    def complete(self, request: CompletionRequest) -> AsyncIterator[CompletionStreamItem]:
-        return self._complete_and_close(request)
-
-    async def _complete_and_close(
-        self, request: CompletionRequest
-    ) -> AsyncIterator[CompletionStreamItem]:
-        if self._client is None and self._http_transport_pool is not None:
-            async with (
-                self._http_transport_pool.borrow_client(
-                    pool_class="completion",
-                    base_url=self._base_url,
-                    timeout=httpx.Timeout(self._timeout),
-                    headers={"Content-Type": "application/json"},
-                ) as pooled_client,
-                utils.aclosing_iter(
-                    self._stream_items(request, http_client=pooled_client)
-                ) as items,
-            ):
-                async for item in items:
-                    yield item
-            return
-        try:
-            async with utils.aclosing_iter(self._stream_items(request)) as items:
-                async for item in items:
-                    yield item
-        finally:
-            if self._owns_client and self._client is not None:
-                client = self._client
-                self._client = None
-                await client.aclose()
-
-    async def _stream_items(
-        self,
-        request: CompletionRequest,
-        *,
-        http_client: HttpRequestClient | None = None,
-    ) -> AsyncIterator[CompletionStreamItem]:
-        try:
-            async with (
-                utils.aclosing_iter(
-                    self._provider_events(request, http_client=http_client)
-                ) as events,
-                utils.aclosing_iter(
-                    provider_events_to_completion_stream(
-                        events,
-                        action_id=request.action_id,
-                        history=request.messages,
-                        provider_call_id_key=None,
-                    )
-                ) as stream_items,
-            ):
-                async for item in stream_items:
-                    yield item
-        except utils.PROVIDER_ERRORS as error:
-            raise utils.completion_error_from_provider_error(error, model=self.model) from error
-
     async def _provider_events(
         self,
         request: CompletionRequest,
@@ -384,12 +289,7 @@ class OllamaCompletionProvider(DescribedCompletionProvider):
             n_messages=len(payload["messages"]),
         )
 
-        token = _ACTIVE_POOLED_CLIENT.set(http_client) if http_client is not None else None
-        try:
-            response = await self._open_stream(payload)
-        finally:
-            if token is not None:
-                _ACTIVE_POOLED_CLIENT.reset(token)
+        response = await self._open_stream_on(payload, http_client)
         chunk_count = 0
         saw_tool_calls = False
         tool_call_count = 0

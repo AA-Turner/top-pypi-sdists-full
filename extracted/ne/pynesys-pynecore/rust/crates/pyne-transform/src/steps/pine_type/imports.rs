@@ -6,10 +6,10 @@ use std::rc::Rc;
 use indexmap::IndexMap;
 use pyne_ast::{Kind, NodeId};
 
-use super::facts::{self, Pos, call_arity, fits, keyword_parts, unchecked};
+use super::facts::{self, Pos, call_arity, fits, keyword_parts, no_fit_check};
 use super::{Engine, Import, R, Shadowed};
 use crate::data;
-use crate::pine_type_rules::{UNKNOWN, render_ty};
+use crate::pine_type_rules::{UNCHECKED, UNKNOWN, render_ty};
 use crate::pine_type_table::{CallSite, ExportSig, ModuleInterface};
 
 /// `str(Path(path).parent)` for a POSIX path.
@@ -68,6 +68,9 @@ impl Engine<'_, '_> {
             );
             return Ok(Some(UNKNOWN.to_string()));
         }
+        if self.unchecked.contains_key(head) {
+            return Ok(Some(UNCHECKED.to_string()));
+        }
         if let Some(shadow) = shadow {
             return self.shadowed_call(node, name, &shadow, &parts).map(Some);
         }
@@ -119,7 +122,10 @@ impl Engine<'_, '_> {
     /// The lib name a read through an alias that merges a library over a
     /// builtin namespace reaches, when the builtin half answers it
     /// (`_shadowed_member`).
-    pub(super) fn shadowed_member(&mut self, node: NodeId) -> R<Option<String>> {
+    pub(super) fn shadowed_member(&mut self, node: NodeId) -> R<Option<Rc<str>>> {
+        if self.shadowed.is_empty() {
+            return Ok(None);
+        }
         let Kind::Attribute { value, attr, .. } = self.kind(node).clone() else {
             return Ok(None);
         };
@@ -144,7 +150,7 @@ impl Engine<'_, '_> {
             return Ok(None);
         }
         let name = format!("{}.{attr}", shadow.namespace);
-        Ok(data::lib_entries().contains_key(name.as_str()).then_some(name))
+        Ok(data::lib_entries().contains_key(name.as_str()).then(|| name.into()))
     }
 
     /// Type one call against the signature its module publishes (`_export_call`).
@@ -285,7 +291,7 @@ impl Engine<'_, '_> {
         }
         for (pname, declared, arg) in given {
             let passed = self.ty_of(arg);
-            if declared == UNKNOWN || unchecked(&passed) || fits(&declared, &passed) {
+            if declared == UNKNOWN || no_fit_check(&passed) || fits(&declared, &passed) {
                 continue;
             }
             self.bad_call(
@@ -322,6 +328,10 @@ impl Engine<'_, '_> {
         dotted: &str,
         node: NodeId,
     ) -> R<Option<Rc<ModuleInterface>>> {
+        if self.refused.contains(path) {
+            // Reported at its import, where it is reported at all
+            return Ok(None);
+        }
         if !path.is_empty() && self.host.closes_cycle(path)? {
             self.node_diag(
                 &pynecore_codes::TYPE_IMPORT_CYCLE,
@@ -351,7 +361,7 @@ impl Engine<'_, '_> {
                     }
                 }
                 for sig in interface.classes.values() {
-                    self.class_sigs.entry(sig.id.clone()).or_insert_with(|| Rc::new(sig.clone()));
+                    self.know_class(sig);
                 }
                 self.record_dep(&interface);
             }
@@ -440,7 +450,12 @@ impl Engine<'_, '_> {
             if self.interfaces.contains_key(&path) {
                 continue;
             }
-            if let Some(interface) = self.host.interface(&path)? {
+            // The import's own lookup answered already (`check_usable`)
+            let interface = match self.probes.get(&path) {
+                Some(probed) => probed.clone(),
+                None => self.host.interface(&path)?.map(Rc::new),
+            };
+            if let Some(interface) = interface {
                 self.record_dep(&interface);
             }
         }
@@ -448,7 +463,7 @@ impl Engine<'_, '_> {
     }
 
     /// Where a module's source lives, without importing it (`_module_source`).
-    fn module_source(&mut self, dotted: &str) -> R<Option<String>> {
+    pub(super) fn module_source(&mut self, dotted: &str) -> R<Option<String>> {
         if let Some(found) = self.module_paths.get(dotted) {
             return Ok(found.clone());
         }
@@ -473,6 +488,40 @@ impl Engine<'_, '_> {
         let own = self.import_positions.get(name);
         self.module_rebinds.get(name).is_some_and(|binds| {
             binds.iter().any(|(at, _)| !own.is_some_and(|own| own.contains(at)))
+        })
+    }
+
+    /// Whether a read of a name reaches an import of a library that cannot be found
+    /// (`_reads_unchecked`): the name has to reach the import and nothing else, no
+    /// scope in between or the module itself binding it, and no second import of it.
+    pub(super) fn reads_unchecked(&self, name: &str) -> bool {
+        self.unchecked.contains_key(name)
+            && !self.multi_imports.contains(name)
+            && !self.nearer_binding(name)
+            && !self.import_rebound(name)
+    }
+
+    /// Whether a library that cannot be found may hold the method a name calls
+    /// (`_missing_method`): the runtime searches the libraries among the caller's
+    /// globals, the ones named `lib.*`, and the global of the method's own name.
+    pub(super) fn missing_method(&self, name: &str) -> bool {
+        if self.unchecked.is_empty() {
+            return false;
+        }
+        let renamed = format!("{name}__ren__");
+        self.import_sources().iter().any(|(bound, binding)| {
+            if !self.unchecked.contains_key(bound) {
+                return false;
+            }
+            if bound == name || *bound == renamed {
+                return true;
+            }
+            let mut spelled = binding.module.clone();
+            for attr in &binding.attrs {
+                spelled.push('.');
+                spelled.push_str(attr);
+            }
+            spelled.starts_with("lib.")
         })
     }
 

@@ -552,6 +552,7 @@ class InlineSettingTypeDef(TypedDict):
     outputBucketOwnerId: NotRequired[str]
     runTags: NotRequired[Mapping[str, str]]
     engineSettings: NotRequired[Mapping[str, Any]]
+    parametersUri: NotRequired[str]
 
 
 BlobTypeDef = Union[str, bytes, IO[Any], StreamingBody]
@@ -2517,6 +2518,7 @@ GetRunResponseTypeDef = TypedDict(
         "outputUriPrefixMode": RunOutputUriPrefixModeType,
         "requesterPaysEnabled": bool,
         "parametersUri": str,
+        "resourceDigestsUri": str,
         "ResponseMetadata": ResponseMetadataTypeDef,
     },
 )

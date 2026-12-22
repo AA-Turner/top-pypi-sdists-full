@@ -32,6 +32,12 @@ from bitfab.browserbase_cdp import on_browser_loop
 from bitfab.browserbase_recorded_browser import Answers, RecordedBrowser
 from bitfab.browserbase_recorder import BrowserRecorder, StepRecord, StepStart
 from bitfab.browserbase_replay import ReplayBrowser
+from bitfab.browserbase_sandbox import (
+    calling_browserbase,
+    captured_step,
+    owner_of,
+    through_sandbox,
+)
 from bitfab.browserbase_session_limit import (
     when_a_session_is_free,
     when_a_session_is_free_async,
@@ -183,7 +189,7 @@ class BrowserbaseStepContext:
     ``get_current_trace()``.
 
     A request body the page sends is redacted with the context of the step
-    it was recorded for, then kept as a keyed hash so a replay can tell which
+    it was recorded for, then kept as a hash so a replay can tell which
     recorded answer it was given. A replay hashes the body its step sends
     with the replayed step's context. The replayed step runs on the
     arguments as ``redact`` left them, so a ``redact`` that blanks a secret
@@ -756,6 +762,19 @@ def _closing_method(original: Callable[..., Any]) -> Callable[..., Any]:
 async def _tool_call(
     handle: _Handle, name: str, arguments: Any, call: Callable[[], Any]
 ) -> Any:
+    return await through_sandbox(
+        handle.browser.integration,
+        owner_of(handle.browser),
+        name,
+        dict(arguments or {}),
+        lambda: _integration_tool_call(handle, name, arguments, call),
+        handle.replay_context,
+    )
+
+
+async def _integration_tool_call(
+    handle: _Handle, name: str, arguments: Any, call: Callable[[], Any]
+) -> Any:
     given = _field(arguments or {}, "sessionId")
     integration = handle.browser.integration
     if name not in _SESSION_TOOLS:
@@ -1094,10 +1113,11 @@ class BitfabBrowserbaseIntegration:
         self._browsers: weakref.WeakValueDictionary[str, _Browser] = (
             weakref.WeakValueDictionary()
         )
+        self._given_redact = redact
         self._own_redact: Redact | None = (
             _never_raises(_with_context(redact)) if redact is not None else None
         )
-        self._keeps_objects = redact is None
+        self._sandbox_redact: Redact | None = None
         self._metadata = metadata
         self._should_record = should_record
         self._keeps_body: KeepsBody | None = body_filter(
@@ -1109,22 +1129,30 @@ class BitfabBrowserbaseIntegration:
         self._capture_timeout = capture_timeout
         self._given_body_key = request_body_key
 
+    @property
+    def _keeps_objects(self) -> bool:
+        return self._own_redact is None and self._sandbox_redact is None
+
+    def _use_sandbox_redact(
+        self, sandbox_redact: Callable[..., str] | None
+    ) -> Callable[..., str] | None:
+        if self._given_redact is not None:
+            return self._given_redact
+        self._sandbox_redact = (
+            None
+            if sandbox_redact is None
+            else _never_raises(_with_context(sandbox_redact))
+        )
+        return sandbox_redact
+
     def _redact_for(self, context: BrowserbaseStepContext) -> Callable[[str], str]:
-        own = self._own_redact
+        own = self._own_redact or self._sandbox_redact
         if own is None:
             return _without_browser_keys
         return lambda text: own(_without_browser_keys(text), context)
 
     def _request_body_key(self) -> bytes | None:
         if self._given_body_key is None:
-            warn_once(
-                "browserbase-no-request-body-key",
-                "has no request_body_key, so request bodies are recorded without "
-                "a hash and a replay answers requests to the same address in the "
-                "order they were recorded. To match each request to its recorded "
-                "answer by body, pass request_body_key= a dedicated secret that "
-                "is the same everywhere steps are recorded and replayed.",
-            )
             return None
         return body_key(self._given_body_key)
 
@@ -1824,6 +1852,9 @@ class BitfabBrowserbaseIntegration:
         reason = run.skipped
         if reason is None:
             return
+        shared = captured_step.get()
+        if shared is not None:
+            shared.skipped = reason
         get_current_span().set_metadata({"browserbase.capture_skipped": reason})
         if reason != "not_connected" and self._is_step_root():
             self._keep_on_root(
@@ -1849,6 +1880,9 @@ class BitfabBrowserbaseIntegration:
                 for problem in record.problems
             ]
         get_current_span().add_context({"browser": seen})
+        shared = captured_step.get()
+        if shared is not None:
+            shared.web_data = record.web_data
         if self._is_step_root():
             self._keep_on_root(
                 web_data_fixture_name(self._trace_function_key), record.web_data
@@ -1938,8 +1972,13 @@ class BitfabBrowserbaseIntegration:
 
     def _steps_are_mocked(self) -> bool:
         strategy = (_replay_context.get() or {}).get("mock_strategy")
-        return not _inside_step.get() and (
-            strategy == "all" or (strategy == "marked" and self._mock_steps_on_replay)
+        return (
+            not _inside_step.get()
+            and not calling_browserbase.get()
+            and (
+                strategy == "all"
+                or (strategy == "marked" and self._mock_steps_on_replay)
+            )
         )
 
     def _recorded_session_tool(self, tool: str) -> Any:
@@ -2262,7 +2301,7 @@ class _StepRun:
     def seconds_left(self, otherwise: float) -> float:
         if self.deadline is None:
             return otherwise
-        return min(otherwise, max(0.0, self.deadline - time.monotonic()))
+        return max(0.0, self.deadline - time.monotonic())
 
     @contextlib.contextmanager
     def paused(self) -> Iterator[None]:

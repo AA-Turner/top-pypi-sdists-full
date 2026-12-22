@@ -8,6 +8,9 @@ Updated: 2019-10-10
 Version 1.1.0
 """
 
+from collections.abc import MutableMapping
+from typing import Any
+
 from ..client.aiohttp_client import AiohttpClient
 from ..client.base_async_client import BaseAsyncClient
 from ..client.base_sync_client import BaseSyncClient
@@ -18,7 +21,11 @@ from .exceptions import (
     FederationServerNotFoundError,
     InvalidFederationAddress,
 )
-from .stellar_toml import fetch_stellar_toml, fetch_stellar_toml_async
+from .stellar_toml import (
+    _is_valid_domain,
+    fetch_stellar_toml,
+    fetch_stellar_toml_async,
+)
 
 SEPARATOR = "*"
 FEDERATION_SERVER_KEY = "FEDERATION_SERVER"
@@ -91,21 +98,21 @@ def resolve_stellar_address(
     :param federation_url: The federation server URL (ex. ``"https://stellar.org/federation"``),
         if you don't set this value, we will try to get it from `stellar_address`.
     :param use_http: Specifies whether the request should go over plain HTTP vs HTTPS.
+        Unless it is set, a stellar.toml that names an ``http://`` federation server is rejected.
         Note it is recommended that you **always** use HTTPS.
     :return: Federation record.
+    :raises: :exc:`FederationServerNotFoundError <stellar_sdk.sep.exceptions.FederationServerNotFoundError>`:
+        if the domain's stellar.toml doesn't name a federation server, or names one that isn't allowed.
+    :raises: :exc:`BadStellarTomlResponseError <stellar_sdk.sep.exceptions.BadStellarTomlResponseError>`:
+        if the domain answers the stellar.toml request with an HTTP error other than 404.
     """
     if not client:
         client = RequestsClient()
     parts = _split_stellar_address(stellar_address)
     domain = parts["domain"]
     if federation_url is None:
-        federation_url = fetch_stellar_toml(
-            domain, client=client, use_http=use_http
-        ).get(FEDERATION_SERVER_KEY)
-    if federation_url is None:
-        raise FederationServerNotFoundError(
-            f"Unable to find federation server at {domain}."
-        )
+        toml = fetch_stellar_toml(domain, client=client, use_http=use_http)
+        federation_url = _get_federation_url(toml, domain, use_http)
     raw_resp = client.get(
         federation_url,
         {"type": "name", "q": stellar_address},
@@ -127,21 +134,21 @@ async def resolve_stellar_address_async(
     :param federation_url: The federation server URL (ex. ``"https://stellar.org/federation"``),
         if you don't set this value, we will try to get it from `stellar_address`.
     :param use_http: Specifies whether the request should go over plain HTTP vs HTTPS.
+        Unless it is set, a stellar.toml that names an ``http://`` federation server is rejected.
         Note it is recommended that you **always** use HTTPS.
     :return: Federation record.
+    :raises: :exc:`FederationServerNotFoundError <stellar_sdk.sep.exceptions.FederationServerNotFoundError>`:
+        if the domain's stellar.toml doesn't name a federation server, or names one that isn't allowed.
+    :raises: :exc:`BadStellarTomlResponseError <stellar_sdk.sep.exceptions.BadStellarTomlResponseError>`:
+        if the domain answers the stellar.toml request with an HTTP error other than 404.
     """
     if not client:
         client = AiohttpClient()
     parts = _split_stellar_address(stellar_address)
     domain = parts["domain"]
     if federation_url is None:
-        federation_url = (
-            await fetch_stellar_toml_async(domain, client=client, use_http=use_http)
-        ).get(FEDERATION_SERVER_KEY)
-    if federation_url is None:
-        raise FederationServerNotFoundError(
-            f"Unable to find federation server at {domain}."
-        )
+        toml = await fetch_stellar_toml_async(domain, client=client, use_http=use_http)
+        federation_url = _get_federation_url(toml, domain, use_http)
     raw_resp = await client.get(
         federation_url,
         {"type": "name", "q": stellar_address},
@@ -164,8 +171,13 @@ def resolve_account_id(
     :param federation_url: The federation server URL (ex. ``"https://stellar.org/federation"``).
     :param client: Http Client used to send the request.
     :param use_http: Specifies whether the request should go over plain HTTP vs HTTPS.
+        Unless it is set, a stellar.toml that names an ``http://`` federation server is rejected.
         Note it is recommended that you **always** use HTTPS.
     :return: Federation record.
+    :raises: :exc:`FederationServerNotFoundError <stellar_sdk.sep.exceptions.FederationServerNotFoundError>`:
+        if the domain's stellar.toml doesn't name a federation server, or names one that isn't allowed.
+    :raises: :exc:`BadStellarTomlResponseError <stellar_sdk.sep.exceptions.BadStellarTomlResponseError>`:
+        if the domain answers the stellar.toml request with an HTTP error other than 404.
     """
     if domain is None and federation_url is None:
         raise ValueError("You should provide either `domain` or `federation_url`.")
@@ -173,13 +185,8 @@ def resolve_account_id(
     if not client:
         client = RequestsClient()
     if domain is not None:
-        federation_url = fetch_stellar_toml(domain, client, use_http).get(
-            FEDERATION_SERVER_KEY
-        )
-        if federation_url is None:
-            raise FederationServerNotFoundError(
-                f"Unable to find federation server at {domain}."
-            )
+        toml = fetch_stellar_toml(domain, client, use_http)
+        federation_url = _get_federation_url(toml, domain, use_http)
     assert federation_url is not None
     raw_resp = client.get(
         federation_url,
@@ -203,8 +210,13 @@ async def resolve_account_id_async(
     :param federation_url: The federation server URL (ex. ``"https://stellar.org/federation"``).
     :param client: Http Client used to send the request.
     :param use_http: Specifies whether the request should go over plain HTTP vs HTTPS.
+        Unless it is set, a stellar.toml that names an ``http://`` federation server is rejected.
         Note it is recommended that you **always** use HTTPS.
     :return: Federation record.
+    :raises: :exc:`FederationServerNotFoundError <stellar_sdk.sep.exceptions.FederationServerNotFoundError>`:
+        if the domain's stellar.toml doesn't name a federation server, or names one that isn't allowed.
+    :raises: :exc:`BadStellarTomlResponseError <stellar_sdk.sep.exceptions.BadStellarTomlResponseError>`:
+        if the domain answers the stellar.toml request with an HTTP error other than 404.
     """
     if domain is None and federation_url is None:
         raise ValueError("You should provide either `domain` or `federation_url`.")
@@ -212,13 +224,8 @@ async def resolve_account_id_async(
     if not client:
         client = AiohttpClient()
     if domain is not None:
-        federation_url = (await fetch_stellar_toml_async(domain, client, use_http)).get(
-            FEDERATION_SERVER_KEY
-        )
-        if federation_url is None:
-            raise FederationServerNotFoundError(
-                f"Unable to find federation server at {domain}."
-            )
+        toml = await fetch_stellar_toml_async(domain, client, use_http)
+        federation_url = _get_federation_url(toml, domain, use_http)
     assert federation_url is not None
     raw_resp = await client.get(
         federation_url,
@@ -228,12 +235,33 @@ async def resolve_account_id_async(
     return _handle_raw_response(raw_resp, account_id=account_id)
 
 
+def _get_federation_url(
+    toml: MutableMapping[str, Any], domain: str, use_http: bool
+) -> str:
+    federation_url = toml.get(FEDERATION_SERVER_KEY)
+    if not isinstance(federation_url, str):
+        raise FederationServerNotFoundError(
+            f"Unable to find federation server at {domain}."
+        )
+    schemes = ("https://", "http://") if use_http else ("https://",)
+    if not federation_url.lower().startswith(schemes):
+        raise FederationServerNotFoundError(
+            f"The federation server of {domain} must use {' or '.join(schemes)}: {federation_url}"
+        )
+    return federation_url
+
+
 def _handle_raw_response(
     raw_resp: Response, stellar_address=None, account_id=None
 ) -> FederationRecord:
     if not 200 <= raw_resp.status_code < 300:
         raise BadFederationResponseError(raw_resp)
-    data = raw_resp.json()
+    try:
+        data = raw_resp.json()
+    except ValueError as e:
+        raise BadFederationResponseError(raw_resp) from e
+    if not isinstance(data, dict):
+        raise BadFederationResponseError(raw_resp)
     account_id = account_id or data.get("account_id")
     stellar_address = stellar_address or data.get("stellar_address")
     memo_type = data.get("memo_type")
@@ -251,7 +279,7 @@ def _handle_raw_response(
 
 def _split_stellar_address(address: str) -> dict[str, str]:
     parts = address.split(SEPARATOR)
-    if len(parts) != 2:
+    if len(parts) != 2 or not _is_valid_domain(parts[1]):
         raise InvalidFederationAddress(
             "Address should be a valid address, such as `bob*stellar.org`"
         )

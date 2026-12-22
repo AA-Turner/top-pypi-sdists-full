@@ -168,21 +168,36 @@ namespace XrdCl
                                          const std::string        &path );
 
       //------------------------------------------------------------------------
-      //! Process a config file and return key-value pairs
+      //! Process a config file and add its key-value pairs to @a config.
+      //! A key of the file replaces the same key of @a config, thus a later
+      //! file supersedes an earlier one. On an error, @a config does not
+      //! change.
       //------------------------------------------------------------------------
       static Status ProcessConfig( std::map<std::string, std::string> &config,
                                    const std::string                  &file );
 
       //------------------------------------------------------------------------
-      //! Process a config directory and return key-value pairs
+      //! Process the *.conf files of a directory in alphabetic order, and add
+      //! their key-value pairs to @a config, as ProcessConfig does
       //------------------------------------------------------------------------
       static Status ProcessConfigDir( std::map<std::string, std::string> &config,
                                       const std::string                  &dir );
 
       //------------------------------------------------------------------------
-      //! Trim a string
+      //! Remove the white space at both ends of a string: spaces, tabs, and
+      //! the carriage returns and line feeds of a line end
       //------------------------------------------------------------------------
       static void Trim( std::string &str );
+
+      //------------------------------------------------------------------------
+      //! Convert a string to an int, in base 8, 10 or 16 as strtol does
+      //!
+      //! @param str   : the string, which must contain only the number
+      //! @param value : receives the number on success
+      //! @return      : false if the string is not a number, or if the
+      //!                number is not in the range of int
+      //------------------------------------------------------------------------
+      static bool ToInt( const std::string &str, int &value );
 
       //------------------------------------------------------------------------
       //! Log property list

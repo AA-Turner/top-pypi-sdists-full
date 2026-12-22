@@ -84,14 +84,24 @@ class ConfigDiscovery:
     """Find the configuration files a location designates.
 
     A mixin of {class}`~click_extra.config.option.ConfigOption`, which sets the
-    attributes the search reads: `search_pattern_flags`, `search_parents` and
-    `stop_at`. A `pyproject.toml` is read with the option's own `parse_conf()`.
+    attributes the search reads: `search_pattern_flags`, `search_parents`,
+    `stop_at`, and `_file_pattern_glob` to search a folder with. A
+    `pyproject.toml` is read with the option's own `parse_conf()`, and the name of
+    a local file is matched with its `_formats_of()` before the file is read.
     """
 
     if TYPE_CHECKING:
         _search_pattern_flags: int | None
         search_parents: bool
         stop_at: Path | str | Literal[Sentinel.VCS] | None
+
+        @property
+        def _file_pattern_glob(self) -> str: ...
+
+        @property
+        def file_pattern(self) -> str: ...
+
+        def _formats_of(self, filename: str) -> tuple[ConfigFormat, ...]: ...
 
         @property
         def search_pattern_flags(self) -> int: ...
@@ -193,7 +203,9 @@ class ConfigDiscovery:
         correctly scoped to the same directory.
 
         `root_dir` is `None` for entirely magic patterns that will be
-        evaluated relative to the current working directory.
+        evaluated relative to the current working directory. A `pattern` naming a
+        folder searches it with the file patterns of the supported formats, the
+        way the default pattern searches its own folder.
 
         Stops when reaching the root folder, the `stop_at` boundary, or an
         inaccessible directory.
@@ -207,8 +219,11 @@ class ConfigDiscovery:
                 root_dir = resolved.parent
                 file_pattern = resolved.name
             else:
+                # A folder is a search base, like the one the default pattern
+                # names: the formats of the supported files apply inside it. A
+                # path holding no such file matches nothing.
                 root_dir = resolved
-                file_pattern = ""
+                file_pattern = self._file_pattern_glob
         else:
             parts = Path(pattern).parts
             magic_idx = next(i for i, part in enumerate(parts) if self._is_magic(part))
@@ -260,6 +275,11 @@ class ConfigDiscovery:
 
         This method returns the raw content of all matching patterns, without trying to
         parse them. If the content is empty, it is still returned as-is.
+
+        A local file whose name matches no file format pattern is never read. It is
+        returned with an empty placeholder as its content when the file is empty,
+        and skipped otherwise. A file that does not decode as UTF-8 is skipped, like
+        a file that no format parses.
 
         Also includes lookups into parents directories if `self.search_parents` is
         `True`.
@@ -356,10 +376,26 @@ class ConfigDiscovery:
                         logger.debug(f"Skipping non-file {file_path}")
                         continue
                     files_found += 1
-                    if format_from_path(file_path, _PATH_READ_FORMATS):
+                    # A file that no format matches is never read: `DOTGLOB` finds
+                    # hidden files, which the file patterns reject, like the binary
+                    # `._*` file that macOS adds next to a copied file. An empty one
+                    # is still returned, as the blank source an explicit location
+                    # falls back to.
+                    no_format = not self._formats_of(file_path.name)
+                    if no_format and file_path.stat().st_size:
+                        logger.debug(f"{file_path} does not match {self.file_pattern}.")
+                        continue
+                    if no_format or format_from_path(file_path, _PATH_READ_FORMATS):
                         yield file_path, "", None
-                    else:
-                        yield file_path, file_path.read_text(encoding="UTF-8"), None
+                        continue
+                    # A file that is not UTF-8 is skipped like a file that no
+                    # format parses.
+                    try:
+                        content = file_path.read_text(encoding="UTF-8")
+                    except UnicodeDecodeError as ex:
+                        logger.debug(f"Cannot read {file_path} as UTF-8: {ex}")
+                        continue
+                    yield file_path, content, None
 
         if not files_found:
             raise FileNotFoundError(f"No file found matching {pattern}")

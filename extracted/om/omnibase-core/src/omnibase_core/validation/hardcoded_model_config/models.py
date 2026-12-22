@@ -35,20 +35,16 @@ __all__ = [
 # first-party repository URL. F: a filesystem location in code. P: a literal list
 # of registry repository names. S: a ruling stamp bound as a value. H: a literal
 # list of lab host names. B: a numeric budget, cap, window or bound (K6,
-# OMN-21537).
-LiteralFamily = Literal[
-    "M", "E", "E-LAN", "D", "R", "L", "T", "N", "O", "G", "F", "P", "S", "H", "B"
+# OMN-21537). K: a pod CPU, memory or ephemeral-storage quantity written in a
+# manifest (OMN-28034). A: a generic loopback, any-address or container-gateway host
+# (OMN-28040).
+_LiteralFamilyCore = Literal[
+    "M", "E", "E-LAN", "D", "R", "L", "T", "N", "O", "G", "F", "P", "S", "H", "B", "K"
 ]
+LiteralFamily = Literal[_LiteralFamilyCore, "A"]
 
 LiteralPathClass = Literal[
-    "HISTORICAL",
-    "GUARD",
-    "OVERLAY",
-    "EXAMPLE",
-    "LAUNCH",
-    "DOC",
-    "TEST",
-    "SOURCE",
+    "HISTORICAL", "GUARD", "OVERLAY", "EXAMPLE", "LAUNCH", "DOC", "TEST", "SOURCE"
 ]
 
 

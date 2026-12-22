@@ -4492,7 +4492,7 @@ class IdseSubmissionsResource:
     ) -> IdseSubmissionRelease:
         """Liberar un envío al IDSE sin confirmar
 
-        Marca como no llegado al IMSS un envío en estado unconfirmed (o atascado más de 3 días sin procesarse) y devuelve sus movimientos a pendientes para poder corregirlos o enviarlos otra vez.
+        Marca como no llegado al IMSS un envío en estado unconfirmed (o atascado más de 3 días sin procesarse) y devuelve sus movimientos a pendientes para poder corregirlos o enviarlos otra vez. Un envío que ya está en failed responde 200 con released_movements 0: sus movimientos volvieron a pendientes al cerrarse.
 
         POST /v1/idse_submissions/{id}/release
         https://fiscalisto.com/docs/api/referencia/nomina/release-idse-submission
@@ -12455,7 +12455,7 @@ class SatDownloadsResource:
     ) -> SatDownload:
         """Pedirle al SAT las facturas de un emisor
 
-        La descarga masiva del SAT: las facturas que el emisor recibió (o emitió) en un periodo de hasta un año, con su XML. Contesta 202 de inmediato; el SAT tarda de minutos a horas y al terminar llega sat_download.completed (o sat_download.failed) y las facturas quedan en GET /v1/sat_invoices. En producción necesita la e.firma guardada del emisor; en pruebas no se le pregunta al SAT: la descarga trae facturas de ejemplo al instante. En producción usa 1 timbre por cada 100 CFDI que trae (al menos 1).
+        La descarga masiva del SAT: las facturas que el emisor recibió (o emitió) en un periodo de hasta un año, con su XML. Contesta 202 de inmediato; el SAT tarda de minutos a horas y al terminar llega sat_download.completed (o sat_download.failed) y las facturas quedan en GET /v1/sat_invoices. En producción necesita la e.firma guardada del emisor; en pruebas no se le pregunta al SAT: la descarga trae facturas de ejemplo al instante. En producción usa 1 timbre por cada 100 CFDI que trae (al menos 1). Si el SAT rechaza la solicitud inicial, se devuelven el timbre y la descarga del límite diario. Si la acepta, conserva el cargo aunque falle al prepararla.
 
         POST /v1/sat_downloads
         https://fiscalisto.com/docs/api/referencia/descargas-del-sat/create-sat-download
@@ -13832,7 +13832,7 @@ class PosResource:
     ) -> PosSession:
         """Abrir un turno de caja
 
-        Abre el turno de una caja con su fondo inicial, como «Abrir turno» en la caja. La llave cobra como la persona que la creó: necesita su permiso de Punto de venta y su RFC, y si esa persona es un cajero (Configurar caja › Cajeros y PIN), solo en sus cajas; una caja con PIN de cajero obligatorio solo la abre uno de sus cajeros. Su corte muestra quién lo abrió, marcado «vía API».
+        Abre el turno de una caja con su fondo inicial, como «Abrir turno» en la caja. La llave cobra como la persona que la creó: necesita su permiso de Punto de venta y su RFC, y si esa persona es un cajero (Configurar caja › Cajeros y PIN), solo en sus cajas; una caja con PIN de cajero obligatorio solo la abre uno de sus cajeros. Su corte muestra quién lo abrió, marcado «vía API». En una empresa, un turno nuevo sigue su plan: sin un plan de pago, o si la sucursal pasa de las que cubre su Punto de venta, responde `403` `feature_not_in_plan`. Un turno ya abierto siempre se termina.
 
         POST /v1/pos/sessions
         https://fiscalisto.com/docs/api/referencia/punto-de-venta/open-pos-session

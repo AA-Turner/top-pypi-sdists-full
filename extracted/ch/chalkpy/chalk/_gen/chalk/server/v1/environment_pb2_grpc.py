@@ -40,6 +40,11 @@ class EnvironmentServiceStub(object):
             request_serializer=chalk_dot_server_dot_v1_dot_environment__pb2.DeleteSelfSignupTeamRequest.SerializeToString,
             response_deserializer=chalk_dot_server_dot_v1_dot_environment__pb2.DeleteSelfSignupTeamResponse.FromString,
         )
+        self.DeleteSignupProberTeam = channel.unary_unary(
+            "/chalk.server.v1.EnvironmentService/DeleteSignupProberTeam",
+            request_serializer=chalk_dot_server_dot_v1_dot_environment__pb2.DeleteSignupProberTeamRequest.SerializeToString,
+            response_deserializer=chalk_dot_server_dot_v1_dot_environment__pb2.DeleteSignupProberTeamResponse.FromString,
+        )
         self.SetDefaultEnvironment = channel.unary_unary(
             "/chalk.server.v1.EnvironmentService/SetDefaultEnvironment",
             request_serializer=chalk_dot_server_dot_v1_dot_environment__pb2.SetDefaultEnvironmentRequest.SerializeToString,
@@ -99,6 +104,16 @@ class EnvironmentServiceServicer(object):
         context.set_details("Method not implemented!")
         raise NotImplementedError("Method not implemented!")
 
+    def DeleteSignupProberTeam(self, request, context):
+        """Deletes the caller's self-signup team for signup-prober cleanup. The
+        environment.create annotation is only a floor: the handler also requires
+        a non-empty team whose every user is a signup-prober alias.
+        The prober's own token already carries environment.create, so cleanup needs no new permission.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details("Method not implemented!")
+        raise NotImplementedError("Method not implemented!")
+
     def SetDefaultEnvironment(self, request, context):
         """Missing associated documentation comment in .proto file."""
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
@@ -144,6 +159,11 @@ def add_EnvironmentServiceServicer_to_server(servicer, server):
             servicer.DeleteSelfSignupTeam,
             request_deserializer=chalk_dot_server_dot_v1_dot_environment__pb2.DeleteSelfSignupTeamRequest.FromString,
             response_serializer=chalk_dot_server_dot_v1_dot_environment__pb2.DeleteSelfSignupTeamResponse.SerializeToString,
+        ),
+        "DeleteSignupProberTeam": grpc.unary_unary_rpc_method_handler(
+            servicer.DeleteSignupProberTeam,
+            request_deserializer=chalk_dot_server_dot_v1_dot_environment__pb2.DeleteSignupProberTeamRequest.FromString,
+            response_serializer=chalk_dot_server_dot_v1_dot_environment__pb2.DeleteSignupProberTeamResponse.SerializeToString,
         ),
         "SetDefaultEnvironment": grpc.unary_unary_rpc_method_handler(
             servicer.SetDefaultEnvironment,
@@ -304,6 +324,35 @@ class EnvironmentService(object):
             "/chalk.server.v1.EnvironmentService/DeleteSelfSignupTeam",
             chalk_dot_server_dot_v1_dot_environment__pb2.DeleteSelfSignupTeamRequest.SerializeToString,
             chalk_dot_server_dot_v1_dot_environment__pb2.DeleteSelfSignupTeamResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+        )
+
+    @staticmethod
+    def DeleteSignupProberTeam(
+        request,
+        target,
+        options=(),
+        channel_credentials=None,
+        call_credentials=None,
+        insecure=False,
+        compression=None,
+        wait_for_ready=None,
+        timeout=None,
+        metadata=None,
+    ):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            "/chalk.server.v1.EnvironmentService/DeleteSignupProberTeam",
+            chalk_dot_server_dot_v1_dot_environment__pb2.DeleteSignupProberTeamRequest.SerializeToString,
+            chalk_dot_server_dot_v1_dot_environment__pb2.DeleteSignupProberTeamResponse.FromString,
             options,
             channel_credentials,
             insecure,

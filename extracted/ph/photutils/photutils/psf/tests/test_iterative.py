@@ -4,22 +4,29 @@ Tests for the iterative module.
 """
 
 
+import warnings
+
 import astropy.units as u
 import numpy as np
 import pytest
+from astropy.coordinates import SkyCoord
 from astropy.modeling.fitting import TRFLSQFitter
 from astropy.modeling.models import Const2D, Gaussian2D
 from astropy.nddata import NDData, StdDevUncertainty
 from astropy.table import QTable, Table
 from astropy.utils.exceptions import AstropyUserWarning
+from astropy.utils.masked import Masked
+from astropy.wcs import WCS
 from numpy.testing import assert_allclose, assert_equal
 
 from photutils.background import LocalBackground, MMMBackground
-from photutils.datasets import make_model_image, make_noise_image
 from photutils.detection import DAOStarFinder
-from photutils.psf import (CircularGaussianPRF, IterativePSFPhotometry,
-                           SourceGrouper, make_psf_model_image)
+from photutils.psf import (CircularGaussianPRF, GaussianPRF,
+                           IterativePSFPhotometry, SourceGrouper)
 from photutils.psf.flags import decode_psf_flags
+from photutils.simulation import (Uniform, make_gaussian_noise, make_image,
+                                  make_random_image, make_wcs)
+from photutils.utils import pixel_to_sky_covariance
 from photutils.utils.exceptions import (NoDetectionsWarning,
                                         PhotutilsDeprecationWarning)
 
@@ -30,11 +37,11 @@ def fixture_test_data():
     model_shape = (9, 9)
     n_sources = 10
     shape = (101, 101)
-    data, true_params = make_psf_model_image(shape, psf_model, n_sources,
-                                             model_shape=model_shape,
-                                             flux=(500, 700),
-                                             min_separation=10, seed=0)
-    noise = make_noise_image(data.shape, mean=0, stddev=1, seed=0)
+    data, true_params = make_random_image(
+        shape, psf_model, n_sources,
+        params={'flux': Uniform(500, 700)},
+        model_shape=model_shape, min_separation=10, rng=0)
+    noise = make_gaussian_noise(data.shape, mean=0, sigma=1, rng=0)
     data += noise
     error = np.ones(data.shape)
 
@@ -59,6 +66,8 @@ FINDER_COLUMN_NAMES = [
     ('x_peak', 'y_peak'),
     ('xcen', 'ycen'),
     ('x_fit', 'y_fit'),
+    ('xcenter', 'ycenter'),
+    ('x_center', 'y_center'),
     ('x_invalid', 'y_invalid'),
 ]
 
@@ -76,24 +85,23 @@ def test_iterative_psf_photometry_compound(mode):
     psf_model.amplitude_0.fixed = True
     psf_model.theta_0.fixed = True
 
-    other_params = {psf_model.flux_name: (500, 700)}
+    other_params = {psf_model.flux_name: Uniform(500, 700)}
 
     model_shape = (9, 9)
     n_sources = 10
     shape = (101, 101)
-    data, true_params = make_psf_model_image(shape, psf_model, n_sources,
-                                             model_shape=model_shape,
-                                             **other_params,
-                                             min_separation=10, seed=0)
-    noise = make_noise_image(data.shape, mean=0, stddev=1, seed=0)
+    data, true_params = make_random_image(
+        shape, psf_model, n_sources, params=other_params,
+        model_shape=model_shape, min_separation=10, rng=0)
+    noise = make_gaussian_noise(data.shape, mean=0, sigma=1, rng=0)
     data += noise
     error = np.ones(data.shape)
 
     init_params = QTable()
-    init_params['x'] = [54, 29, 80]
-    init_params['y'] = [8, 26, 29]
+    init_params['x'] = [53.5, 28.5, 79.5]
+    init_params['y'] = [7.5, 25.5, 28.5]
     fit_shape = (5, 5)
-    finder = DAOStarFinder(6.0, 3.0)
+    finder = DAOStarFinder(8.0, 3.0)
     grouper = SourceGrouper(min_separation=2)
 
     psfphot = IterativePSFPhotometry(psf_model, fit_shape, finder=finder,
@@ -236,7 +244,7 @@ def test_iterative_psf_photometry_mode_all():
     shape = (101, 101)
     psf_model = CircularGaussianPRF(flux=500, fwhm=9.4)
     psf_shape = (41, 41)
-    data = make_model_image(shape, psf_model, sources, model_shape=psf_shape)
+    data = make_image(shape, psf_model, sources, model_shape=psf_shape)
 
     fit_shape = (5, 5)
     finder = DAOStarFinder(0.2, fwhm=6.0, min_separation=0)
@@ -282,9 +290,13 @@ def test_iterative_psf_photometry_mode_all():
     assert_equal(phot2['group_id'], [1, 2, 3, 1, 2, 2, 3])
     assert_equal(phot2['iter_detected'], [1, 1, 1, 2, 2, 2, 2])
     colnames = ('flux_init', 'flux_fit', 'flux_err', 'local_bkg')
+    # The flux errors of noiseless data are only rounding noise, which
+    # differs between the unit and unitless fits on some platforms, so
+    # they are compared with an absolute tolerance.
+    atols = {'flux_err': 1e-9}
     for col in colnames:
         assert phot2[col].unit == unit
-        assert_allclose(phot2[col].value, phot[col])
+        assert_allclose(phot2[col].value, phot[col], atol=atols.get(col, 0))
 
     # Test NDData with units
     nddata = NDData(data * unit)
@@ -292,7 +304,7 @@ def test_iterative_psf_photometry_mode_all():
     colnames = ('flux_init', 'flux_fit', 'flux_err', 'local_bkg')
     for col in colnames:
         assert phot3[col].unit == unit
-        assert_allclose(phot3[col].value, phot[col])
+        assert_allclose(phot3[col].value, phot[col], atol=atols.get(col, 0))
     resid_nddata = psfphotu.make_residual_image(nddata, psf_shape=fit_shape)
     assert isinstance(resid_nddata, NDData)
     assert resid_nddata.unit == unit
@@ -307,8 +319,8 @@ def test_iterative_mode_all_local_bkg_init_flux():
     model = CircularGaussianPRF(fwhm=3)
     sources = Table({'x_0': [30.0, 34.5], 'y_0': [30.0, 30.0],
                      'flux': [5000.0, 800.0]})
-    data = make_model_image((61, 61), model, sources, model_shape=(31, 31))
-    data += make_noise_image(data.shape, mean=0, stddev=0.05, seed=0)
+    data = make_image((61, 61), model, sources, model_shape=(31, 31))
+    data += make_gaussian_noise(data.shape, mean=0, sigma=0.05, rng=0)
     bkg_level = 5.0
     local_bkg_estimator = LocalBackground(12, 18,
                                           bkg_estimator=MMMBackground())
@@ -331,6 +343,43 @@ def test_iterative_mode_all_local_bkg_init_flux():
     assert_allclose(init_fluxes[1], init_fluxes[0], rtol=0.01)
 
 
+def test_iterative_mode_all_local_bkg_units():
+    """
+    Test mode='all' with a local_bkg_estimator and data with units when
+    a source is found in a later iteration.
+
+    The results must match those for the same data without units.
+    """
+    model = CircularGaussianPRF(fwhm=3)
+    sources = Table({'x_0': [30.0, 34.5], 'y_0': [30.0, 30.0],
+                     'flux': [5000.0, 800.0]})
+    data = make_image((61, 61), model, sources, model_shape=(31, 31))
+    data += make_gaussian_noise(data.shape, mean=5.0, sigma=0.05, rng=0)
+    local_bkg_estimator = LocalBackground(12, 18,
+                                          bkg_estimator=MMMBackground())
+
+    unit = u.Jy
+    results = []
+    for data_unit in (1, unit):
+        psfphot = IterativePSFPhotometry(
+            model, (7, 7), finder=DAOStarFinder(20.0 * data_unit, 3.0),
+            grouper=SourceGrouper(10), aperture_radius=5,
+            local_bkg_estimator=local_bkg_estimator, mode='all',
+            maxiters=2)
+        phot = psfphot(data * data_unit)
+        assert_equal(phot['iter_detected'], [1, 2])
+        init_params = psfphot.fit_results[1].init_params
+        results.append((phot, init_params))
+
+    (phot, init_params), (phot_unit, init_params_unit) = results
+    for col in ('flux_init', 'flux_fit', 'flux_err', 'local_bkg'):
+        assert phot_unit[col].unit == unit
+        assert_allclose(phot_unit[col].value, phot[col])
+    assert init_params_unit['flux_init'].unit == unit
+    assert_allclose(init_params_unit['flux_init'].value,
+                    init_params['flux_init'])
+
+
 def test_iterative_psf_photometry_mode_all_local_bkg():
     """
     Test mode='all' with a local_bkg_estimator, which is used to
@@ -345,7 +394,7 @@ def test_iterative_psf_photometry_mode_all_local_bkg():
     shape = (101, 101)
     psf_model = CircularGaussianPRF(flux=500, fwhm=9.4)
     psf_shape = (41, 41)
-    data = make_model_image(shape, psf_model, sources, model_shape=psf_shape)
+    data = make_image(shape, psf_model, sources, model_shape=psf_shape)
 
     fit_shape = (5, 5)
     finder = DAOStarFinder(0.2, fwhm=6.0, min_separation=0)
@@ -394,8 +443,8 @@ def test_mode_all_invalid_source():
     sources['y_0'] = [30.0, 70.0, 50.0]
     sources['flux'] = [500.0, 300.0, 200.0]
     psf_model = CircularGaussianPRF(flux=1, fwhm=2.7)
-    data = make_model_image((101, 101), psf_model, sources,
-                            model_shape=(9, 9))
+    data = make_image((101, 101), psf_model, sources,
+                      model_shape=(9, 9))
     init_params = QTable()
     init_params['x'] = [30.0, 70.0, 1000.0]
     init_params['y'] = [30.0, 70.0, 1000.0]
@@ -421,8 +470,8 @@ def test_mode_all_carries_local_bkg():
     sources['y_0'] = [30.0, 70.0, 50.0]
     sources['flux'] = [500.0, 300.0, 200.0]
     psf_model = CircularGaussianPRF(flux=1, fwhm=2.7)
-    data = make_model_image((101, 101), psf_model, sources,
-                            model_shape=(9, 9)) + 5.0
+    data = make_image((101, 101), psf_model, sources,
+                      model_shape=(9, 9)) + 5.0
 
     init_params = QTable()
     init_params['x'] = [30.0, 70.0]
@@ -468,8 +517,8 @@ def test_empty_finder_table_stops_iteration():
     sources['y_0'] = [30.0, 70.0]
     sources['flux'] = [500.0, 300.0]
     psf_model = CircularGaussianPRF(flux=1, fwhm=2.7)
-    data = make_model_image((101, 101), psf_model, sources,
-                            model_shape=(9, 9))
+    data = make_image((101, 101), psf_model, sources,
+                      model_shape=(9, 9))
 
     def finder(data, *, mask=None):  # noqa: ARG001
         tbl = QTable()
@@ -530,10 +579,10 @@ def test_iterative_psf_photometry_overlap():
     """
     fwhm = 3.5
     psf_model = CircularGaussianPRF(flux=1, fwhm=fwhm)
-    data, _ = make_psf_model_image((150, 150), psf_model, n_sources=300,
-                                   model_shape=(11, 11), flux=(50, 100),
-                                   min_separation=1, seed=0)
-    noise = make_noise_image(data.shape, mean=0, stddev=0.01, seed=0)
+    data, _ = make_random_image(
+        (150, 150), psf_model, params={'flux': Uniform(50, 100)},
+        n_sources=300, model_shape=(11, 11), min_separation=1, rng=0)
+    noise = make_gaussian_noise(data.shape, mean=0, sigma=0.01, rng=0)
     data += noise
     error = np.abs(noise)
     slc = (slice(0, 50), slice(0, 50))
@@ -553,7 +602,7 @@ def test_iterative_psf_photometry_overlap():
     match = r'One or more .* may not have converged'
     with pytest.warns(AstropyUserWarning, match=match):
         phot = psfphot(data, error=error)
-    assert len(phot) == 38
+    assert len(phot) == 37
 
 
 def test_iterative_psf_photometry_subshape():
@@ -563,9 +612,9 @@ def test_iterative_psf_photometry_subshape():
     """
     fwhm = 3.5
     psf_model = CircularGaussianPRF(flux=1, fwhm=fwhm)
-    data, _ = make_psf_model_image((150, 150), psf_model, n_sources=30,
-                                   model_shape=(11, 11), flux=(50, 100),
-                                   min_separation=1, seed=0)
+    data, _ = make_random_image(
+        (150, 150), psf_model, params={'flux': Uniform(50, 100)},
+        n_sources=30, model_shape=(11, 11), min_separation=1, rng=0)
 
     daofinder = DAOStarFinder(threshold=0.5, fwhm=fwhm)
     grouper = SourceGrouper(min_separation=1.3 * fwhm)
@@ -598,29 +647,19 @@ def test_iterative_psf_photometry_inputs():
         _ = IterativePSFPhotometry(psf_model, fit_shape, finder=finder,
                                    aperture_radius=None)
 
-    match = 'maxiters must be a strictly-positive scalar'
+    match = 'maxiters must be a positive integer'
     with pytest.raises(ValueError, match=match):
         _ = IterativePSFPhotometry(psf_model, fit_shape, finder=finder,
                                    aperture_radius=4, maxiters=-1)
-    with pytest.raises(ValueError, match=match):
-        _ = IterativePSFPhotometry(psf_model, fit_shape, finder=finder,
-                                   aperture_radius=4, maxiters=[1, 2])
-
-    match = 'maxiters must be a strictly-positive scalar'
-    with pytest.raises(ValueError, match=match):
-        _ = IterativePSFPhotometry(psf_model, fit_shape, finder=finder,
-                                   aperture_radius=4, maxiters='3')
-    with pytest.raises(ValueError, match=match):
-        _ = IterativePSFPhotometry(psf_model, fit_shape, finder=finder,
-                                   aperture_radius=4, maxiters=True)
 
     match = 'maxiters must be an integer'
-    with pytest.raises(ValueError, match=match):
-        _ = IterativePSFPhotometry(psf_model, fit_shape, finder=finder,
-                                   aperture_radius=4, maxiters=3.14)
+    for maxiters in ([1, 2], '3', True, 3.14, 3.0):
+        with pytest.raises(TypeError, match=match):
+            _ = IterativePSFPhotometry(psf_model, fit_shape, finder=finder,
+                                       aperture_radius=4, maxiters=maxiters)
 
     psfphot = IterativePSFPhotometry(psf_model, fit_shape, finder=finder,
-                                     aperture_radius=4, maxiters=3.0)
+                                     aperture_radius=4, maxiters=np.int64(3))
     assert psfphot.maxiters == 3
     assert isinstance(psfphot.maxiters, int)
 
@@ -645,7 +684,7 @@ def test_iterative_finder_column_names(x_col, y_col):
     sources['y_0'] = 25.0
     shape = (31, 31)
     psf_model = CircularGaussianPRF(flux=1.0, fwhm=3.1)
-    data = make_model_image(shape, psf_model, sources)
+    data = make_image(shape, psf_model, sources)
 
     fit_shape = (9, 9)
     psfphot = IterativePSFPhotometry(psf_model, fit_shape, finder=finder,
@@ -667,6 +706,41 @@ def test_iterative_finder_column_names(x_col, y_col):
     assert_allclose(phot_tbl['x_fit'][0], 25.0, atol=1e-6)
     assert_allclose(phot_tbl['y_fit'][0], 25.0, atol=1e-6)
     assert_allclose(phot_tbl['flux_fit'][0], 7.0, rtol=1e-6)
+
+
+def test_iterative_results_as_init_params(test_data):
+    """
+    Test that a results table input as ``init_params`` starts the fits
+    from its fitted values.
+    """
+    data, error, _ = test_data
+    psf_model = CircularGaussianPRF(flux=1, fwhm=2.7)
+    finder = DAOStarFinder(6.0, 3.0)
+    psfphot = IterativePSFPhotometry(psf_model, (5, 5), finder=finder,
+                                     aperture_radius=4)
+    phot1 = psfphot(data, error=error)
+    phot2 = psfphot(data, error=error, init_params=phot1)
+
+    assert len(phot2) >= len(phot1)
+    n_sources = len(phot1)
+    for name in ('x', 'y', 'flux'):
+        assert_allclose(phot2[f'{name}_init'][:n_sources],
+                        phot1[f'{name}_fit'])
+        assert not np.allclose(phot1[f'{name}_init'], phot1[f'{name}_fit'])
+
+
+def test_iterative_finder_mismatched_position_columns():
+    """
+    Test that finder x and y columns with different suffixes are not
+    combined.
+    """
+    finder = make_mock_finder('x_centroid', 'y_peak')
+    psf_model = CircularGaussianPRF(flux=1.0, fwhm=3.1)
+    psfphot = IterativePSFPhotometry(psf_model, (9, 9), finder=finder,
+                                     aperture_radius=10, maxiters=3)
+    match = 'must contain columns for x and y coordinates'
+    with pytest.raises(ValueError, match=match):
+        psfphot(np.ones((31, 31)))
 
 
 def test_repr():
@@ -726,6 +800,23 @@ def test_move_column():
     assert tbl3.colnames == ['a', 'b', 'c']
 
 
+def test_emit_warnings_unique():
+    """
+    Test that recorded warnings with the same message are emitted only
+    once.
+    """
+    with warnings.catch_warnings(record=True) as recorded:
+        warnings.simplefilter('always')
+        warnings.warn('repeated', AstropyUserWarning)
+        warnings.warn('repeated', AstropyUserWarning)
+        warnings.warn('other', AstropyUserWarning)
+    assert len(recorded) == 3
+
+    with pytest.warns(AstropyUserWarning) as record:
+        IterativePSFPhotometry._emit_warnings(recorded)
+    assert [str(rec.message) for rec in record] == ['repeated', 'other']
+
+
 def test_iterative_deprecated_shims(test_data):
     """
     Test the deprecated keyword and positional-argument shims.
@@ -759,8 +850,8 @@ def test_iterative_model_residual_image_nonfinite_localbkg(test_data):
     local background values correctly for IterativePSFPhotometry.
 
     When include_local_bkg=True and the local_bkg is nonfinite (NaN or
-    inf), the nonfinite value should be treated as 0 and not included
-    in the model or residual images.
+    inf), the nonfinite value should not be included in the model or
+    residual images.
     """
     data, error, _ = test_data
 
@@ -793,7 +884,7 @@ def test_iterative_model_residual_image_nonfinite_localbkg(test_data):
     assert np.all(np.isfinite(model_without_bkg))
 
     # For sources with nonfinite local_bkg, the model with and without
-    # local_bkg should be identical (since nonfinite is treated as 0).
+    # local_bkg should be identical (since nonfinite is not included).
     # Check this by comparing the models at source positions.
     for i in range(min(3, len(phot))):
         if not np.isfinite(phot['local_bkg'][i]):
@@ -904,3 +995,208 @@ def test_decode_flags():
     # decode_psf_flags directly
     direct_decoded = decode_psf_flags(results['flags'])
     assert list(decoded_flags.values()) == direct_decoded
+
+
+@pytest.mark.parametrize('mode', ['new', 'all'])
+@pytest.mark.parametrize('masked_cls', [np.ma.MaskedArray, Masked])
+def test_masked_array(test_data, mode, masked_cls):
+    """
+    Test that the mask of a masked array input is used and combined with
+    the input mask.
+    """
+    data, error, _ = test_data
+    psf_model = CircularGaussianPRF(flux=1, fwhm=2.7)
+    finder = DAOStarFinder(6.0, 2.0)
+    psfphot = IterativePSFPhotometry(psf_model, (5, 5), finder=finder,
+                                     grouper=SourceGrouper(10),
+                                     aperture_radius=4, mode=mode,
+                                     maxiters=2)
+
+    # Mask the left column and top row of the fit box of the source at
+    # ~(63, 48), but not its peak
+    mask1 = np.zeros(data.shape, dtype=bool)
+    mask1[:, :62] = True
+    mask2 = np.zeros(data.shape, dtype=bool)
+    mask2[50, 62:66] = True
+    data_ma = masked_cls(data, mask=mask1)
+
+    phot0 = psfphot(data, error=error, mask=mask1)
+    phot1 = psfphot(data_ma, error=error)
+    assert len(phot1) < len(psfphot(data, error=error))
+    assert np.any(phot1['n_pixels_fit'] == 20)
+    assert_equal(phot1['n_pixels_fit'], phot0['n_pixels_fit'])
+    assert_allclose(phot1['flux_fit'], phot0['flux_fit'])
+
+    phot0 = psfphot(data, error=error, mask=mask1 | mask2)
+    phot1 = psfphot(data_ma, error=error, mask=mask2)
+    assert np.any(phot1['n_pixels_fit'] == 16)
+    assert_equal(phot1['n_pixels_fit'], phot0['n_pixels_fit'])
+    assert_allclose(phot1['flux_fit'], phot0['flux_fit'])
+
+    # The residual image is made from the data values, as for plain
+    # data, so the masked pixels have a residual value too
+    resid = psfphot.make_residual_image(data_ma)
+    assert type(resid) is np.ndarray
+    assert_allclose(resid, psfphot.make_residual_image(data))
+
+
+@pytest.fixture(name='rotated_psf_data')
+def fixture_rotated_psf_data():
+    """
+    Create an image of three sources with an elliptical PSF rotated
+    with respect to the pixel axes, for which the fit x and y positions
+    are correlated.
+
+    The initial parameters hold only the first two sources. The third
+    source is left for the finder of the second iteration.
+    """
+    psf_model = GaussianPRF(flux=1, x_fwhm=2.0, y_fwhm=4.0, theta=30.0)
+    sources = QTable()
+    sources['x_0'] = [30.0, 70.0, 50.0]
+    sources['y_0'] = [30.0, 70.0, 50.0]
+    sources['flux'] = [500.0, 300.0, 400.0]
+    data = make_image((101, 101), psf_model, sources,
+                      model_shape=(15, 15))
+    sigma = 0.5
+    data += make_gaussian_noise(data.shape, mean=0, sigma=sigma, rng=0)
+    error = np.full(data.shape, sigma)
+
+    init_params = QTable()
+    init_params['x'] = [30.0, 70.0]
+    init_params['y'] = [30.0, 70.0]
+    return psf_model, data, error, init_params
+
+
+@pytest.mark.parametrize('mode', ['new', 'all'])
+def test_xy_cov(rotated_psf_data, mode):
+    """
+    Test that the ``position_err_covariance_xy`` column holds the x-y
+    position covariance of each source from the ``fit_info`` of the
+    iteration in which it was last fit.
+    """
+    psf_model, data, error, init_params = rotated_psf_data
+    psfphot = IterativePSFPhotometry(
+        psf_model, (7, 7), finder=make_one_shot_finder(50.0, 50.0),
+        grouper=SourceGrouper(min_separation=5), aperture_radius=4,
+        mode=mode, maxiters=3, sub_shape=(15, 15))
+    phot = psfphot(data, error=error, init_params=init_params)
+
+    assert len(phot) == 3
+    assert_equal(phot['iter_detected'], [1, 1, 2])
+    err_colnames = [name for name in phot.colnames
+                    if name.endswith('_err')]
+    assert (phot.colnames.index('position_err_covariance_xy')
+            == phot.colnames.index(err_colnames[-1]) + 1)
+
+    fitted = [name for name in psf_model.param_names
+              if not psf_model.fixed[name]]
+    x_index = fitted.index('x_0')
+    y_index = fitted.index('y_0')
+    fit_results = psfphot.fit_results
+    if mode == 'all':
+        fit_results = fit_results[-1:]
+    expected = [info['param_cov'][x_index, y_index]
+                for result in fit_results for info in result.fit_info]
+    assert_allclose(phot['position_err_covariance_xy'], expected, rtol=0,
+                    atol=0)
+
+    corr = (phot['position_err_covariance_xy']
+            / (phot['x_err'] * phot['y_err']))
+    assert np.all(corr < -0.3)
+
+
+SKY_COLNAMES = ['sky_position', 'sky_position_lon_err',
+                'sky_position_lat_err',
+                'sky_position_err_covariance_lon_lat']
+
+
+def make_rotated_psfphot(psf_model, mode):
+    """
+    Make an `IterativePSFPhotometry` object for the ``rotated_psf_data``
+    image, whose finder returns the third source once.
+    """
+    return IterativePSFPhotometry(
+        psf_model, (7, 7), finder=make_one_shot_finder(50.0, 50.0),
+        grouper=SourceGrouper(min_separation=5), aperture_radius=4,
+        mode=mode, maxiters=3, sub_shape=(15, 15))
+
+
+@pytest.mark.parametrize('mode', ['new', 'all'])
+def test_wcs(rotated_psf_data, mode):
+    """
+    Test that the sky position columns are added to the results of
+    every iteration when a WCS is input.
+    """
+    psf_model, data, error, init_params = rotated_psf_data
+    wcs = make_wcs(data.shape, position_angle=60 * u.deg)
+
+    psfphot = make_rotated_psfphot(psf_model, mode)
+    phot0 = psfphot(data, error=error, init_params=init_params)
+    psfphot = make_rotated_psfphot(psf_model, mode)
+    phot = psfphot(data, error=error, init_params=init_params, wcs=wcs)
+
+    assert phot.colnames == [*phot0.colnames, *SKY_COLNAMES]
+    assert_equal(phot['iter_detected'], [1, 1, 2])
+    assert isinstance(phot['sky_position'], SkyCoord)
+    expected = wcs.pixel_to_world(phot['x_fit'], phot['y_fit'])
+    assert_allclose(phot['sky_position'].ra.deg, expected.ra.deg)
+    assert_allclose(phot['sky_position'].dec.deg, expected.dec.deg)
+    covariance = np.empty((len(phot), 2, 2))
+    covariance[:, 0, 0] = phot['x_err']**2
+    covariance[:, 1, 1] = phot['y_err']**2
+    covariance[:, 0, 1] = phot['position_err_covariance_xy']
+    covariance[:, 1, 0] = phot['position_err_covariance_xy']
+    sky_cov = pixel_to_sky_covariance(wcs, phot['x_fit'], phot['y_fit'],
+                                      covariance)
+    assert_allclose(phot['sky_position_lon_err'], np.sqrt(sky_cov[:, 0, 0]))
+    assert_allclose(phot['sky_position_lat_err'], np.sqrt(sky_cov[:, 1, 1]))
+    assert_allclose(phot['sky_position_err_covariance_lon_lat'],
+                    sky_cov[:, 0, 1])
+    for result in psfphot.fit_results:
+        assert result.results.colnames[-4:] == SKY_COLNAMES
+
+
+@pytest.mark.parametrize('mode', ['new', 'all'])
+def test_wcs_nddata(rotated_psf_data, mode):
+    """
+    Test that the WCS of an NDData input gives the same sky position
+    columns as the ``wcs`` keyword, and that the keyword must not be
+    set with an NDData input.
+    """
+    psf_model, data, error, init_params = rotated_psf_data
+    wcs = make_wcs(data.shape, position_angle=60 * u.deg)
+
+    psfphot = make_rotated_psfphot(psf_model, mode)
+    phot = psfphot(data, error=error, init_params=init_params, wcs=wcs)
+
+    psfphot = make_rotated_psfphot(psf_model, mode)
+    nddata = NDData(data, uncertainty=StdDevUncertainty(error), wcs=wcs)
+    phot2 = psfphot(nddata, init_params=init_params)
+    assert phot2.colnames == phot.colnames
+    for colname in SKY_COLNAMES[1:]:
+        assert_allclose(phot2[colname], phot[colname])
+
+    match = 'must be None when data is an NDData instance'
+    with pytest.raises(ValueError, match=match):
+        psfphot(nddata, init_params=init_params, wcs=wcs)
+
+
+@pytest.mark.parametrize('mode', ['new', 'all'])
+def test_wcs_nddata_non_celestial(rotated_psf_data, mode):
+    """
+    Test that a noncelestial NDData WCS is deprecated and ignored.
+    """
+    psf_model, data, error, init_params = rotated_psf_data
+    psfphot = make_rotated_psfphot(psf_model, mode)
+    expected = psfphot(data, error=error, init_params=init_params)
+
+    wcs = WCS(naxis=2)
+    wcs.wcs.ctype = ['LINEAR', 'LINEAR']
+    psfphot = make_rotated_psfphot(psf_model, mode)
+    nddata = NDData(data, uncertainty=StdDevUncertainty(error), wcs=wcs)
+    match = 'wcs must have exactly one celestial longitude axis'
+    with pytest.warns(PhotutilsDeprecationWarning, match=match) as record:
+        phot = psfphot(nddata, init_params=init_params)
+    assert record[0].filename == __file__
+    assert phot.colnames == expected.colnames
+    assert_allclose(phot['flux_fit'], expected['flux_fit'])

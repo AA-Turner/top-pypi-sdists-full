@@ -93,7 +93,13 @@ PyObject *MappedTypeConvertor<T>::fromMappedType(void *cpp)
 {
     ensureType();
 
-    return sipConvertFromNewType(new T(*reinterpret_cast<T *>(cpp)), td, NULL);
+    T *copy = new T(*reinterpret_cast<T *>(cpp));
+    PyObject *py = sipConvertFromNewType(copy, td, NULL);
+
+    if (!py)
+        delete copy;
+
+    return py;
 }
 
 

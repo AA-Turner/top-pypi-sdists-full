@@ -720,6 +720,26 @@ pub static OVERLOAD_NOT_DECIDED: super::Code = super::Code {
     fix: None,
 };
 
+/// E0073: Library not found
+pub static TYPE_IMPORT_NOT_FOUND: super::Code = super::Code {
+    code: "E0073",
+    severity: super::Severity::Error,
+    title: "Library not found",
+    message: "The library `{module}` was not found, so nothing imported from it can be checked.",
+    params: &["module"],
+    fix: None,
+};
+
+/// E0074: Library that cannot be used
+pub static TYPE_IMPORT_REJECTED: super::Code = super::Code {
+    code: "E0074",
+    severity: super::Severity::Error,
+    title: "Library that cannot be used",
+    message: "The library `{module}` was found but cannot be used, so nothing imported from it can be checked: {reason}.",
+    params: &["module", "reason"],
+    fix: None,
+};
+
 /// I0004: Internal error
 pub static INTERNAL_ERROR: super::Code = super::Code {
     code: "I0004",
@@ -937,6 +957,16 @@ pub static TOO_MANY_FUNCTION_REQUESTS: super::Code = super::Code {
     title: "Too many requests in one function",
     message: "The function `{function}` reaches {count} `request.security` calls through the functions it calls; a function can use at most {limit} request values.",
     params: &["function", "count", "limit"],
+    fix: None,
+};
+
+/// P0022: Python syntax error
+pub static PYTHON_SYNTAX: super::Code = super::Code {
+    code: "P0022",
+    severity: super::Severity::Error,
+    title: "Python syntax error",
+    message: "{error}.",
+    params: &["error"],
     fix: None,
 };
 
@@ -1574,6 +1604,8 @@ pub static ALL: &[&super::Code] = &[
     &CONSTRUCTOR_FIELD_TYPE,
     &OVERLOAD_ARGUMENT_UNKNOWN,
     &OVERLOAD_NOT_DECIDED,
+    &TYPE_IMPORT_NOT_FOUND,
+    &TYPE_IMPORT_REJECTED,
     &INTERNAL_ERROR,
     &RESERVED_NAME_CHAR,
     &PIPELINE_NAME,
@@ -1596,6 +1628,7 @@ pub static ALL: &[&super::Code] = &[
     &STRATEGY_STATE_IN_SECURITY,
     &DRAWING_IN_SECURITY,
     &TOO_MANY_FUNCTION_REQUESTS,
+    &PYTHON_SYNTAX,
     &DIVISION_BY_ZERO,
     &NA_TO_INTEGER,
     &INFINITY_TO_INTEGER,

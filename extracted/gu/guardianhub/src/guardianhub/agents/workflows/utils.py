@@ -2,6 +2,7 @@ import json
 from datetime import timedelta
 from typing import Any, Awaitable, Callable, Dict, List, Optional
 from temporalio.common import RetryPolicy
+from temporalio.exceptions import ActivityError, ApplicationError
 
 from guardianhub.models.template.agent_plan import MissionRequest, MacroPlan, SovereignStep
 from temporalio import workflow
@@ -48,6 +49,61 @@ DEFAULT_NON_RETRYABLE = ["HTTPStatusError", "ValidationError", "ValueError"]
 CHILD_FAILED_STATUSES = ("FAILED", "PARTIAL", "ERROR")
 
 
+# An intervention that ends with one of these stopped before its plan did (see with_unfinished_steps)
+INTERVENTION_STOPPED_STATUSES = ("FAILED", "ERROR")
+
+# How an activity fails when its worker stops under it: Temporal's own notice, or the CancelledError the activity
+# raised as the worker cancelled it. A cancelled mission is different: its cause is not an ApplicationError.
+WORKER_STOPPED_TYPES = ("WorkerShutdown", "CancelledError")
+
+
+def _causes(error: BaseException) -> List[BaseException]:
+    out: List[BaseException] = []
+    while error is not None and error not in out and len(out) < 10:
+        out.append(error)
+        error = getattr(error, "cause", None) or error.__cause__
+    return out
+
+
+def worker_stopped(error: BaseException) -> bool:
+    """The step was cut off because its worker stopped (a rebuild, a restart), not because it went wrong."""
+    return isinstance(error, ActivityError) and any(
+        isinstance(c, ApplicationError) and c.type in WORKER_STOPPED_TYPES for c in _causes(error))
+
+
+def failure_reason(error: BaseException) -> str:
+    """Why a step failed, in words. str(ActivityError) is only "Activity task failed"; the reason is its cause."""
+    if worker_stopped(error):
+        why = "its worker stopped (restart or rebuild) before it finished"
+    else:
+        last = _causes(error)[-1]
+        why = str(last) or getattr(last, "type", None) or type(last).__name__
+    step = getattr(error, "activity_type", None)
+    return f"{step}: {why}" if step else why
+
+
+def with_unfinished_steps(step_reports: Any, plan_steps: Any, status: Any, error: Any = None) -> List[Any]:
+    """
+    The reports of an intervention that stopped early, plus one "not attained, not performed" report for each planned
+    step that never reported. Without them only the finished steps were counted: a run whose investigation was cut
+    off closed as COMPLETED (22 Dec). An intervention that did not stop early keeps its reports as they are.
+    """
+    reports = list(step_reports or [])
+    if str(status or "").upper() not in INTERVENTION_STOPPED_STATUSES:
+        return reports
+
+    def get(obj, key):
+        return obj.get(key) if isinstance(obj, dict) else getattr(obj, key, None)
+
+    reported = {get(r, "step_id") for r in reports}
+    missing = [get(s, "step_id") for s in plan_steps or [] if get(s, "step_id") not in reported]
+    if not missing and all(get(r, "attained") for r in reports):
+        missing = ["intervention"]          # every step reported and it still failed: something must say so
+    reason = f"no result: the intervention stopped early ({error or 'no reason given'})"
+    return reports + [{"step_id": sid, "attained": False,
+                       "data": {"status": "NOT_FINISHED", "performed": False, "reason": reason}} for sid in missing]
+
+
 async def dispatch_temporal_step(step: SovereignStep, mission_board: Dict[str, Any], request: MissionRequest, *,
                                  default_timeout_seconds: int = 300, default_retry_attempts: int = 3,
                                  heartbeat_seconds: Optional[int] = 60,
@@ -58,6 +114,8 @@ async def dispatch_temporal_step(step: SovereignStep, mission_board: Dict[str, A
     (tool_name) - from an isolated step definition and board snapshot.
 
     Per step (tool_args): timeout_seconds, retry_attempts, task_queue (child workflow), and
+        rerun_on_restart    true: run the activity once more if its worker stopped under it. Only for steps that are
+                            safe to repeat (read-only); the default is to fail, as the step may have changed something.
         remote_task_queue   run the activity on another agent's task queue (same Temporal namespace), e.g.
                             aiops-service asking Akshi's fault_recurrence_check on prod-akshi-task-queue. Bounded:
                             if that agent's worker does not pick it up within 2 min the step fails instead of waiting.
@@ -222,7 +280,14 @@ async def dispatch_temporal_step(step: SovereignStep, mission_board: Dict[str, A
         if remote_queue:
             options["task_queue"] = remote_queue
             options["schedule_to_start_timeout"] = timedelta(minutes=2)   # that agent's worker is down: fail
-        return await workflow.execute_activity(target_activity, arg=activity_payload, **options)
+        try:
+            return await workflow.execute_activity(target_activity, arg=activity_payload, **options)
+        except ActivityError as e:
+            if not (tool_args.get("rerun_on_restart") is True and worker_stopped(e)
+                    and workflow.patched("rerun-on-restart-v1")):
+                raise
+            logger.warning(f"🔁 [RERUN] '{step_id}': {failure_reason(e)}; running it once more")
+            return await workflow.execute_activity(target_activity, arg=activity_payload, **options)
 
 
 def step_dispatcher(*, default_timeout_seconds: int = 300, default_retry_attempts: int = 3,

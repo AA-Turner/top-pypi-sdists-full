@@ -85,19 +85,27 @@ def test_split_cosine_bell():
 
 def test_split_cosine_bell_invalid_inputs():
     """
-    Test that invalid alpha and beta values raise ValueError.
+    Test that invalid alpha and beta values raise an error.
     """
-    match = 'alpha must be between 0.0 and 1.0'
+    match = r'alpha must be a number in the range \[0, 1\]'
     with pytest.raises(ValueError, match=match):
         SplitCosineBellWindow(alpha=-0.1, beta=0.2)
     with pytest.raises(ValueError, match=match):
         SplitCosineBellWindow(alpha=1.1, beta=0.2)
 
-    match = 'beta must be between 0.0 and 1.0'
+    match = r'beta must be a number in the range \[0, 1\]'
     with pytest.raises(ValueError, match=match):
         SplitCosineBellWindow(alpha=0.8, beta=-0.1)
     with pytest.raises(ValueError, match=match):
         SplitCosineBellWindow(alpha=0.8, beta=1.1)
+
+    match = 'alpha must be a real number'
+    with pytest.raises(TypeError, match=match):
+        SplitCosineBellWindow(alpha=True, beta=0.2)
+
+    match = 'beta must be a real number'
+    with pytest.raises(TypeError, match=match):
+        SplitCosineBellWindow(alpha=0.2, beta=True)
 
 
 def test_split_cosine_bell_alpha_plus_beta_gt_one():
@@ -173,20 +181,25 @@ def test_repr_and_str():
     """
     window = SplitCosineBellWindow(alpha=0.4, beta=0.3)
     assert repr(window) == 'SplitCosineBellWindow(alpha=0.4, beta=0.3)'
-    assert str(window) == repr(window)
+    expected = ('<photutils.psf_matching.SplitCosineBellWindow>\n'
+                'alpha: 0.4\nbeta: 0.3')
+    assert str(window) == expected
 
     window = HanningWindow()
     assert repr(window) == 'HanningWindow()'
-    assert str(window) == repr(window)
+    assert str(window) == '<photutils.psf_matching.HanningWindow>'
 
-    window = TukeyWindow(alpha=0.5)
+    window = TukeyWindow(alpha=np.float64(0.5))
     assert repr(window) == 'TukeyWindow(alpha=0.5)'
-    assert str(window) == repr(window)
+    expected = '<photutils.psf_matching.TukeyWindow>\nalpha: 0.5'
+    assert str(window) == expected
 
     window = CosineBellWindow(alpha=0.3)
     assert repr(window) == 'CosineBellWindow(alpha=0.3)'
-    assert str(window) == repr(window)
+    expected = '<photutils.psf_matching.CosineBellWindow>\nalpha: 0.3'
+    assert str(window) == expected
 
     window = TopHatWindow(beta=0.4)
     assert repr(window) == 'TopHatWindow(beta=0.4)'
-    assert str(window) == repr(window)
+    expected = '<photutils.psf_matching.TopHatWindow>\nbeta: 0.4'
+    assert str(window) == expected

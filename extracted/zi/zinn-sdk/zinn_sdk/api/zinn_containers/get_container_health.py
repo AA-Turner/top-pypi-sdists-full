@@ -66,7 +66,7 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[ContainerHealth | Error]:
-    """The health report of a container app (security section).
+    """The health report of a container app (security, code and runtime errors).
 
      Gated on `sites.view`. The last stored security scan of the app's live address: missing security
     headers, files that must never be public (`.env`, `.git`, database dumps, `phpinfo`) judged by what
@@ -74,7 +74,12 @@ def sync_detailed(
     session cookies, wildcard CORS with credentials, version banners and directory listings. A scan runs
     on its own when a release turns live and on `POST`. `security.scanned=false` means no scan exists
     yet, and `security.reached=false` means the app could not be reached: neither is ever "clean". Image
-    CVEs are `GET /v1/containers/{app_id}/vulnerabilities`.
+    CVEs are `GET /v1/containers/{app_id}/vulnerabilities`. `code` reads the build log of the build that
+    made the live release for type errors, lint errors and warnings, build warnings and deprecated
+    packages (`source=image`: the live release was a ready-made image, nothing of ours to read).
+    `runtime` is what the same scan read from the app's own output (live run and last crashed run:
+    uncaught exceptions, error log lines, restarts) and our edge's 5xx answers of the last 24 h;
+    `reached=false` is never clean.
 
     Args:
         app_id (UUID):
@@ -103,7 +108,7 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
 ) -> ContainerHealth | Error | None:
-    """The health report of a container app (security section).
+    """The health report of a container app (security, code and runtime errors).
 
      Gated on `sites.view`. The last stored security scan of the app's live address: missing security
     headers, files that must never be public (`.env`, `.git`, database dumps, `phpinfo`) judged by what
@@ -111,7 +116,12 @@ def sync(
     session cookies, wildcard CORS with credentials, version banners and directory listings. A scan runs
     on its own when a release turns live and on `POST`. `security.scanned=false` means no scan exists
     yet, and `security.reached=false` means the app could not be reached: neither is ever "clean". Image
-    CVEs are `GET /v1/containers/{app_id}/vulnerabilities`.
+    CVEs are `GET /v1/containers/{app_id}/vulnerabilities`. `code` reads the build log of the build that
+    made the live release for type errors, lint errors and warnings, build warnings and deprecated
+    packages (`source=image`: the live release was a ready-made image, nothing of ours to read).
+    `runtime` is what the same scan read from the app's own output (live run and last crashed run:
+    uncaught exceptions, error log lines, restarts) and our edge's 5xx answers of the last 24 h;
+    `reached=false` is never clean.
 
     Args:
         app_id (UUID):
@@ -135,7 +145,7 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[ContainerHealth | Error]:
-    """The health report of a container app (security section).
+    """The health report of a container app (security, code and runtime errors).
 
      Gated on `sites.view`. The last stored security scan of the app's live address: missing security
     headers, files that must never be public (`.env`, `.git`, database dumps, `phpinfo`) judged by what
@@ -143,7 +153,12 @@ async def asyncio_detailed(
     session cookies, wildcard CORS with credentials, version banners and directory listings. A scan runs
     on its own when a release turns live and on `POST`. `security.scanned=false` means no scan exists
     yet, and `security.reached=false` means the app could not be reached: neither is ever "clean". Image
-    CVEs are `GET /v1/containers/{app_id}/vulnerabilities`.
+    CVEs are `GET /v1/containers/{app_id}/vulnerabilities`. `code` reads the build log of the build that
+    made the live release for type errors, lint errors and warnings, build warnings and deprecated
+    packages (`source=image`: the live release was a ready-made image, nothing of ours to read).
+    `runtime` is what the same scan read from the app's own output (live run and last crashed run:
+    uncaught exceptions, error log lines, restarts) and our edge's 5xx answers of the last 24 h;
+    `reached=false` is never clean.
 
     Args:
         app_id (UUID):
@@ -170,7 +185,7 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
 ) -> ContainerHealth | Error | None:
-    """The health report of a container app (security section).
+    """The health report of a container app (security, code and runtime errors).
 
      Gated on `sites.view`. The last stored security scan of the app's live address: missing security
     headers, files that must never be public (`.env`, `.git`, database dumps, `phpinfo`) judged by what
@@ -178,7 +193,12 @@ async def asyncio(
     session cookies, wildcard CORS with credentials, version banners and directory listings. A scan runs
     on its own when a release turns live and on `POST`. `security.scanned=false` means no scan exists
     yet, and `security.reached=false` means the app could not be reached: neither is ever "clean". Image
-    CVEs are `GET /v1/containers/{app_id}/vulnerabilities`.
+    CVEs are `GET /v1/containers/{app_id}/vulnerabilities`. `code` reads the build log of the build that
+    made the live release for type errors, lint errors and warnings, build warnings and deprecated
+    packages (`source=image`: the live release was a ready-made image, nothing of ours to read).
+    `runtime` is what the same scan read from the app's own output (live run and last crashed run:
+    uncaught exceptions, error log lines, restarts) and our edge's 5xx answers of the last 24 h;
+    `reached=false` is never clean.
 
     Args:
         app_id (UUID):

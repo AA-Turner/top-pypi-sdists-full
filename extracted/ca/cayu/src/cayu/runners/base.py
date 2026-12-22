@@ -7,6 +7,7 @@ import threading
 import traceback
 from abc import ABC, abstractmethod
 from collections.abc import Awaitable, Callable, Mapping, Sequence
+from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from datetime import datetime
 from functools import wraps
@@ -82,6 +83,7 @@ if TYPE_CHECKING:
         ExecutionEnvironmentAuthority,
         ExecutionRequirements,
     )
+    from cayu.events import Event
     from cayu.vaults.redaction import SecretRedactor
 
 DEFAULT_EXEC_OUTPUT_LIMIT_BYTES = 1024 * 1024
@@ -271,6 +273,12 @@ class RunnerInteractiveProcessCapability(ABC):
         """Values the runner places in every process environment that must stay private."""
 
         return ()
+
+    @property
+    def environment_in_arguments(self) -> bool:
+        """Whether ``env`` values become command arguments, which other processes can read."""
+
+        return False
 
     @abstractmethod
     async def open_interactive_process(
@@ -1461,6 +1469,38 @@ class Runner(ABC):
         """
 
         return False
+
+    async def egress_events_settled(self) -> None:
+        """Wait until the request events of the egress requests completed so far are emitted.
+
+        A runner under virtual egress records each request its broker handled
+        before the response reaches the sandbox, and emits the event in the
+        background. Await this after a command returns, then read the session's
+        events: they include every such request whose response the command received
+        in full. Two kinds have no event yet, or at all: a request still in flight
+        (a background process's, or a streamed response the command stopped reading
+        before its end), and one the proxy refused itself, such as plain HTTP or a
+        port other than 443.
+
+        Raises ``EgressError`` when an event could not be emitted, since the
+        session's events then lack it. The default does nothing, for a runner
+        whose requests aren't recorded. Runner wrappers must forward it.
+        """
+
+        return None
+
+    def observe_egress_requests(self) -> AbstractContextManager[list[Event]] | None:
+        """Collect the request events of the egress requests that complete meanwhile.
+
+        Entering the context returns a list that gains each request's event as the
+        request completes, before its response reaches the sandbox, whether or not
+        an event emitter stores it. Requests aren't attributed to a command: the
+        list holds every request of the sandbox that the broker handled, and none
+        the proxy refused itself (see ``egress_events_settled``). ``None`` means the runner doesn't
+        record its requests. Runner wrappers must forward it.
+        """
+
+        return None
 
     async def refresh_execution_admission(self) -> None:
         """Re-probe live admission evidence when supported by this runner.

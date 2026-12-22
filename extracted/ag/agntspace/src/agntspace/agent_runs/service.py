@@ -26,6 +26,7 @@ guessing (Rule 25).
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import uuid
 from collections.abc import Callable
@@ -34,6 +35,7 @@ from typing import Any
 
 import aiosqlite
 
+from agntspace.agent_runs.gpu import clean_gpus, gpu_brief
 from agntspace.agent_runs.model import (
     MAX_EVENTS_PER_BATCH,
     TERMINAL_RUN,
@@ -70,6 +72,7 @@ CREATE TABLE IF NOT EXISTS agent_workers (
     memory_used_mb REAL,
     memory_total_mb REAL,
     load_avg REAL,
+    gpus_json TEXT NOT NULL DEFAULT '[]',
     current_run_id TEXT NOT NULL DEFAULT '',
     first_seen_at TEXT NOT NULL,
     last_seen_at TEXT NOT NULL
@@ -203,6 +206,11 @@ class AgentRunService:
 
     async def init_schema(self) -> None:
         await self._db.executescript(_SCHEMA)
+        # A table made before the GPU readings (2026-12-21) gets the column.
+        async with self._db.execute("PRAGMA table_info(agent_workers)") as cur:
+            columns = {row[1] for row in await cur.fetchall()}
+        if "gpus_json" not in columns:
+            await self._db.execute("ALTER TABLE agent_workers ADD COLUMN gpus_json TEXT NOT NULL DEFAULT '[]'")
         await self._db.commit()
 
     def _iso(self) -> str:
@@ -284,11 +292,14 @@ class AgentRunService:
         return {"type": event.type, "run_id": event.run_id}
 
     async def _upsert_worker(self, worker_id: str, meta: dict, now: str) -> None:
+        # No GPU field (a worker from before the readings) keeps what is stored.
+        gpus = meta.get("gpus")
+        gpus_json = json.dumps(gpus) if isinstance(gpus, list) else None
         await self._db.execute(
             """INSERT INTO agent_workers
                    (id, host, label, platform, cpu_percent, memory_used_mb, memory_total_mb,
-                    load_avg, first_seen_at, last_seen_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    load_avg, gpus_json, first_seen_at, last_seen_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, '[]'), ?, ?)
                ON CONFLICT(id) DO UPDATE SET
                    host = COALESCE(NULLIF(excluded.host, ''), host),
                    label = COALESCE(NULLIF(excluded.label, ''), label),
@@ -297,11 +308,12 @@ class AgentRunService:
                    memory_used_mb = excluded.memory_used_mb,
                    memory_total_mb = excluded.memory_total_mb,
                    load_avg = excluded.load_avg,
+                   gpus_json = CASE WHEN ? IS NULL THEN gpus_json ELSE excluded.gpus_json END,
                    last_seen_at = excluded.last_seen_at""",
             (
                 worker_id, meta.get("host") or "", meta.get("label") or "", meta.get("platform") or "",
                 meta.get("cpu_percent"), meta.get("memory_used_mb"), meta.get("memory_total_mb"),
-                meta.get("load_avg"), now, now,
+                meta.get("load_avg"), gpus_json, now, now, gpus_json,
             ),
         )
 
@@ -600,6 +612,10 @@ class AgentRunService:
         workers = []
         for row in rows:
             w = dict(row)
+            try:
+                w["gpus"] = clean_gpus(json.loads(w.pop("gpus_json", None) or "[]"))
+            except ValueError:
+                w["gpus"] = []
             held = running.get(w["id"], [])
             w["running_count"] = len(held)
             w["current_run_id"] = held[0]["id"] if held else ""
@@ -753,7 +769,7 @@ class AgentRunService:
             "workers": [
                 {"id": w["id"], "state": w["state"], "cpu_percent": w["cpu_percent"],
                  "memory_used_mb": w["memory_used_mb"], "memory_total_mb": w["memory_total_mb"],
-                 "current_run": w["current_run_id"]}
+                 "gpus": gpu_brief(w["gpus"]), "current_run": w["current_run_id"]}
                 for w in workers
             ],
             "active": [brief(r) for r in active["items"]],

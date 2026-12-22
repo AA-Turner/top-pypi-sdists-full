@@ -4,7 +4,7 @@ build-backend = "uv_build"
 
 [project]
 name = "crawlee"
-version = "1.11.8"
+version = "1.11.9"
 description = "Crawlee for Python"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
@@ -141,6 +141,7 @@ dev = [
     "fakeredis[probabilistic,json,lua]<3.0.0; python_version != '3.15' or sys_platform != 'win32'",
     "fakeredis[probabilistic,json]<3.0.0; python_version == '3.15' and sys_platform == 'win32'",
     "filelock<5.0.0",
+    "hypothesis<7.0.0",
     "poethepoet<1.0.0",
     "pre-commit<5.0.0",
     "proxy-py<3.0.0",
@@ -306,6 +307,9 @@ include = [
 [tool.ty.overrides.rules]
 import-not-found = "ignore"
 missing-module-member = "ignore"
+
+[tool.coverage.run]
+branch = true
 
 [tool.coverage.report]
 exclude_lines = [

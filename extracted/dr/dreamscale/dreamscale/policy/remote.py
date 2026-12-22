@@ -326,19 +326,11 @@ class AsyncRemotePolicy:
             if HISTORY_FRAMES_CAPABILITY not in capabilities:
                 raise ValueError("this deployment's server takes no history frames; it needs "
                                  "the frames from earlier ticks of the episode")
-            self.observation_history = TickHistory(contract.history_ticks,
-                                                   start=contract.history_start)
+            self.observation_history = TickHistory(contract.history_ticks)
         elif contract.observation_frames is not None and contract.observation_frames > 1:
             self.observation_history = ObservationHistory(
                 contract.observation_frames, 1.0 / self.native_action_hz,
             )
-        elif contract.history_anchor:
-            if HISTORY_FRAMES_CAPABILITY not in capabilities:
-                raise ValueError("this deployment's server takes no history frames; it needs "
-                                 "the episode's first and recent frames")
-            from dreamscale.policy.context import EpisodeHistory
-
-            self.observation_history = EpisodeHistory(contract.history_offsets[0])
         elif (contract.history_offsets or contract.measured_state_steps) and (
             HISTORY_FRAMES_CAPABILITY in capabilities
         ):

@@ -56,8 +56,6 @@ def _owners(host: str) -> list[str]:
 
 
 def _refused(what: str, name: str) -> service_calls.ServiceCallHeldBackError:
-    if service_calls.replaying_without_context():
-        return service_calls.held_back_without_context(what)
     return service_calls.refuse(
         service_calls.ServiceCallHeldBackError(
             f"{what} was held back during replay so it never reaches {name}: the "

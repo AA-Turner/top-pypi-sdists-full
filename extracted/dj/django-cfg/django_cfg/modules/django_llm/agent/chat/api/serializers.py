@@ -302,6 +302,8 @@ class HandoffRequestSerializer(serializers.Serializer):
     note = serializers.CharField(required=False, max_length=1000, allow_blank=True)
     consent = serializers.BooleanField()
     consent_version = serializers.CharField(max_length=40)
+    consent_language = serializers.CharField(required=False, allow_blank=True, max_length=16, help_text="Which of the card's consent `texts` was shown.")
+    page = serializers.CharField(required=False, allow_blank=True, max_length=300, help_text="Path of the page the form was sent from.")
 
 
 class HandoffSerializer(serializers.Serializer):
@@ -310,6 +312,39 @@ class HandoffSerializer(serializers.Serializer):
     id = serializers.UUIDField()
     state = serializers.CharField()
     created_at = serializers.DateTimeField()
+
+
+class RequestContactSerializer(serializers.Serializer):
+    """Only what the person typed on the card; the rest comes from the account."""
+
+    class Meta:
+        ref_name = "ChatRequestContact"
+
+    name = serializers.CharField(required=False, max_length=120, allow_blank=True)
+    email = serializers.CharField(required=False, max_length=254, allow_blank=True)
+    phone = serializers.CharField(required=False, max_length=32, allow_blank=True)
+
+
+class RequestSendSerializer(serializers.Serializer):
+    """The press of Send. The text is not here: the server sends the one stored with the card."""
+
+    class Meta:
+        ref_name = "ChatRequestSend"
+
+    contact = RequestContactSerializer(required=False)
+    consent = serializers.BooleanField(required=False, help_text="True when the card shows a consent text.")
+    consent_version = serializers.CharField(required=False, max_length=40)
+    language = serializers.CharField(required=False, allow_blank=True, max_length=16)
+    page = serializers.CharField(required=False, allow_blank=True, max_length=300, help_text="Path of the page it was sent from.")
+
+
+class RequestSentSerializer(serializers.Serializer):
+    class Meta:
+        ref_name = "ChatRequestSent"
+
+    state = serializers.ChoiceField(choices=["sent", "refused"])
+    reference = serializers.CharField(required=False, help_text="What the project calls the request.")
+    reason = serializers.CharField(required=False, help_text="Why the project refused it, for the person.")
 
 
 class VisitorAccessSerializer(serializers.Serializer):

@@ -68,7 +68,7 @@ def test_event_single_no_block(sock_dir):
             # We should get None and way before the 5 seconds wait since it's
             # non-blocking, otherwise it would wait for an event which we
             # didn't even send
-            assert evt1 is None, None
+            assert evt1 is None
             assert start < finish
             me.fire_event({"data": "foo1"}, "evt1")
             evt1 = me.get_event(wait=0, tag="evt1")
@@ -296,6 +296,24 @@ def test_connect_pull_should_error_log_on_other_errors(error):
                 call = mock_log_error.mock_calls[0]
                 assert call.args[0] == "Unable to connect pusher: %s"
                 assert not isinstance(call.args[1], tornado.iostream.StreamClosedError)
+
+
+def test_fire_event_closes_pusher_on_send_failure():
+    """
+    A failed pusher.publish() must drop the broken pusher (close_pull) so
+    the next fire_event() reconnects instead of hammering the same dead
+    stream forever. See https://github.com/saltstack/salt/issues/69914
+    """
+    event = SaltEvent(node=None)
+    with patch.object(event, "pusher") as mock_pusher:
+        event.cpush = True
+        mock_pusher.publish.side_effect = FileNotFoundError(
+            2, "No such file or directory"
+        )
+        with pytest.raises(FileNotFoundError):
+            event.fire_event({"data": "foo1"}, "evt1")
+        assert event.cpush is False
+        assert event.pusher is None
 
 
 @pytest.mark.slow_test

@@ -10,6 +10,7 @@ import numpy as np
 import pytest
 from astropy.stats import SigmaClip
 from astropy.utils.exceptions import AstropyUserWarning
+from astropy.utils.masked import Masked
 from numpy.testing import assert_allclose, assert_equal
 
 from photutils.segmentation.detect import detect_sources, detect_threshold
@@ -21,6 +22,19 @@ REF1 = np.array([[0, 0, 0], [0, 1, 0], [0, 0, 0]])
 
 
 class TestDetectThreshold:
+    @pytest.mark.parametrize(('n_sigma', 'error', 'match'), [
+        (-1.0, ValueError, 'n_sigma must be a finite nonnegative number'),
+        (np.nan, ValueError, 'n_sigma must be a finite nonnegative number'),
+        (np.inf, ValueError, 'n_sigma must be a finite nonnegative number'),
+        (True, TypeError, 'n_sigma must be a real number'),
+    ])
+    def test_invalid_nsigma(self, n_sigma, error, match):
+        """
+        Test that an invalid n_sigma raises an error.
+        """
+        with pytest.raises(error, match=match):
+            detect_threshold(DATA, n_sigma=n_sigma)
+
     def test_nsigma(self):
         """
         Test basic n_sigma.
@@ -68,7 +82,7 @@ class TestDetectThreshold:
         Test background badshape.
         """
         wrong_shape = np.zeros((2, 2))
-        match = 'input background is 2D, then it must have the same shape'
+        match = 'background must have the same shape as data'
         with pytest.raises(ValueError, match=match):
             detect_threshold(DATA, n_sigma=2.0, background=wrong_shape)
 
@@ -99,7 +113,7 @@ class TestDetectThreshold:
         Test error badshape.
         """
         wrong_shape = np.zeros((2, 2))
-        match = 'If input error is 2D, then it must have the same shape'
+        match = 'error must have the same shape as data'
         with pytest.raises(ValueError, match=match):
             detect_threshold(DATA, n_sigma=2.0, error=wrong_shape)
 
@@ -162,6 +176,20 @@ class TestDetectThreshold:
         ref = (1.0 / 8.0) * np.ones((3, 3))
         assert_equal(threshold, ref)
 
+    @pytest.mark.parametrize('dtype', [int, float])
+    def test_non_bool_mask(self, dtype):
+        """
+        Test that a nonboolean mask raises an error, even if the mask
+        is not used because ``background`` and ``error`` are input.
+        """
+        mask = REF1.astype(dtype)
+        match = 'mask must be a boolean array'
+        with pytest.raises(TypeError, match=match):
+            detect_threshold(DATA, n_sigma=1.0, mask=mask)
+        with pytest.raises(TypeError, match=match):
+            detect_threshold(DATA, n_sigma=1.0, background=0.0, error=1.0,
+                             mask=mask)
+
     def test_sigma_clip_none(self):
         """
         Test that sigma_clip=None turns off the sigma clipping.
@@ -181,6 +209,39 @@ class TestDetectThreshold:
                                      sigma_clip=None)
         expected = np.mean(data[~mask]) + 2.0 * np.std(data[~mask])
         assert_allclose(threshold, expected)
+
+    @pytest.mark.parametrize('masked_cls', [np.ma.MaskedArray, Masked])
+    @pytest.mark.parametrize('sigma_clip', [None, SigmaClip(sigma=3.0)])
+    def test_masked_array(self, masked_cls, sigma_clip):
+        """
+        Test that the mask of a masked array input is used and combined
+        with the input mask.
+        """
+        # The masked regions are too large to be sigma clipped
+        rng = np.random.default_rng(0)
+        data = rng.normal(5.0, 1.0, (50, 50))
+        data[:20] += 5.0
+        data[40:] += 3.0
+        mask1 = np.zeros(data.shape, dtype=bool)
+        mask1[:20] = True
+        mask2 = np.zeros(data.shape, dtype=bool)
+        mask2[40:] = True
+        data_ma = masked_cls(data, mask=mask1)
+
+        threshold0 = detect_threshold(data, n_sigma=2.0, mask=mask1,
+                                      sigma_clip=sigma_clip)
+        threshold1 = detect_threshold(data_ma, n_sigma=2.0,
+                                      sigma_clip=sigma_clip)
+        assert type(threshold1) is np.ndarray
+        assert_allclose(threshold1, threshold0)
+        nomask = detect_threshold(data, n_sigma=2.0, sigma_clip=sigma_clip)
+        assert not np.allclose(threshold1, nomask)
+
+        threshold0 = detect_threshold(data, n_sigma=2.0, mask=mask1 | mask2,
+                                      sigma_clip=sigma_clip)
+        threshold1 = detect_threshold(data_ma, n_sigma=2.0, mask=mask2,
+                                      sigma_clip=sigma_clip)
+        assert_allclose(threshold1, threshold0)
 
     @pytest.mark.parametrize('value', [np.nan, np.inf, -np.inf])
     def test_sigma_clip_none_nonfinite(self, value):
@@ -203,11 +264,32 @@ class TestDetectThreshold:
                                      sigma_clip=None)
         assert_allclose(threshold, expected)
 
+    @pytest.mark.parametrize('value', [np.nan, np.inf, -np.inf])
+    def test_sigma_clip_nonfinite(self, value):
+        """
+        Test that a SigmaClip instance emits only the photutils warning
+        about the unmasked nonfinite values.
+        """
+        rng = np.random.default_rng(0)
+        data = rng.normal(5.0, 1.0, (50, 50))
+        data[10, 10] = value
+        good = np.isfinite(data)
+        sigma_clip = SigmaClip(sigma=3.0, maxiters=10)
+        expected = detect_threshold(data, n_sigma=2.0, mask=~good,
+                                    sigma_clip=sigma_clip)
+
+        match = 'Input data contains nonfinite values'
+        with pytest.warns(AstropyUserWarning, match=match) as record:
+            threshold = detect_threshold(data, n_sigma=2.0,
+                                         sigma_clip=sigma_clip)
+        assert len(record) == 1
+        assert_allclose(threshold, expected)
+
     def test_invalid_sigma_clip(self):
         """
         Test invalid sigma clip.
         """
-        match = 'sigma_clip must be a SigmaClip object'
+        match = 'sigma_clip must be an astropy SigmaClip instance'
         with pytest.raises(TypeError, match=match):
             detect_threshold(DATA, 1.0, sigma_clip=10)
 
@@ -449,9 +531,10 @@ class TestDetectSources:
         """
         Test if an error is raised when npixel is noninteger.
         """
-        match = 'n_pixels must be a positive integer'
-        with pytest.raises(ValueError, match=match):
-            detect_sources(self.data, threshold=1, n_pixels=0.1)
+        match = 'n_pixels must be an integer'
+        for n_pixels in (0.1, 2.0, True):
+            with pytest.raises(TypeError, match=match):
+                detect_sources(self.data, threshold=1, n_pixels=n_pixels)
 
     def test_n_pixels_negative(self):
         """
@@ -466,7 +549,7 @@ class TestDetectSources:
         """
         Test if an error is raised when connectivity is invalid.
         """
-        match = f'Invalid connectivity={connectivity}'
+        match = f'connectivity must be 4 or 8, got {connectivity}'
         with pytest.raises(ValueError, match=match):
             detect_sources(self.data, threshold=1, n_pixels=1,
                            connectivity=connectivity)
@@ -479,20 +562,80 @@ class TestDetectSources:
         data[3:8, 3:8] = 5.0
         mask = np.zeros(data.shape, dtype=bool)
         mask[4:6, 4:6] = True
-        segm1 = detect_sources(data, 1.0, 1.0)
-        segm2 = detect_sources(data, 1.0, 1.0, mask=mask)
+        segm1 = detect_sources(data, 1.0, 1)
+        segm2 = detect_sources(data, 1.0, 1, mask=mask)
         assert segm2.areas[0] == segm1.areas[0] - mask.sum()
 
         # Mask with all True
         mask = np.ones(data.shape, dtype=bool)
         match = 'mask must not be True for every pixel'
         with pytest.raises(ValueError, match=match):
-            detect_sources(data, 1.0, 1.0, mask=mask)
+            detect_sources(data, 1.0, 1, mask=mask)
 
     def test_mask_shape(self):
         """
         Test mask shape.
         """
-        match = 'mask must have the same shape as the input image'
+        match = 'mask must have the same shape as data'
         with pytest.raises(ValueError, match=match):
-            detect_sources(self.data, 1.0, 1.0, mask=np.ones((5, 5)))
+            detect_sources(self.data, 1.0, 1,
+                           mask=np.ones((5, 5), dtype=bool))
+
+    @pytest.mark.parametrize('shape', [(11,), (3, 11, 11)])
+    def test_mask_not_2d(self, shape):
+        """
+        Test that a mask with the same shape as non-2D data is used.
+        """
+        data = np.zeros(shape)
+        data[..., 3:8] = 5.0
+        mask = np.zeros(shape, dtype=bool)
+        mask[..., 3] = True
+        segm1 = detect_sources(data, 1.0, 1)
+        segm2 = detect_sources(data, 1.0, 1, mask=mask)
+        assert segm2.areas[0] == segm1.areas[0] - mask.sum()
+
+    @pytest.mark.parametrize('dtype', [int, float])
+    @pytest.mark.parametrize('masked_data', [False, True])
+    def test_non_bool_mask(self, dtype, masked_data):
+        """
+        Test that a nonboolean mask raises an error, including for a
+        MaskedArray input.
+        """
+        data = self.data
+        if masked_data:
+            data_mask = np.zeros(data.shape, dtype=bool)
+            data = np.ma.MaskedArray(data, mask=data_mask)
+        mask = np.zeros(data.shape, dtype=dtype)
+        match = 'mask must be a boolean array'
+        with pytest.raises(TypeError, match=match):
+            detect_sources(data, 1.0, 1, mask=mask)
+
+    @pytest.mark.parametrize('masked_cls', [np.ma.MaskedArray, Masked])
+    def test_masked_array(self, masked_cls):
+        """
+        Test that the mask of a masked array input is used and combined
+        with the input mask.
+        """
+        data = np.zeros((11, 11))
+        data[3:8, 3:8] = 5.0
+        mask1 = np.zeros(data.shape, dtype=bool)
+        mask1[4:6, 4:6] = True
+        mask2 = np.zeros(data.shape, dtype=bool)
+        mask2[6, 3:8] = True
+        data_ma = masked_cls(data, mask=mask1)
+
+        segm1 = detect_sources(data_ma, 1.0, 1)
+        segm2 = detect_sources(data, 1.0, 1, mask=mask1)
+        assert segm1.areas[0] == 25 - mask1.sum()
+        assert_equal(segm1.data, segm2.data)
+
+        segm1 = detect_sources(data_ma, 1.0, 1, mask=mask2)
+        segm2 = detect_sources(data, 1.0, 1, mask=mask1 | mask2)
+        assert_equal(segm1.data, segm2.data)
+
+    def test_masked_array_no_masked_values(self):
+        """
+        Test a MaskedArray input without any masked values.
+        """
+        segm1 = detect_sources(np.ma.MaskedArray(self.data), 0.9, 2)
+        assert_equal(segm1.data, self.refdata)

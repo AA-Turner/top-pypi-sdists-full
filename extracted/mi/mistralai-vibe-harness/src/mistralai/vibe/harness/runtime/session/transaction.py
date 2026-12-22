@@ -20,6 +20,8 @@ from pydantic import JsonValue, TypeAdapter
 
 from ...agent_messages import AgentResultInput, AgentSessionEndedInput
 from ...app_server.session import SessionTokenUsage
+from ...app_server.session.models.events import HistoryEntryAddedEvent
+from ...app_server.session.models.history import HistoryEntry
 from ...core import protocol as core_protocol
 from ...core._native import HarnessSession
 from ...session_values import CancelledCause, ForkedContext, SubagentContext
@@ -234,6 +236,7 @@ class SessionTransaction:
         effective_config: core_protocol.HarnessConfig,
         initial_history: list[core_protocol.Message],
         initial_history_entry_count: int,
+        initial_history_entries: Sequence[HistoryEntry] = (),
         initial_preview: str = "",
         conversation: core_protocol.ConversationSeed | None = None,
         journal: SessionJournal,
@@ -277,6 +280,11 @@ class SessionTransaction:
         A new Session starts with `initial_preview`, the preview of the history it starts with.
         A restore keeps its own.
 
+        A new Session publishes `initial_history_entries`, the public entries of the history
+        it starts with, as its first event batch, in the commit that first saves it, so a
+        restore never publishes them again. Their indexes are below
+        `initial_history_entry_count`. A Host that shows that history itself passes none.
+
         A new Session that continues one an earlier Runtime already published events
         for takes a `continuation`. Its id epoch sets the batch and history ids it counts
         from zero apart from the earlier ones; `effective_config` carries the same value as
@@ -289,7 +297,7 @@ class SessionTransaction:
         if state is None:
             starting_usage = continuation.usage if continuation is not None else None
             core = HarnessSession.create(
-                effective_config.model_dump_json(exclude_none=True),
+                effective_config.core_json(),
                 json.dumps(
                     [
                         message.model_dump(by_alias=True, exclude_none=True)
@@ -331,6 +339,12 @@ class SessionTransaction:
                     if key not in (IDLE_START_HELD_NOTICE, IDLE_START_BUDGET_NOTICE)
                 ],
             )
+            if initial_history_entries:
+                append_event_batch(
+                    state,
+                    [HistoryEntryAddedEvent(entry=entry) for entry in initial_history_entries],
+                    emitted_at=created_at_unix_ms,
+                )
             replace_capability_notices(
                 state,
                 capability_materializations.get(state.active_capability_revision),
@@ -369,7 +383,7 @@ class SessionTransaction:
             ):
                 raise ValueError("journal Session lineage does not match requested Host topology")
             core = HarnessSession.restore(
-                effective_config.model_dump_json(exclude_none=True),
+                effective_config.core_json(),
                 state.core_checkpoint,
                 moved_from_json=_moved_from_context_json(checkpoint_config),
             )
@@ -389,7 +403,14 @@ class SessionTransaction:
             saved_config = (
                 checkpoint_config if checkpoint_config is not None else restored_state.config
             )
-            can_keep_history = effective_config == saved_config
+            # The summarizer instruction is recompiled, not journaled. It never
+            # changes the agent message prefix retained by completion history.
+            saved_settings = saved_config.settings.model_copy(
+                update={"route_instruction": effective_config.settings.route_instruction}
+            )
+            can_keep_history = effective_config == saved_config.model_copy(
+                update={"settings": saved_settings}
+            )
             head = restored.completion_history
             if head is not None:
                 drop_outcome: ReconcileOutcome | None = None
@@ -944,7 +965,7 @@ class SessionTransaction:
         if not notifications:
             return
         scratch = HarnessSession.restore(
-            self._state.config.model_dump_json(exclude_none=True), self._state.core_checkpoint
+            self._state.config.core_json(), self._state.core_checkpoint
         )
         try:
             for index, command in enumerate(notifications):
@@ -1079,7 +1100,7 @@ class SessionTransaction:
         # reconfiguration's rule here: new model facts reset the estimate
         # correction and are refused when the carried context cannot continue.
         candidate_core = HarnessSession.restore(
-            effective_config.model_dump_json(exclude_none=True),
+            effective_config.core_json(),
             self._state.core_checkpoint,
             moved_from_json=_moved_from_context_json(self._state.config),
         )
@@ -1221,7 +1242,7 @@ class SessionTransaction:
         draft.base_config = draft.base_config.model_copy(update={"action_id_namespace": epoch})
         draft.config = draft.config.model_copy(update={"action_id_namespace": epoch})
         candidate_core = HarnessSession.restore(
-            draft.config.model_dump_json(exclude_none=True), self._state.core_checkpoint
+            draft.config.core_json(), self._state.core_checkpoint
         )
         try:
             candidate_core.rewind_conversation(
@@ -1798,7 +1819,7 @@ class SessionTransaction:
     def _restore_core(self, state: RuntimeSessionState) -> None:
         self._core.close()
         self._core = HarnessSession.restore(
-            state.config.model_dump_json(exclude_none=True),
+            state.config.core_json(),
             state.core_checkpoint,
         )
         self._next_core_input_id = 1
@@ -2340,7 +2361,7 @@ def moved_checkpoint(
     the new model facts.
     """
     core = HarnessSession.restore(
-        config.model_dump_json(exclude_none=True),
+        config.core_json(),
         checkpoint,
         moved_from_json=_moved_from_context_json(moved_from),
     )
@@ -2356,7 +2377,7 @@ def export_checkpoint_conversation(
 ) -> core_protocol.ConversationSeed:
     """Export a full `ConversationSeed` from `checkpoint` restored under `config`."""
     core = HarnessSession.restore(
-        config.model_dump_json(exclude_none=True),
+        config.core_json(),
         checkpoint,
     )
     try:

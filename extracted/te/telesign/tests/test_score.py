@@ -3,10 +3,12 @@ from __future__ import unicode_literals
 import os
 import pytest
 
-from urllib.parse import quote
+from urllib.parse import parse_qs, quote
 from unittest.mock import Mock, patch
 
 from telesign.score import ScoreClient
+from telesign.score_routes import ROUTES
+from telesign.util import AuthMethod
 
 
 @pytest.fixture
@@ -78,7 +80,7 @@ def test_score_method(
         assert "/intelligence/phone" in called_url
         assert called_data
 
-        assert f"phone_number={phone_number}" in called_data
+        assert f"phone_number={quote(phone_number)}" in called_data
         assert f"account_lifecycle_event={account_lifecycle_event}" in called_data
 
         assert response.status_code == 200
@@ -123,9 +125,9 @@ def test_email_intelligence_method(
         assert "/intelligence/email" in called_url
         assert called_data
 
-        assert f"email_address={quote(email_address)}" in called_data
-
-        assert f"account_lifecycle_event={account_lifecycle_event}" in called_data
+        payload = parse_qs(called_data)
+        assert payload["email_address"] == [email_address]
+        assert payload["account_lifecycle_event"] == [account_lifecycle_event]
 
         assert response.status_code == 200
         assert response.ok
@@ -134,3 +136,44 @@ def test_email_intelligence_method(
         assert "risk" in response.json
         assert response.json["risk"]["level"] == "LOW"
         assert response.json["risk"]["recommendation"] == "allow"
+
+
+@pytest.mark.parametrize("phone_number", [None, ""])
+def test_score_rejects_empty_phone_number(
+    score_client,
+    phone_number,
+    account_lifecycle_event,
+):
+    with pytest.raises(ValueError, match="phone_number"):
+        score_client.score(phone_number, account_lifecycle_event)
+
+
+@pytest.mark.parametrize("account_lifecycle_event", [None, ""])
+def test_score_rejects_empty_account_lifecycle_event(
+    score_client,
+    phone_number,
+    account_lifecycle_event,
+):
+    with pytest.raises(ValueError, match="account_lifecycle_event"):
+        score_client.score(phone_number, account_lifecycle_event)
+
+
+@pytest.mark.parametrize("email_address", [None, ""])
+def test_email_intelligence_rejects_empty_email_address(
+    score_client,
+    email_address,
+    account_lifecycle_event,
+):
+    with pytest.raises(ValueError, match="email_address"):
+        score_client.email_intelligence(email_address, account_lifecycle_event)
+
+
+@pytest.mark.parametrize("account_lifecycle_event", [None, ""])
+def test_email_intelligence_rejects_empty_account_lifecycle_event(
+    score_client,
+    email_address,
+    account_lifecycle_event,
+):
+    with pytest.raises(ValueError, match="account_lifecycle_event"):
+        score_client.email_intelligence(email_address, account_lifecycle_event)
+

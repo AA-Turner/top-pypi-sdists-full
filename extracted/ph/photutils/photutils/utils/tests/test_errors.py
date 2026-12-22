@@ -25,7 +25,7 @@ def test_error_shape():
     """
     Test that mismatched bkg_error shape raises ValueError.
     """
-    match = 'bkg_error must have the same shape as the input data'
+    match = 'bkg_error must have the same shape as data'
     with pytest.raises(ValueError, match=match):
         calc_total_error(DATA, WRONG_SHAPE, EFFGAIN)
 
@@ -34,7 +34,7 @@ def test_gain_shape():
     """
     Test that mismatched effective_gain shape raises ValueError.
     """
-    match = 'must have the same shape as the input data'
+    match = 'effective_gain must have the same shape as data'
     with pytest.raises(ValueError, match=match):
         calc_total_error(DATA, BKG_ERROR, WRONG_SHAPE)
 
@@ -149,7 +149,7 @@ def test_missing_effgain_units():
                          EFFGAIN)
 
 
-def make_dtype_inputs(shape=(40, 50)):
+def make_dtype_inputs(*, shape=(40, 50)):
     """
     Make float64 data (with negative values), bkg_error, and
     effective_gain (with zero values) arrays.
@@ -259,6 +259,7 @@ def test_inputs_not_modified():
             assert_allclose(arr, copy, rtol=0)
 
 
+@pytest.mark.thread_unsafe(reason='tracemalloc traces all threads')
 def test_scalar_gain_memory():
     """
     Test that a scalar effective_gain is not expanded to a full-size

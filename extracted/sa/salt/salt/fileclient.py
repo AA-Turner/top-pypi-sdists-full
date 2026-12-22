@@ -472,7 +472,14 @@ class Client:
         ret.sort()
         return ret
 
-    def _on_header(self, hdr, write_body, use_etag, dest_etag):
+    def _on_header(self, hdr, write_body, use_etag, dest_etag, content_length=None):
+        if content_length is not None and write_body[0] and content_length[0] is None:
+            header_name, _, header_value = hdr.partition(":")
+            if header_name.strip().lower() == "content-length":
+                try:
+                    content_length[0] = int(header_value.strip())
+                except ValueError:
+                    pass
         hdr = hdr.strip()
         if write_body[1] is not False and (
             write_body[2] is None or (use_etag and write_body[3] is None)
@@ -661,7 +668,8 @@ class Client:
                 raise MinionError(f"Could not fetch from {url}. Exception: {exc}")
         if url_data.scheme == "ftp":
             try:
-                ftp = ftplib.FTP()  # nosec
+                # The user asked for an ftp:// source, so plain FTP is expected.
+                ftp = ftplib.FTP()  # nosec  # noqa: S321
                 ftp_port = url_data.port
                 if not ftp_port:
                     ftp_port = 21
@@ -767,11 +775,19 @@ class Client:
             #   both content encoding and etag are found.
             write_body = [None, False, None, None]
 
+            # Content-Length of the final (non-redirect) response, used to
+            # detect truncated downloads. See #69916: some HTTP client
+            # configurations can silently stop reading a streamed response
+            # partway through without raising an error.
+            content_length = [None]
+            bytes_received = [0]
+
             if no_cache:
                 result = []
 
                 def on_chunk(chunk):
                     if write_body[0]:
+                        bytes_received[0] += len(chunk)
                         if write_body[2]:
                             chunk = chunk.decode(write_body[2])
                         result.append(chunk)
@@ -786,6 +802,7 @@ class Client:
 
                 def on_chunk(chunk):
                     if write_body[0]:
+                        bytes_received[0] += len(chunk)
                         destfp.write(chunk)
 
             # ETag is only used for refetch. Cached file and previous ETag
@@ -801,7 +818,7 @@ class Client:
                 stream=True,
                 streaming_callback=on_chunk,
                 header_callback=lambda header: self._on_header(
-                    header, write_body, use_etag, dest_etag
+                    header, write_body, use_etag, dest_etag, content_length
                 ),
                 username=url_data.username,
                 password=url_data.password,
@@ -822,6 +839,18 @@ class Client:
             if "handle" not in query:
                 raise MinionError(
                     "Error: {} reading {}".format(query["error"], url_data.path)
+                )
+            if content_length[0] is not None and bytes_received[0] != content_length[0]:
+                if not no_cache and destfp is not None:
+                    destfp.close()
+                    destfp = None
+                    with contextlib.suppress(OSError):
+                        os.remove(dest_tmp)
+                raise MinionError(
+                    "Failed to download {}: expected {} bytes but received "
+                    "{} bytes (truncated download)".format(
+                        url, content_length[0], bytes_received[0]
+                    )
                 )
             if no_cache:
                 if write_body[2]:
@@ -1517,7 +1546,7 @@ class RemoteClient(Client):
         hash_result = self.hash_file(path, saltenv)
         try:
             path = self._check_proto(path)
-        except MinionError as err:
+        except MinionError:
             if not os.path.isfile(path):
                 return hash_result, None
             else:

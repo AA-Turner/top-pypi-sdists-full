@@ -17,12 +17,16 @@ from .plugins.mistral_connectors import MistralConnectorListing
 logger = get_logger(__name__, during_replay=True)
 
 
-type ListingReuse = Literal["healthy_mcp", "unchanged"]
+type ListingReuse = Literal["healthy_mcp", "unchanged", "active"]
 """Which saved listings a refresh reuses instead of listing again. `healthy_mcp`: the healthy
 `http` and `stdio` MCP sources whose listing inputs are unchanged; a local refresh, where
 listing again costs only time. `unchanged`: every source whose listing inputs are unchanged,
 failed or not, the plugins and the connectors included; a restored Session adopting another
-agent, whose replay must list nothing its run did not."""
+agent, whose replay must list nothing its run did not. `active`: when the MCP sources and the
+connectors are configured as in the active revision, every one of them keeps its active
+listing, a failed one its failure, Host-owned sources included; a change of the model alone,
+which a slow or failing source must not hold or strip of its tools. Otherwise as
+`healthy_mcp`."""
 
 
 PLUGIN_SOURCES_NOTICE_ID = "plugin_sources"

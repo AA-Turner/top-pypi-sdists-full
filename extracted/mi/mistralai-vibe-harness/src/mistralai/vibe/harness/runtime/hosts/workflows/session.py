@@ -11,6 +11,7 @@ from pydantic import JsonValue
 from temporalio.exceptions import ActivityError
 
 from ....app_server.session.models.configuration import AgentConfig, KeyedInstructions
+from ....app_server.session.models.history import HistoryImportEntry
 from ....core import protocol as core_protocol
 from ...agents.execution import AgentRuntimeBinding
 from ...capabilities import (
@@ -394,6 +395,7 @@ class WorkflowSessionHost:
         initial_history: list[core_protocol.Message] | None = None,
         initial_history_entry_count: int = 0,
         conversation: core_protocol.ConversationSeed | None = None,
+        imported_history: Sequence[HistoryImportEntry] = (),
         session_id: str | None = None,
         start_new_actions: bool = True,
         session_inputs: dict[str, JsonValue] | None = None,
@@ -402,6 +404,15 @@ class WorkflowSessionHost:
         connector_listing: Awaitable[MistralConnectorListing | None] | None = None,
     ) -> SessionRuntime:
         """Open a long-lived Runtime whose owner exports its state after cleanup.
+
+        ``imported_history`` seeds a new Session from the entries its caller gave at start: the
+        model sees them, and the Session publishes them as ``history:import:0`` to
+        ``history:import:<n-1>`` before its first Turn. A restored Runtime already holds them,
+        so it ignores them; a caller passes them only on a Session's first open, never with a
+        ``continuation``. ``HistoryImportError`` (content a Session cannot replay) and the
+        ``ValueError`` for a refused combination are plain exceptions: raised in Workflow code,
+        they fail the Workflow task, which Temporal retries. A caller checks the entries with
+        ``build_imported_history`` before it starts the Workflow.
 
         ``keyed_instructions`` are the Session start's. A restored Runtime ignores them: its live
         instructions are in its checkpoint.
@@ -426,6 +437,7 @@ class WorkflowSessionHost:
             initial_history=initial_history,
             initial_history_entry_count=initial_history_entry_count,
             conversation=conversation,
+            imported_history=imported_history,
             session_id=session_id,
             start_new_actions=start_new_actions,
             session_inputs=session_inputs,
@@ -632,6 +644,7 @@ class WorkflowSessionHost:
         continuation: SessionContinuation | None = None,
         keyed_instructions: Sequence[KeyedInstructions] = (),
         connector_listing: Awaitable[MistralConnectorListing | None] | None = None,
+        imported_history: Sequence[HistoryImportEntry] = (),
     ) -> SessionRuntime:
         with session_log_ids(resolve_session_id(agent_config, session_id)):
             on_saved_agent = self._kept_capabilities() is not None
@@ -651,6 +664,7 @@ class WorkflowSessionHost:
                     continuation=continuation,
                     keyed_instructions=keyed_instructions,
                     connector_listing=connector_listing,
+                    imported_history=imported_history,
                 )
 
             if self._restored_state is not None:
@@ -692,6 +706,7 @@ class WorkflowSessionHost:
         continuation: SessionContinuation | None,
         keyed_instructions: Sequence[KeyedInstructions],
         connector_listing: Awaitable[MistralConnectorListing | None] | None,
+        imported_history: Sequence[HistoryImportEntry] = (),
     ) -> tuple[SessionRuntime, RouteCatalogues]:
         """Open the Runtime; also return the catalogue answers it opened with."""
         known_connector_listing = None
@@ -787,6 +802,7 @@ class WorkflowSessionHost:
             initial_history=initial_history or [],
             initial_history_entry_count=initial_history_entry_count,
             conversation=conversation,
+            imported_history=imported_history,
             journal=WorkflowSessionJournal(
                 self._restored_state,
                 commit_sink=self._runtime_state_commit_sink,
@@ -965,8 +981,15 @@ class WorkflowSessionHost:
         agent_config: AgentConfig,
         registrations: CapabilityRegistrationRegistry | None = None,
         agent_definition: SessionDefinition | None = None,
+        on_install: Callable[[], None] | None = None,
+        reuse_listings: ListingReuse | None = None,
     ) -> None:
-        """Refresh a Workflow Session from AgentConfig through the Host boundary."""
+        """Refresh a Workflow Session from AgentConfig through the Host boundary.
+
+        `on_install` runs with the install, before the Session runs anything on it. With
+        `reuse_listings`, the sources the active revision listed keep their saved listings
+        (`ListingReuse` says which) instead of listing again.
+        """
 
         state = runtime.state
         with session_log_ids(state.session_id):
@@ -976,6 +999,8 @@ class WorkflowSessionHost:
                 agent_config=agent_config,
                 registrations=registrations,
                 agent_definition=agent_definition,
+                on_install=on_install,
+                reuse_listings=reuse_listings,
             )
 
     async def refresh_agent_config(
@@ -984,22 +1009,38 @@ class WorkflowSessionHost:
         *,
         agent_config: AgentConfig,
         registrations: CapabilityRegistrationRegistry | None = None,
+        on_install: Callable[[], None] | None = None,
+        reuse_listings: ListingReuse | None = None,
     ) -> None:
         """Refresh a Workflow Session to `agent_config`, keeping the rest of its agent.
 
-        The caller waits until no Turn runs: the new capabilities apply from the next Turn.
+        New capabilities apply from the next Turn; another model applies from the next model call.
+        `on_install` runs with the install, before the Session runs anything on it. With
+        `reuse_listings="active"`, as for a change of the model alone, the MCP sources and
+        connectors configured as before keep their listings: a source that times out then
+        removes no tool.
         """
 
         await self.refresh(
             runtime,
             agent_config=agent_config,
             registrations=registrations,
+            on_install=on_install,
+            reuse_listings=reuse_listings,
             agent_definition=(
                 self._agents.definition.model_copy(update={"agent_config": agent_config})
                 if self._agents is not None
                 else None
             ),
         )
+
+    def set_root_customization(
+        self, runtime: SessionRuntime, root_customization: dict[str, JsonValue] | None
+    ) -> None:
+        """Start the children that `runtime` spawns from now on from `root_customization`: the
+        Host's customization of the root, which a configuration change during the Session made."""
+
+        runtime._set_root_customization(root_customization)
 
     async def _refresh_session(
         self,
@@ -1012,6 +1053,7 @@ class WorkflowSessionHost:
         start_new_actions: bool = True,
         catalogues: RouteCatalogues | None = None,
         reuse_listings: ListingReuse | None = None,
+        on_install: Callable[[], None] | None = None,
     ) -> None:
         # Session inputs are immutable for the Session lifetime, so a refresh
         # that introduces a declaration this Session never received can never
@@ -1081,6 +1123,7 @@ class WorkflowSessionHost:
             compaction_route=compaction_route,
             start_new_actions=start_new_actions,
             reuse_listings=reuse_listings,
+            on_install=on_install,
         )
         await runtime._stop_stdio_mcp_sources(refresh.replaced_stdio_sources)
 

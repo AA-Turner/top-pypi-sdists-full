@@ -136,18 +136,12 @@ class NijieExtractor(BaseExtractor):
                 self._login_impl, username, password,
                 _exp=90*86400, _mem=False))
 
-        raise self.exc.AuthenticationError("Username and password required")
+        raise self.exc.AuthRequired("autheticated cookies", "")
 
     def _login_impl(self, username, password):
-        self.log.info("Logging in as %s", username)
-
-        url = self.root + "/login_int.php"
-        data = {"email": username, "password": password, "save": "on"}
-
-        response = self.request(url, method="POST", data=data)
-        if "/login.php" in response.text:
-            raise self.exc.AuthenticationError()
-        return self.cookies
+        raise self.exc.AuthenticationError(
+            "Login with username & password is no longer possible due to "
+            "Cloudflare Turnstile. Use browser cookies instead.")
 
     def _pagination(self, path):
         url = f"{self.root}/{path}.php"

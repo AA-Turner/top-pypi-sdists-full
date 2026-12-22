@@ -97,8 +97,7 @@ def _reference_centroid_quad_results(cat):
         yidx, xidx = np.unravel_index(np.argmax(cutout), cutout.shape)
 
         if xidx == 0 or xidx == nx - 1 or yidx == 0 or yidx == ny - 1:
-            results.append((float(xidx), float(yidx), _nan, _nan,
-                            _nan, 1.0))
+            results.append(nan_result)
             continue
 
         xidx0 = xidx - 1
@@ -149,7 +148,7 @@ def _reference_centroid_quad_results(cat):
     if np.any(nan_mask):
         cutout_centroid = cat._array('cutout_centroid')
         results[nan_mask, 0:2] = cutout_centroid[nan_mask]
-        iso_cov = cat._centroid_err_cov
+        iso_cov = cat._array('centroid_err_covariance')
         results[nan_mask, 2] = iso_cov[nan_mask, 0, 0]
         results[nan_mask, 3] = iso_cov[nan_mask, 1, 1]
         results[nan_mask, 4] = iso_cov[nan_mask, 0, 1]
@@ -246,10 +245,15 @@ def test_edge_cases():
     assert_array_equal(fitted[3], [1, 1, 1, 1, 0, 1, 1, 1, 1])
     assert np.all(fitted[[0, 1, 2, 4, 5, 6]] == 1)
     assert np.all(box_var[5] == 0.3**2)
-    # Edge peaks report the peak position without errors
-    assert_allclose(cat._centroid_quad_results[2, :2], peak[2])
-    assert np.all(np.isnan(cat._centroid_quad_results[2, 2:5]))
-    assert_allclose(cat._centroid_quad_results[6, :2], peak[6])
+    # Edge peaks fall back to the isophotal centroid and its errors
+    iso_cov = cat.centroid_err_covariance
+    for i in (2, 6):
+        assert_array_equal(cat._centroid_quad_results[i, :2],
+                           cat.cutout_centroid[i])
+        assert not np.array_equal(cat.cutout_centroid[i], peak[i])
+        assert_array_equal(cat._centroid_quad_results[i, 2:5],
+                           [iso_cov[i, 0, 0], iso_cov[i, 1, 1],
+                            iso_cov[i, 0, 1]])
     # The rejected fit falls back to the isophotal centroid
     assert_array_equal(peak[4], [3, 3])
     assert_allclose(cat._centroid_quad_results[4, :2],

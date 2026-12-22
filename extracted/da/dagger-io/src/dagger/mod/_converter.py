@@ -1,40 +1,31 @@
 import enum
 import functools
-import inspect
 import logging
 import typing
 
-from beartype.door import TypeHint
 from cattrs.preconf.json import make_converter as make_json_converter
 
-import dagger
-from dagger import dag
-from dagger.client._core import Arg, configure_converter_enum
+from dagger.client._core import Arg, Context, EnumName, configure_converter_enum
 from dagger.client._guards import is_id_type, is_id_type_subclass
 from dagger.client.base import Interface, Scalar, Type
+from dagger.mod import _api
+from dagger.mod._describe import TypeRef, describe_type
 from dagger.mod._resolver import Function
 from dagger.mod._utils import (
-    get_doc,
     get_module,
     get_object_type,
-    is_annotated,
     is_dagger_interface_type,
     is_dagger_object_type,
-    is_initvar,
-    is_nullable,
-    is_subclass,
-    is_union,
     list_of,
     non_null,
     strip_annotations,
     syncify,
-    to_camel_case,
 )
 
-logger = logging.getLogger(__name__)
-
 if typing.TYPE_CHECKING:
-    from dagger import TypeDef
+    from dagger.mod._module import Module
+
+logger = logging.getLogger(__name__)
 
 
 def make_converter():
@@ -67,9 +58,7 @@ def dagger_type_structure(id_: str | Scalar, cls: type[Type]):
         msg = f"Unsupported type '{cls.__name__}'"
         raise TypeError(msg)
 
-    return cls(
-        dag._ctx.select_id(cls._graphql_name(), id_)  # noqa: SLF001
-    )
+    return cls(Context().select_id(cls._graphql_name(), id_))
 
 
 def dagger_interface_structure(id_, cls: type[Interface]):
@@ -96,18 +85,25 @@ def to_interface_impl(proto: type) -> type[Interface]:
         raise TypeError(msg)
 
     methods = {
-        func.original_name: make_method(name, func, proto)
+        func.original_name: make_method(name, func, proto, mod)
         for name, func in typ.functions.items()
     }
 
+    # The class name is the interface's schema name: it's what the client
+    # selects the type by (see `Type._graphql_name`).
     return type(
-        mod.main_cls.__name__ + proto.__name__,
+        mod.names.type_name(proto.__name__),
         (Interface,),
         {"_declaration": proto, **methods},
     )
 
 
-def make_method(name: str, func: Function, proto: type) -> typing.Callable:  # noqa: C901
+def make_method(  # noqa: C901
+    name: str,
+    func: Function,
+    proto: type,
+    mod: "Module",
+) -> typing.Callable:
     """Generate method for interface client binding."""
     ret_type = func.return_type
     _is_self = ret_type is proto
@@ -115,17 +111,49 @@ def make_method(name: str, func: Function, proto: type) -> typing.Callable:  # n
     if not _is_self and is_dagger_interface_type(ret_type):
         ret_type = to_interface_impl(ret_type)
 
-    # Need to convert names to GraphQL convention for query builder
-    gql_name = to_camel_case(name)
+    # The interface's field and argument names, as the engine names them.
+    names = mod.names
+    gql_name = names.field_name(name)
+    # Keyed by Python name, which is what the call binds.
     gql_arg_names = {
-        param.name: to_camel_case(param.name) for param in func.parameters.values()
+        py_name: names.field_name(param.name)
+        for py_name, param in func.parameters.items()
     }
+
+    def wire(value: typing.Any) -> typing.Any:
+        """A value as it goes over the wire, by the engine's names.
+
+        A member of one of the module's own enums is sent by the name the
+        engine gave it (``arm64`` is ``ARM64``); the client sends anything
+        else as it always does, a member by its Python name.
+        """
+        if isinstance(value, list | tuple):
+            return [wire(v) for v in value]
+        if isinstance(value, enum.Enum) and mod.is_own_enum(type(value)):
+            return EnumName(names.enum_member_name(value.name))
+        return value
+
+    def own_enum(t: typing.Any) -> type[enum.Enum] | None:
+        """The module's own enum a result is, or None."""
+        t = non_null(strip_annotations(t))
+        return t if mod.is_own_enum(t) else None
+
+    def read(cls: type[enum.Enum], value: str | None) -> enum.Enum | None:
+        """A member of one of the module's own enums, from its engine name."""
+        if value is None:
+            return None
+        members = {names.enum_member_name(m.name): m for m in cls}
+        try:
+            return members[value]
+        except KeyError:
+            msg = f"Unexpected member {value!r} of enum '{cls.__name__}'"
+            raise TypeError(msg) from None
 
     # Generate query builder selection based on inputs
     def select(obj: Interface, *args, **kwargs):
         bound = func.signature.bind(obj, *args, **kwargs)
         args = [
-            Arg(name=gql_arg_names[arg_name], value=arg_value)
+            Arg(name=gql_arg_names[arg_name], value=wire(arg_value))
             for arg_name, arg_value in bound.arguments.items()
             if arg_name != "self"
         ]
@@ -151,7 +179,13 @@ def make_method(name: str, func: Function, proto: type) -> typing.Callable:  # n
     # Anything else triggers execution (async)
     async def exec_method(self, *args, **kwargs):
         _ctx = select(self, *args, **kwargs)
+        # The module's own enums come back by the names the engine gave them.
+        if enum_cls := own_enum(ret_type):
+            return read(enum_cls, await _ctx.execute(str | None))
         if cls := list_of(ret_type):
+            if enum_cls := own_enum(cls):
+                values = await _ctx.execute(list[str | None])
+                return [read(enum_cls, v) for v in values]
             if cls is proto:
                 cls = type(self)
             elif is_dagger_interface_type(cls):
@@ -164,59 +198,29 @@ def make_method(name: str, func: Function, proto: type) -> typing.Callable:  # n
 
 
 @functools.cache
-def to_typedef(annotation: typing.Any, context: str = "type") -> "TypeDef":  # noqa: C901, PLR0911
+def to_typedef(annotation: typing.Any, context: str = "type") -> _api.TypeDef:
     """Convert Python object to API type."""
-    if is_initvar(annotation):
-        return to_typedef(annotation.type, context)
+    return typedef_from(describe_type(annotation, context))
 
-    if is_annotated(annotation):
-        return to_typedef(strip_annotations(annotation), context)
 
-    td = dag.type_def()
+def typedef_from(ref: TypeRef) -> _api.TypeDef:
+    """Build the API type from its description."""
+    td = _api.type_def()
 
-    typ = TypeHint(annotation)
-    error_msg = f"unsupported {context}: {typ.hint!r}"
-
-    if is_nullable(typ):
+    if ref.optional:
         td = td.with_optional(True)
 
-    typ = non_null(typ)
-
-    # Can't represent unions in the API.
-    if is_union(typ):
-        raise TypeError(error_msg)
-
-    builtins = {
-        str: dagger.TypeDefKind.STRING_KIND,
-        int: dagger.TypeDefKind.INTEGER_KIND,
-        float: dagger.TypeDefKind.FLOAT_KIND,
-        bool: dagger.TypeDefKind.BOOLEAN_KIND,
-        type(None): dagger.TypeDefKind.VOID_KIND,
-    }
-
-    if typ.hint in builtins:
-        return td.with_kind(builtins[typ.hint])
-
-    if el := list_of(typ.hint):
-        return td.with_list_of(to_typedef(el))
-
-    if inspect.isclass(cls := typ.hint):
-        name = cls.__name__
-
-        if is_subclass(cls, enum.Enum):
-            return td.with_enum(name, description=get_doc(cls))
-
-        if is_subclass(cls, Scalar):
-            return td.with_scalar(name, description=get_doc(cls))
-
-        # object defined in this module
-        if obj_type := get_object_type(cls):
-            if obj_type.interface:
-                return td.with_interface(name)
-            return td.with_object(name)
-
-        # object type from API (codegen)
-        if is_id_type_subclass(cls):
-            return td.with_object(name)
-
-    raise TypeError(error_msg)
+    match ref.kind:
+        case "LIST_KIND":
+            assert ref.elem is not None
+            return td.with_list_of(typedef_from(ref.elem))
+        case "ENUM_KIND":
+            return td.with_enum(ref.name, description=ref.description)
+        case "SCALAR_KIND":
+            return td.with_scalar(ref.name, description=ref.description)
+        case "INTERFACE_KIND":
+            return td.with_interface(ref.name)
+        case "OBJECT_KIND":
+            return td.with_object(ref.name)
+        case _:
+            return td.with_kind(ref.kind)

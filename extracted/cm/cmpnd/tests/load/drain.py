@@ -446,9 +446,11 @@ class _FlushClock:
             # Every lane's sends run on the one sender loop, so an asyncio lock serializes them.
             one_at_a_time = asyncio.Lock()
 
-            async def serialized(inner_self: Any, route: Any, trace_id: str, span_list: list[dict[str, Any]]) -> None:
+            async def serialized(
+                inner_self: Any, route: Any, trace_id: str, span_list: list[dict[str, Any]], **kwargs: Any
+            ) -> None:
                 async with one_at_a_time:
-                    await original_send(inner_self, route, trace_id, span_list)
+                    await original_send(inner_self, route, trace_id, span_list, **kwargs)
 
             BatchExporter._send_spans_for_trace = serialized  # pyright: ignore[reportAttributeAccessIssue]
         return self

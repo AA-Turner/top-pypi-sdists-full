@@ -4,28 +4,34 @@ Tests for the _wcs_helpers module.
 """
 
 import warnings
+from types import SimpleNamespace
 
 import astropy.units as u
 import numpy as np
 import pytest
 from astropy.coordinates import ICRS, Angle, Galactic, SkyCoord
 from astropy.wcs import WCS as APWCS
-from astropy.wcs.wcsapi import HighLevelWCSWrapper
+from astropy.wcs.wcsapi import HighLevelWCSWrapper, SlicedLowLevelWCS
 from numpy.testing import assert_allclose
 
-from photutils.datasets import make_gwcs
+from photutils.simulation import make_gwcs
+from photutils.utils import _wcs_helpers
 from photutils.utils._optional_deps import HAS_GWCS
-from photutils.utils._wcs_helpers import (_frame_rotation,
-                                          compute_pixel_to_sky_jacobians,
+from photutils.utils._wcs_helpers import (compute_pixel_to_sky_jacobians,
+                                          frame_rotation,
+                                          get_celestial_axis_indices,
+                                          get_user_stacklevel,
                                           pixel_shape_to_sky_svd,
                                           pixel_to_sky_mean_scale,
                                           pixel_to_sky_svd_scales,
                                           sky_shape_to_pixel_svd,
                                           sky_to_pixel_mean_scale,
-                                          sky_to_pixel_svd_scales)
-from photutils.utils.tests.wcs_test_helpers import (WCS_CDELT_ARCSEC,
-                                                    WCS_CENTER, CountingWCS,
-                                                    make_sip_wcs)
+                                          sky_to_pixel_svd_scales,
+                                          validate_wcs)
+from photutils.utils.tests.wcs_test_helpers import (
+    INVALID_WCS_PARAMS, SIP_THREAD_UNSAFE, SIP_WCS_PARAM, WCS_CDELT_ARCSEC,
+    WCS_CENTER, CountingWCS, make_coupled_cube_slice_wcs, make_cube_wcs,
+    make_frameless_gwcs, make_sip_wcs)
 
 # WCS centers that historically broke the flat-sky finite-difference
 # Jacobian and SVD shape conversions:
@@ -59,7 +65,7 @@ def _make_sip_wcs(ra_deg, dec_deg):
     return make_sip_wcs(center=center, coeffs={'A_2_0': 1e-6, 'B_0_2': 1e-6})
 
 
-def _make_rotated_wcs(rotation_deg, scale_arcsec=0.25,
+def _make_rotated_wcs(rotation_deg, *, scale_arcsec=0.25,
                       crval=(150.0, 30.0)):
     wcs = APWCS(naxis=2)
     wcs.wcs.ctype = ['RA---TAN', 'DEC--TAN']
@@ -109,6 +115,14 @@ def test_compute_pixel_to_sky_jacobians_scale():
                     [[0.5, 0.0], [0.0, 0.5]], atol=1e-4)
 
 
+@pytest.fixture
+def sheared_wcs():
+    """
+    A sheared TAN WCS (see ``_make_sheared_wcs``).
+    """
+    return _make_sheared_wcs()
+
+
 class TestMeanScale:
     """
     Tests for `sky_to_pixel_mean_scale` and `pixel_to_sky_mean_scale`.
@@ -144,6 +158,7 @@ class TestMeanScale:
         scale = pixel_to_sky_mean_scale(simple_wcs, center_xy_coord)
         assert_allclose(scale, WCS_CDELT_ARCSEC)
 
+    @SIP_THREAD_UNSAFE
     def test_sky_to_pixel_sip_scale(self, sip_wcs):
         """
         For a SIP WCS near the reference pixel, the mean scale should be
@@ -152,6 +167,7 @@ class TestMeanScale:
         _, scale = sky_to_pixel_mean_scale(sip_wcs, WCS_CENTER)
         assert_allclose(scale, 1.0 / WCS_CDELT_ARCSEC, rtol=1e-6)
 
+    @SIP_THREAD_UNSAFE
     def test_pixel_to_sky_sip_scale(self, sip_wcs):
         """
         For a SIP WCS near the reference pixel, the mean scale should be
@@ -160,15 +176,15 @@ class TestMeanScale:
         scale = pixel_to_sky_mean_scale(sip_wcs, (9.5, 9.5))
         assert_allclose(scale, WCS_CDELT_ARCSEC, rtol=1e-6)
 
-    @pytest.mark.parametrize('wcs_name', ['simple_wcs', 'rotated_wcs',
-                                          'nonsquare_wcs', 'flipped_wcs',
-                                          'swapped_wcs', 'sip_wcs'])
-    def test_roundtrip_scale(self, wcs_name, request):
+    @pytest.mark.parametrize('wcs', ['simple_wcs', 'rotated_wcs',
+                                     'nonsquare_wcs', 'flipped_wcs',
+                                     'swapped_wcs', SIP_WCS_PARAM],
+                             indirect=True)
+    def test_roundtrip_scale(self, wcs):
         """
         Sky -> pixel mean_scale * pixel -> sky mean_scale must be
         exactly 1, even where the Jacobian is anisotropic.
         """
-        wcs = request.getfixturevalue(wcs_name)
         center_pix, s2p = sky_to_pixel_mean_scale(wcs, WCS_CENTER)
         p2s = pixel_to_sky_mean_scale(wcs, center_pix)
         assert_allclose(s2p * p2s, 1.0, rtol=1e-12)
@@ -258,57 +274,56 @@ class TestSVDShapeConversions:
         assert isinstance(h, (float, np.floating))
         assert isinstance(angle, Angle)
 
-    @pytest.mark.parametrize('wcs_name', ['sip_wcs', 'nonsquare_wcs',
-                                          'flipped_wcs'])
-    def test_pixel_to_sky_array_shapes(self, wcs_name, request):
+    @pytest.mark.parametrize('wcs', [SIP_WCS_PARAM, 'nonsquare_wcs',
+                                     'flipped_wcs'], indirect=True)
+    def test_pixel_to_sky_array_shapes(self, wcs):
         """
         Array widths and heights give the per-shape scalar results in
         one low-level WCS evaluation. The middle shape is circular, so
         the circular-input angle path is exercised as well.
         """
-        real_wcs = request.getfixturevalue(wcs_name)
         widths = np.array([10.0, 6.0, 4.0])
         heights = np.array([5.0, 6.0, 7.0])
-        wcs = CountingWCS(real_wcs)
-        w, h, angle = pixel_shape_to_sky_svd(wcs, (12.0, 7.0), widths,
+        counting_wcs = CountingWCS(wcs)
+        w, h, angle = pixel_shape_to_sky_svd(counting_wcs, (12.0, 7.0), widths,
                                              heights, 0.3)
-        assert wcs.n_pixel_to_world_values == 1
-        assert wcs.n_pixel_to_world == 0
+        assert counting_wcs.n_pixel_to_world_values == 1
+        assert counting_wcs.n_pixel_to_world == 0
         assert w.shape == h.shape == angle.shape == (3,)
         for i in range(3):
             w1, h1, a1 = pixel_shape_to_sky_svd(
-                real_wcs, (12.0, 7.0), widths[i], heights[i], 0.3)
+                wcs, (12.0, 7.0), widths[i], heights[i], 0.3)
             assert_allclose(w[i], w1, rtol=1e-12)
             assert_allclose(h[i], h1, rtol=1e-12)
             assert_allclose(angle[i].deg, a1.deg, atol=1e-10)
 
-    @pytest.mark.parametrize('wcs_name', ['sip_wcs', 'nonsquare_wcs',
-                                          'flipped_wcs'])
-    def test_sky_to_pixel_array_shapes(self, wcs_name, request):
+    @pytest.mark.parametrize('wcs', [SIP_WCS_PARAM, 'nonsquare_wcs',
+                                     'flipped_wcs'], indirect=True)
+    def test_sky_to_pixel_array_shapes(self, wcs):
         """
         Array widths and heights give the per-shape scalar results with
         one low-level WCS evaluation and, given the pixel position, no
         inversion.
         """
-        real_wcs = request.getfixturevalue(wcs_name)
         widths = np.array([1.0, 0.6, 0.4])
         heights = np.array([0.5, 0.6, 0.7])
-        pixcoord = tuple(float(v) for v in real_wcs.world_to_pixel(WCS_CENTER))
-        wcs = CountingWCS(real_wcs)
+        pixcoord = tuple(float(v) for v in wcs.world_to_pixel(WCS_CENTER))
+        counting_wcs = CountingWCS(wcs)
         center, w, h, angle = sky_shape_to_pixel_svd(
-            wcs, WCS_CENTER, widths, heights, 0.3, pixcoord=pixcoord)
-        assert wcs.n_pixel_to_world_values == 1
-        assert wcs.n_pixel_to_world == 0
-        assert wcs.n_world_to_pixel == 0
+            counting_wcs, WCS_CENTER, widths, heights, 0.3, pixcoord=pixcoord)
+        assert counting_wcs.n_pixel_to_world_values == 1
+        assert counting_wcs.n_pixel_to_world == 0
+        assert counting_wcs.n_world_to_pixel == 0
         assert w.shape == h.shape == angle.shape == (3,)
         for i in range(3):
             c1, w1, h1, a1 = sky_shape_to_pixel_svd(
-                real_wcs, WCS_CENTER, widths[i], heights[i], 0.3)
+                wcs, WCS_CENTER, widths[i], heights[i], 0.3)
             assert_allclose(w[i], w1, rtol=1e-12)
             assert_allclose(h[i], h1, rtol=1e-12)
             assert_allclose(angle[i].deg, a1.deg, atol=1e-10)
             assert_allclose(center, c1, atol=1e-10)
 
+    @SIP_THREAD_UNSAFE
     def test_shape_broadcasting(self, sip_wcs):
         """
         A scalar width broadcasts against an array of heights, and
@@ -384,6 +399,7 @@ class TestSVDShapeConversions:
         # Width should be smaller than height in sky coords too
         assert sw < sh
 
+    @SIP_THREAD_UNSAFE
     def test_sip_wcs_positive_sizes(self, sip_wcs):
         """
         Sizes should be positive for distorted WCS.
@@ -394,6 +410,7 @@ class TestSVDShapeConversions:
         assert sw > 0
         assert sh > 0
 
+    @SIP_THREAD_UNSAFE
     def test_sip_wcs_roundtrip(self, sip_wcs):
         """
         Round-trip with SIP WCS should recover the original ellipse.
@@ -695,6 +712,7 @@ class TestSVDScales:
         assert_allclose(smaj, 0.05 * 3600, rtol=1e-5)
         assert_allclose(smin, 0.03 * 3600, rtol=1e-5)
 
+    @SIP_THREAD_UNSAFE
     def test_scales_descending(self, sip_wcs):
         """
         The returned scales are singular values in descending order, so
@@ -705,14 +723,14 @@ class TestSVDScales:
         assert smaj_s >= smin_s
         assert smaj_p >= smin_p
 
-    @pytest.mark.parametrize('wcs_name', ['rotated_wcs', 'flipped_wcs'])
-    def test_sky_to_pixel_matches_projection(self, wcs_name, request):
+    @pytest.mark.parametrize('wcs', ['rotated_wcs', 'flipped_wcs'],
+                             indirect=True)
+    def test_sky_to_pixel_matches_projection(self, wcs):
         """
         A circular sky region converted with the SVD scales must match
         the true projection of the sky circle boundary, including the
         correct major-axis orientation and parity.
         """
-        wcs = request.getfixturevalue(wcs_name)
         radius = 5.0  # arcsec
         center, smaj, smin, pixel_angle = sky_to_pixel_svd_scales(
             wcs, WCS_CENTER)
@@ -783,7 +801,7 @@ class TestSVDScales:
         assert 0.0 <= sky_angle.deg < 360.0
 
 
-def _make_quadratic_sip_wcs(coeff=1e-3):
+def _make_quadratic_sip_wcs(*, coeff=1e-3):
     """
     Build a TAN-SIP WCS whose distortion is a pure quadratic in the
     pixel offset from CRPIX.
@@ -796,7 +814,7 @@ def _make_quadratic_sip_wcs(coeff=1e-3):
     """
     center = SkyCoord(150.0 * u.deg, 0.0 * u.deg)
     coeffs = {'A_2_0': coeff, 'B_0_2': coeff}
-    return make_sip_wcs((100, 100), center=center, coeffs=coeffs)
+    return make_sip_wcs(shape=(100, 100), center=center, coeffs=coeffs)
 
 
 class TestCentralDifferences:
@@ -833,7 +851,7 @@ class TestGWCSBoundingBox:
     @pytest.fixture
     def bounded_gwcs(self):
         shape = (50, 60)
-        gwcs = make_gwcs(shape)
+        gwcs = make_gwcs(shape, position_angle=60 * u.deg)
         gwcs.bounding_box = ((-0.5, shape[1] - 0.5), (-0.5, shape[0] - 0.5))
         return gwcs
 
@@ -900,6 +918,7 @@ class TestJacobianEvaluation:
     Tests for how the vectorized Jacobian evaluates the WCS.
     """
 
+    @SIP_THREAD_UNSAFE
     def test_flattens_inputs(self, sip_wcs):
         yy, xx = np.mgrid[2:5, 3:7].astype(float)
         jacs = compute_pixel_to_sky_jacobians(sip_wcs, xx, yy)
@@ -908,11 +927,13 @@ class TestJacobianEvaluation:
         assert jacs.shape == (12, 2, 2)
         assert_allclose(jacs, expected, rtol=1e-12)
 
+    @SIP_THREAD_UNSAFE
     def test_size_mismatch(self, sip_wcs):
         match = 'x and y must have the same size'
         with pytest.raises(ValueError, match=match):
             compute_pixel_to_sky_jacobians(sip_wcs, [1.0, 2.0], [1.0])
 
+    @SIP_THREAD_UNSAFE
     def test_single_low_level_wcs_call(self, sip_wcs):
         """
         Test that the vectorized Jacobian evaluation calls the WCS only
@@ -933,6 +954,7 @@ class TestJacobianEvaluation:
         lambda wcs, pixcoord: pixel_shape_to_sky_svd(wcs, pixcoord, 2.0, 1.0,
                                                      0.3),
     ], ids=['mean_scale', 'svd_scales', 'shape_svd'])
+    @SIP_THREAD_UNSAFE
     def test_pixel_to_sky_helpers_single_call(self, sip_wcs, func):
         pixcoord = (5.0, 12.0)
         expected = func(sip_wcs, pixcoord)
@@ -950,6 +972,7 @@ class TestJacobianEvaluation:
             else:
                 assert_allclose(value, expected_value, rtol=1e-12)
 
+    @SIP_THREAD_UNSAFE
     def test_world_axis_units(self, sip_wcs):
         """
         Test that the vectorized Jacobian evaluation respects the
@@ -970,11 +993,11 @@ class TestJacobianEvaluation:
         jacs = compute_pixel_to_sky_jacobians(RadianWCS(sip_wcs), x, y)
         assert_allclose(jacs, expected, rtol=1e-12)
 
-    @pytest.mark.parametrize('wcs_name', ['simple_wcs', 'rotated_wcs',
-                                          'nonsquare_wcs', 'flipped_wcs',
-                                          'swapped_wcs', 'sip_wcs'])
-    def test_agrees_with_separation_position_angle(self, wcs_name, request):
-        wcs = request.getfixturevalue(wcs_name)
+    @pytest.mark.parametrize('wcs', ['simple_wcs', 'rotated_wcs',
+                                     'nonsquare_wcs', 'flipped_wcs',
+                                     'swapped_wcs', SIP_WCS_PARAM],
+                             indirect=True)
+    def test_agrees_with_separation_position_angle(self, wcs):
         x = np.array([3.0, 9.5, 16.2])
         y = np.array([4.0, 9.5, 2.7])
         jacs = compute_pixel_to_sky_jacobians(wcs, x, y)
@@ -1047,15 +1070,14 @@ class TestCovarianceTransport:
     PIX_COV = np.array([[0.04, 0.01], [0.01, 0.09]])
     N_DRAW = 50_000
 
-    @pytest.mark.parametrize('wcs_name', ['sheared', 'swapped_wcs',
-                                          'sip_wcs'])
-    def test_scatter_matches_transport(self, wcs_name, request):
-        if wcs_name == 'sheared':
-            wcs = _make_sheared_wcs()
-            xy0 = np.array([50.0, 50.0])
-        else:
-            wcs = request.getfixturevalue(wcs_name)
-            xy0 = np.array([12.3, 7.6])
+    @pytest.mark.parametrize(('wcs', 'xy0'), [
+        pytest.param('sheared_wcs', (50.0, 50.0), id='sheared'),
+        pytest.param('swapped_wcs', (12.3, 7.6), id='swapped_wcs'),
+        pytest.param('sip_wcs', (12.3, 7.6), id='sip_wcs',
+                     marks=SIP_THREAD_UNSAFE),
+    ], indirect=['wcs'])
+    def test_scatter_matches_transport(self, wcs, xy0):
+        xy0 = np.array(xy0)
         jac = compute_pixel_to_sky_jacobians(wcs, *xy0)[0]
         sky_cov = jac @ self.PIX_COV @ jac.T
 
@@ -1085,11 +1107,11 @@ class TestMeanScaleClosedForm:
     singular values of the Jacobian.
     """
 
-    @pytest.mark.parametrize('wcs_name', ['simple_wcs', 'rotated_wcs',
-                                          'nonsquare_wcs', 'flipped_wcs',
-                                          'swapped_wcs', 'sip_wcs'])
-    def test_pixel_to_sky_matches_svd(self, wcs_name, request):
-        wcs = request.getfixturevalue(wcs_name)
+    @pytest.mark.parametrize('wcs', ['simple_wcs', 'rotated_wcs',
+                                     'nonsquare_wcs', 'flipped_wcs',
+                                     'swapped_wcs', SIP_WCS_PARAM],
+                             indirect=True)
+    def test_pixel_to_sky_matches_svd(self, wcs):
         x = np.array([3.0, 9.5, 16.2])
         y = np.array([4.0, 9.5, 2.7])
         jacs = compute_pixel_to_sky_jacobians(wcs, x, y)
@@ -1127,18 +1149,19 @@ class TestKnownPixelPosition:
     def known(self, sip_wcs):
         return self._known(sip_wcs, 12.0, 7.0)
 
-    @pytest.mark.parametrize('wcs_name', ['simple_wcs', 'sip_wcs'])
-    def test_mean_scale(self, wcs_name, request):
-        real_wcs = request.getfixturevalue(wcs_name)
-        skycoord, pixcoord = self._known(real_wcs, 12.0, 7.0)
-        center, scale = sky_to_pixel_mean_scale(real_wcs, skycoord)
-        wcs = CountingWCS(real_wcs)
-        center2, scale2 = sky_to_pixel_mean_scale(wcs, skycoord,
+    @pytest.mark.parametrize('wcs', ['simple_wcs', SIP_WCS_PARAM],
+                             indirect=True)
+    def test_mean_scale(self, wcs):
+        skycoord, pixcoord = self._known(wcs, 12.0, 7.0)
+        center, scale = sky_to_pixel_mean_scale(wcs, skycoord)
+        counting_wcs = CountingWCS(wcs)
+        center2, scale2 = sky_to_pixel_mean_scale(counting_wcs, skycoord,
                                                   pixcoord=pixcoord)
-        assert wcs.n_world_to_pixel == 0
+        assert counting_wcs.n_world_to_pixel == 0
         assert_allclose(center2, center, atol=1e-10)
         assert_allclose(scale2, scale, rtol=1e-12)
 
+    @SIP_THREAD_UNSAFE
     def test_svd_scales(self, sip_wcs, known):
         skycoord, pixcoord = known
         expected = sky_to_pixel_svd_scales(sip_wcs, skycoord)
@@ -1149,6 +1172,7 @@ class TestKnownPixelPosition:
         assert_allclose(result[1:3], expected[1:3], rtol=1e-12)
         assert_allclose(result[3].deg, expected[3].deg, atol=1e-10)
 
+    @SIP_THREAD_UNSAFE
     def test_shape_svd(self, sip_wcs, known):
         skycoord, pixcoord = known
         args = (2.0, 1.0, 0.3)
@@ -1161,6 +1185,7 @@ class TestKnownPixelPosition:
         assert_allclose(result[1:3], expected[1:3], rtol=1e-12)
         assert_allclose(result[3].deg, expected[3].deg, atol=1e-10)
 
+    @SIP_THREAD_UNSAFE
     def test_shape_svd_without_skycoord(self, sip_wcs, known):
         """
         Test that the angle is taken to be in the WCS frame when the
@@ -1218,6 +1243,12 @@ class _ConstantWCS(CountingWCS):
                                                np.zeros_like(y))
 
 
+# The tests in this class evaluate shared WCS fixtures where they are
+# undefined, which can crash astropy when done from several threads.
+# Fixed in astropy 8.1 (astropy PR 20423). Remove this marker when the
+# minimum required astropy version is 8.1 or later.
+@pytest.mark.thread_unsafe(
+    reason='astropy can crash when threads share a WCS that fails')
 class TestUndefinedWCS:
     """
     Tests of the helpers at a pixel position where the WCS is undefined.
@@ -1354,7 +1385,7 @@ class TestFrameRotation:
         return wcs
 
     def test_same_frame(self, simple_wcs):
-        assert _frame_rotation(simple_wcs, WCS_CENTER) == 0.0
+        assert frame_rotation(simple_wcs, WCS_CENTER) == 0.0
 
     def test_icrs_on_galactic_wcs(self):
         """
@@ -1363,7 +1394,7 @@ class TestFrameRotation:
         """
         skycoord = SkyCoord(0 * u.deg, 0 * u.deg)
         wcs = self._make_galactic_wcs(skycoord)
-        rotation = _frame_rotation(wcs, skycoord)
+        rotation = frame_rotation(wcs, skycoord)
         assert_allclose(np.rad2deg(rotation), 23.47980599, atol=1e-6)
 
     def test_inverse_rotation(self, simple_wcs):
@@ -1371,8 +1402,8 @@ class TestFrameRotation:
         Test that swapping the two frames negates the rotation.
         """
         wcs = self._make_galactic_wcs(WCS_CENTER)
-        forward = _frame_rotation(wcs, WCS_CENTER)
-        inverse = _frame_rotation(simple_wcs, WCS_CENTER.galactic)
+        forward = frame_rotation(wcs, WCS_CENTER)
+        inverse = frame_rotation(simple_wcs, WCS_CENTER.galactic)
         assert abs(forward) > 0.1
         assert_allclose(Angle(forward + inverse, u.rad).wrap_at(180 * u.deg),
                         0.0, atol=1e-10)
@@ -1387,9 +1418,181 @@ class TestFrameRotation:
         Test that a WCS frame given by name or class gives the same
         rotation as a frame instance.
         """
-        expected = _frame_rotation(_FrameSpecWCS(simple_wcs, frame_instance),
-                                   WCS_CENTER)
-        rotation = _frame_rotation(_FrameSpecWCS(simple_wcs, frame),
-                                   WCS_CENTER)
+        expected = frame_rotation(_FrameSpecWCS(simple_wcs, frame_instance),
+                                  WCS_CENTER)
+        rotation = frame_rotation(_FrameSpecWCS(simple_wcs, frame),
+                                  WCS_CENTER)
         assert rotation == expected
         assert (rotation == 0.0) == isinstance(frame_instance, ICRS)
+
+
+class TestGetCelestialAxisIndices:
+    """
+    Tests for get_celestial_axis_indices.
+    """
+
+    def test_axis_order(self, simple_wcs, swapped_wcs):
+        """
+        Test that the indices follow the axis order of the WCS.
+        """
+        assert get_celestial_axis_indices(simple_wcs) == (0, 1)
+        assert get_celestial_axis_indices(swapped_wcs) == (1, 0)
+
+    def test_high_level_wrapper(self, swapped_wcs):
+        """
+        Test a WCS behind a high-level wrapper.
+        """
+        wcs = HighLevelWCSWrapper(swapped_wcs)
+        assert get_celestial_axis_indices(wcs) == (1, 0)
+
+    @pytest.mark.skipif(not HAS_GWCS, reason='gwcs is required')
+    def test_gwcs(self):
+        """
+        Test a gwcs.
+        """
+        assert get_celestial_axis_indices(make_gwcs((10, 10))) == (0, 1)
+
+    @pytest.mark.parametrize('ctype', [('FREQ', 'STOKES'),
+                                       ('RA---TAN', 'DEC--TAN', 'FREQ')])
+    def test_invalid(self, ctype):
+        """
+        Test that a WCS without celestial axes, or with a world axis
+        besides the celestial ones, raises an error.
+        """
+        wcs = APWCS(naxis=len(ctype))
+        wcs.wcs.ctype = ctype
+        match = 'wcs must have exactly one celestial longitude axis'
+        with pytest.raises(ValueError, match=match):
+            get_celestial_axis_indices(wcs)
+
+    def test_frameless_gwcs(self):
+        """
+        Test that a gwcs whose coordinate frames are given only by
+        name, which cannot describe its world axes, raises an error.
+        """
+        match = 'wcs must have exactly one celestial longitude axis'
+        with pytest.raises(ValueError, match=match):
+            get_celestial_axis_indices(make_frameless_gwcs())
+
+    @pytest.mark.skipif(not HAS_GWCS, reason='gwcs is required')
+    def test_gwcs_without_output_frame(self):
+        """
+        Test that a gwcs whose output frame is None raises an error.
+
+        gwcs 1.0.3 and earlier report None for an output frame that is
+        given only by name. The gwcs here is otherwise celestial, so
+        only the check of its output frame rejects it.
+        """
+        from gwcs import WCS as GWCS
+
+        class NoOutputFrameGWCS(GWCS):
+            @property
+            def output_frame(self):
+                return None
+
+        celestial_wcs = make_gwcs((20, 20), position_angle=60 * u.deg)
+        wcs = NoOutputFrameGWCS(
+            forward_transform=celestial_wcs.forward_transform,
+            input_frame=celestial_wcs.input_frame,
+            output_frame=celestial_wcs.output_frame)
+        match = 'wcs must have exactly one celestial longitude axis'
+        with pytest.raises(ValueError, match=match):
+            get_celestial_axis_indices(wcs)
+
+
+class TestValidateWCS:
+    """
+    Tests for the validation of a WCS input.
+    """
+
+    def test_fits_wcs(self, simple_wcs, swapped_wcs):
+        validate_wcs(simple_wcs)
+        validate_wcs(swapped_wcs)
+        assert get_celestial_axis_indices(simple_wcs) == (0, 1)
+        assert get_celestial_axis_indices(swapped_wcs) == (1, 0)
+
+    @pytest.mark.skipif(not HAS_GWCS, reason='gwcs is required')
+    def test_gwcs(self):
+        wcs = make_gwcs((20, 20), position_angle=60 * u.deg)
+        validate_wcs(wcs)
+        validate_wcs(HighLevelWCSWrapper(wcs))
+
+    def test_high_level_wrapper(self, simple_wcs):
+        validate_wcs(HighLevelWCSWrapper(simple_wcs))
+
+    def test_low_level_wcs(self):
+        """
+        Test that a celestial WCS with only the low-level interface is
+        valid only when the high-level interface is not required.
+        """
+        wcs = SlicedLowLevelWCS(make_cube_wcs(), 0)
+        validate_wcs(wcs, high_level=False)
+        match = 'must support the high-level WCS interface'
+        with pytest.raises(TypeError, match=match):
+            validate_wcs(wcs)
+        validate_wcs(HighLevelWCSWrapper(wcs))
+
+    @pytest.mark.parametrize('high_level', [True, False])
+    @pytest.mark.parametrize(('bad_wcs', 'error', 'match'),
+                             INVALID_WCS_PARAMS, indirect=['bad_wcs'])
+    def test_invalid(self, bad_wcs, error, match, high_level):
+        with pytest.raises(error, match=match):
+            validate_wcs(bad_wcs, high_level=high_level)
+
+    def test_no_transform_evaluation(self, simple_wcs):
+        wcs = CountingWCS(simple_wcs)
+        validate_wcs(wcs)
+        assert wcs.n_pixel_to_world == 0
+        assert wcs.n_pixel_to_world_values == 0
+        assert wcs.n_world_to_pixel == 0
+
+    def test_pixel_dimensions(self, simple_wcs):
+        """
+        Test that a WCS with celestial world axes must also have
+        exactly two pixel dimensions.
+        """
+        match = 'wcs must have exactly two pixel dimensions, but it has 3'
+        with pytest.raises(ValueError, match=match):
+            validate_wcs(make_cube_wcs())
+
+        wcs = SlicedLowLevelWCS(simple_wcs, (5, slice(None)))
+        match = 'wcs must have exactly two pixel dimensions, but it has 1'
+        with pytest.raises(ValueError, match=match):
+            validate_wcs(wcs, high_level=False)
+
+    def test_world_axes(self):
+        """
+        Test that a WCS with a world axis besides the two celestial
+        axes raises an error that names the number of world axes.
+        """
+        wcs = make_coupled_cube_slice_wcs()
+        assert wcs.pixel_n_dim == 2
+        match = 'wcs must have exactly two world axes, but it has 3'
+        with pytest.raises(ValueError, match=match):
+            validate_wcs(wcs, high_level=False)
+
+    @pytest.mark.parametrize(('bad_wcs', 'error', 'match'),
+                             INVALID_WCS_PARAMS, indirect=['bad_wcs'])
+    def test_name(self, bad_wcs, error, match):
+        """
+        Test that the name keyword sets the name in the error message.
+        """
+        with pytest.raises(error, match=f'^my_wcs .*{match}'):
+            validate_wcs(bad_wcs, name='my_wcs')
+
+
+# Remove in 4.0
+def test_get_user_stacklevel_no_user_frame(monkeypatch):
+    """
+    Test that the stack level is past the last frame if all of the
+    callers are in photutils.
+    """
+    code = SimpleNamespace(co_filename=_wcs_helpers.__file__)
+    frame = None
+    for _ in range(3):
+        frame = SimpleNamespace(f_code=code, f_back=frame)
+    # The sys module itself is not changed because pytest and coverage
+    # also use it
+    monkeypatch.setattr(_wcs_helpers, 'sys',
+                        SimpleNamespace(_getframe=lambda _depth: frame))
+    assert get_user_stacklevel() == 4

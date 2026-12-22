@@ -35,7 +35,7 @@ jobs:
       - uses: emscripten-core/setup-emsdk@v16
         with:
           version: ${{ env.EMSCRIPTEN_VERSION }}
-          actions-cache-folder: emsdk-cache
+          actions-cache-folder: .emsdk-cache
       - uses: actions/setup-python@v6
         with:
           python-version: ${{ env.PYTHON_VERSION }}
@@ -75,10 +75,8 @@ jobs:
     needs: [emscripten, sdist]
     environment: release
     permissions:
-      # Use to sign the release artifacts
+      # Used to sign the release artifacts and/or publish via OIDC
       id-token: write
-      # Used to upload release artifacts
-      contents: write
       # Used to generate artifact attestation
       attestations: write
     steps:

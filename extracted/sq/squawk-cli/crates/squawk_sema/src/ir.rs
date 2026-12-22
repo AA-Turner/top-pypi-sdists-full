@@ -1,5 +1,3 @@
-use std::range::Range;
-
 use la_arena::Idx;
 use smallvec::SmallVec;
 use squawk_rowan::{TextRange, TextSize};
@@ -8,7 +6,7 @@ use squawk_syntax::{AstPtr, SyntaxNodePtr, ast, sql_body::SqlBody};
 use crate::arena::{IdxRange, LayeredArena};
 use crate::file::{InIrFile, IrFileId, IrFileRange};
 use crate::interner::Name;
-use crate::pg_numeric::NumericTypmod;
+use squawk_literal::numeric::NumericTypmod;
 
 pub(crate) type QueryId = Idx<Query>;
 pub type ScopeId = Idx<Scope>;
@@ -147,12 +145,18 @@ impl From<ast::GeneratedWhen> for IdentityKind {
     }
 }
 
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum IndexKey {
+    Columns(IdxRange<Name>),
+    WithExprs(IdxRange<Option<Name>>),
+}
+
 #[derive(Debug)]
 pub struct Index {
     pub schema: Name,
     pub name: Name,
     pub table: Option<TableId>,
-    pub(crate) key: Option<IdxRange<Name>>,
+    pub(crate) key: Option<IndexKey>,
     pub(crate) columns: IdxRange<Name>,
     pub(crate) parent: Option<IndexId>,
     pub(crate) generated_name_part: Option<Name>,
@@ -820,6 +824,7 @@ pub struct Type {
     pub(crate) category: Option<TypeCategory>,
     pub(crate) preferred: bool,
     pub(crate) collatable: bool,
+    pub(crate) delimiter: char,
     pub(crate) array_name: Option<Name>,
 }
 
@@ -1112,18 +1117,86 @@ pub(crate) enum QueryKind {
 pub struct Query {
     #[expect(dead_code)]
     pub(crate) kind: QueryKind,
-    #[expect(dead_code)]
     pub(crate) ptr: InIrFile<SyntaxNodePtr>,
     #[expect(dead_code)]
     pub(crate) parent: Option<QueryId>,
     pub sources: SmallVec<[SourceId; 2]>,
-    pub(crate) aliased: Vec<Range<usize>>,
+    pub(crate) aliased: Vec<SourceRange>,
     pub(crate) columns: Columns,
 }
 
 impl Query {
-    pub(crate) fn is_aliased(&self, index: usize) -> bool {
-        self.aliased.iter().any(|range| range.contains(&index))
+    pub(crate) fn next_position(&self) -> SourcePosition {
+        SourcePosition(self.sources.len())
+    }
+
+    pub(crate) fn positions(&self) -> SourceRange {
+        SourceRange::new(SourcePosition(0), self.next_position())
+    }
+
+    pub(crate) fn positions_from(&self, start: SourcePosition) -> SourceRange {
+        SourceRange::new(start, self.next_position())
+    }
+
+    pub(crate) fn source_at(&self, position: SourcePosition) -> SourceId {
+        self.sources[position.0]
+    }
+
+    pub(crate) fn sources_in(&self, range: SourceRange) -> &[SourceId] {
+        &self.sources[range.start.0..range.end.0]
+    }
+
+    pub(crate) fn is_aliased(&self, position: SourcePosition) -> bool {
+        self.aliased.iter().any(|range| range.contains(position))
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+pub(crate) struct SourcePosition(usize);
+
+impl SourcePosition {
+    pub(crate) const fn new(index: usize) -> SourcePosition {
+        SourcePosition(index)
+    }
+
+    pub(crate) fn next(self) -> SourcePosition {
+        SourcePosition(self.0 + 1)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) struct SourceRange {
+    pub(crate) start: SourcePosition,
+    pub(crate) end: SourcePosition,
+}
+
+impl SourceRange {
+    pub(crate) const fn new(start: SourcePosition, end: SourcePosition) -> SourceRange {
+        SourceRange { start, end }
+    }
+
+    pub(crate) const fn up_to(end: SourcePosition) -> SourceRange {
+        SourceRange::new(SourcePosition(0), end)
+    }
+
+    pub(crate) fn single(position: SourcePosition) -> SourceRange {
+        SourceRange::new(position, position.next())
+    }
+
+    pub(crate) fn contains(self, position: SourcePosition) -> bool {
+        self.start <= position && position < self.end
+    }
+
+    pub(crate) fn contains_range(self, other: SourceRange) -> bool {
+        self.start <= other.start && other.end <= self.end
+    }
+
+    pub(crate) fn intersect(self, other: SourceRange) -> SourceRange {
+        SourceRange::new(self.start.max(other.start), self.end.min(other.end))
+    }
+
+    pub(crate) fn iter(self) -> impl DoubleEndedIterator<Item = SourcePosition> + Clone {
+        (self.start.0..self.end.0).map(SourcePosition)
     }
 }
 
@@ -1159,36 +1232,47 @@ impl SourceKind {
 pub struct Scope {
     pub query: QueryId,
     pub parent: Option<ScopeId>,
-    pub(crate) visible: Range<usize>,
-    pub(crate) hidden: Vec<Range<usize>>,
+    pub(crate) visible: SourceRange,
+    pub(crate) hidden: Vec<SourceRange>,
     pub(crate) aliased: usize,
 }
 
 impl Scope {
-    pub fn visible_indices<'a>(
+    pub fn visible_sources<'a>(
         &'a self,
         query: &'a Query,
-    ) -> impl Iterator<Item = usize> + Clone + 'a {
-        self.visible.into_iter().filter(move |&index| {
-            !self.is_aliased(query, index)
-                && !self.hidden.iter().any(|range| range.contains(&index))
-        })
+    ) -> impl Iterator<Item = SourceId> + Clone + 'a {
+        self.visible_positions(query)
+            .map(|pos| query.source_at(pos))
     }
 
-    pub(crate) fn hidden_indices<'a>(
+    pub(crate) fn visible_positions<'a>(
         &'a self,
         query: &'a Query,
-    ) -> impl Iterator<Item = usize> + 'a {
+    ) -> impl Iterator<Item = SourcePosition> + Clone + 'a {
+        self.visible
+            .iter()
+            .filter(move |&pos| !self.is_aliased(query, pos) && !self.is_hidden(pos))
+    }
+
+    pub(crate) fn hidden_positions<'a>(
+        &'a self,
+        query: &'a Query,
+    ) -> impl Iterator<Item = SourcePosition> + 'a {
         self.hidden
             .iter()
-            .flat_map(|range| range.start.max(self.visible.start)..range.end.min(self.visible.end))
-            .filter(move |&index| !self.is_aliased(query, index))
+            .flat_map(|range| range.intersect(self.visible).iter())
+            .filter(move |&pos| !self.is_aliased(query, pos))
     }
 
-    pub(crate) fn is_aliased(&self, query: &Query, index: usize) -> bool {
+    pub(crate) fn is_hidden(&self, position: SourcePosition) -> bool {
+        self.hidden.iter().any(|range| range.contains(position))
+    }
+
+    pub(crate) fn is_aliased(&self, query: &Query, position: SourcePosition) -> bool {
         query.aliased[..self.aliased]
             .iter()
-            .any(|range| range.contains(&index))
+            .any(|range| range.contains(position))
     }
 }
 

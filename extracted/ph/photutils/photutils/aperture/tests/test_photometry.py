@@ -23,8 +23,11 @@ from photutils.aperture.rectangle import (RectangularAnnulus,
                                           SkyRectangularAnnulus,
                                           SkyRectangularAperture)
 from photutils.aperture.tests.conftest import NoBatchCircularAperture
-from photutils.datasets import make_wcs
+from photutils.simulation import make_wcs
 from photutils.utils._optional_deps import HAS_MATPLOTLIB, HAS_REGIONS
+from photutils.utils.exceptions import PhotutilsDeprecationWarning
+from photutils.utils.tests.wcs_test_helpers import (INVALID_NDDATA_WCS_PARAMS,
+                                                    INVALID_WCS_PARAMS)
 
 APERTURE_CL = [CircularAperture,
                CircularAnnulus,
@@ -269,6 +272,7 @@ class TestCircleRegionPhotometry(BaseTestRegionPhotometry):
         """
         A circular region and the equivalent aperture.
         """
+        # regions is an optional dependency
         from regions import CirclePixelRegion, PixCoord
 
         r = 10.0
@@ -284,6 +288,7 @@ class TestCircleAnnulusRegionPhotometry(BaseTestRegionPhotometry):
         """
         A circular annulus region and the equivalent aperture.
         """
+        # regions is an optional dependency
         from regions import CircleAnnulusPixelRegion, PixCoord
 
         r_in = 8.0
@@ -300,6 +305,7 @@ class TestEllipseRegionPhotometry(BaseTestRegionPhotometry):
         """
         An elliptical region and the equivalent aperture.
         """
+        # regions is an optional dependency
         from regions import EllipsePixelRegion, PixCoord
 
         a = 10.0
@@ -317,6 +323,7 @@ class TestEllipseAnnulusRegionPhotometry(BaseTestRegionPhotometry):
         """
         An elliptical annulus region and the equivalent aperture.
         """
+        # regions is an optional dependency
         from regions import EllipseAnnulusPixelRegion, PixCoord
 
         a_in = 5.0
@@ -339,6 +346,7 @@ class TestRectangleRegionPhotometry(BaseTestRegionPhotometry):
         """
         A rectangular region and the equivalent aperture.
         """
+        # regions is an optional dependency
         from regions import PixCoord, RectanglePixelRegion
 
         w = 8.0
@@ -356,6 +364,7 @@ class TestRectangleAnnulusRegionPhotometry(BaseTestRegionPhotometry):
         """
         A rectangular annulus region and the equivalent aperture.
         """
+        # regions is an optional dependency
         from regions import PixCoord, RectangleAnnulusPixelRegion
 
         w_in = 8.0
@@ -490,6 +499,7 @@ class TestPlots:
     @pytest.mark.skipif(not HAS_MATPLOTLIB, reason='matplotlib is required')
     @pytest.mark.parametrize(('aperture_class', 'params'), TEST_APERTURES)
     def test_plots(self, aperture_class, params):
+        # matplotlib is an optional dependency
         import matplotlib.pyplot as plt
 
         aperture = aperture_class((20.0, 20.0), **params)
@@ -506,7 +516,7 @@ class TestWcsInput:
     """
 
     def test_input_wcs(self, data):
-        wcs = make_wcs(data.shape)
+        wcs = make_wcs(data.shape, position_angle=60 * u.deg)
 
         # Hard wired positions in make_4gaussian_image
         xypos = np.transpose(([160.0, 25.0, 150.0, 90.0],
@@ -522,8 +532,50 @@ class TestWcsInput:
         assert 'sky_center' in phot2.colnames
         assert 'sky_center' in phot3.colnames
 
+    @pytest.mark.parametrize(('bad_wcs', 'error', 'match'),
+                             INVALID_WCS_PARAMS, indirect=['bad_wcs'])
+    def test_invalid_wcs(self, data, bad_wcs, error, match):
+        """
+        Test that an invalid wcs keyword is rejected, except for NDData
+        input, where it is deprecated and ignored.
+        """
+        aper = CircularAperture((160.0, 70.0), 3.0)
+        with pytest.raises(error, match=match):
+            aperture_photometry(data, aper, wcs=bad_wcs)
+        wcs = make_wcs(data.shape, position_angle=60 * u.deg)
+        sky_aper = aper.to_sky(wcs)
+        with pytest.raises(error, match=match):
+            aperture_photometry(data, sky_aper, wcs=bad_wcs)
+
+        # The wcs keyword is ignored for NDData input
+        nddata = NDData(data, wcs=wcs)
+        ignored_match = "The 'wcs' keyword is ignored"
+        for aperture in (aper, sky_aper):
+            expected = aperture_photometry(nddata, aperture)
+            with (pytest.warns(PhotutilsDeprecationWarning, match=match),
+                  pytest.warns(AstropyUserWarning, match=ignored_match)):
+                tbl = aperture_photometry(nddata, aperture, wcs=bad_wcs)
+            assert tbl.colnames == expected.colnames
+            assert_allclose(tbl['aperture_sum'], expected['aperture_sum'])
+
+    @pytest.mark.parametrize(('bad_wcs', 'error', 'match'),
+                             INVALID_NDDATA_WCS_PARAMS, indirect=['bad_wcs'])
+    def test_nddata_invalid_wcs(self, data, bad_wcs, error, match):
+        """
+        Test that an invalid NDData WCS is rejected for both pixel and
+        sky apertures.
+        """
+        nddata = NDData(data, wcs=bad_wcs)
+        aper = CircularAperture((160.0, 70.0), 3.0)
+        with pytest.raises(error, match=match):
+            aperture_photometry(nddata, aper)
+
+        sky_aper = aper.to_sky(make_wcs(data.shape, position_angle=60 * u.deg))
+        with pytest.raises(error, match=match):
+            aperture_photometry(nddata, sky_aper)
+
     def test_wcs_based(self, data):
-        wcs = make_wcs(data.shape)
+        wcs = make_wcs(data.shape, position_angle=60 * u.deg)
 
         # Hard wired positions in make_4gaussian_image
         pos_orig_pixel = u.Quantity(([160.0, 25.0, 150.0, 90.0],
@@ -640,7 +692,7 @@ class TestWcsInput:
         Regression test to check that scalar SkyCoords are added to the
         table as a length-1 SkyCoord array.
         """
-        wcs = make_wcs(data.shape)
+        wcs = make_wcs(data.shape, position_angle=60 * u.deg)
         skycoord = wcs.pixel_to_world(90, 60)
         aper = SkyCircularAperture(skycoord, r=0.1 * u.arcsec)
         tbl = aperture_photometry(data, aper, wcs=wcs)
@@ -745,7 +797,7 @@ class TestUnitsAndMasking:
         else:
             unit = None
 
-        wcs = make_wcs(data.shape)
+        wcs = make_wcs(data.shape, position_angle=60 * u.deg)
         skycoord = wcs.pixel_to_world(10, 10)
         aper = SkyCircularAperture(skycoord, r=0.7 * u.arcsec)
 
@@ -847,38 +899,45 @@ class TestApertureRepr:
 
     def test_pixel(self):
         aper = CircularAperture((10, 20), r=3.0)
-        assert '<CircularAperture(' in repr(aper)
-        assert 'Aperture: CircularAperture' in str(aper)
+        assert repr(aper).startswith('CircularAperture(')
+        assert str(aper).startswith(
+            '<photutils.aperture.CircularAperture>')
 
         aper = CircularAnnulus((10, 20), r_in=3.0, r_out=5.0)
-        assert '<CircularAnnulus(' in repr(aper)
-        assert 'Aperture: CircularAnnulus' in str(aper)
+        assert repr(aper).startswith('CircularAnnulus(')
+        assert str(aper).startswith(
+            '<photutils.aperture.CircularAnnulus>')
 
         aper = EllipticalAperture((10, 20), a=5.0, b=3.0, theta=15.0)
-        assert '<EllipticalAperture(' in repr(aper)
-        assert 'Aperture: EllipticalAperture' in str(aper)
+        assert repr(aper).startswith('EllipticalAperture(')
+        assert str(aper).startswith(
+            '<photutils.aperture.EllipticalAperture>')
 
         aper = EllipticalAnnulus((10, 20), a_in=4.0, a_out=8.0, b_out=4.0,
                                  theta=15.0)
-        assert '<EllipticalAnnulus(' in repr(aper)
-        assert 'Aperture: EllipticalAnnulus' in str(aper)
+        assert repr(aper).startswith('EllipticalAnnulus(')
+        assert str(aper).startswith(
+            '<photutils.aperture.EllipticalAnnulus>')
 
         aper = RectangularAperture((10, 20), w=5.0, h=3.0, theta=15.0)
-        assert '<RectangularAperture(' in repr(aper)
-        assert 'Aperture: RectangularAperture' in str(aper)
+        assert repr(aper).startswith('RectangularAperture(')
+        assert str(aper).startswith(
+            '<photutils.aperture.RectangularAperture>')
 
         aper = RectangularAnnulus((10, 20), w_in=4.0, w_out=8.0, h_out=4.0,
                                   theta=15.0)
-        assert '<RectangularAnnulus(' in repr(aper)
-        assert 'Aperture: RectangularAnnulus' in str(aper)
+        assert repr(aper).startswith('RectangularAnnulus(')
+        assert str(aper).startswith(
+            '<photutils.aperture.RectangularAnnulus>')
 
     def test_sky(self):
         s = SkyCoord([1, 2], [3, 4], unit='deg')
 
         aper = SkyCircularAperture(s, r=3 * u.deg)
-        a_repr = ('<SkyCircularAperture(<SkyCoord (ICRS): (ra, dec) in deg\n'
-                  '    [(1., 3.), (2., 4.)]>, r=3.0 deg)>')
-        a_str = ('Aperture: SkyCircularAperture\npositions: <SkyCoord '
+        a_repr = ('SkyCircularAperture(<SkyCoord (ICRS): (ra, dec) in deg\n'
+                  '    [(1., 3.), (2., 4.)]>, r=3.0 deg)')
+        a_str = ('<photutils.aperture.SkyCircularAperture>\n'
+                 'positions: <SkyCoord '
                  '(ICRS): (ra, dec) in deg\n    [(1., 3.), (2., 4.)]>\n'
                  'r: 3.0 deg')
 
@@ -886,9 +945,10 @@ class TestApertureRepr:
         assert str(aper) == a_str
 
         aper = SkyCircularAnnulus(s, r_in=3.0 * u.deg, r_out=5 * u.deg)
-        a_repr = ('<SkyCircularAnnulus(<SkyCoord (ICRS): (ra, dec) in deg\n'
-                  '    [(1., 3.), (2., 4.)]>, r_in=3.0 deg, r_out=5.0 deg)>')
-        a_str = ('Aperture: SkyCircularAnnulus\npositions: <SkyCoord '
+        a_repr = ('SkyCircularAnnulus(<SkyCoord (ICRS): (ra, dec) in deg\n'
+                  '    [(1., 3.), (2., 4.)]>, r_in=3.0 deg, r_out=5.0 deg)')
+        a_str = ('<photutils.aperture.SkyCircularAnnulus>\n'
+                 'positions: <SkyCoord '
                  '(ICRS): (ra, dec) in deg\n    [(1., 3.), (2., 4.)]>\n'
                  'r_in: 3.0 deg\nr_out: 5.0 deg')
 
@@ -897,10 +957,11 @@ class TestApertureRepr:
 
         aper = SkyEllipticalAperture(s, a=3 * u.deg, b=5 * u.deg,
                                      theta=15 * u.deg)
-        a_repr = ('<SkyEllipticalAperture(<SkyCoord (ICRS): (ra, dec) in '
+        a_repr = ('SkyEllipticalAperture(<SkyCoord (ICRS): (ra, dec) in '
                   'deg\n    [(1., 3.), (2., 4.)]>, a=3.0 deg, b=5.0 deg, '
-                  'theta=15.0 deg)>')
-        a_str = ('Aperture: SkyEllipticalAperture\npositions: <SkyCoord '
+                  'theta=15.0 deg)')
+        a_str = ('<photutils.aperture.SkyEllipticalAperture>\n'
+                 'positions: <SkyCoord '
                  '(ICRS): (ra, dec) in deg\n    [(1., 3.), (2., 4.)]>\n'
                  'a: 3.0 deg\nb: 5.0 deg\ntheta: 15.0 deg')
 
@@ -909,11 +970,12 @@ class TestApertureRepr:
 
         aper = SkyEllipticalAnnulus(s, a_in=3 * u.deg, a_out=5 * u.deg,
                                     b_out=3 * u.deg, theta=15 * u.deg)
-        a_repr = ('<SkyEllipticalAnnulus(<SkyCoord (ICRS): (ra, dec) in '
+        a_repr = ('SkyEllipticalAnnulus(<SkyCoord (ICRS): (ra, dec) in '
                   'deg\n    [(1., 3.), (2., 4.)]>, a_in=3.0 deg, '
                   'a_out=5.0 deg, b_in=1.8 deg, b_out=3.0 deg, '
-                  'theta=15.0 deg)>')
-        a_str = ('Aperture: SkyEllipticalAnnulus\npositions: <SkyCoord '
+                  'theta=15.0 deg)')
+        a_str = ('<photutils.aperture.SkyEllipticalAnnulus>\n'
+                 'positions: <SkyCoord '
                  '(ICRS): (ra, dec) in deg\n    [(1., 3.), (2., 4.)]>\n'
                  'a_in: 3.0 deg\na_out: 5.0 deg\nb_in: 1.8 deg\n'
                  'b_out: 3.0 deg\ntheta: 15.0 deg')
@@ -923,10 +985,11 @@ class TestApertureRepr:
 
         aper = SkyRectangularAperture(s, w=3 * u.deg, h=5 * u.deg,
                                       theta=15 * u.deg)
-        a_repr = ('<SkyRectangularAperture(<SkyCoord (ICRS): (ra, dec) in '
+        a_repr = ('SkyRectangularAperture(<SkyCoord (ICRS): (ra, dec) in '
                   'deg\n    [(1., 3.), (2., 4.)]>, w=3.0 deg, h=5.0 deg'
-                  ', theta=15.0 deg)>')
-        a_str = ('Aperture: SkyRectangularAperture\npositions: <SkyCoord '
+                  ', theta=15.0 deg)')
+        a_str = ('<photutils.aperture.SkyRectangularAperture>\n'
+                 'positions: <SkyCoord '
                  '(ICRS): (ra, dec) in deg\n    [(1., 3.), (2., 4.)]>\n'
                  'w: 3.0 deg\nh: 5.0 deg\ntheta: 15.0 deg')
 
@@ -935,11 +998,12 @@ class TestApertureRepr:
 
         aper = SkyRectangularAnnulus(s, w_in=5 * u.deg, w_out=10 * u.deg,
                                      h_out=6 * u.deg, theta=15 * u.deg)
-        a_repr = ('<SkyRectangularAnnulus(<SkyCoord (ICRS): (ra, dec) in deg'
+        a_repr = ('SkyRectangularAnnulus(<SkyCoord (ICRS): (ra, dec) in deg'
                   '\n    [(1., 3.), (2., 4.)]>, w_in=5.0 deg, '
                   'w_out=10.0 deg, h_in=3.0 deg, h_out=6.0 deg, '
-                  'theta=15.0 deg)>')
-        a_str = ('Aperture: SkyRectangularAnnulus\npositions: <SkyCoord '
+                  'theta=15.0 deg)')
+        a_str = ('<photutils.aperture.SkyRectangularAnnulus>\n'
+                 'positions: <SkyCoord '
                  '(ICRS): (ra, dec) in deg\n    [(1., 3.), (2., 4.)]>\n'
                  'w_in: 5.0 deg\nw_out: 10.0 deg\nh_in: 3.0 deg\n'
                  'h_out: 6.0 deg\ntheta: 15.0 deg')
@@ -956,7 +1020,7 @@ class TestInputValidation:
     def test_invalid_inputs(self):
         data = np.ones((11, 11))
         aper = CircularAperture((5, 5), r=3)
-        wcs = make_wcs(data.shape)
+        wcs = make_wcs(data.shape, position_angle=60 * u.deg)
         sky_aper = aper.to_sky(wcs=wcs)
 
         match = 'A WCS transform must be defined'
@@ -976,9 +1040,14 @@ class TestInputValidation:
 
         data = np.ones((11, 11))
         aper = CircularAperture((5, 5), r=3)
-        match = 'subpixels must be a strictly positive integer'
-        for subpixels in (0, -1, 2.5, True):
+        match = 'subpixels must be a positive integer'
+        for subpixels in (0, -1):
             with pytest.raises(ValueError, match=match):
+                aperture_photometry(data, aper, method='subpixel',
+                                    subpixels=subpixels)
+        match = 'subpixels must be an integer'
+        for subpixels in (2.0, 2.5, True):
+            with pytest.raises(TypeError, match=match):
                 aperture_photometry(data, aper, method='subpixel',
                                     subpixels=subpixels)
 
@@ -1001,13 +1070,21 @@ class TestInputValidation:
             aperture_photometry(data, aper, mask=np.zeros(data.shape,
                                                           dtype=int))
 
-        match = 'mask and data must have the same shape'
+        # The mask of a MaskedArray input is combined with the input
+        # mask only after the input mask is validated
+        data_ma = np.ma.MaskedArray(data, mask=np.eye(11, dtype=bool))
+        with pytest.raises(TypeError, match=match):
+            aperture_photometry(data_ma, aper, mask=np.zeros(data.shape,
+                                                             dtype=int))
+
+        match = 'mask must have the same shape as data'
         with pytest.raises(ValueError, match=match):
             aperture_photometry(data, aper,
                                 mask=np.zeros((3, 3), dtype=bool))
 
     @pytest.mark.skipif(not HAS_REGIONS, reason='regions is required')
     def test_unsupported_region_input(self):
+        # regions is an optional dependency
         from regions import LinePixelRegion, PixCoord
 
         region = LinePixelRegion(start=PixCoord(x=1, y=1),
@@ -1048,7 +1125,7 @@ class TestApertureMetadata:
                     assert (tbl.meta[f'aperture{i}_{param}']
                             == getattr(aper, param))
 
-        wcs = make_wcs(data.shape)
+        wcs = make_wcs(data.shape, position_angle=60 * u.deg)
         skycoord = wcs.pixel_to_world(10, 10)
         unit = u.arcsec
         saper = SkyEllipticalAnnulus(skycoord, a_in=0.1 * unit,

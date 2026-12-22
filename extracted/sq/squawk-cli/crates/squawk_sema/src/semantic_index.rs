@@ -4,6 +4,8 @@ use std::ops::Deref;
 use rustc_hash::FxHashMap;
 use smallvec::SmallVec;
 use squawk_diagnostics::Fix;
+use squawk_syntax::SyntaxNodePtr;
+use squawk_syntax::ast::{self, AstNode};
 
 use crate::arena::{IdxRange, LayeredArena};
 use crate::constraint_index::ConstraintIndex;
@@ -171,7 +173,7 @@ pub struct Diagnostic {
     pub range: FileRange,
     pub kind: DiagnosticKind,
     pub message: Cow<'static, str>,
-    pub hint: Option<Cow<'static, str>>,
+    pub help: Option<Cow<'static, str>>,
     pub notes: Vec<Cow<'static, str>>,
     pub suggestion: Option<Suggestion>,
 }
@@ -188,6 +190,9 @@ struct ErrorEntry {
     error: SemaError,
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct ErrorsCheckpoint(usize);
+
 #[derive(Debug, Default)]
 pub(crate) struct Errors {
     entries: Vec<ErrorEntry>,
@@ -203,12 +208,16 @@ impl Errors {
         self.entries.push(ErrorEntry { range, error });
     }
 
-    pub(crate) fn len(&self) -> usize {
-        self.entries.len()
+    pub(crate) fn checkpoint(&self) -> ErrorsCheckpoint {
+        ErrorsCheckpoint(self.entries.len())
     }
 
-    pub(crate) fn truncate(&mut self, len: usize) {
-        self.entries.truncate(len);
+    pub(crate) fn any_since(&self, checkpoint: ErrorsCheckpoint) -> bool {
+        self.entries.len() > checkpoint.0
+    }
+
+    pub(crate) fn rollback(&mut self, checkpoint: ErrorsCheckpoint) {
+        self.entries.truncate(checkpoint.0);
     }
 
     pub(crate) fn set_empty_array_cast(&mut self, range: FileRange, ty: TyName) {
@@ -521,6 +530,16 @@ impl IndexData {
             .then_some(item)
     }
 
+    pub fn query_column_name(&self, file_id: FileId, select: &ast::SelectVariant) -> Option<Name> {
+        let ptr = InIrFile::new(IrFileId::from(file_id), SyntaxNodePtr::new(select.syntax()));
+        let (_, query) = self
+            .queries
+            .iter_local()
+            .find(|(_, query)| query.ptr == ptr)?;
+        let column = query.columns.range.iter().next()?;
+        self.columns[column].name
+    }
+
     pub fn search_path_at(&self, range: FileRange) -> Option<&[Name]> {
         let idx = self.search_paths.partition_point(|change| {
             (change.file_id, change.value.start) <= (range.file_id, range.value.start())
@@ -650,7 +669,7 @@ impl IndexData {
                 kind: entry.error.kind(),
                 range: entry.range,
                 message: entry.error.message(&self.names, &self.errors),
-                hint: entry.error.hint().map(Cow::Borrowed),
+                help: entry.error.help().map(Cow::Borrowed),
                 notes: entry.error.notes(&self.names, &self.errors),
                 suggestion: entry
                     .error

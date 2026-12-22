@@ -725,6 +725,40 @@ def test_function_import_collection_total_count_absent(service):
 
 
 @responses.activate
+def test_function_import_collection_of_primitive_types(service):
+    """Function call returning a Collection of primitive types returns the raw data"""
+
+    # pylint: disable=redefined-outer-name
+
+    responses.add(
+        responses.GET,
+        f'{service.url}/get_sensor_names',
+        headers={'Content-type': 'application/json'},
+        json={'d': {'results': ['sensor1', 'sensor2']}},
+        status=200)
+
+    result = service.functions.get_sensor_names.execute()
+    assert result == {'results': ['sensor1', 'sensor2']}
+
+
+@responses.activate
+def test_function_import_collection_of_complex_types(service):
+    """Function call returning a Collection of complex types returns the raw data"""
+
+    # pylint: disable=redefined-outer-name
+
+    responses.add(
+        responses.GET,
+        f'{service.url}/get_complex_numbers',
+        headers={'Content-type': 'application/json'},
+        json={'d': {'results': [{'Real': 1.0, 'Imaginary': 2.0}, {'Real': 3.0, 'Imaginary': -4.0}]}},
+        status=200)
+
+    result = service.functions.get_complex_numbers.execute()
+    assert result == {'results': [{'Real': 1.0, 'Imaginary': 2.0}, {'Real': 3.0, 'Imaginary': -4.0}]}
+
+
+@responses.activate
 def test_update_entity(service):
     """Check updating of entity properties"""
 
@@ -837,6 +871,73 @@ def test_delete_entity_http_error(service):
 
     assert str(caught_ex.value).startswith('HTTP POST for Entity delete')
     assert caught_ex.value.response.status_code == 404
+
+
+# Issue #282 — slashes inside an entity key value must be percent-encoded as %2F,
+# while structural slashes that separate path segments must stay unencoded.
+
+def test_get_entity_path_encodes_slash_in_key(service):
+    """GET: a slash in the key value is encoded as %2F (issue #282)"""
+
+    # pylint: disable=redefined-outer-name
+    request = service.entity_sets.Cars.get_entity('/BAZ/FOO')
+
+    assert request.get_path() == "Cars%28%27%2FBAZ%2FFOO%27%29"
+
+
+def test_delete_entity_path_encodes_slash_in_key(service):
+    """DELETE: a slash in the key value is encoded as %2F (issue #282)"""
+
+    # pylint: disable=redefined-outer-name
+    request = service.entity_sets.Cars.delete_entity('/BAZ/FOO')
+
+    assert request.get_path() == "Cars%28%27%2FBAZ%2FFOO%27%29"
+
+
+def test_update_entity_path_encodes_slash_in_key(service):
+    """PATCH/MODIFY: a slash in the key value is encoded as %2F (issue #282)"""
+
+    # pylint: disable=redefined-outer-name
+    request = service.entity_sets.Cars.update_entity('/BAZ/FOO')
+
+    assert request.get_path() == "Cars%28%27%2FBAZ%2FFOO%27%29"
+
+
+def test_get_entities_path_encodes_slash_in_parent_key(service):
+    """GET entity set: a slash in a parent key value is encoded as %2F (issue #282)"""
+
+    # pylint: disable=redefined-outer-name
+    request = service.entity_sets.Customers.get_entity('/BAZ/FOO').nav('Orders').get_entities()
+
+    assert isinstance(request, pyodata.v2.service.GetEntitySetRequest)
+    assert request.get_path() == "Customers%28%27%2FBAZ%2FFOO%27%29/Orders"
+
+
+def test_entity_path_keeps_structural_slash(service):
+    """Navigation property separator stays an unencoded slash (issue #282)"""
+
+    # pylint: disable=redefined-outer-name
+    request = service.entity_sets.Cars.get_entity('/BAZ/FOO').nav('IDPic')
+
+    assert request.get_path() == "Cars%28%27%2FBAZ%2FFOO%27%29/IDPic"
+
+
+def test_entity_path_encode_path_false_bypasses_encoding(service):
+    """encode_path=False still produces a raw, unencoded path (regression guard)"""
+
+    # pylint: disable=redefined-outer-name
+    request = service.entity_sets.Cars.get_entity('/BAZ/FOO', encode_path=False)
+
+    assert request.get_path() == "Cars('/BAZ/FOO')"
+
+
+def test_entity_path_encodes_other_special_characters_in_key(service):
+    """Other reserved characters in the key value are still encoded (issue #282)"""
+
+    # pylint: disable=redefined-outer-name
+    request = service.entity_sets.Cars.get_entity('a/b?c&d')
+
+    assert request.get_path() == "Cars%28%27a%2Fb%3Fc%26d%27%29"
 
 
 def test_update_entity_with_entity_key(service):
@@ -2491,6 +2592,60 @@ def test_next_url_same_origin_allowed(service):
     result = request.execute()
     assert len(result) == 1
     assert result[0].ID == 23
+
+
+@responses.activate
+@pytest.mark.parametrize('service_root, next_url', [
+    ('http://odatapy.example.com:80', 'http://odatapy.example.com/Employees?$skiptoken=safe'),
+    ('http://odatapy.example.com', 'http://odatapy.example.com:80/Employees?$skiptoken=safe'),
+    ('https://odatapy.example.com:443', 'https://odatapy.example.com/Employees?$skiptoken=safe'),
+    ('http://ODataPy.Example.com', 'http://odatapy.example.com/Employees?$skiptoken=safe'),
+    ('http://odatapy.example.com:8080', 'http://odatapy.example.com:8080/Employees?$skiptoken=safe'),
+    ('https://odatapy.example.com:8443', 'https://odatapy.example.com:8443/Employees?$skiptoken=safe'),
+    ('http://proxy.example.com:3128', 'http://proxy.example.com:3128/Employees?$skiptoken=safe'),
+    ('http://[::1]:80', 'http://[::1]/Employees?$skiptoken=safe'),
+    ('https://[2001:DB8::1]', 'https://[2001:db8::1]:443/Employees?$skiptoken=safe'),
+])
+def test_next_url_same_origin_default_port_and_case(schema, service_root, next_url):
+    """__next URL on the same origin is followed even when the service root spells
+       the default port or the host differently (servers build __next from the Host header).
+       Any explicit port is fine as long as the __next URL uses the same one.
+       Bracketed IPv6 hosts keep their brackets, only the port suffix is stripped."""
+
+    responses.add(
+        responses.GET,
+        next_url,
+        json={'d': {
+            'results': [
+                {'ID': 23, 'NameFirst': 'Rob', 'NameLast': 'Ickes'}
+            ]
+        }},
+        status=200)
+
+    service = pyodata.v2.service.Service(service_root, schema, requests)
+    result = service.entity_sets.Employees.get_entities().next_url(next_url).execute()
+    assert len(result) == 1
+    assert result[0].ID == 23
+
+
+@responses.activate
+@pytest.mark.parametrize('next_url', [
+    'http://odatapy.example.com:8080/Employees?$skiptoken=opaque',
+    'http://odatapy.example.com:443/Employees?$skiptoken=opaque',
+    'https://odatapy.example.com/Employees?$skiptoken=opaque',
+    'http://odatapy.example.com.attacker.example.com/Employees?$skiptoken=opaque',
+    'http://attacker.example.com\\@odatapy.example.com/Employees?$skiptoken=opaque',
+    'http://attacker.example.com#@odatapy.example.com/Employees?$skiptoken=opaque',
+])
+def test_next_url_other_origin_still_raises(service, next_url):
+    """Normalizing the default port and the host case must not let other origins through
+       (the service root here is http://odatapy.example.com, i.e. port 80)."""
+    # pylint: disable=redefined-outer-name
+
+    request = service.entity_sets.Employees.get_entities().next_url(next_url)
+    with pytest.raises(PyODataException, match="cross-origin"):
+        request.execute()
+    assert len(responses.calls) == 0
 
 
 @responses.activate

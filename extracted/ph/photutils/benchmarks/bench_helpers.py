@@ -7,16 +7,21 @@ import gc
 import os
 import platform
 import sys
+import textwrap
 import time
 import tracemalloc
 
+import astropy
 import numpy as np
+import scipy
 
+import photutils
 from photutils.aperture import (CircularAnnulus, CircularAperture,
                                 EllipticalAnnulus, EllipticalAperture,
-                                PolygonAperture, RectangularAnnulus,
-                                RectangularAperture)
-from photutils.datasets import make_wcs
+                                PillAnnulus, PillAperture, PolygonAperture,
+                                RectangularAnnulus, RectangularAperture)
+from photutils.simulation import make_wcs
+from photutils.utils._optional_deps import HAS_BOTTLENECK
 
 # Whether time_best also reports the memory of each call (see
 # set_memory_mode)
@@ -144,12 +149,6 @@ def print_environment():
     """
     Print information about the runtime environment.
     """
-    import astropy
-    import scipy
-
-    import photutils
-    from photutils.utils._optional_deps import HAS_BOTTLENECK
-
     gil = getattr(sys, '_is_gil_enabled', lambda: True)()
     print(f'python {platform.python_version()} (GIL enabled: {gil}), '
           f'{os.cpu_count()} CPUs')
@@ -157,6 +156,24 @@ def print_environment():
           f'scipy {scipy.__version__}, astropy {astropy.__version__}, '
           f'bottleneck: {HAS_BOTTLENECK}')
     print(f'photutils path: {os.path.dirname(photutils.__file__)}')
+
+
+def print_guide(paragraphs):
+    """
+    Print the reading guide of a Monte Carlo validation table.
+
+    The guide says what the table columns mean and which values are
+    expected to differ from the ideal ones, so that a known effect is
+    not mistaken for a bug.
+
+    Parameters
+    ----------
+    paragraphs : list of str
+        The paragraphs of the guide. Each one is wrapped to 79
+        characters.
+    """
+    for paragraph in paragraphs:
+        print(textwrap.fill(paragraph, width=79))
 
 
 def parse_int_list(text):
@@ -247,6 +264,11 @@ def make_apertures(positions):
         ('RectangularAnnulus',
          RectangularAnnulus(positions, w_in=8.0, w_out=16.0, h_out=12.0,
                             theta=theta)),
+        ('PillAperture',
+         PillAperture(positions, length=14.0, width=10.0, theta=theta)),
+        ('PillAnnulus',
+         PillAnnulus(positions, length_in=14.0, length_out=20.0,
+                     width_in=10.0, theta=theta)),
         ('PolygonAperture',
          PolygonAperture.from_regular_polygon(positions, n_vertices=6,
                                               radius=8.0)),

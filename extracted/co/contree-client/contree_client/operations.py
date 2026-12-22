@@ -35,6 +35,7 @@ from .models import (
     NetworkPolicyCreateRequest,
     NetworkPolicyDomainRule,
     NetworkPolicyListResponse,
+    NetworkPolicySNIRule,
     NetworkPolicyTag,
     OperationResponse,
     OperationStatus,
@@ -78,9 +79,12 @@ def build_create_network_policy(
     *,
     cidrs: list[NetworkPolicyCIDRRule] | EllipsisType = ...,
     domains: list[NetworkPolicyDomainRule] | EllipsisType = ...,
+    sni: list[NetworkPolicySNIRule] | EllipsisType = ...,
 ) -> RequestSpec:
     """Build the request for `POST /network/policies`."""
-    payload = NetworkPolicyCreateRequest(cidrs=cidrs, domains=domains).to_dict()
+    payload = NetworkPolicyCreateRequest(
+        cidrs=cidrs, domains=domains, sni=sni
+    ).to_dict()
     request_path = "/network/policies"
     return RequestSpec(
         method="POST",
@@ -373,10 +377,12 @@ def build_spawn_instance(
     command: str | None | EllipsisType = ...,
     keep_alive: bool | EllipsisType = ...,
     disposable: bool | EllipsisType = ...,
+    swap: bool | EllipsisType = ...,
+    swap_ratio: float | EllipsisType = ...,
     hostname: str | EllipsisType = ...,
     args: list[str] | None | EllipsisType = ...,
     shell: bool | EllipsisType = ...,
-    env: dict[str, str] | None | EllipsisType = ...,
+    env: dict[str, str | None] | None | EllipsisType = ...,
     preserve_env: bool | EllipsisType = ...,
     preserve_cwd: bool | EllipsisType = ...,
     cwd: str | EllipsisType = ...,
@@ -395,6 +401,8 @@ def build_spawn_instance(
         command=command,
         keep_alive=keep_alive,
         disposable=disposable,
+        swap=swap,
+        swap_ratio=swap_ratio,
         hostname=hostname,
         args=args,
         shell=shell,
@@ -530,7 +538,7 @@ def build_operation_subprocess_create(
     resources_limits: ProcessResourcesLimits | EllipsisType = ...,
     args: list[str] | EllipsisType = ...,
     shell: bool | EllipsisType = ...,
-    env: dict[str, str] | None | EllipsisType = ...,
+    env: dict[str, str | None] | None | EllipsisType = ...,
     cwd: str | None | EllipsisType = ...,
     uid: int | None | EllipsisType = ...,
     gid: int | None | EllipsisType = ...,

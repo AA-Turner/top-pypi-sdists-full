@@ -1,6 +1,8 @@
+# Copyright (c) 2024-2026 Camptocamp.  All rights reserved.
+
 """The publishing functions."""
 
-import datetime
+import datetime as dt
 import json
 import os
 import re
@@ -8,6 +10,7 @@ import shutil
 import subprocess  # nosec
 import sys
 import tempfile
+import time
 import tomllib
 import urllib.error
 import urllib.parse
@@ -178,7 +181,7 @@ def pypi_version_exists(name: str, version: str) -> bool:
     """
     url = f"https://pypi.org/pypi/{urllib.parse.quote(name, safe='')}/{urllib.parse.quote(version, safe='')}/json"
     try:
-        with urllib.request.urlopen(url, timeout=30) as response:  # noqa: S310 # nosec  # only our https URL
+        with urllib.request.urlopen(url, timeout=30) as response:  # nosec  # only our https URL
             return bool(response.status == 200)
     except urllib.error.HTTPError as exception:
         # A 404 is the normal answer for a version that is not published, and any other
@@ -229,7 +232,7 @@ def pip(
         if (cwd / "setup.py").exists():
             cmd = ["python3", "./setup.py", "egg_info", "--no-date"]
             cmd += (
-                ["--tag-build=dev" + datetime.datetime.now(tz=datetime.UTC).strftime("%Y%m%d%H%M%S")]
+                ["--tag-build=dev" + dt.datetime.now(tz=dt.UTC).strftime("%Y%m%d%H%M%S")]
                 if version_type in ("default_branch", "stabilization_branch", "rebuild")
                 else []
             )
@@ -273,10 +276,19 @@ def pip(
             # rebuilds) can collide with already published files, especially when a new tag
             # resets the distance used to compute them, PyPI refuses then the upload with a
             # 400 File already exists, so we just consider the publication as done.
+            # The uploaded files are the built distributions, and the version argument of the
+            # publication of a branch is the branch name, so we check the versions of the
+            # built distributions, not the version argument.
             name = pypi_package_name(cwd)
-            if name is not None and pypi_version_exists(name, version):
+            built_versions = sorted(set(dist_versions(cwd)))
+            if (
+                name is not None
+                and built_versions
+                and all(pypi_version_exists(name, built_version) for built_version in built_versions)
+            ):
                 print(
-                    f"::notice::The version {version} of {name} is already published on PyPI, skipping the upload"
+                    f"::notice::The version {', '.join(built_versions)} of {name} is already published "
+                    f"on PyPI, skipping the upload"
                 )
                 print("::endgroup::")
                 return True
@@ -521,23 +533,47 @@ def docker(
     return True
 
 
+# The number of attempts of a `docker push` before giving up, and the delay in seconds
+# applied before each of the retries
+DOCKER_PUSH_ATTEMPTS = 3
+DOCKER_PUSH_RETRY_BACKOFF_SECONDS = (10, 30)
+
+
 def _docker_push(image: str) -> str:
     """
     Push a Docker image and return the digest of the pushed manifest.
+
+    The registries answer from time to time transient errors on `docker push`, for instance
+    `unknown blob` on GHCR when many runners push to the same repository in parallel. The push
+    is idempotent, so it is retried a few times with a backoff before being considered failed.
 
     Arguments:
         image: The image reference to push, host/name:tag
 
     """
-    result = subprocess.run(
-        ["docker", "push", image],
-        check=True,
-        capture_output=True,
-        text=True,
+    for attempt in range(1, DOCKER_PUSH_ATTEMPTS + 1):
+        result = subprocess.run(
+            ["docker", "push", image],
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+        # The output is also written on failure, with check=True the raised exception would
+        # prevent that and the error message of Docker would be lost
+        sys.stdout.write(result.stdout)
+        sys.stderr.write(result.stderr)
+        if result.returncode == 0:
+            return _extract_digest(result.stdout + result.stderr, f"docker push {image}", "digest")
+        if attempt < DOCKER_PUSH_ATTEMPTS:
+            print(
+                f"docker push {image} failed on the attempt {attempt} "
+                f"on {DOCKER_PUSH_ATTEMPTS}, retrying in "
+                f"{DOCKER_PUSH_RETRY_BACKOFF_SECONDS[attempt - 1]} s"
+            )
+            time.sleep(DOCKER_PUSH_RETRY_BACKOFF_SECONDS[attempt - 1])
+    raise subprocess.CalledProcessError(
+        result.returncode, ["docker", "push", image], result.stdout, result.stderr
     )
-    sys.stdout.write(result.stdout)
-    sys.stderr.write(result.stderr)
-    return _extract_digest(result.stdout + result.stderr, f"docker push {image}", "digest")
 
 
 def _extract_digest(output: str, source: str, label: str) -> str:
@@ -700,12 +736,14 @@ def helm(
                 return False
             push_result = subprocess.run(
                 ["helm", "push", chart_archive, f"oci://{oci_repository}"],
-                check=True,
+                check=False,
                 capture_output=True,
                 text=True,
             )
             sys.stdout.write(push_result.stdout)
             sys.stderr.write(push_result.stderr)
+            # Written before the check so that the output of Helm is not lost when it fails
+            push_result.check_returncode()
 
             if oci_config.get("sign", tag_publish.configuration.HELM_OCI_SIGN_DEFAULT):
                 chart_digest = _extract_digest(

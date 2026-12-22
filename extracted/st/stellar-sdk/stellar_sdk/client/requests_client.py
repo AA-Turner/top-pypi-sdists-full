@@ -2,6 +2,7 @@ import json
 import logging
 import time
 from collections.abc import Generator
+from email.message import Message
 from typing import Any
 
 import requests
@@ -156,8 +157,11 @@ class RequestsClient(BaseSyncClient):
         finally:
             resp.close()
         content = b"".join(chunks)
-        encoding = resp.encoding or "utf-8"
-        return content.decode(encoding)
+        # Not `resp.encoding`, which is ISO-8859-1 for any `text/*` type without a
+        # charset, such as the `text/plain` SEP-1 recommends for stellar.toml.
+        content_type = Message()
+        content_type["content-type"] = resp.headers.get("content-type", "")
+        return content.decode(content_type.get_content_charset() or "utf-8")
 
     def post(
         self,
@@ -214,6 +218,7 @@ class RequestsClient(BaseSyncClient):
                 with EventSource(
                     url,
                     timeout=60,
+                    session=self._stream_session,
                     params=query_params,
                     headers=self.headers,
                 ) as client:
@@ -240,7 +245,7 @@ class RequestsClient(BaseSyncClient):
                 time.sleep(retry)
             except requests.RequestException as e:
                 raise StreamClientError(
-                    query_params["cursor"], "Failed to get stream message."
+                    query_params.get("cursor"), "Failed to get stream message."
                 ) from e
 
     def close(self) -> None:
@@ -266,5 +271,5 @@ class RequestsClient(BaseSyncClient):
             f"post_timeout={self.post_timeout}, "
             f"backoff_factor={self.backoff_factor}, "
             f"session={self._session}, "
-            f"stream_session={self.backoff_factor}]>"
+            f"stream_session={self._stream_session}]>"
         )

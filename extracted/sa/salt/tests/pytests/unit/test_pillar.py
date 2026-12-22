@@ -19,7 +19,7 @@ import salt.exceptions
 import salt.fileclient
 import salt.utils.stringutils
 from salt.utils.files import fopen
-from tests.support.mock import ANY, MagicMock, call, patch
+from tests.support.mock import ANY, AsyncMock, MagicMock, call, patch
 from tests.support.runtests import RUNTIME_VARS
 
 log = logging.getLogger(__name__)
@@ -65,6 +65,8 @@ base:
   'phase:alpha':
     - match: pillar
     - generic
+  '*':
+    - rendr_condition
 """
     top_file.write(salt.utils.stringutils.to_bytes(s))
     top_file.flush()
@@ -76,9 +78,19 @@ generic:
 """
     )
     generic_file.flush()
+    rendr_condition_file = tempfile.NamedTemporaryFile(dir=str(tmp_path), delete=False)
+    rendr_condition_file.write(
+        b"""
+{%- if pillar.get("phase") == "alpha" %}
+after_ext: True
+{%- endif %}
+"""
+    )
+    rendr_condition_file.flush()
     return {
         "top": {"path": "", "dest": top_file.name},
         "generic": {"path": "", "dest": generic_file.name},
+        "rendr_condition": {"path": "", "dest": rendr_condition_file.name},
     }
 
 
@@ -278,7 +290,7 @@ def test_ext_pillar_no_extra_minion_data_val_dict():
     # ext pillar function doesn't have the extra_minion_data arg
     with patch(
         "salt.utils.args.get_function_argspec",
-        MagicMock(return_value=MagicMock(args=[])),
+        MagicMock(return_value=MagicMock(namedargs=[])),
     ):
         pillar._external_pillar_data("fake_pillar", {"arg": "foo"}, "fake_ext_pillar")
     mock_ext_pillar_func.assert_called_once_with(
@@ -288,7 +300,7 @@ def test_ext_pillar_no_extra_minion_data_val_dict():
     mock_ext_pillar_func.reset_mock()
     with patch(
         "salt.utils.args.get_function_argspec",
-        MagicMock(return_value=MagicMock(args=["extra_minion_data"])),
+        MagicMock(return_value=MagicMock(namedargs=["extra_minion_data"])),
     ):
         pillar._external_pillar_data("fake_pillar", {"arg": "foo"}, "fake_ext_pillar")
     mock_ext_pillar_func.assert_called_once_with(
@@ -319,7 +331,7 @@ def test_ext_pillar_no_extra_minion_data_val_list():
     # ext pillar function doesn't have the extra_minion_data arg
     with patch(
         "salt.utils.args.get_function_argspec",
-        MagicMock(return_value=MagicMock(args=[])),
+        MagicMock(return_value=MagicMock(namedargs=[])),
     ):
         pillar._external_pillar_data("fake_pillar", ["foo"], "fake_ext_pillar")
     mock_ext_pillar_func.assert_called_once_with("mocked-minion", "fake_pillar", "foo")
@@ -327,7 +339,7 @@ def test_ext_pillar_no_extra_minion_data_val_list():
     mock_ext_pillar_func.reset_mock()
     with patch(
         "salt.utils.args.get_function_argspec",
-        MagicMock(return_value=MagicMock(args=["extra_minion_data"])),
+        MagicMock(return_value=MagicMock(namedargs=["extra_minion_data"])),
     ):
         pillar._external_pillar_data("fake_pillar", ["foo"], "fake_ext_pillar")
     mock_ext_pillar_func.assert_called_once_with("mocked-minion", "fake_pillar", "foo")
@@ -357,7 +369,7 @@ def test_ext_pillar_no_extra_minion_data_val_elem():
     # ext pillar function doesn't have the extra_minion_data arg
     with patch(
         "salt.utils.args.get_function_argspec",
-        MagicMock(return_value=MagicMock(args=[])),
+        MagicMock(return_value=MagicMock(namedargs=[])),
     ):
         pillar._external_pillar_data("fake_pillar", "fake_val", "fake_ext_pillar")
     mock_ext_pillar_func.assert_called_once_with(
@@ -367,7 +379,7 @@ def test_ext_pillar_no_extra_minion_data_val_elem():
     mock_ext_pillar_func.reset_mock()
     with patch(
         "salt.utils.args.get_function_argspec",
-        MagicMock(return_value=MagicMock(args=["extra_minion_data"])),
+        MagicMock(return_value=MagicMock(namedargs=["extra_minion_data"])),
     ):
         pillar._external_pillar_data("fake_pillar", "fake_val", "fake_ext_pillar")
     mock_ext_pillar_func.assert_called_once_with(
@@ -400,7 +412,7 @@ def test_ext_pillar_with_extra_minion_data_val_dict():
     # ext pillar function doesn't have the extra_minion_data arg
     with patch(
         "salt.utils.args.get_function_argspec",
-        MagicMock(return_value=MagicMock(args=[])),
+        MagicMock(return_value=MagicMock(namedargs=[])),
     ):
         pillar._external_pillar_data("fake_pillar", {"arg": "foo"}, "fake_ext_pillar")
     mock_ext_pillar_func.assert_called_once_with(
@@ -410,7 +422,7 @@ def test_ext_pillar_with_extra_minion_data_val_dict():
     mock_ext_pillar_func.reset_mock()
     with patch(
         "salt.utils.args.get_function_argspec",
-        MagicMock(return_value=MagicMock(args=["extra_minion_data"])),
+        MagicMock(return_value=MagicMock(namedargs=["extra_minion_data"])),
     ):
         pillar._external_pillar_data("fake_pillar", {"arg": "foo"}, "fake_ext_pillar")
     mock_ext_pillar_func.assert_called_once_with(
@@ -446,7 +458,7 @@ def test_ext_pillar_with_extra_minion_data_val_list():
     # ext pillar function doesn't have the extra_minion_data arg
     with patch(
         "salt.utils.args.get_function_argspec",
-        MagicMock(return_value=MagicMock(args=[])),
+        MagicMock(return_value=MagicMock(namedargs=[])),
     ):
         pillar._external_pillar_data("fake_pillar", ["bar"], "fake_ext_pillar")
     mock_ext_pillar_func.assert_called_once_with("mocked-minion", "fake_pillar", "bar")
@@ -454,7 +466,7 @@ def test_ext_pillar_with_extra_minion_data_val_list():
     mock_ext_pillar_func.reset_mock()
     with patch(
         "salt.utils.args.get_function_argspec",
-        MagicMock(return_value=MagicMock(args=["extra_minion_data"])),
+        MagicMock(return_value=MagicMock(namedargs=["extra_minion_data"])),
     ):
         pillar._external_pillar_data("fake_pillar", ["bar"], "fake_ext_pillar")
     mock_ext_pillar_func.assert_called_once_with(
@@ -487,7 +499,7 @@ def test_ext_pillar_with_extra_minion_data_val_elem():
     # ext pillar function doesn't have the extra_minion_data arg
     with patch(
         "salt.utils.args.get_function_argspec",
-        MagicMock(return_value=MagicMock(args=[])),
+        MagicMock(return_value=MagicMock(namedargs=[])),
     ):
         pillar._external_pillar_data("fake_pillar", "bar", "fake_ext_pillar")
     mock_ext_pillar_func.assert_called_once_with("mocked-minion", "fake_pillar", "bar")
@@ -495,7 +507,7 @@ def test_ext_pillar_with_extra_minion_data_val_elem():
     mock_ext_pillar_func.reset_mock()
     with patch(
         "salt.utils.args.get_function_argspec",
-        MagicMock(return_value=MagicMock(args=["extra_minion_data"])),
+        MagicMock(return_value=MagicMock(namedargs=["extra_minion_data"])),
     ):
         pillar._external_pillar_data("fake_pillar", "bar", "fake_ext_pillar")
     mock_ext_pillar_func.assert_called_once_with(
@@ -509,7 +521,7 @@ def test_ext_pillar_first(tmp_path):
     """
     opts = {
         "optimization_order": [0, 1, 2],
-        "renderer": "yaml",
+        "renderer": "yaml_jinja",
         "renderer_blacklist": [],
         "renderer_whitelist": [],
         "state_top": "",
@@ -535,7 +547,14 @@ def test_ext_pillar_first(tmp_path):
     )
     fc_mock = MockFileclient(
         cache_file=sls_files["top"]["dest"],
-        list_states=["top", "ssh", "ssh.minion", "generic", "generic.minion"],
+        list_states=[
+            "top",
+            "ssh",
+            "ssh.minion",
+            "generic",
+            "generic.minion",
+            "rendr_condition",
+        ],
         get_state=sls_files,
     )
     with patch.object(
@@ -550,7 +569,10 @@ def test_ext_pillar_first(tmp_path):
         ),
     ):
         pillar = salt.pillar.Pillar(opts, grains, "mocked-minion", "base")
-        assert pillar.compile_pillar()["generic"]["key1"] == "value1"
+        compiled_pillar = pillar.compile_pillar()
+        assert "_errors" not in compiled_pillar
+        assert compiled_pillar["generic"]["key1"] == "value1"
+        assert compiled_pillar["after_ext"] is True
 
 
 @patch("salt.fileclient.Client.list_states")
@@ -1227,8 +1249,8 @@ def test_pillar_file_client_master_remote(tmp_pki, grains):
         }
     )
     pillar = salt.pillar.get_pillar(opts, grains, mocked_minion)
-    assert type(pillar) == salt.pillar.RemotePillar
-    assert type(pillar) != salt.pillar.PillarCache
+    assert isinstance(pillar, salt.pillar.RemotePillar)
+    assert not isinstance(pillar, salt.pillar.PillarCache)
 
 
 def test_pillar_send_extra_minion_data_from_config(tmp_pki, grains):
@@ -1266,6 +1288,7 @@ def test_pillar_send_extra_minion_data_from_config(tmp_pki, grains):
             "saltenv": "fake_env",
             "pillarenv": "fake_pillar_env",
             "pillar_override": {},
+            "snapshot": False,
             "extra_minion_data": {"path_to_add": "fake_data"},
         },
         dictkey="pillar",
@@ -1345,7 +1368,9 @@ def test_compile_pillar_cache(master_opts):
     ):
         # Run once for pillarenv base
         pillar.compile_pillar()
-        expected_cache = {("pillar", "mocked_minion:base"): [ANY, None, {"foo": "bar"}]}
+        expected_cache = {
+            ("pillar_compile", "mocked_minion:base"): [ANY, 3600, {"foo": "bar"}]
+        }
         assert pillar.cache.storage == expected_cache
 
         # Run a second time for pillarenv base
@@ -1358,8 +1383,8 @@ def test_compile_pillar_cache(master_opts):
         # Run once for pillarenv dev
         pillar.compile_pillar()
         expected_cache = {
-            ("pillar", "mocked_minion:base"): [ANY, None, {"foo": "bar"}],
-            ("pillar", "mocked_minion:dev"): [ANY, None, {"foo": "baz"}],
+            ("pillar_compile", "mocked_minion:base"): [ANY, 3600, {"foo": "bar"}],
+            ("pillar_compile", "mocked_minion:dev"): [ANY, 3600, {"foo": "baz"}],
         }
         assert pillar.cache.storage == expected_cache
 
@@ -1402,18 +1427,18 @@ def test_compile_pillar_disk_cache(master_opts, grains):
         pillar.compile_pillar()
 
         expected_fetches = [
-            call("pillar", "mocked_minion:base"),
-            call("pillar", "mocked_minion:base"),
-            call("pillar", "mocked_minion:dev"),
-            call("pillar", "mocked_minion:dev"),
+            call("pillar_compile", "mocked_minion:base"),
+            call("pillar_compile", "mocked_minion:base"),
+            call("pillar_compile", "mocked_minion:dev"),
+            call("pillar_compile", "mocked_minion:dev"),
         ]
 
         # Assert all calls match the pattern
         fetch_mock.assert_has_calls(expected_fetches, any_order=False)
 
         expected_stores = [
-            call("pillar", "mocked_minion:base", {"foo": "bar"}),
-            call("pillar", "mocked_minion:dev", {"foo": "baz"}),
+            call("pillar_compile", "mocked_minion:base", {"foo": "bar"}, expires=3600),
+            call("pillar_compile", "mocked_minion:dev", {"foo": "baz"}, expires=3600),
         ]
 
         # Assert all calls match the pattern
@@ -1464,3 +1489,103 @@ async def test_async_remote_pillar_bad_return(grains, tmp_pki):
     pillar.channel.crypted_transfer_decode_dictentry = crypted_transfer_mock
     with pytest.raises(salt.exceptions.SaltClientError):
         await pillar.compile_pillar()
+
+
+def _min_pillar_opts(**extra):
+    opts = {
+        "optimization_order": [0, 1, 2],
+        "renderer": "json",
+        "renderer_blacklist": [],
+        "renderer_whitelist": [],
+        "state_top": "",
+        "pillar_roots": {"base": []},
+        "file_roots": {"base": []},
+        "extension_modules": "",
+        "fileserver_backend": "",
+        "cachedir": "",
+        "file_client": "local",
+    }
+    opts.update(extra)
+    return opts
+
+
+def test_pillar_functions_use_target_minion_id_on_master():
+    """
+    Regression test for #58407.
+
+    On the master, file_client is "local", so pillar execution modules were
+    loaded with the raw master opts, giving salt["match.compound"] and friends
+    the master's id instead of the minion the pillar is being compiled for.
+    The loaded functions must see the target minion_id (which __gen_opts stamps
+    into self.opts). Pins the bug: before the fix functions.opts["id"] is
+    "master".
+    """
+    with patch("salt.pillar.compile_template"):
+        opts = _min_pillar_opts(id="master")
+        pillar = salt.pillar.Pillar(opts, {"os": "Ubuntu"}, "target-minion", "base")
+        assert pillar.functions.opts["id"] == "target-minion"
+
+
+def test_pillar_functions_masterless_id_unchanged():
+    """
+    Inverse of #58407: in masterless mode opts["id"] already equals the
+    minion_id, so the fix is a no-op and the loaded functions keep that id.
+    """
+    with patch("salt.pillar.compile_template"):
+        opts = _min_pillar_opts(id="myminion")
+        pillar = salt.pillar.Pillar(opts, {"os": "Ubuntu"}, "myminion", "base")
+        assert pillar.functions.opts["id"] == "myminion"
+
+
+@pytest.mark.parametrize("snapshot", [False, True])
+def test_remote_pillar_sends_snapshot_flag(minion_opts, snapshot):
+    minion_opts["file_client"] = "remote"
+    channel = MagicMock(crypted_transfer_decode_dictentry=MagicMock(return_value={}))
+    with patch("salt.channel.client.ReqChannel.factory", return_value=channel):
+        pillar = salt.pillar.get_pillar(
+            minion_opts, {}, "minion", "base", snapshot=snapshot
+        )
+        pillar.compile_pillar()
+    load = channel.crypted_transfer_decode_dictentry.call_args.args[0]
+    assert load["snapshot"] is snapshot
+
+
+async def test_async_remote_pillar_sends_snapshot_flag(minion_opts):
+    minion_opts["file_client"] = "remote"
+    channel = MagicMock(
+        crypted_transfer_decode_dictentry=AsyncMock(return_value={}),
+        close_async=AsyncMock(),
+    )
+    with patch("salt.channel.client.AsyncReqChannel.factory", return_value=channel):
+        pillar = salt.pillar.get_async_pillar(
+            minion_opts, {}, "minion", "base", snapshot=True
+        )
+        await pillar.compile_pillar()
+        await pillar.aclose()
+    load = channel.crypted_transfer_decode_dictentry.call_args.args[0]
+    assert load["snapshot"] is True
+
+
+@pytest.mark.parametrize(
+    "load, expected",
+    [
+        ({}, True),
+        ({"snapshot": True}, True),
+        ({"snapshot": False}, False),
+        ({"snapshot": True, "pillar_override": {}}, True),
+        ({"snapshot": True, "pillar_override": {"a": 1}}, False),
+        ({"pillar_override": {"a": 1}}, False),
+    ],
+)
+def test_update_minion_snapshot(load, expected):
+    assert salt.pillar.update_minion_snapshot(load) is expected
+
+
+def test_get_pillar_local_ignores_snapshot(minion_opts):
+    """
+    Only the remote pillar sends the flag; local compilation must not choke
+    on it.
+    """
+    minion_opts["file_client"] = "local"
+    pillar = salt.pillar.get_pillar(minion_opts, {}, "minion", "base", snapshot=True)
+    assert isinstance(pillar, salt.pillar.Pillar)

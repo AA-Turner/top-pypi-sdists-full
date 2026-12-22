@@ -190,6 +190,45 @@ def test_story_next_gives_every_principal_the_procedure_and_the_commands_that_do
     assert all(step["command"] is None or step["command"].startswith("stories ") for step in view["procedure"]["steps"])
 
 
+def _illustration_view(monkeypatch, item_type, client):
+    from . import newsroom_process
+
+    monkeypatch.setattr(newsroom_process, "procedure_of", lambda c: newsroom_process.DEFAULT_PROCEDURE)
+
+    class Staff(StaffReads):
+        def _story_versions(self, lineage_id):
+            return [{"id": f"{lineage_id}-v1", "versionState": "current", "versionNumber": 1, "stage": "review", "type": item_type, "bodyMarkus": "text", "metadata": "{}", "updatedAt": "2026-12-07T10:00:00Z"}]
+
+        def _story_checklist(self, lineage_id):   # the item the checklist made while the type was not yet chosen: open
+            return [{"stepKey": "illustration", "state": "open", "stepOrder": 6}]
+
+    view = Staff(client=client).story_procedure_show(STAFF_PRINCIPAL, lineageId="story-1")["procedure"]
+    return next(step for step in view["steps"] if step["key"] == "illustration"), view
+
+
+class NoMediaReads:
+    """A client that can read nothing (the hosted connector's role cannot read a Story's media)."""
+
+    def list_by_index(self, *_):
+        raise PermissionError("no media reads")
+
+    def get_record(self, *_):
+        raise PermissionError("no reads")
+
+
+def test_a_story_type_that_needs_no_cover_reads_not_applicable_where_the_media_cannot_be_read(monkeypatch):
+    """PPY-79a510: the hosted ``stories procedure show`` built no cover facts, so the step read unknown, required and blocking while the command line said not applicable."""
+    step, view = _illustration_view(monkeypatch, "release", NoMediaReads())
+    assert step["state"] == "not_applicable"
+    assert "illustration" not in [row["key"] for row in view["openSteps"]]
+
+
+def test_a_story_type_that_needs_a_cover_still_reads_open_until_the_cover_is_read(monkeypatch):
+    step, view = _illustration_view(monkeypatch, "article", NoMediaReads())
+    assert step["state"] == "not_done"
+    assert "illustration" in [row["key"] for row in view["openSteps"]]
+
+
 def test_the_command_line_runs_every_registered_command_as_the_operator(monkeypatch):
     seen = []
 
@@ -806,6 +845,9 @@ FIELD_VERB = re.compile(r"^(set|clear)-[a-z]+(-[a-z]+)*$")
 
 #: A verb outside the closed set is a real domain action no list, show or create says. Add one only with its reason here.
 DOMAIN_VERBS = {
+    "list-concepts": "reads the core concepts a section lists for every agent working in it: a list of the section's links, not a list of sections or of Concepts (the command's name since before it joined the grammar)",
+    "link-concept": "adds a Concept to a section's core concepts, or changes its note: link is the verb for two records, and a section's core concepts are a field of the section row, not a record of their own",
+    "unlink-concept": "removes a Concept from a section's core concepts: the inverse of link-concept",
     "describe": "sets a Concept's description: the words its page uses, with who wrote them recorded; neither create nor update of the Concept's identity",
     "accept-description": "accepts the description a Concept already has so its page uses it; a decision, neither create nor update",
     "publish-page": "writes and publishes a Concept's wiki page from its current words: a publish of a derived page, not an update of the Concept",

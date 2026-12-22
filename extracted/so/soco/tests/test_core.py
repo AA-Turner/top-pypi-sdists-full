@@ -1151,6 +1151,59 @@ class TestAVTransport:
             timeout=300,
         )
 
+    @staticmethod
+    def _partymode_setup(monkeypatch, moco, group, zones):
+        monkeypatch.setattr(
+            SoCo, "group", mock.PropertyMock(return_value=group), raising=True
+        )
+        monkeypatch.setattr(
+            SoCo, "visible_zones", mock.PropertyMock(return_value=zones), raising=True
+        )
+
+    def test_partymode_joins_ungrouped_zones(self, moco, monkeypatch):
+        """Zones outside the group join the group's coordinator"""
+        other1, other2 = mock.Mock(), mock.Mock()
+        group = mock.Mock(coordinator=moco, members={moco})
+        self._partymode_setup(monkeypatch, moco, group, {moco, other1, other2})
+        moco.partymode()
+        other1.join.assert_called_once_with(moco)
+        other2.join.assert_called_once_with(moco)
+
+    def test_partymode_skips_zones_already_in_group(self, moco, monkeypatch):
+        """Zones already in the group are not asked to join again (#394)"""
+        member, outsider = mock.Mock(), mock.Mock()
+        group = mock.Mock(coordinator=moco, members={moco, member})
+        self._partymode_setup(monkeypatch, moco, group, {moco, member, outsider})
+        moco.partymode()
+        member.join.assert_not_called()
+        outsider.join.assert_called_once_with(moco)
+
+    def test_partymode_all_grouped_does_nothing(self, moco, monkeypatch):
+        """No joins when every visible zone is already in the group"""
+        member = mock.Mock()
+        group = mock.Mock(coordinator=moco, members={moco, member})
+        self._partymode_setup(monkeypatch, moco, group, {moco, member})
+        moco.partymode()
+        member.join.assert_not_called()
+        moco.avTransport.SetAVTransportURI.assert_not_called()
+
+    def test_partymode_from_group_member_joins_coordinator(self, moco, monkeypatch):
+        """Called on a non-coordinator, zones join the group's coordinator"""
+        coordinator, outsider = mock.Mock(), mock.Mock()
+        group = mock.Mock(coordinator=coordinator, members={moco, coordinator})
+        self._partymode_setup(monkeypatch, moco, group, {moco, coordinator, outsider})
+        moco.partymode()
+        outsider.join.assert_called_once_with(coordinator)
+        coordinator.join.assert_not_called()
+        moco.avTransport.SetAVTransportURI.assert_not_called()
+
+    def test_partymode_without_group(self, moco, monkeypatch):
+        """With no group (stereo pair slave), other zones join this zone"""
+        other = mock.Mock()
+        self._partymode_setup(monkeypatch, moco, None, {moco, other})
+        moco.partymode()
+        other.join.assert_called_once_with(moco)
+
     def test_unjoin(self, moco_zgs):
         moco_zgs.unjoin()
         moco_zgs.avTransport.BecomeCoordinatorOfStandaloneGroup.assert_called_once_with(
@@ -1438,6 +1491,52 @@ class TestAVTransport:
         }
         result = moco.get_sleep_timer()
         assert result is None
+
+    @staticmethod
+    def _set_sonos_playlist_browse(moco, total_matches, update_id):
+        moco.contentDirectory.reset_mock()
+        moco.contentDirectory.Browse.return_value = {
+            "Result": "",
+            "NumberReturned": "1",
+            "TotalMatches": str(total_matches),
+            "UpdateID": str(update_id),
+        }
+
+    def test_reorder_sonos_playlist(self, moco):
+        moco.avTransport.reset_mock()
+        self._set_sonos_playlist_browse(moco, total_matches=3, update_id=5)
+        moco.avTransport.ReorderTracksInSavedQueue.return_value = {
+            "QueueLengthChange": "0",
+            "NewQueueLength": "3",
+            "NewUpdateID": "6",
+        }
+        result = moco.move_in_sonos_playlist("SQ:1", 0, 1, update_id=5)
+        moco.avTransport.ReorderTracksInSavedQueue.assert_called_once_with(
+            [
+                ("InstanceID", 0),
+                ("ObjectID", "SQ:1"),
+                ("UpdateID", 5),
+                ("TrackList", 0),
+                ("NewPositionList", 1),
+            ]
+        )
+        assert result == {"change": 0, "update_id": 6, "length": 3}
+
+    def test_reorder_sonos_playlist_noop(self, moco):
+        moco.avTransport.reset_mock()
+        self._set_sonos_playlist_browse(moco, total_matches=3, update_id=5)
+        result = moco.move_in_sonos_playlist("SQ:1", 1, 1)
+        moco.avTransport.ReorderTracksInSavedQueue.assert_not_called()
+        assert result == {"change": 0, "update_id": 5, "length": 3}
+
+    def test_reorder_sonos_playlist_noop_with_update_id(self, moco):
+        moco.avTransport.reset_mock()
+        self._set_sonos_playlist_browse(moco, total_matches=3, update_id=5)
+        result = moco.reorder_sonos_playlist(
+            "SQ:1", tracks="0,1", new_pos="0,1", update_id=7
+        )
+        moco.avTransport.ReorderTracksInSavedQueue.assert_not_called()
+        assert result == {"change": 0, "update_id": 5, "length": 3}
 
 
 class TestContentDirectory:
@@ -1825,7 +1924,11 @@ class TestDeviceProperties:
         )
 
     def test_add_satellite_speakers(self, moco):
-        """Test add_satellite_speakers sends the correct ChannelMapSet."""
+        """Test add_satellite_speakers sends the correct HTSatChanMapSet.
+
+        AddHTSatellite's argument is HTSatChanMapSet in the DeviceProperties
+        service description. ChannelMapSet belongs to AddBondedZones.
+        """
         moco._uid = "RINCON_000XXX1400"
         moco._is_soundbar = True
         left_rear = mock.Mock()
@@ -1837,7 +1940,7 @@ class TestDeviceProperties:
 
         expected_map = "RINCON_000XXX1400:LF,RF;RINCON_RIGHT1400:RR;RINCON_LEFT1400:LR"
         moco.deviceProperties.AddHTSatellite.assert_called_once_with(
-            [("ChannelMapSet", expected_map)]
+            [("HTSatChanMapSet", expected_map)]
         )
 
     def test_add_satellite_speakers_not_soundbar(self, moco):

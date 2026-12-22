@@ -27,8 +27,10 @@ ENV overrides:
 See docs/core-pillars/logging.md for examples and configuration details.
 """
 
+import bisect
 import contextlib
 import inspect
+import itertools
 import json
 import logging
 import os
@@ -46,7 +48,15 @@ from grippo.text import escape_line_breaks
 from scalo._env_compat import control_flag, control_var
 from scalo._loguru import logger as _logger
 from scalo._text import control_escapes
-from scalo.logger.buffer import LogWriter, WriterConfig, cut_line, flush, tracing_level, utf8_length
+from scalo.logger.buffer import (
+    LogWriter,
+    WriterConfig,
+    cut_line,
+    escape_surrogates,
+    flush,
+    tracing_level,
+    utf8_length,
+)
 from scalo.logger.filters import (
     RateLimitFilter,
     ThrottleConfig,
@@ -341,7 +351,7 @@ def _render_field_value(value) -> str:
     text = value if isinstance(value, str) else json.dumps(value, default=str, ensure_ascii=False)
     # A space, `=` or `"` would split the pair; a control or separator character would break the line.
     if not text or not text.isprintable() or any(char in ' ="' for char in text):
-        return escape_line_breaks(json.dumps(text, ensure_ascii=False))
+        return escape_line_breaks(escape_surrogates(json.dumps(text, ensure_ascii=False)))
     return text
 
 
@@ -355,7 +365,51 @@ def _utc_rfc3339(moment) -> str:
     return moment.astimezone(UTC).isoformat(timespec="microseconds").replace("+00:00", "Z")
 
 
-def _json_line(record, root: Mapping[str, str], over: int = 0) -> str:
+def _json_text(value: Any) -> str:
+    """Return ``value`` as the JSON line writes it."""
+    text = json.dumps(value, default=str, ensure_ascii=False, separators=(",", ":"))
+    # A doubled backslash: some JSON readers reject a lone \udXXX escape.
+    text = escape_surrogates(text, "\\\\u")
+    # JSON leaves C1 controls and U+2028/U+2029 raw under ensure_ascii=False, and line splitters break on them.
+    return escape_line_breaks(text)
+
+
+# A field is never cut below this many bytes.
+_MIN_CUT_BYTES = 64
+
+
+def _written_length(text: str) -> int:
+    """Return the bytes ``text`` takes inside its quotes in a JSON line."""
+    return utf8_length(_json_text(text)) - 2
+
+
+def _cut_fields(fields: dict[str, Any], over: int) -> None:
+    """Take ``over`` bytes out of ``fields``, from the longest top-level string first, the earlier of two equals."""
+    lengths = {key: _written_length(value) for key, value in fields.items() if isinstance(value, str)}
+    while over > 0 and lengths:
+        key = max(lengths, key=lengths.__getitem__)
+        length = lengths.pop(key)
+        if length <= _MIN_CUT_BYTES:
+            return
+        room = max(length - over, _MIN_CUT_BYTES)
+        # Every character takes a byte or more, so the cut is within the first `room` of them.
+        text = fields[key][:room]
+        written = _written_length(text)
+        if written > room:
+            kept = bisect.bisect_right(range(len(text)), room, key=lambda end: _written_length(text[:end])) - 1
+            text = text[:kept]
+            written = _written_length(text)
+        fields[key] = text
+        over -= length - written
+
+
+def _message_field(taken: Mapping[str, Any]) -> str:
+    """Return the name a caller's own ``message`` field is written under, beside the line's message."""
+    names = itertools.chain(["message_field"], (f"message_field_{number}" for number in itertools.count(2)))
+    return next(name for name in names if name not in taken)
+
+
+def _json_line(record, root: Mapping[str, str], limit: int | None = None) -> str:
     """Render one record as scalo-rs's JSON log line, followed by a newline.
 
     Keys, in order: ``timestamp``, ``level`` (tracing's names), ``fields`` (the
@@ -364,24 +418,17 @@ def _json_line(record, root: Mapping[str, str], over: int = 0) -> str:
     inside a :func:`span`, then ``root``: ``service``, ``version`` and the pod keys.
     tests/fixtures/json_log_line_parity.json pins it against scalo-rs.
 
-    ``over`` bytes are cut from the message, then the traceback, and
-    ``fields.truncated`` is set.
+    A field the caller named ``message`` is written as ``message_field``. A line over ``limit``
+    bytes has its longest strings in ``fields`` cut and ``fields.truncated`` set. It stays over
+    when every string is down to 64 bytes.
     """
     extra = record["extra"]
     message = getattr(extra, "message", None)
     fields = {"message": record["message"] if message is None else message}
-    fields.update((key, value) for key, value in extra.items() if key != "message")
+    fields.update((_message_field(extra) if key == "message" else key, value) for key, value in extra.items())
     exception_text = getattr(extra, "exception_text", "")
     if exception_text:
         fields["exception"] = exception_text
-    if over > 0:
-        for key in ("message", "exception"):
-            text = str(fields.get(key, "")).encode("utf-8", "surrogateescape")
-            if key in fields and over > 0:
-                kept = max(len(text) - over, 0)
-                over -= len(text) - kept
-                fields[key] = text[:kept].decode("utf-8", "ignore")
-        fields["truncated"] = True
     entry: dict[str, Any] = {
         "timestamp": _utc_rfc3339(record["time"]),
         "level": tracing_level(record["level"].no),
@@ -395,9 +442,12 @@ def _json_line(record, root: Mapping[str, str], over: int = 0) -> str:
         entry["span"] = spans[-1]
         entry["spans"] = spans
     entry.update(root)
-    text = json.dumps(entry, default=str, ensure_ascii=False, separators=(",", ":"))
-    # JSON leaves C1 controls and U+2028/U+2029 raw under ensure_ascii=False, and line splitters break on them.
-    return escape_line_breaks(text) + "\n"
+    line = _json_text(entry) + "\n"
+    if limit is not None and utf8_length(line) > limit:
+        fields["truncated"] = True
+        _cut_fields(fields, utf8_length(_json_text(entry)) + 1 - limit)
+        line = _json_text(entry) + "\n"
+    return line
 
 
 _SERVICE_ACCOUNT_NAMESPACE = "/var/run/secrets/kubernetes.io/serviceaccount/namespace"
@@ -418,6 +468,10 @@ def _pod_fields() -> dict[str, str]:
     return {key: value for key, value in found if value is not None}
 
 
+# The scrubber setup() resolved last, so span() hides what the sinks hide.
+_span_scrubber: _Scrubber | None = None
+
+
 _LOG_SPANS: ContextVar[tuple[tuple[str, dict[str, Any]], ...]] = ContextVar("scalo_log_spans", default=())
 
 
@@ -428,8 +482,9 @@ def span(name: str, **fields: Any) -> Generator[None]:
     A JSON line logged inside it carries ``span`` (the innermost span's fields
     and name) and ``spans`` (every open span, outermost first), scrubbed as
     record fields are. With the tracing extra installed it also opens an
-    OpenTelemetry span of that name, the fields as attributes, credential
-    names masked.
+    OpenTelemetry span of that name, the fields as attributes, both scrubbed
+    the same way. An exception leaving the block sets the span's status and
+    is recorded on it, its message and traceback scrubbed.
 
     Args:
         name: The span's name.
@@ -449,14 +504,67 @@ def _otel_span(name: str, fields: Mapping[str, Any]) -> contextlib.AbstractConte
         from opentelemetry import trace
     except ImportError:
         return contextlib.nullcontext()
-    masked, _report = credential_scrubber(credential_terms(), ("field",)).scrub_value(
-        dict(fields), default=str, max_depth=_MAX_FIELD_DEPTH, max_strings=_FIELD_SCRUB_BUDGET
+    try:
+        scrubbed = _scrubbed_fields(_current_scrubber(), dict(fields), names_only=False)
+        attributes = {
+            key: value if isinstance(value, str | bool | int | float) else json.dumps(value, default=str)
+            for key, value in (scrubbed if isinstance(scrubbed, dict) else {}).items()
+        }
+    except Exception as exc:
+        attributes = {"fields": f"<not recorded: {type(exc).__name__} while scrubbing them>"}
+    return _scrubbed_otel_span(trace.get_tracer("scalo"), _scrubbed_for_span(lambda: name), attributes)
+
+
+def _current_scrubber() -> _Scrubber:
+    """Return the scrubber ``setup()`` resolved last, or the default one before any setup."""
+    global _span_scrubber
+    if _span_scrubber is None:
+        _span_scrubber = resolve_scrubber()
+    return _span_scrubber
+
+
+def _scrubbed_fields(scrubber: _Scrubber, fields: dict, *, names_only: bool) -> Any:
+    """Return ``fields`` as scrubbed JSON-native data, a credential name's value masked even with ``names_only``."""
+    if isinstance(scrubber, ValueScrubber):
+        return scrubber.scrub_value(
+            fields, names_only=names_only, max_depth=_MAX_FIELD_DEPTH, max_strings=_FIELD_SCRUB_BUDGET
+        )
+    names = credential_scrubber(credential_terms(), ("field",))
+    masked, _report = names.scrub_value(
+        fields, default=str, max_depth=_MAX_FIELD_DEPTH, max_strings=_FIELD_SCRUB_BUDGET
     )
-    attributes = {
-        key: value if isinstance(value, str | bool | int | float) else json.dumps(value, default=str)
-        for key, value in (masked if isinstance(masked, dict) else {}).items()
-    }
-    return trace.get_tracer("scalo").start_as_current_span(name, attributes=attributes)
+    return masked if names_only else _scrub_strings(masked, scrubber.scrub)
+
+
+@contextlib.contextmanager
+def _scrubbed_otel_span(tracer: Any, name: str, attributes: Mapping[str, Any]) -> Generator[None]:
+    """Run the block in an OpenTelemetry span that records an escaping exception scrubbed."""
+    from opentelemetry.trace import Status, StatusCode
+
+    # OpenTelemetry's own recording writes the exception's text and traceback as they are.
+    with tracer.start_as_current_span(
+        name, attributes=attributes, record_exception=False, set_status_on_exception=False
+    ) as current:
+        try:
+            yield
+        except Exception as exc:
+            if current.is_recording():
+                # ruff reports exc as undefined in a lambda, though both run before the except block unbinds it.
+                message = _scrubbed_for_span(lambda: str(exc))  # noqa: F821
+                stacktrace = _scrubbed_for_span(lambda: "".join(traceback.format_exception(exc)))  # noqa: F821
+                current.record_exception(
+                    exc, attributes={"exception.message": message, "exception.stacktrace": stacktrace}
+                )
+                current.set_status(Status(StatusCode.ERROR, f"{type(exc).__name__}: {message}"))
+            raise
+
+
+def _scrubbed_for_span(render: Callable[[], str]) -> str:
+    """Return ``render()`` through the logger's scrubber, or a placeholder when either fails."""
+    try:
+        return escape_surrogates(_current_scrubber().scrub(render()))
+    except Exception as exc:
+        return f"<not recorded: {type(exc).__name__} while scrubbing it>"
 
 
 def _fixed_format(template: str) -> Callable[[Mapping[str, object]], str]:
@@ -471,22 +579,6 @@ def _fixed_format(template: str) -> Callable[[Mapping[str, object]], str]:
         return template
 
     return format_record
-
-
-def _bounded_json_line(record, root: Mapping[str, str], limit: int) -> str:
-    """Return :func:`_json_line` cut to ``limit`` bytes where the message and traceback allow.
-
-    Escaping makes the cut inexact, so it is retried a few times. A line whose
-    other fields alone pass ``limit`` is written over it.
-    """
-    line = _json_line(record, root)
-    over = utf8_length(line) - limit
-    for _attempt in range(4):
-        if over <= 0:
-            break
-        line = _json_line(record, root, over=over)
-        over += utf8_length(line) - limit
-    return line
 
 
 def _json_writer(stream, root: Mapping[str, str], config: WriterConfig, **kwargs: Any) -> LogWriter:
@@ -510,7 +602,7 @@ def _json_writer(stream, root: Mapping[str, str], config: WriterConfig, **kwargs
     return LogWriter(
         stream,
         config,
-        render=lambda message, limit: _bounded_json_line(message.record, root, limit),
+        render=lambda message, limit: _json_line(message.record, root, limit),
         report=report,
         **kwargs,
     )
@@ -586,16 +678,7 @@ def _add_emoji_to_record(
 
     def _scrub_fields(extra: dict, level_name: str) -> Any:
         """Return the record's fields as scrubbed JSON-native data, a credential name's value masked at every level."""
-        names_only = not _gated(level_name)
-        if isinstance(scrubber, ValueScrubber):
-            return scrubber.scrub_value(
-                extra, names_only=names_only, max_depth=_MAX_FIELD_DEPTH, max_strings=_FIELD_SCRUB_BUDGET
-            )
-        names = credential_scrubber(credential_terms(), ("field",))
-        fields, _report = names.scrub_value(
-            extra, default=str, max_depth=_MAX_FIELD_DEPTH, max_strings=_FIELD_SCRUB_BUDGET
-        )
-        return fields if names_only else _scrub_strings(fields, scrubber.scrub)
+        return _scrubbed_fields(scrubber, extra, names_only=not _gated(level_name))
 
     def _scrub_exception_chain(exc: BaseException | None, level_name: str) -> None:
         """Scrub the string args of ``exc``, its causes, contexts and group members, in place."""
@@ -1105,6 +1188,8 @@ def setup(
         config_dict=config,
         metrics=metrics,
     )
+    global _span_scrubber
+    _span_scrubber = resolved_scrubber
 
     # Remove default handler
     logger.remove()
@@ -1374,8 +1459,8 @@ def log(msg: str, color: str | None = None, level: str = "INFO"):
     level = level.upper()
     if color:
         hex_color = SOLARIZED.get(color, color)
-        colored_msg = f"<fg {hex_color}>{msg}</fg {hex_color}>"
-        logger.opt(depth=1, colors=True).log(level, colored_msg)
+        # As an argument, `<...>` in msg is not parsed as a colour tag.
+        logger.opt(depth=1, colors=True).log(level, f"<fg {hex_color}>{{}}</fg {hex_color}>", msg)
     else:
         logger.opt(depth=1).log(level, msg)
 

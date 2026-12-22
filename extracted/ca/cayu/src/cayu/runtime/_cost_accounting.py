@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from decimal import Decimal
 from typing import TYPE_CHECKING
@@ -10,7 +10,10 @@ from typing import TYPE_CHECKING
 from pydantic import BaseModel, ConfigDict, Field, StrictInt
 
 from cayu._validation import MAX_DURABLE_JSON_INTEGER, JsonUtf8SizeCounter, require_clean_nonblank
-from cayu.budgets.aggregates import aggregate_hosted_tool_usage_metrics_from_event_payload
+from cayu.budgets.aggregates import (
+    hosted_tool_cost_metrics_from_event_payload,
+    hosted_tool_is_free,
+)
 from cayu.budgets.pricing import (
     CausalBudgetCostSummary,
     CostLineItem,
@@ -21,7 +24,6 @@ from cayu.budgets.pricing import (
     _cost_line_item,
     _cost_usage_metrics_from_event_payload,
     _effective_date,
-    _merge_hosted_cost_metrics,
     _missing_usage_pricing_reason,
     _optional_billing_identity,
     _optional_execution_profile_fingerprint,
@@ -29,6 +31,7 @@ from cayu.budgets.pricing import (
     _unpriced_line_item,
     add_cost_amounts,
     copy_price_book,
+    missing_pricing_counted,
 )
 from cayu.budgets.usage import UsageMetrics
 from cayu.events import Event, EventType
@@ -166,10 +169,15 @@ class _Totals:
     missing_usage_model_steps: int = 0
     missing_pricing_model_steps: int = 0
     unsupported_pricing_model_steps: int = 0
+    missing_pricing_by_provider: dict[str, int] = field(default_factory=dict)
 
     total_cost: Decimal = Decimal(0)
 
     def add(self, item: CostLineItem) -> None:
+        provider_name = missing_pricing_counted(item)
+        if provider_name is not None:
+            counts = self.missing_pricing_by_provider
+            counts[provider_name] = counts.get(provider_name, 0) + 1
         self.auxiliary_attempts += int(item.auxiliary_attempt)
         self.unpriced_auxiliary_attempts += int(item.auxiliary_attempt and not item.priced)
         if item.model_step:
@@ -200,6 +208,7 @@ class _Totals:
             missing_usage_model_steps=self.missing_usage_model_steps,
             missing_pricing_model_steps=self.missing_pricing_model_steps,
             unsupported_pricing_model_steps=self.unsupported_pricing_model_steps,
+            missing_pricing_by_provider=self.missing_pricing_by_provider,
             total_cost=self.total_cost,
         )
 
@@ -281,7 +290,7 @@ class CostAccountingReducer:
         self._current_pending = self._pending.pop(key, [])
 
     def _add_hosted(self, sequence: int, event: Event) -> None:
-        metrics = aggregate_hosted_tool_usage_metrics_from_event_payload(event.payload)
+        metrics = hosted_tool_cost_metrics_from_event_payload(event.payload)
         if metrics is None:
             return
         profile = _optional_execution_profile_fingerprint(
@@ -307,12 +316,12 @@ class CostAccountingReducer:
 
     def _add_completion(self, sequence: int, event: Event) -> None:
         auxiliary = event.type == EventType.MODEL_AUXILIARY_ATTEMPT_SETTLED
-        metrics = _cost_usage_metrics_from_event_payload(event.payload)
+        metrics = _cost_usage_metrics_from_event_payload(
+            event.payload, None if self._completion_seen else self._hosted
+        )
         profile = _optional_execution_profile_fingerprint(
             event.payload.get("execution_profile_fingerprint")
         )
-        if not self._completion_seen and self._hosted is not None:
-            metrics = _merge_hosted_cost_metrics(metrics, self._hosted)
         self._completion_seen = True
         if metrics is None:
             item = _unpriced_line_item(
@@ -354,7 +363,11 @@ class CostAccountingReducer:
         for sequence, event in self._current_pending:
             if event.type in {EventType.MODEL_COMPLETED, EventType.MODEL_AUXILIARY_ATTEMPT_SETTLED}:
                 self._add_completion(sequence, event)
-        if not self._completion_seen and self._hosted is not None:
+        if (
+            not self._completion_seen
+            and self._hosted is not None
+            and not hosted_tool_is_free(self._hosted)
+        ):
             assert self._hosted_time is not None
             self._add_item(
                 2 if self._key[1] else 1,

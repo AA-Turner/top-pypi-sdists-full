@@ -11,6 +11,7 @@ from mpp.methods import CanOfferFn
 from mpp.methods.stripe import server as stripe
 from mpp.methods.stripe.connect import ConnectSettlement
 from mpp.methods.tempo._defaults import CHAIN_ID, TESTNET_CHAIN_ID, default_currency_for_chain
+from mpp.store import AtomicStore
 
 if TYPE_CHECKING:
     from stripe import StripeClient
@@ -22,6 +23,9 @@ if TYPE_CHECKING:
     from mpp.store import Store
 
 _SPT_MINIMUM, _RAW_UNITS_PER_CENT = 50, 10_000
+
+_TESTNET_FACILITATOR = "https://x402.org/facilitator"
+"""x402.org's public facilitator, which settles on testnets such as Base Sepolia."""
 
 
 class DepositAddresses(TypedDict, total=False):
@@ -50,8 +54,10 @@ class SptPayments:
         client: StripeClient,
         metadata: dict[str, str] | None,
         connect: ConnectSettlement | None = None,
+        livemode: bool | None = None,
     ) -> None:
         self._network_id = network_id
+        self._livemode = livemode
         self._client = client
         self._metadata = metadata
         self._connect = connect
@@ -65,6 +71,7 @@ class SptPayments:
             payment_method_types=["card", "link"],
             can_offer=_minimum_amount(_SPT_MINIMUM),
             metadata=self._metadata,
+            livemode=self._livemode,
             connect=self._connect,
         )
 
@@ -134,7 +141,10 @@ class BasePayments:
         """Return an ``evm/charge`` method paying the Base deposit address.
 
         ``options`` are passed to :func:`mpp.methods.evm.server.charge` (such as
-        ``facilitator``). The asset, recipient and shared store are pinned, and a
+        ``facilitator``). In test mode the facilitator defaults to x402.org's public testnet
+        facilitator (``https://x402.org/facilitator``); live mode needs one, such as Coinbase
+        CDP's from :func:`mpp.x402.cdp.facilitator`, unless a custom ``settle`` replaces it.
+        The asset, recipient and shared store are pinned, and a
         ``can_offer`` applies on top of the one-cent minimum, which is also enforced
         before settlement. ``metadata`` is merged over the configured metadata for
         this method's PaymentIntents.
@@ -150,6 +160,15 @@ class BasePayments:
                 raise ValueError(f"Stripe Base charges cannot override `{key}`")
         if options.pop("store", self._store) is not self._store:
             raise ValueError("Stripe Base charges must use the factory-level shared atomic `store`")
+        # A custom `settle` replaces the facilitator, so only default one without it.
+        if options.get("facilitator") is None and options.get("settle") is None:
+            if self._livemode:
+                raise ValueError(
+                    "Stripe Base charges need a `facilitator` in live mode, such as Coinbase "
+                    "CDP's from mpp.x402.cdp.facilitator(). Test mode defaults to x402.org's "
+                    "testnet facilitator."
+                )
+            options["facilitator"] = _TESTNET_FACILITATOR
         minimum = _minimum_amount(_RAW_UNITS_PER_CENT)
         extra: CanOfferFn | None = options.pop("can_offer", None)
 
@@ -252,14 +271,14 @@ class MachinePayments:
         stripe_intents._resolve_payment_intents(client)
         if connect is not None and not isinstance(connect, ConnectSettlement):
             raise TypeError("create() connect must be a ConnectSettlement or None")
-        if not callable(getattr(store, "put_if_absent", None)):
+        if not isinstance(store, AtomicStore):
             raise ValueError("create() requires a shared atomic `store` for replay protection")
         addresses = deposit_addresses or {}
         tempo_address = addresses.get("tempo")
 
         resolved_metadata = dict(metadata) if metadata is not None else None
         self._tempo_address = tempo_address
-        self.spt = SptPayments(network_id, client, resolved_metadata, connect)
+        self.spt = SptPayments(network_id, client, resolved_metadata, connect, livemode)
         self.tempo = TempoPayments(
             livemode, client, tempo_address, resolved_metadata, store, connect
         )

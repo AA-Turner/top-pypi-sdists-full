@@ -47,6 +47,7 @@ from .providers.anthropic_clouds import (
     BedrockAnthropicCompletionConfig,
     VertexAnthropicCompletionConfig,
 )
+from .providers.gemini import GeminiCompletionConfig
 from .providers.mistral import MistralCompletionConfig
 from .providers.ollama import OllamaCompletionConfig
 from .providers.openai import OpenAICompletionConfig
@@ -81,6 +82,7 @@ _BUILTIN_COMPLETION_CONFIG_CLASSES: tuple[type[BaseModel], ...] = (
     OllamaCompletionConfig,
     VertexAnthropicCompletionConfig,
     BedrockAnthropicCompletionConfig,
+    GeminiCompletionConfig,
 )
 
 type _BuiltinCompletionConfigValue = (
@@ -91,6 +93,7 @@ type _BuiltinCompletionConfigValue = (
     | OllamaCompletionConfig
     | VertexAnthropicCompletionConfig
     | BedrockAnthropicCompletionConfig
+    | GeminiCompletionConfig
 )
 
 type _BuiltinCompletionConfig = Annotated[
@@ -377,6 +380,7 @@ _WIRE_RESPONSE_FORMAT_PROVIDER: dict[WireFormat, str] = {
     WireFormat.OPENAI_RESPONSES: "openai_responses",
     WireFormat.ANTHROPIC: "anthropic",
     WireFormat.OLLAMA: "ollama",
+    WireFormat.GEMINI: "gemini",
 }
 
 
@@ -549,6 +553,23 @@ def _build_builtin_completion_provider(
             http_transport_pool=http_transport_pool,
             credentials=credentials,
         )
+    if isinstance(config, GeminiCompletionConfig):
+        from .providers.gemini import GeminiCompletionProvider
+
+        return GeminiCompletionProvider(
+            api_key="" if credentials is not None else read_api_key(config.api_key_env_var),
+            model=config.model,
+            base_url=config.base_url,
+            timeout=config.timeout,
+            temperature=config.temperature,
+            top_p=config.top_p,
+            max_tokens=config.max_tokens,
+            reasoning=reasoning,
+            reasoning_support=reasoning_support,
+            retry=config.retry,
+            http_transport_pool=http_transport_pool,
+            credentials=credentials,
+        )
     if isinstance(config, OllamaCompletionConfig):
         from .providers.ollama import OllamaCompletionProvider
 
@@ -699,6 +720,7 @@ __all__ = [
     "AnthropicCompletionConfig",
     "BedrockAnthropicCompletionConfig",
     "CompletionConfig",
+    "GeminiCompletionConfig",
     "MistralCompletionConfig",
     "OllamaCompletionConfig",
     "OpenAICompletionConfig",

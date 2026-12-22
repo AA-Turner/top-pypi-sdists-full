@@ -1,24 +1,22 @@
 from collections.abc import Iterable
 from dataclasses import dataclass, field
-from typing import Any
 
 from sortedcontainers import SortedDict  # type: ignore
 
 from asyncua import ua
-
-TypeSubHandler = Any
+from asyncua.common.subscription import SubscriptionHandler
 
 
 @dataclass(frozen=True)
 class NodeAttr:
-    attr: ua.AttributeIds | None = None
+    attr: ua.AttributeIds
     queuesize: int = 0
 
 
 @dataclass
 class VirtualSubscription:
     period: int
-    handler: TypeSubHandler
+    handler: SubscriptionHandler
     publishing: bool
     monitoring: ua.MonitoringMode
     # type annotation (not supported yet): Sorteddict[str, NodeAttr]

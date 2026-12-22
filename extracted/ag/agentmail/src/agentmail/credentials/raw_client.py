@@ -27,6 +27,7 @@ from .types.credential_expires_at import CredentialExpiresAt
 from .types.credential_id import CredentialId
 from .types.credential_key import CredentialKey
 from .types.credential_name import CredentialName
+from .types.credential_origin import CredentialOrigin
 from .types.list_credentials_response import ListCredentialsResponse
 from .types.proxy_credential_response import ProxyCredentialResponse
 from .types.proxy_method import ProxyMethod
@@ -97,6 +98,82 @@ class RawCredentialsClient:
                 "rp_id": rp_id,
                 "site": site,
                 "name": name,
+            },
+            request_options=request_options,
+        )
+        try:
+            if 200 <= _response.status_code < 300:
+                _data = typing.cast(
+                    ListCredentialsResponse,
+                    construct_type(
+                        type_=ListCredentialsResponse,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
+                return HttpResponse(response=_response, data=_data)
+            if _response.status_code == 400:
+                raise errors_validation_error_ValidationError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        ValidationErrorResponse,
+                        construct_type(
+                            type_=ValidationErrorResponse,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 403:
+                raise CredentialForbiddenError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        ErrorResponse,
+                        construct_type(
+                            type_=ErrorResponse,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            _response_json = _response.json()
+        except JSONDecodeError:
+            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
+        except pydantic_ValidationError as e:
+            raise ParsingError(
+                status_code=_response.status_code, headers=dict(_response.headers), body=_response.json(), cause=e
+            )
+        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
+
+    def search(
+        self,
+        *,
+        q: str,
+        limit: typing.Optional[Limit] = None,
+        page_token: typing.Optional[PageToken] = None,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> HttpResponse[ListCredentialsResponse]:
+        """
+        Parameters
+        ----------
+        q : str
+
+        limit : typing.Optional[Limit]
+
+        page_token : typing.Optional[PageToken]
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        HttpResponse[ListCredentialsResponse]
+        """
+        _response = self._client_wrapper.httpx_client.request(
+            "v0/credentials/search",
+            base_url=self._client_wrapper.get_environment().http,
+            method="GET",
+            params={
+                "q": q,
+                "limit": limit,
+                "page_token": page_token,
             },
             request_options=request_options,
         )
@@ -400,6 +477,9 @@ class RawCredentialsClient:
         self,
         credential_id: CredentialId,
         *,
+        origins: typing.Optional[typing.Sequence[CredentialOrigin]] = OMIT,
+        add_origins: typing.Optional[typing.Sequence[CredentialOrigin]] = OMIT,
+        remove_origins: typing.Optional[typing.Sequence[CredentialOrigin]] = OMIT,
         name: typing.Optional[CredentialName] = OMIT,
         user: typing.Optional[UpdateCredentialUser] = OMIT,
         rp: typing.Optional[UpdateCredentialRp] = OMIT,
@@ -411,6 +491,12 @@ class RawCredentialsClient:
         Parameters
         ----------
         credential_id : CredentialId
+
+        origins : typing.Optional[typing.Sequence[CredentialOrigin]]
+
+        add_origins : typing.Optional[typing.Sequence[CredentialOrigin]]
+
+        remove_origins : typing.Optional[typing.Sequence[CredentialOrigin]]
 
         name : typing.Optional[CredentialName]
 
@@ -434,6 +520,9 @@ class RawCredentialsClient:
             base_url=self._client_wrapper.get_environment().http,
             method="PATCH",
             json={
+                "origins": origins,
+                "add_origins": add_origins,
+                "remove_origins": remove_origins,
                 "name": name,
                 "user": convert_and_respect_annotation_metadata(
                     object_=user, annotation=UpdateCredentialUser, direction="write"
@@ -1164,6 +1253,82 @@ class AsyncRawCredentialsClient:
             )
         raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
 
+    async def search(
+        self,
+        *,
+        q: str,
+        limit: typing.Optional[Limit] = None,
+        page_token: typing.Optional[PageToken] = None,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> AsyncHttpResponse[ListCredentialsResponse]:
+        """
+        Parameters
+        ----------
+        q : str
+
+        limit : typing.Optional[Limit]
+
+        page_token : typing.Optional[PageToken]
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        AsyncHttpResponse[ListCredentialsResponse]
+        """
+        _response = await self._client_wrapper.httpx_client.request(
+            "v0/credentials/search",
+            base_url=self._client_wrapper.get_environment().http,
+            method="GET",
+            params={
+                "q": q,
+                "limit": limit,
+                "page_token": page_token,
+            },
+            request_options=request_options,
+        )
+        try:
+            if 200 <= _response.status_code < 300:
+                _data = typing.cast(
+                    ListCredentialsResponse,
+                    construct_type(
+                        type_=ListCredentialsResponse,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
+                return AsyncHttpResponse(response=_response, data=_data)
+            if _response.status_code == 400:
+                raise errors_validation_error_ValidationError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        ValidationErrorResponse,
+                        construct_type(
+                            type_=ValidationErrorResponse,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 403:
+                raise CredentialForbiddenError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        ErrorResponse,
+                        construct_type(
+                            type_=ErrorResponse,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            _response_json = _response.json()
+        except JSONDecodeError:
+            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
+        except pydantic_ValidationError as e:
+            raise ParsingError(
+                status_code=_response.status_code, headers=dict(_response.headers), body=_response.json(), cause=e
+            )
+        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
+
     async def get(
         self, credential_id: CredentialId, *, request_options: typing.Optional[RequestOptions] = None
     ) -> AsyncHttpResponse[Credential]:
@@ -1423,6 +1588,9 @@ class AsyncRawCredentialsClient:
         self,
         credential_id: CredentialId,
         *,
+        origins: typing.Optional[typing.Sequence[CredentialOrigin]] = OMIT,
+        add_origins: typing.Optional[typing.Sequence[CredentialOrigin]] = OMIT,
+        remove_origins: typing.Optional[typing.Sequence[CredentialOrigin]] = OMIT,
         name: typing.Optional[CredentialName] = OMIT,
         user: typing.Optional[UpdateCredentialUser] = OMIT,
         rp: typing.Optional[UpdateCredentialRp] = OMIT,
@@ -1434,6 +1602,12 @@ class AsyncRawCredentialsClient:
         Parameters
         ----------
         credential_id : CredentialId
+
+        origins : typing.Optional[typing.Sequence[CredentialOrigin]]
+
+        add_origins : typing.Optional[typing.Sequence[CredentialOrigin]]
+
+        remove_origins : typing.Optional[typing.Sequence[CredentialOrigin]]
 
         name : typing.Optional[CredentialName]
 
@@ -1457,6 +1631,9 @@ class AsyncRawCredentialsClient:
             base_url=self._client_wrapper.get_environment().http,
             method="PATCH",
             json={
+                "origins": origins,
+                "add_origins": add_origins,
+                "remove_origins": remove_origins,
                 "name": name,
                 "user": convert_and_respect_annotation_metadata(
                     object_=user, annotation=UpdateCredentialUser, direction="write"

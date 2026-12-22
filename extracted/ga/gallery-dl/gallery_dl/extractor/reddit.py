@@ -210,20 +210,26 @@ class RedditExtractor(Extractor):
                              submission["id"])
             return
 
-        for item in gallery["items"]:
-            data = meta[item["media_id"]]
-            if data["status"] != "valid" or "s" not in data:
+        files = [media for item in gallery["items"]
+                 if (media := meta.get(item["media_id"]))]
+        if not files:
+            self.log.warning(
+                "gallery %s: unspecified file order", submission["id"])
+            files = meta.values()
+
+        for file in files:
+            if file["status"] != "valid" or "s" not in file:
                 self.log.warning(
                     "gallery %s: skipping item %s (status: %s)",
-                    submission["id"], item["media_id"], data.get("status"))
+                    submission["id"], file["id"], file["status"])
                 continue
-            src = data["s"]
+            src = file["s"]
             if url := src.get("u") or src.get("gif") or src.get("mp4"):
                 yield url.partition("?")[0].replace("/preview.", "/i.", 1)
             else:
                 self.log.error(
                     "gallery %s: unable to fetch download URL for item %s",
-                    submission["id"], item["media_id"])
+                    submission["id"], file["id"])
                 self.log.debug(src)
 
     def _extract_embed(self, submission, media):

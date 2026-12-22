@@ -2,7 +2,7 @@ import inspect
 from enum import StrEnum
 
 from chalk.utils.object_inspect import get_source_object_starting
-from chalk.utils.source_parsing import should_skip_source_code_parsing
+from chalk.utils.source_parsing import SourceLocation, should_skip_source_code_parsing
 
 
 class BloomFilterMode(StrEnum):
@@ -56,7 +56,9 @@ class BloomFilterConfig:
             except Exception:
                 pass
 
-        self.filename = filename
-        self.source_line_start = source_line_start
-        self.code = source_code
-        self.source_line_end = source_line_end
+        self.source_location = SourceLocation(
+            filename=filename,
+            source_line_start=source_line_start,
+            code=source_code,
+            source_line_end=source_line_end,
+        )

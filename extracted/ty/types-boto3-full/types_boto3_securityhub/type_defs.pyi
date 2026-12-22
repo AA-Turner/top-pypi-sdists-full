@@ -27,6 +27,7 @@ from .literals import (
     AllowedOperatorsType,
     AssociationStatusType,
     AssociationTypeType,
+    AutoDeploymentModeType,
     AutoEnableStandardsType,
     AutomationRulesActionTypeV2Type,
     AwsIamAccessKeyStatusType,
@@ -46,8 +47,11 @@ from .literals import (
     CspmConnectorStatusType,
     CspmEnablementStatusType,
     DateRangeComparisonType,
+    DeploymentStatusType,
+    DeploymentTargetTypeType,
     DiscoveryTypeType,
     EnablementStatusType,
+    EncryptionKeyTypeType,
     ExportFailureCodeType,
     ExportStatusType,
     ExposureImpactType,
@@ -80,6 +84,7 @@ from .literals import (
     OrganizationConfigurationStatusType,
     ParameterValueTypeType,
     PartitionType,
+    ProvisioningStatusType,
     RecommendationStatusType,
     RecordStateType,
     RegionAvailabilityStatusType,
@@ -111,6 +116,7 @@ from .literals import (
     StatusReasonCodeType,
     StringFilterComparisonType,
     TargetTypeType,
+    TenantStatusType,
     ThreatIntelIndicatorCategoryType,
     ThreatIntelIndicatorTypeType,
     UnprocessedErrorCodeType,
@@ -1088,6 +1094,10 @@ __all__ = (
     "CreateInsightResponseTypeDef",
     "CreateMembersRequestTypeDef",
     "CreateMembersResponseTypeDef",
+    "CreateProviderDeploymentRequestTypeDef",
+    "CreateProviderDeploymentResponseTypeDef",
+    "CreateProviderTenantRequestTypeDef",
+    "CreateProviderTenantResponseTypeDef",
     "CreateTicketV2RequestTypeDef",
     "CreateTicketV2ResponseTypeDef",
     "CriteriaOutputTypeDef",
@@ -1132,6 +1142,14 @@ __all__ = (
     "DeleteInvitationsResponseTypeDef",
     "DeleteMembersRequestTypeDef",
     "DeleteMembersResponseTypeDef",
+    "DeleteProviderDeploymentRequestTypeDef",
+    "DeleteProviderDeploymentResponseTypeDef",
+    "DeleteProviderTenantRequestTypeDef",
+    "DeleteProviderTenantResponseTypeDef",
+    "DeploymentParameterTypeDef",
+    "DeploymentTargetsOutputTypeDef",
+    "DeploymentTargetsTypeDef",
+    "DeploymentTargetsUnionTypeDef",
     "DescribeActionTargetsRequestPaginateTypeDef",
     "DescribeActionTargetsRequestTypeDef",
     "DescribeActionTargetsResponseTypeDef",
@@ -1263,6 +1281,10 @@ __all__ = (
     "GetMasterAccountResponseTypeDef",
     "GetMembersRequestTypeDef",
     "GetMembersResponseTypeDef",
+    "GetProviderDeploymentRequestTypeDef",
+    "GetProviderDeploymentResponseTypeDef",
+    "GetProviderTenantRequestTypeDef",
+    "GetProviderTenantResponseTypeDef",
     "GetRecommendedPolicyV2RequestPaginateTypeDef",
     "GetRecommendedPolicyV2RequestTypeDef",
     "GetRecommendedPolicyV2ResponseTypeDef",
@@ -1354,6 +1376,12 @@ __all__ = (
     "ListOrganizationAdminAccountsRequestPaginateTypeDef",
     "ListOrganizationAdminAccountsRequestTypeDef",
     "ListOrganizationAdminAccountsResponseTypeDef",
+    "ListProviderDeploymentsRequestPaginateTypeDef",
+    "ListProviderDeploymentsRequestTypeDef",
+    "ListProviderDeploymentsResponseTypeDef",
+    "ListProviderTenantsRequestPaginateTypeDef",
+    "ListProviderTenantsRequestTypeDef",
+    "ListProviderTenantsResponseTypeDef",
     "ListSecurityControlDefinitionsRequestPaginateTypeDef",
     "ListSecurityControlDefinitionsRequestTypeDef",
     "ListSecurityControlDefinitionsResponseTypeDef",
@@ -1423,9 +1451,14 @@ __all__ = (
     "ProductV2TypeDef",
     "PropagatingVgwSetDetailsTypeDef",
     "ProviderConfigurationTypeDef",
+    "ProviderDeploymentSummaryTypeDef",
     "ProviderDetailTypeDef",
+    "ProviderParameterTypeDef",
     "ProviderSummaryTypeDef",
+    "ProviderTenantSummaryTypeDef",
     "ProviderUpdateConfigurationTypeDef",
+    "PutProviderParametersRequestTypeDef",
+    "PutProviderParametersResponseTypeDef",
     "RangeTypeDef",
     "RecommendationErrorTypeDef",
     "RecommendationStepTypeDef",
@@ -1593,6 +1626,8 @@ __all__ = (
     "StartConfigurationPolicyDisassociationRequestTypeDef",
     "StartExportJobV2RequestTypeDef",
     "StartExportJobV2ResponseTypeDef",
+    "StartProviderDeploymentRequestTypeDef",
+    "StartProviderDeploymentResponseTypeDef",
     "StatelessCustomActionDefinitionOutputTypeDef",
     "StatelessCustomActionDefinitionTypeDef",
     "StatelessCustomActionDefinitionUnionTypeDef",
@@ -1606,6 +1641,7 @@ __all__ = (
     "StringListConfigurationOptionsTypeDef",
     "TagResourceRequestTypeDef",
     "TargetTypeDef",
+    "TenantDataItemTypeDef",
     "ThreatIntelIndicatorTypeDef",
     "ThreatOutputTypeDef",
     "ThreatTypeDef",
@@ -1636,6 +1672,10 @@ __all__ = (
     "UpdateFindingsRequestTypeDef",
     "UpdateInsightRequestTypeDef",
     "UpdateOrganizationConfigurationRequestTypeDef",
+    "UpdateProviderDeploymentRequestTypeDef",
+    "UpdateProviderDeploymentResponseTypeDef",
+    "UpdateProviderTenantRequestTypeDef",
+    "UpdateProviderTenantResponseTypeDef",
     "UpdateSecurityControlRequestTypeDef",
     "UpdateSecurityHubConfigurationRequestTypeDef",
     "UpdateSecurityHubV2RequestTypeDef",
@@ -3984,6 +4024,18 @@ class ResultTypeDef(TypedDict):
     AccountId: NotRequired[str]
     ProcessingResult: NotRequired[str]
 
+class DeploymentParameterTypeDef(TypedDict):
+    Key: str
+    Value: str
+
+class DeploymentTargetsOutputTypeDef(TypedDict):
+    TargetType: DeploymentTargetTypeType
+    OrganizationalUnitIds: list[str]
+
+class TenantDataItemTypeDef(TypedDict):
+    Key: str
+    Value: str
+
 class CreateTicketV2RequestTypeDef(TypedDict):
     ConnectorId: str
     FindingMetadataUid: str
@@ -4035,6 +4087,18 @@ class DeleteInvitationsRequestTypeDef(TypedDict):
 
 class DeleteMembersRequestTypeDef(TypedDict):
     AccountIds: Sequence[str]
+
+class DeleteProviderDeploymentRequestTypeDef(TypedDict):
+    DeploymentId: str
+    ClientToken: NotRequired[str]
+
+class DeleteProviderTenantRequestTypeDef(TypedDict):
+    TenantId: str
+    ClientToken: NotRequired[str]
+
+class DeploymentTargetsTypeDef(TypedDict):
+    TargetType: DeploymentTargetTypeType
+    OrganizationalUnitIds: Sequence[str]
 
 class PaginatorConfigTypeDef(TypedDict):
     MaxItems: NotRequired[int]
@@ -4265,6 +4329,12 @@ class MemberTypeDef(TypedDict):
     InvitedAt: NotRequired[datetime]
     UpdatedAt: NotRequired[datetime]
 
+class GetProviderDeploymentRequestTypeDef(TypedDict):
+    DeploymentId: str
+
+class GetProviderTenantRequestTypeDef(TypedDict):
+    TenantId: str
+
 class GetRecommendedPolicyV2RequestTypeDef(TypedDict):
     MetadataUid: str
     NextToken: NotRequired[str]
@@ -4433,6 +4503,38 @@ class ListOrganizationAdminAccountsRequestTypeDef(TypedDict):
     NextToken: NotRequired[str]
     Feature: NotRequired[SecurityHubFeatureType]
 
+class ListProviderDeploymentsRequestTypeDef(TypedDict):
+    TenantId: NotRequired[str]
+    MaxResults: NotRequired[int]
+    NextToken: NotRequired[str]
+
+class ProviderDeploymentSummaryTypeDef(TypedDict):
+    DeploymentId: str
+    DeploymentArn: str
+    TenantId: str
+    ProductId: str
+    CapabilityId: str
+    CapabilityVersion: str
+    DeploymentStatus: DeploymentStatusType
+    AutoDeploymentMode: AutoDeploymentModeType
+    CreatedAt: datetime
+    UpdatedAt: datetime
+    StartedAt: NotRequired[datetime]
+
+class ListProviderTenantsRequestTypeDef(TypedDict):
+    ProductId: NotRequired[str]
+    MaxResults: NotRequired[int]
+    NextToken: NotRequired[str]
+
+class ProviderTenantSummaryTypeDef(TypedDict):
+    TenantId: str
+    TenantArn: str
+    ProductId: str
+    TenantStatus: TenantStatusType
+    CreatedAt: datetime
+    UpdatedAt: datetime
+    TenantStatusReason: NotRequired[str]
+
 class ListSecurityControlDefinitionsRequestTypeDef(TypedDict):
     StandardsArn: NotRequired[str]
     NextToken: NotRequired[str]
@@ -4512,6 +4614,10 @@ class ServiceNowDetailTypeDef(TypedDict):
     SecretArn: str
     AuthStatus: ConnectorAuthStatusType
     InstanceName: NotRequired[str]
+
+class ProviderParameterTypeDef(TypedDict):
+    Key: str
+    Value: str
 
 class ServiceNowUpdateConfigurationTypeDef(TypedDict):
     SecretArn: NotRequired[str]
@@ -4711,6 +4817,10 @@ class StandardsManagedByTypeDef(TypedDict):
 class StandardsStatusReasonTypeDef(TypedDict):
     StatusReasonCode: StatusReasonCodeType
 
+class StartProviderDeploymentRequestTypeDef(TypedDict):
+    DeploymentId: str
+    ClientToken: NotRequired[str]
+
 class StatelessCustomPublishMetricActionDimensionTypeDef(TypedDict):
     Value: NotRequired[str]
 
@@ -4736,6 +4846,12 @@ class UpdateFindingAggregatorRequestTypeDef(TypedDict):
     FindingAggregatorArn: str
     RegionLinkingMode: str
     Regions: NotRequired[Sequence[str]]
+
+class UpdateProviderTenantRequestTypeDef(TypedDict):
+    TenantId: str
+    KmsEncryptionKeyId: NotRequired[str]
+    EncryptionKeyType: NotRequired[EncryptionKeyTypeType]
+    ClientToken: NotRequired[str]
 
 class UpdateSecurityHubConfigurationRequestTypeDef(TypedDict):
     AutoEnableControls: NotRequired[bool]
@@ -6759,6 +6875,20 @@ class DeleteInsightResponseTypeDef(TypedDict):
     InsightArn: str
     ResponseMetadata: ResponseMetadataTypeDef
 
+class DeleteProviderDeploymentResponseTypeDef(TypedDict):
+    DeploymentId: str
+    DeploymentArn: str
+    DeploymentStatus: DeploymentStatusType
+    DeploymentStatusReason: str
+    ResponseMetadata: ResponseMetadataTypeDef
+
+class DeleteProviderTenantResponseTypeDef(TypedDict):
+    TenantId: str
+    TenantArn: str
+    TenantStatus: TenantStatusType
+    TenantStatusReason: str
+    ResponseMetadata: ResponseMetadataTypeDef
+
 class DescribeActionTargetsResponseTypeDef(TypedDict):
     ActionTargets: list[ActionTargetTypeDef]
     ResponseMetadata: ResponseMetadataTypeDef
@@ -6840,6 +6970,11 @@ class ListOrganizationAdminAccountsResponseTypeDef(TypedDict):
 
 class ListTagsForResourceResponseTypeDef(TypedDict):
     Tags: dict[str, str]
+    ResponseMetadata: ResponseMetadataTypeDef
+
+class PutProviderParametersResponseTypeDef(TypedDict):
+    MessageId: str
+    Error: str
     ResponseMetadata: ResponseMetadataTypeDef
 
 class RegisterConnectorV2ResponseTypeDef(TypedDict):
@@ -7031,6 +7166,141 @@ class InviteMembersResponseTypeDef(TypedDict):
     UnprocessedAccounts: list[ResultTypeDef]
     ResponseMetadata: ResponseMetadataTypeDef
 
+class CreateProviderDeploymentResponseTypeDef(TypedDict):
+    DeploymentId: str
+    DeploymentArn: str
+    TenantId: str
+    ProductId: str
+    CapabilityId: str
+    CapabilityVersion: str
+    DeploymentTargets: DeploymentTargetsOutputTypeDef
+    TargetRegions: list[str]
+    DeploymentParameters: list[DeploymentParameterTypeDef]
+    AutoDeploymentMode: AutoDeploymentModeType
+    InvokerRoleArn: str
+    CrossAccountRoleArns: list[str]
+    DeploymentStatus: DeploymentStatusType
+    DeploymentStatusReason: str
+    DeploymentResourceArn: str
+    DeploymentRequestToken: str
+    StartedAt: datetime
+    CreatedAt: datetime
+    UpdatedAt: datetime
+    ResponseMetadata: ResponseMetadataTypeDef
+
+class GetProviderDeploymentResponseTypeDef(TypedDict):
+    DeploymentId: str
+    DeploymentArn: str
+    TenantId: str
+    ProductId: str
+    CapabilityId: str
+    CapabilityVersion: str
+    DeploymentTargets: DeploymentTargetsOutputTypeDef
+    TargetRegions: list[str]
+    DeploymentParameters: list[DeploymentParameterTypeDef]
+    AutoDeploymentMode: AutoDeploymentModeType
+    InvokerRoleArn: str
+    CrossAccountRoleArns: list[str]
+    DeploymentStatus: DeploymentStatusType
+    DeploymentStatusReason: str
+    DeploymentResourceArn: str
+    DeploymentRequestToken: str
+    StartedAt: datetime
+    CreatedAt: datetime
+    UpdatedAt: datetime
+    ResponseMetadata: ResponseMetadataTypeDef
+
+class StartProviderDeploymentResponseTypeDef(TypedDict):
+    DeploymentId: str
+    DeploymentArn: str
+    TenantId: str
+    ProductId: str
+    CapabilityId: str
+    CapabilityVersion: str
+    DeploymentTargets: DeploymentTargetsOutputTypeDef
+    TargetRegions: list[str]
+    DeploymentParameters: list[DeploymentParameterTypeDef]
+    AutoDeploymentMode: AutoDeploymentModeType
+    InvokerRoleArn: str
+    CrossAccountRoleArns: list[str]
+    DeploymentStatus: DeploymentStatusType
+    DeploymentStatusReason: str
+    DeploymentResourceArn: str
+    DeploymentRequestToken: str
+    StartedAt: datetime
+    CreatedAt: datetime
+    UpdatedAt: datetime
+    ResponseMetadata: ResponseMetadataTypeDef
+
+class UpdateProviderDeploymentResponseTypeDef(TypedDict):
+    DeploymentId: str
+    DeploymentArn: str
+    TenantId: str
+    ProductId: str
+    CapabilityId: str
+    CapabilityVersion: str
+    DeploymentTargets: DeploymentTargetsOutputTypeDef
+    TargetRegions: list[str]
+    DeploymentParameters: list[DeploymentParameterTypeDef]
+    AutoDeploymentMode: AutoDeploymentModeType
+    InvokerRoleArn: str
+    CrossAccountRoleArns: list[str]
+    DeploymentStatus: DeploymentStatusType
+    DeploymentStatusReason: str
+    DeploymentResourceArn: str
+    DeploymentRequestToken: str
+    StartedAt: datetime
+    CreatedAt: datetime
+    UpdatedAt: datetime
+    ResponseMetadata: ResponseMetadataTypeDef
+
+class CreateProviderTenantRequestTypeDef(TypedDict):
+    ProductId: str
+    TenantData: NotRequired[Sequence[TenantDataItemTypeDef]]
+    KmsEncryptionKeyId: NotRequired[str]
+    EncryptionKeyType: NotRequired[EncryptionKeyTypeType]
+    ClientToken: NotRequired[str]
+    Tags: NotRequired[Mapping[str, str]]
+
+class CreateProviderTenantResponseTypeDef(TypedDict):
+    TenantId: str
+    TenantArn: str
+    ProductId: str
+    TenantData: list[TenantDataItemTypeDef]
+    EncryptionKeyType: EncryptionKeyTypeType
+    KmsEncryptionKeyArn: str
+    TenantStatus: TenantStatusType
+    TenantStatusReason: str
+    CreatedAt: datetime
+    UpdatedAt: datetime
+    ResponseMetadata: ResponseMetadataTypeDef
+
+class GetProviderTenantResponseTypeDef(TypedDict):
+    TenantId: str
+    TenantArn: str
+    ProductId: str
+    TenantData: list[TenantDataItemTypeDef]
+    EncryptionKeyType: EncryptionKeyTypeType
+    KmsEncryptionKeyArn: str
+    TenantStatus: TenantStatusType
+    TenantStatusReason: str
+    CreatedAt: datetime
+    UpdatedAt: datetime
+    ResponseMetadata: ResponseMetadataTypeDef
+
+class UpdateProviderTenantResponseTypeDef(TypedDict):
+    TenantId: str
+    TenantArn: str
+    ProductId: str
+    TenantData: list[TenantDataItemTypeDef]
+    EncryptionKeyType: EncryptionKeyTypeType
+    KmsEncryptionKeyArn: str
+    TenantStatus: TenantStatusType
+    TenantStatusReason: str
+    CreatedAt: datetime
+    UpdatedAt: datetime
+    ResponseMetadata: ResponseMetadataTypeDef
+
 class CspmHealthCheckTypeDef(TypedDict):
     ConnectorStatus: CspmConnectorStatusType
     LastCheckedAt: datetime
@@ -7047,6 +7317,8 @@ class DateFilterTypeDef(TypedDict):
     Start: NotRequired[str]
     End: NotRequired[str]
     DateRange: NotRequired[DateRangeTypeDef]
+
+DeploymentTargetsUnionTypeDef = Union[DeploymentTargetsTypeDef, DeploymentTargetsOutputTypeDef]
 
 class DescribeActionTargetsRequestPaginateTypeDef(TypedDict):
     ActionTargetArns: NotRequired[Sequence[str]]
@@ -7119,6 +7391,14 @@ class ListMembersRequestPaginateTypeDef(TypedDict):
 
 class ListOrganizationAdminAccountsRequestPaginateTypeDef(TypedDict):
     Feature: NotRequired[SecurityHubFeatureType]
+    PaginationConfig: NotRequired[PaginatorConfigTypeDef]
+
+class ListProviderDeploymentsRequestPaginateTypeDef(TypedDict):
+    TenantId: NotRequired[str]
+    PaginationConfig: NotRequired[PaginatorConfigTypeDef]
+
+class ListProviderTenantsRequestPaginateTypeDef(TypedDict):
+    ProductId: NotRequired[str]
     PaginationConfig: NotRequired[PaginatorConfigTypeDef]
 
 class ListSecurityControlDefinitionsRequestPaginateTypeDef(TypedDict):
@@ -7332,6 +7612,16 @@ class ListExposuresByRemediationV2ResponseTypeDef(TypedDict):
     ResponseMetadata: ResponseMetadataTypeDef
     NextToken: NotRequired[str]
 
+class ListProviderDeploymentsResponseTypeDef(TypedDict):
+    ProviderDeployments: list[ProviderDeploymentSummaryTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    NextToken: NotRequired[str]
+
+class ListProviderTenantsResponseTypeDef(TypedDict):
+    ProviderTenants: list[ProviderTenantSummaryTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    NextToken: NotRequired[str]
+
 class ListStandardsControlAssociationsResponseTypeDef(TypedDict):
     StandardsControlAssociationSummaries: list[StandardsControlAssociationSummaryTypeDef]
     ResponseMetadata: ResponseMetadataTypeDef
@@ -7382,6 +7672,14 @@ class ParameterConfigurationOutputTypeDef(TypedDict):
     Value: NotRequired[ParameterValueOutputTypeDef]
 
 ParameterValueUnionTypeDef = Union[ParameterValueTypeDef, ParameterValueOutputTypeDef]
+
+class PutProviderParametersRequestTypeDef(TypedDict):
+    MessageId: str
+    CustomerAccountId: str
+    ProvisioningStatus: ProvisioningStatusType
+    FailedReason: NotRequired[str]
+    ProviderParameters: NotRequired[Sequence[ProviderParameterTypeDef]]
+    ClientToken: NotRequired[str]
 
 class RecommendationStepTypeDef(TypedDict):
     UnusedPermissions: NotRequired[UnusedPermissionsRecommendationStepTypeDef]
@@ -9198,6 +9496,28 @@ class OcsfDateFilterTypeDef(TypedDict):
 class ResourcesDateFilterTypeDef(TypedDict):
     FieldName: NotRequired[ResourcesDateFieldType]
     Filter: NotRequired[DateFilterTypeDef]
+
+class CreateProviderDeploymentRequestTypeDef(TypedDict):
+    TenantId: str
+    CapabilityId: str
+    DeploymentTargets: DeploymentTargetsUnionTypeDef
+    TargetRegions: Sequence[str]
+    InvokerRoleArn: str
+    DeploymentParameters: NotRequired[Sequence[DeploymentParameterTypeDef]]
+    AutoDeploymentMode: NotRequired[AutoDeploymentModeType]
+    CrossAccountRoleArns: NotRequired[Sequence[str]]
+    ClientToken: NotRequired[str]
+    Tags: NotRequired[Mapping[str, str]]
+
+class UpdateProviderDeploymentRequestTypeDef(TypedDict):
+    DeploymentId: str
+    DeploymentTargets: NotRequired[DeploymentTargetsUnionTypeDef]
+    TargetRegions: NotRequired[Sequence[str]]
+    DeploymentParameters: NotRequired[Sequence[DeploymentParameterTypeDef]]
+    AutoDeploymentMode: NotRequired[AutoDeploymentModeType]
+    InvokerRoleArn: NotRequired[str]
+    CrossAccountRoleArns: NotRequired[Sequence[str]]
+    ClientToken: NotRequired[str]
 
 class ExportSummaryTypeDef(TypedDict):
     ExportJobId: str

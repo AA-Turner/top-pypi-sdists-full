@@ -48,7 +48,7 @@ impl CompiledConfig {
                 config,
                 self.resolved_tools.tool_group_inventory_prompt_section(),
             ))),
-            prompt_message(""),
+            prompt_message(config.settings.prompts.compaction.in_context.as_deref(), ""),
         ];
         if estimate_model_input_tokens(
             &messages,

@@ -30,6 +30,11 @@ class User(UniversalBaseModel):
     The ID of the user.
     """
 
+    is_bot: bool = pydantic.Field()
+    """
+    Whether the user is a non-human bot, AI support agent, or API account rather than a human teammate.
+    """
+
     is_deactivated: bool = pydantic.Field()
     """
     Whether the user is deactivated.

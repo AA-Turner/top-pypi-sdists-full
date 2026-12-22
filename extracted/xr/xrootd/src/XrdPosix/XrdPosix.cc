@@ -111,6 +111,30 @@ static inline void fseteof(FILE *fp)
 /******************************************************************************/
 /*                       X r d R e s o l v e L i n k                          */
 /******************************************************************************/
+// A root:// URL names a remote file as it is written
+static bool XrdIsURL(const char *path)
+{
+  return path && *path && XrootPath.URL(path, 0, 0) == path;
+}
+
+// The path to map to a server: a root:// URL as it is, which URL() returns
+// as it is, at any length, and else the resolution of the path
+static const char *XrdToMap(const char *path, const char *unref)
+{
+  return (XrdIsURL(path) ? path : unref);
+}
+
+// A resolution which does not fit the buffers, as of a path in a deep
+// directory, is not cut, as the cut path would name another file. The path
+// is then local: the caller hands its own path to the system, which resolves
+// it as it can. "." maps to no virtual mount point, as they are absolute, nor
+// to a URL.
+static ssize_t XrdResolveLocal(char *resolved, size_t rsize)
+{
+  strlcpy(resolved, ".", rsize);
+  return 1;
+}
+
 static ssize_t XrdResolveLink(const char *path, char *resolved, size_t rsize)
 {
   // Make sure a path was passed
@@ -120,22 +144,43 @@ static ssize_t XrdResolveLink(const char *path, char *resolved, size_t rsize)
     return -1;
   }
 
+  // An empty path names no file, as for the system
+  //
+  if (!*path) {
+    errno = ENOENT;
+    return -1;
+  }
+
+  // A root:// URL is not resolved: the caller maps the URL itself, see
+  // XrdToMap, which no buffer here limits. "." maps to nothing.
+  //
+  if (XrdIsURL(path)) return XrdResolveLocal(resolved, rsize);
+
+  // A path which does not fit filename is local, see XrdResolveLocal
+  //
   char unref[2049], filename[2049];
   char *result = realpath(path, nullptr);
 
   if (result) {
-    strlcpy(filename, result, sizeof(filename));
+    size_t rlen = strlcpy(filename, result, sizeof(filename));
     free(result);
+    if (rlen >= sizeof(filename)) return XrdResolveLocal(resolved, rsize);
   } else {
     bzero(filename, sizeof(filename));
     bzero(unref, sizeof(unref));
 
-    strlcpy(filename, path, sizeof(filename));
+    if (strlcpy(filename, path, sizeof(filename)) >= sizeof(filename))
+      return XrdResolveLocal(resolved, rsize);
 
-    // if it is a link, follow it until the end
+    // if it is a link, follow it until the end. readlink() adds no NUL: the
+    // last byte of unref stays 0. A target which fills the rest may be cut,
+    // and thus name another file: it is not followed, but local.
     int i = 0;
+    ssize_t n;
     errno = 0;
-    while (readlink(filename, unref, sizeof(unref)) > 0 && ++i < 10) {
+    while ((n = readlink(filename, unref, sizeof(unref) - 1)) > 0 && ++i < 10) {
+      if (n >= (ssize_t)sizeof(unref) - 1)
+        return XrdResolveLocal(resolved, rsize);
       strlcpy(filename, unref, sizeof(filename));
       bzero(unref, sizeof(unref)); // reset unref buffer
     }
@@ -149,12 +194,134 @@ static ssize_t XrdResolveLink(const char *path, char *resolved, size_t rsize)
       return -1;
   }
   size_t len = strlen(filename);
-  if (len > rsize) {
-    errno = ENAMETOOLONG;
-    return -1;
-  }
+  if (len >= rsize) return XrdResolveLocal(resolved, rsize);
   strlcpy(resolved, filename, rsize);
   return len;
+}
+
+/******************************************************************************/
+/*                         X r d L o c a l S t a t                            */
+/******************************************************************************/
+// stat(2) or lstat(2) of a local path through the C library, as the preload
+// library calls it for its other local paths. A raw system call, as SYS_lstat,
+// fills the struct stat of the kernel, which differs from the one of the C
+// library on 32-bit Linux and on macOS, and aarch64 has no SYS_lstat. On Linux,
+// XrdPosix is built with 64-bit offsets: its struct stat is struct stat64.
+static int XrdLocalStat(const char *path, struct stat *buf, bool follow)
+{
+#if defined(__linux__) && defined(_STAT_VER)
+  return (follow ? Xunix.Stat64(_STAT_VER, path, (struct stat64 *)buf)
+                 : Xunix.Lstat64(_STAT_VER, path, (struct stat64 *)buf));
+#elif defined(__linux__)
+  return (follow ? Xunix.Stat64(path, (struct stat64 *)buf)
+                 : Xunix.Lstat64(path, (struct stat64 *)buf));
+#else
+  return (follow ? Xunix.Stat(path, buf) : Xunix.Lstat(path, buf));
+#endif
+}
+
+/******************************************************************************/
+/*                          X r d N o F o l l o w                             */
+/******************************************************************************/
+// unlink(2) and lgetxattr(2) act on the final component of a path itself,
+// while XrdResolveLink follows a link there. These checks keep such a path
+// local, so that the system acts on it, whatever the target of the link is,
+// e.g. a root:// URL or a path below a virtual mount point.
+
+// The final component is a local link: readlink(2) does not follow it
+static bool XrdIsLocalLink(const char *path, int dirfd = AT_FDCWD)
+{
+  char c;
+  return !XrdIsURL(path) && readlinkat(dirfd, path, &c, 1) >= 0;
+}
+
+// open(2) with O_NOFOLLOW, or with O_CREAT and O_EXCL, does not follow a link
+// in the final component either: the system refuses it
+static bool XrdOpenNoFollow(int oflag)
+{
+  return (oflag & O_NOFOLLOW) || (oflag & (O_CREAT|O_EXCL)) == (O_CREAT|O_EXCL);
+}
+
+// For the *at() calls: a relative path below a directory descriptor other than
+// the current directory is local. XrdPosix maps no directory descriptor to a
+// virtual mount point, and the path resolved below the current directory names
+// another file, which may be one of the server.
+static bool XrdBelowDirfd(int dirfd, const char *path)
+{
+  return dirfd != AT_FDCWD && path && *path != '/' && !XrdIsURL(path);
+}
+
+// open(2) takes a mode with O_CREAT, and with O_TMPFILE where it exists, as
+// __OPEN_NEEDS_MODE of glibc says
+static bool XrdOpenNeedsMode(int oflag)
+{
+#ifdef O_TMPFILE
+  if ((oflag & O_TMPFILE) == O_TMPFILE) return true;
+#endif
+  return (oflag & O_CREAT) != 0;
+}
+
+// XrdResolveLink for these calls, which never follows the final component:
+// a link there, also one which appeared after the check of XrdIsLocalLink,
+// is never followed to a remote target. A final component which is a local
+// link is local, the link itself, as XrdIsLocalLink says: this check decides,
+// so that the caller hands also such a late link to the system. A final
+// component which exists otherwise is appended to the resolution of its
+// parent. The path is taken as it is
+// written, as XrdResolveLink does then, when the final component does not
+// exist, or when realpath() fails for the parent, as for "." when getcwd()
+// fails. A final "", "." or "..", which is no link, is resolved by
+// XrdResolveLink.
+static ssize_t XrdResolveParent(const char *path, char *resolved, size_t rsize)
+{
+  if (!path || !*path || XrdIsURL(path))
+    return XrdResolveLink(path, resolved, rsize);
+  const char *slash = strrchr(path, '/');
+  const char *base = (slash ? slash + 1 : path);
+  if (!*base || !strcmp(base, ".") || !strcmp(base, ".."))
+    return XrdResolveLink(path, resolved, rsize);
+
+  char c;
+  char *rdir = nullptr;
+  if (readlink(path, &c, 1) >= 0) return XrdResolveLocal(resolved, rsize);
+  if (errno == EINVAL) {
+    char dir[2049];
+    size_t dlen = (!slash ? 0 : slash == path ? 1 : (size_t)(slash - path));
+    if (dlen >= sizeof(dir)) return XrdResolveLocal(resolved, rsize);
+    if (dlen) memcpy(dir, path, dlen);
+       else dir[dlen++] = '.';
+    dir[dlen] = 0;
+    rdir = realpath(dir, nullptr);
+  } else {
+    if (errno == ENAMETOOLONG) return XrdResolveLocal(resolved, rsize);
+    if (errno != ENOENT) return -1;
+  }
+
+  if (!rdir) {
+    if (strlcpy(resolved, path, rsize) >= rsize)
+      return XrdResolveLocal(resolved, rsize);
+    return strlen(resolved);
+  }
+  int n = snprintf(resolved, rsize, "%s%s%s", rdir,
+                   (strcmp(rdir, "/") ? "/" : ""), base);
+  free(rdir);
+  if (n < 0 || (size_t)n >= rsize) return XrdResolveLocal(resolved, rsize);
+  return n;
+}
+
+// A path which ends with "/", "/." or "/.." names a directory, which unlink(2)
+// never removes: the system refuses it, also for "link/", whose final link it
+// would otherwise follow. Below a virtual mount point, the path ends before
+// its first '?', as URL() passes the rest to the server as the query.
+static bool XrdNamesDir(const char *path)
+{
+  if (XrdIsURL(path)) return false;
+  size_t n = (XrootPath.URL(path, 0, 0) ? strcspn(path, "?") : strlen(path));
+  if (n && path[n-1] == '/') return true;
+  size_t b = n;
+  while (b && path[b-1] != '/') b--;
+  return (n - b == 1 && path[b] == '.')
+      || (n - b == 2 && path[b] == '.' && path[b+1] == '.');
 }
 
 /******************************************************************************/
@@ -171,7 +338,7 @@ int XrdPosix_Access(const char *path, int amode)
    if (res > 0) {
      // Return the results of a mkdir of a Unix file system
      //
-     if (!(myPath = XrootPath.URL(unref, buff, sizeof(buff))))
+     if (!(myPath = XrootPath.URL(XrdToMap(path, unref), buff, sizeof(buff))))
        return Xunix.Access( path, amode);
 
      // Return the results of our version of access()
@@ -197,7 +364,7 @@ int XrdPosix_Acl(const char *path, int cmd, int nentries, void *aclbufp)
 
   ssize_t res=XrdResolveLink(path, unref, sizeof(unref));
   if (res < 0) return res;
-  return (XrootPath.URL(unref, 0, 0)
+  return (XrootPath.URL(XrdToMap(path, unref), 0, 0)
 	  ? Xunix.Acl("/tmp", cmd,nentries,aclbufp)
 	  : Xunix.Acl(path,   cmd,nentries,aclbufp));
 }
@@ -376,7 +543,7 @@ FILE *XrdPosix_Fopen(const char *path, const char *mode)
 
 // Transfer to unix if this is not our path
 //
-   if (!(myPath = XrootPath.URL(unref, buff, sizeof(buff))))
+   if (!(myPath = XrootPath.URL(XrdToMap(path, unref), buff, sizeof(buff))))
       return Xunix.Fopen64(path, mode);
 
 // Translate the mode flags
@@ -517,19 +684,24 @@ extern "C"
     char buff[2048];
     char unref[2049];
 
-    if (!(flags & AT_SYMLINK_NOFOLLOW)) {
-      // We need to follow until path is no longer a link
+    // Without AT_SYMLINK_NOFOLLOW, follow until path is no longer a link.
+    // With it, map the path as it is: a copy could cut it. A local link is
+    // then the link itself, as for unlink: the system reports it.
+    const char *upath = path;
+    bool local = XrdBelowDirfd(dirfd, path);
+    if (!local && !(flags & AT_SYMLINK_NOFOLLOW)) {
       ssize_t res = XrdResolveLink(path, unref, sizeof(unref));
       if (res < 0) return res;
-      // links are pointing to file unref now which is not a link
-    } else {
-      strncpy(unref, path, 2048);
-    }
-    if (char *myPath = XrootPath.URL(unref, buff, sizeof(buff))) {
+      upath = XrdToMap(path, unref);
+    } else if (!local) local = XrdIsLocalLink(path, dirfd);
+    if (char *myPath = (local ? 0 : XrootPath.URL(upath, buff, sizeof(buff)))) {
       int ret = Xroot.Stat(myPath,  (struct stat *)buf);
       return (ret);
     } else {
-      // not a root file
+      // not a root file: through the C library where it can, see XrdLocalStat
+      if ((dirfd == AT_FDCWD || *path == '/')
+      &&  !(flags & ~AT_SYMLINK_NOFOLLOW))
+        return XrdLocalStat(path, buf, !(flags & AT_SYMLINK_NOFOLLOW));
 #ifdef SYS_newfstatat
       return syscall(SYS_newfstatat, dirfd, path, buf, flags);
 #else
@@ -652,7 +824,7 @@ ssize_t XrdPosix_Getxattr (const char *path, const char *name, void *value, size
 
    ssize_t res=XrdResolveLink(path, unref, sizeof(unref));
    if (res < 0) return res;
-   if (!(myPath = XrootPath.URL(unref, buff, sizeof(buff))))
+   if (!(myPath = XrootPath.URL(XrdToMap(path, unref), buff, sizeof(buff))))
       return Xunix.Getxattr(path, name, value, size);
 
    return Xroot.Getxattr(myPath, name, value, size);
@@ -671,10 +843,14 @@ ssize_t XrdPosix_Lgetxattr (const char *path, const char *name, void *value, siz
 {
   char unref[2049];
 
-  ssize_t res=XrdResolveLink(path, unref, sizeof(unref));
+  // The attributes of a local link are those of the link itself
+  if (path && XrdIsLocalLink(path))
+    return Xunix.Lgetxattr(path, name, value, size);
+
+  ssize_t res=XrdResolveParent(path, unref, sizeof(unref));
   if (res < 0) return res;
 
-  if (XrootPath.URL(unref, 0, 0)) {errno = ENOTSUP; return -1;}
+  if (XrootPath.URL(XrdToMap(path, unref), 0, 0)) {errno = ENOTSUP; return -1;}
   return Xunix.Lgetxattr(path, name, value, size);
 }
 }
@@ -710,18 +886,14 @@ int XrdPosix_Lstat(const char *path, struct stat *buf)
 //
   if (!path) {errno = EFAULT; return -1;}
 
+// A local link is the link itself, as for unlink: the system reports it.
 // Return the results of an open of a Unix file
 //
-  myPath = XrootPath.URL(path, buff, sizeof(buff));
+  myPath = (XrdIsLocalLink(path) ? 0 : XrootPath.URL(path, buff, sizeof(buff)));
   if (myPath){
     return Xroot.Stat(myPath, buf);
   } else {
-#ifdef SYS_lstat
-    return syscall(SYS_lstat, path, buf);
-#else
-    errno = ENOSYS;
-    return -1;
-#endif
+    return XrdLocalStat(path, buf, false);
   }
 }
 }
@@ -737,12 +909,17 @@ int XrdPosix_Mkdir(const char *path, mode_t mode)
    char *myPath, buff[2048];
    char unref[2049];
 
-   ssize_t res=XrdResolveLink(path, unref, sizeof(unref));
+// Mkdir does not follow a link in the final component: the system refuses a
+// local link there with EEXIST, whatever its target
+//
+   if (path && XrdIsLocalLink(path)) return Xunix.Mkdir(path, mode);
+
+   ssize_t res=XrdResolveParent(path, unref, sizeof(unref));
    if (res < 0) return res;
 
 // Return the results of a mkdir of a Unix file system
 //
-   if (!(myPath = XrootPath.URL(unref, buff, sizeof(buff))))
+   if (!(myPath = XrootPath.URL(XrdToMap(path, unref), buff, sizeof(buff))))
       return Xunix.Mkdir(path, mode);
 
 // Return the results of an mkdir of an xrootd file system
@@ -763,16 +940,29 @@ int XrdPosix_Open(const char *path, int oflag, ...)
    char unref[2049];
    va_list ap;
    int mode;
-   ssize_t res=XrdResolveLink(path, unref, sizeof(unref));
-   if (res < 0) return res;
-   // Return the results of an open of a Unix file
+
+   // O_NOFOLLOW, and O_CREAT with O_EXCL, never follow a link in the final
+   // component: the system refuses a local link there, whatever its target
    //
-   if (!(myPath = XrootPath.URL(unref, buff, sizeof(buff))))
-     {if (!(oflag & O_CREAT)) return Xunix.Open64(unref, oflag);
+   myPath = 0;
+   if (!(path && XrdOpenNoFollow(oflag) && XrdIsLocalLink(path)))
+     {ssize_t res = (XrdOpenNoFollow(oflag)
+                     ? XrdResolveParent(path, unref, sizeof(unref))
+                     : XrdResolveLink(path, unref, sizeof(unref)));
+      if (res < 0) return res;
+      myPath = XrootPath.URL(XrdToMap(path, unref), buff, sizeof(buff));
+     }
+
+   // Return the results of an open of a Unix file. The system opens the path
+   // itself, not its resolution, so that it applies O_NOFOLLOW and O_EXCL to
+   // a link which appeared since the check above.
+   //
+   if (!myPath)
+     {if (!XrdOpenNeedsMode(oflag)) return Xunix.Open64(path, oflag);
        va_start(ap, oflag);
        mode = va_arg(ap, int);
        va_end(ap);
-       return Xunix.Open64(unref, oflag, (mode_t)mode);
+       return Xunix.Open64(path, oflag, (mode_t)mode);
      }
 
    // Return the results of an open of an xrootd file
@@ -797,12 +987,23 @@ int XrdPosix_Openat(int dirfd, const char *path, int flag, ...)
   char unref[2049];
   va_list ap;
   int mode;
-  ssize_t res=XrdResolveLink(path, unref, sizeof(unref));
-  if (res < 0) return res;
 
-  if (!(myPath = XrootPath.URL(unref, buff, sizeof(buff)))){
+  // O_NOFOLLOW, and O_CREAT with O_EXCL, never follow a link in the final
+  // component: the system refuses a local link there, whatever its target
+  //
+  myPath = 0;
+  if (!XrdBelowDirfd(dirfd, path)
+  &&  !(path && XrdOpenNoFollow(flag) && XrdIsLocalLink(path, dirfd))) {
+    ssize_t res = (XrdOpenNoFollow(flag)
+                   ? XrdResolveParent(path, unref, sizeof(unref))
+                   : XrdResolveLink(path, unref, sizeof(unref)));
+    if (res < 0) return res;
+    myPath = XrootPath.URL(XrdToMap(path, unref), buff, sizeof(buff));
+  }
+
+  if (!myPath){
     mode_t mode = 0;
-    if (flag & (O_CREAT)) {
+    if (XrdOpenNeedsMode(flag)) {
       va_start(ap, flag);
       mode = va_arg(ap, int);
       va_end(ap);
@@ -841,7 +1042,7 @@ DIR* XrdPosix_Opendir(const char *path)
 
 // Unix opendir
 //
-   if (!(myPath = XrootPath.URL(unref, buff, sizeof(buff))))
+   if (!(myPath = XrootPath.URL(XrdToMap(path, unref), buff, sizeof(buff))))
       return Xunix.Opendir(path);
 
 // Xrootd opendir
@@ -865,8 +1066,9 @@ long XrdPosix_Pathconf(const char *path, int name)
   ssize_t res=XrdResolveLink(path, unref, sizeof(unref));
   if (res < 0) return res;
 
-  return (XrootPath.URL(unref, 0, 0) ? Xunix.Pathconf("/tmp", name)
-	                              : Xunix.Pathconf(unref,   name));
+  return (XrootPath.URL(XrdToMap(path, unref), 0, 0)
+                                  ? Xunix.Pathconf("/tmp", name)
+	                              : Xunix.Pathconf(path,    name));
 }
 }
 
@@ -1084,17 +1286,13 @@ int XrdPosix_Stat(const char *path, struct stat *buf)
    if (res < 0) return res;
 
    // links are pointing to file unref now which is not a link
-   if (char *myPath = XrootPath.URL(unref, buff, sizeof(buff))) {
+   if (char *myPath = XrootPath.URL(XrdToMap(path, unref), buff,
+                                    sizeof(buff))) {
      int ret = Xroot.Stat(myPath, buf);
      return (ret);
    } else {
      // not a root file
-#ifdef SYS_stat
-     return syscall(SYS_stat, path, buf);
-#else
-     errno = ENOSYS;
-     return -1;
-#endif
+     return XrdLocalStat(path, buf, true);
    }
 }
 }
@@ -1108,14 +1306,17 @@ int XrdPosix_Statx(int dirfd, const char *path, int flags,
     char buff[2048];
     char unref[2049];
 
-    if (!(flags & AT_SYMLINK_NOFOLLOW)) {
-      // We need to follow until path is no longer a link
+    // Without AT_SYMLINK_NOFOLLOW, follow until path is no longer a link.
+    // With it, map the path as it is: a copy could cut it. A local link is
+    // then the link itself, as for unlink: the system reports it.
+    const char *upath = path;
+    bool local = XrdBelowDirfd(dirfd, path);
+    if (!local && !(flags & AT_SYMLINK_NOFOLLOW)) {
       ssize_t res = XrdResolveLink(path, unref, sizeof(unref));
       if (res < 0) return res;
-    } else {
-      strncpy(unref, path, 2048);
-    }
-    if (char *myPath = XrootPath.URL(unref, buff, sizeof(buff))) {
+      upath = XrdToMap(path, unref);
+    } else if (!local) local = XrdIsLocalLink(path, dirfd);
+    if (char *myPath = (local ? 0 : XrootPath.URL(upath, buff, sizeof(buff)))) {
       struct stat st{};
       if (int ret = XrdPosix_Stat(myPath, &st))
         return ret;
@@ -1154,7 +1355,7 @@ int XrdPosix_Statfs(const char *path, struct statfs *buf)
 
 // Return the results of an open of a Unix file
 //
-   return ((myPath = XrootPath.URL(unref, buff, sizeof(buff)))
+   return ((myPath = XrootPath.URL(XrdToMap(path, unref), buff, sizeof(buff)))
           ? Xroot.Statfs(myPath, buf)
           : Xunix.Statfs64(path, (struct statfs64 *)buf));
 }
@@ -1176,7 +1377,7 @@ int XrdPosix_Statvfs(const char *path, struct statvfs *buf)
 
 // Return the results of an open of a Unix file
 //
-   return ((myPath = XrootPath.URL(unref, buff, sizeof(buff)))
+   return ((myPath = XrootPath.URL(XrdToMap(path, unref), buff, sizeof(buff)))
           ? Xroot.Statvfs(myPath, buf)
           : Xunix.Statvfs64(path, (struct statvfs64 *)buf));
 }
@@ -1214,7 +1415,7 @@ int XrdPosix_Truncate(const char *path, off_t offset)
 
 // Return the results of a truncate of a Unix file system
 //
-   if (!(myPath = XrootPath.URL(unref, buff, sizeof(buff))))
+   if (!(myPath = XrootPath.URL(XrdToMap(path, unref), buff, sizeof(buff))))
       return Xunix.Truncate64(path, offset);
 
 // Return the results of an truncate of an xrootd file system
@@ -1234,12 +1435,23 @@ int XrdPosix_Unlink(const char *path)
    char *myPath, buff[2048];
    char unref[2049];
 
-   ssize_t res=XrdResolveLink(path, unref, sizeof(unref));
+// Unlink removes a link itself, never its target: the system removes a local
+// link, and refuses a path which names a directory. Below a virtual mount
+// point, such a path names a directory only up to its query, while for the
+// system the query is part of the name: it is refused here.
+//
+   if (path && XrdIsLocalLink(path)) return Xunix.Unlink(path);
+   if (path && XrdNamesDir(path)) {
+      if (XrootPath.URL(path, 0, 0)) {errno = EISDIR; return -1;}
+      return Xunix.Unlink(path);
+   }
+
+   ssize_t res=XrdResolveParent(path, unref, sizeof(unref));
    if (res < 0) return res;
 
 // Return the result of a unlink of a Unix file
 //
-   if (!(myPath = XrootPath.URL(unref, buff, sizeof(buff))))
+   if (!(myPath = XrootPath.URL(XrdToMap(path, unref), buff, sizeof(buff))))
       return Xunix.Unlink(path);
 
 // Return the results of an unlink of an xrootd file

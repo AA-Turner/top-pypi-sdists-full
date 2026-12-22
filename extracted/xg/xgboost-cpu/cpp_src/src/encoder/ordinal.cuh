@@ -1,5 +1,5 @@
 /**
- * Copyright 2025, XGBoost contributors
+ * Copyright 2025-2026, XGBoost contributors
  */
 #pragma once
 
@@ -8,17 +8,17 @@
 #include <thrust/device_vector.h>                // for device_vector
 #include <thrust/find.h>                         // for find_if
 #include <thrust/for_each.h>                     // for for_each_n
-#include <thrust/iterator/counting_iterator.h>   // for make_counting_iterator
 #include <thrust/iterator/transform_iterator.h>  // for make_transform_iterator
 #include <thrust/sort.h>                         // for sort
 
 #include <cstddef>           // for size_t
-#include <cstdint>           // for int32_t, int8_t
+#include <cstdint>           // for int32_t
 #include <cuda/functional>   // for proclaim_return_type
 #include <cuda/std/utility>  // for make_pair, pair
 #include <cuda/std/variant>  // for get
 #include <sstream>           // for stringstream
 
+#include "../common/cuda_compat.cuh"  // for CUDA compatibility
 #include "../common/device_helpers.cuh"
 #include "ordinal.h"
 #include "types.h"  // for Overloaded
@@ -37,37 +37,17 @@ struct SegmentedSearchSortedStrOp {
     auto needles = cuda::std::get<CatStrArrayView>(needles_v.columns[f_idx]);
     // Get the search key
     auto idx = i - needles_v.feature_segments[f_idx];  // index local to the feature
-    auto begin = needles.offsets[idx];
-    auto end = needles.offsets[idx + 1];
-    auto needle = needles.values.subspan(begin, end - begin);
+    auto needle = needles[idx];
 
     // Search the key from the training set
-    auto it = thrust::make_counting_iterator(0);
+    auto it = dh::make_counting_iterator(0);
     auto f_sorted_idx = ref_sorted_idx.subspan(
         haystack_v.feature_segments[f_idx],
         haystack_v.feature_segments[f_idx + 1] - haystack_v.feature_segments[f_idx]);
     auto end_it = it + f_sorted_idx.size();
     auto ret_it = thrust::lower_bound(thrust::seq, it, end_it, SearchKey(), [&](auto l, auto r) {
-      Span<std::int8_t const> l_str;
-      if (l == SearchKey()) {
-        l_str = needle;
-      } else {
-        auto l_idx = f_sorted_idx[l];
-        auto l_beg = haystack.offsets[l_idx];
-        auto l_end = haystack.offsets[l_idx + 1];
-        l_str = haystack.values.subspan(l_beg, l_end - l_beg);
-      }
-
-      Span<std::int8_t const> r_str;
-      if (r == SearchKey()) {
-        r_str = needle;
-      } else {
-        auto r_idx = f_sorted_idx[r];
-        auto r_beg = haystack.offsets[r_idx];
-        auto r_end = haystack.offsets[r_idx + 1];
-        r_str = haystack.values.subspan(r_beg, r_end - r_beg);
-      }
-
+      auto l_str = l == SearchKey() ? needle : haystack[f_sorted_idx[l]];
+      auto r_str = r == SearchKey() ? needle : haystack[f_sorted_idx[r]];
       return l_str < r_str;
     });
     if (ret_it == it + f_sorted_idx.size()) {
@@ -75,10 +55,7 @@ struct SegmentedSearchSortedStrOp {
     }
     // Handle OOV category
     auto sorted_idx = *ret_it;
-    auto candidate_idx = f_sorted_idx[sorted_idx];
-    auto candidate_beg = haystack.offsets[candidate_idx];
-    auto candidate_end = haystack.offsets[candidate_idx + 1];
-    auto candidate = haystack.values.subspan(candidate_beg, candidate_end - candidate_beg);
+    auto candidate = haystack[f_sorted_idx[sorted_idx]];
     return candidate == needle ? sorted_idx : detail::NotFound();
   }
 };
@@ -98,7 +75,7 @@ struct SegmentedSearchSortedNumOp {
     auto idx = i - needles_v.feature_segments[f_idx];  // index local to the feature
     auto needle = needles[idx];
     // Search the key from the training set
-    auto it = thrust::make_counting_iterator(0);
+    auto it = dh::make_counting_iterator(0);
     auto f_sorted_idx = ref_sorted_idx.subspan(
         haystack_v.feature_segments[f_idx],
         haystack_v.feature_segments[f_idx + 1] - haystack_v.feature_segments[f_idx]);
@@ -119,7 +96,7 @@ struct SegmentedSearchSortedNumOp {
 
 template <typename ThrustExec, typename U, typename V>
 void SegmentedIota(ThrustExec const& policy, Span<U> d_offset_ptr, Span<V> out_sequence) {
-  thrust::for_each_n(policy, thrust::make_counting_iterator(0ul), out_sequence.size(),
+  thrust::for_each_n(policy, dh::make_counting_iterator(0ul), out_sequence.size(),
                      [out_sequence, d_offset_ptr] __device__(std::size_t idx) {
                        auto group = dh::SegmentId(d_offset_ptr, idx);
                        out_sequence[idx] = idx - d_offset_ptr[group];
@@ -168,7 +145,7 @@ void SortNames(ExecPolicy const& policy, DeviceColumnsView orig_enc,
   using Alloc = typename ExecPolicy::template ThrustAllocator<Pair>;
   thrust::device_vector<Pair, Alloc> keys(n_total_cats);
   auto key_it = thrust::make_transform_iterator(
-      thrust::make_counting_iterator(0),
+      dh::make_counting_iterator(0),
       cuda::proclaim_return_type<Pair>([=] __device__(std::int32_t i) {
         auto seg = dh::SegmentId(orig_enc.feature_segments, i);
         auto idx = d_sorted_idx[i];
@@ -180,21 +157,13 @@ void SortNames(ExecPolicy const& policy, DeviceColumnsView orig_enc,
                cuda::proclaim_return_type<bool>([=] __device__(Pair const& l, Pair const& r) {
                  if (l.first == r.first) {  // same feature
                    auto const& col = orig_enc.columns[l.first];
-                   return cuda::std::visit(
-                       Overloaded{[&l, &r](CatStrArrayView const& str) -> bool {
-                                    auto l_beg = str.offsets[l.second];
-                                    auto l_end = str.offsets[l.second + 1];
-                                    auto l_str = str.values.subspan(l_beg, l_end - l_beg);
-
-                                    auto r_beg = str.offsets[r.second];
-                                    auto r_end = str.offsets[r.second + 1];
-                                    auto r_str = str.values.subspan(r_beg, r_end - r_beg);
-                                    return l_str < r_str;
-                                  },
-                                  [&](auto&& values) {
-                                    return values[l.second] < values[r.second];
-                                  }},
-                       col);
+                   return cuda::std::visit(Overloaded{[&l, &r](CatStrArrayView const& str) -> bool {
+                                                        return str[l.second] < str[r.second];
+                                                      },
+                                                      [&](auto&& values) {
+                                                        return values[l.second] < values[r.second];
+                                                      }},
+                                           col);
                  }
                  return l.first < r.first;
                }));
@@ -202,7 +171,7 @@ void SortNames(ExecPolicy const& policy, DeviceColumnsView orig_enc,
   // Extract the sorted index out from sorted keys.
   auto s_keys = dh::ToSpan(keys);
   auto it = thrust::make_transform_iterator(
-      thrust::make_counting_iterator(0),
+      dh::make_counting_iterator(0),
       cuda::proclaim_return_type<decltype(Pair{}.second)>(
           [=] __device__(std::int32_t i) { return s_keys[i].second; }));
   thrust::copy(exec, it, it + sorted_idx.size(), dh::tbegin(sorted_idx));
@@ -231,7 +200,7 @@ void Recode(ExecPolicy const& policy, DeviceColumnsView orig_enc,
    * Check consistency.
    */
   auto check_it = thrust::make_transform_iterator(
-      thrust::make_counting_iterator(0ul), [=] XGBOOST_DEVICE(std::size_t i) -> bool {
+      dh::make_counting_iterator(0ul), [=] XGBOOST_DEVICE(std::size_t i) -> bool {
         auto const& l_f = orig_enc.columns[i];
         auto const& r_f = new_enc.columns[i];
         if (l_f.index() != r_f.index()) {
@@ -255,8 +224,7 @@ void Recode(ExecPolicy const& policy, DeviceColumnsView orig_enc,
    * search the index for the new encoding
    */
   thrust::for_each_n(
-      exec, thrust::make_counting_iterator(0), new_enc.n_total_cats,
-      [=] __device__(std::int32_t i) {
+      exec, dh::make_counting_iterator(0), new_enc.n_total_cats, [=] __device__(std::int32_t i) {
         auto f_idx = dh::SegmentId(new_enc.feature_segments, i);
         std::int32_t searched_idx{detail::NotFound()};
         auto const& col = orig_enc.columns[f_idx];

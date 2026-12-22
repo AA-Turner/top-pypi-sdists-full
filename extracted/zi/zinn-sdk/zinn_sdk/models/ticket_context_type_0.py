@@ -35,6 +35,9 @@ class TicketContextType0:
             invoice_number (str | Unset):
             migration_id (str | Unset): The site migration a migration ticket is about, as picked.
             migration_name (str | Unset):
+            container_app_id (str | Unset): The Zinn® Deploy app a ticket is about, filled by the app page's "Open a support
+                ticket" button. Evidence for staff and the support AI, never a grant.
+            container_app_name (str | Unset):
             ad_account_name (str | Unset): The Zinn® Ads account's name, picked on the form beside its `connection_id`.
             request_topic (TicketContextType0RequestTopic | Unset): A `feature_request` ticket's topic: an integration, a
                 new feature, an add-on, a bigger size of something we already sell, or something else.
@@ -54,6 +57,8 @@ class TicketContextType0:
     invoice_number: str | Unset = UNSET
     migration_id: str | Unset = UNSET
     migration_name: str | Unset = UNSET
+    container_app_id: str | Unset = UNSET
+    container_app_name: str | Unset = UNSET
     ad_account_name: str | Unset = UNSET
     request_topic: TicketContextType0RequestTopic | Unset = UNSET
     user_agent: str | Unset = UNSET
@@ -86,6 +91,10 @@ class TicketContextType0:
         migration_id = self.migration_id
 
         migration_name = self.migration_name
+
+        container_app_id = self.container_app_id
+
+        container_app_name = self.container_app_name
 
         ad_account_name = self.ad_account_name
 
@@ -124,6 +133,10 @@ class TicketContextType0:
             field_dict["migration_id"] = migration_id
         if migration_name is not UNSET:
             field_dict["migration_name"] = migration_name
+        if container_app_id is not UNSET:
+            field_dict["container_app_id"] = container_app_id
+        if container_app_name is not UNSET:
+            field_dict["container_app_name"] = container_app_name
         if ad_account_name is not UNSET:
             field_dict["ad_account_name"] = ad_account_name
         if request_topic is not UNSET:
@@ -167,6 +180,10 @@ class TicketContextType0:
 
         migration_name = d.pop("migration_name", UNSET)
 
+        container_app_id = d.pop("container_app_id", UNSET)
+
+        container_app_name = d.pop("container_app_name", UNSET)
+
         ad_account_name = d.pop("ad_account_name", UNSET)
 
         _request_topic = d.pop("request_topic", UNSET)
@@ -192,6 +209,8 @@ class TicketContextType0:
             invoice_number=invoice_number,
             migration_id=migration_id,
             migration_name=migration_name,
+            container_app_id=container_app_id,
+            container_app_name=container_app_name,
             ad_account_name=ad_account_name,
             request_topic=request_topic,
             user_agent=user_agent,

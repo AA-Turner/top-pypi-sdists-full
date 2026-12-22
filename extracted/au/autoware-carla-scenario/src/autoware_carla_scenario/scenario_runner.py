@@ -1473,6 +1473,25 @@ class ScenarioRunner:
         for actor in world.get_actors().filter("vehicle.*"):
             release_vehicle(actor)
 
+    @staticmethod
+    def _release_latched_vehicles(
+        world: "carla.World", attempt: int, scenario_name: str
+    ) -> None:
+        """Release again the vehicles whose handbrake the release left on.
+
+        See :func:`~autoware_carla_scenario.utils.vehicles.release_latched_vehicles`.
+        """
+        from .utils.vehicles import release_latched_vehicles  # noqa: PLC0415
+
+        released = release_latched_vehicles(world, attempt)
+        if released:
+            logger.warning(
+                "[%s] Handbrake still on after the release, released again: "
+                "vehicle(s) %s",
+                scenario_name,
+                ", ".join(str(actor_id) for actor_id in released),
+            )
+
     def _run_init(self, world: "carla.World", scenario: "BaseScenario") -> None:
         """Run the scenario's init actions, then tick once so the world shows them.
 
@@ -1609,8 +1628,10 @@ class ScenarioRunner:
             raise RuntimeError(
                 f"Environment variable '{env_var}' is not set. "
                 f"Set it to the path of the internal .xodr file for map '{map_name}' "
-                f"inside the CARLA installation "
-                f"(e.g. /opt/carla/CarlaUE5/Content/Carla/Maps/{_short_map_name(map_name)}.xodr)."
+                f"inside the CARLA installation, under the CarlaUnreal/Content "
+                f"directory beside CarlaUnreal.sh (e.g. "
+                f"~/.autoware_carla_scenario/bin/carla/CarlaUnreal/Content/Carla/Maps/"
+                f"OpenDrive/{_short_map_name(map_name)}.xodr)."
             )
         # The installation's original kept once, replaced in one rename, and
         # left alone when it holds these bytes already (#2446).
@@ -2389,9 +2410,14 @@ class ScenarioRunner:
                 # 12/s), so a brake let go of on the tick a speed is given still
                 # bled 0.9 km/h off a 10 km/h start, which the run then spent
                 # seconds making up.  Before the backend drives anything.
-                for _ in range(_brake_release_ticks(world)):
+                # After each of those ticks, a vehicle whose handbrake is
+                # still on is released again: an ego driven by Ackermann
+                # control from outside can come out of the release with it
+                # latched, and nothing else would ever take it off.
+                for attempt in range(1, _brake_release_ticks(world) + 1):
                     self._pace_tick()
                     world.tick()
+                    self._release_latched_vehicles(world, attempt, scenario_name)
 
                 # Traffic last, and only now: the world has been ticking through
                 # the wait above, and a car the backend was already driving would

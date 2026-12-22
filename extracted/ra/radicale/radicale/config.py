@@ -36,7 +36,7 @@ import string
 import sys
 from collections import OrderedDict
 from configparser import RawConfigParser
-from typing import (Any, Callable, ClassVar, Iterable, List, Optional,
+from typing import (Any, Callable, ClassVar, Iterable, List, Mapping, Optional,
                     Sequence, Tuple, TypeVar, Union)
 
 from radicale import (auth, group, hook, log, rights, sharing, storage, types,
@@ -50,7 +50,10 @@ DEFAULT_CONFIG_PATH: str = os.pathsep.join([
 
 PROFILING: Sequence[str] = ("per_request", "per_request_method", "none")
 
-VALIDATE_TYPES: Sequence[str] = ("none", "minimal", "unicode-letter", "unicode-none", "strict")
+VALIDATE_TYPES: Sequence[str] = ("none", "minimal", "unicode-letter", "no-unicode", "strict")
+
+# former spelling, the only one accepted up to 3.9.3
+VALIDATE_TYPES_ALIASES: Mapping[str, str] = {"unicode-none": "no-unicode"}
 
 # The server implementations `[server] type` selects. `hypercorn` (what serves H2C) and `cheroot` are
 # optional: they are only imported when they are asked for (`radicale/server.py`).
@@ -87,6 +90,14 @@ def positive_float(value: Any) -> float:
     return value
 
 
+def auth_server_timeout(value: Any) -> float:
+    value = positive_float(value)
+    # the socket and LDAP libraries fail on every login with huge values
+    if value > 600:
+        raise ValueError("value is larger than 600 (0 disables the timeout): %f" % value)
+    return value
+
+
 def rights_permission(value: Any) -> str:
     for permission in value:
         if permission not in rights.INTERNAL_PERMISSIONS:
@@ -105,6 +116,7 @@ def logging_level(value: Any) -> str:
 
 
 def validate_types(value: Any) -> str:
+    value = VALIDATE_TYPES_ALIASES.get(value, value)
     if value not in VALIDATE_TYPES:
         raise ValueError("unsupported validation type: %r" % value)
     return value
@@ -454,6 +466,10 @@ DEFAULT_CONFIG_SCHEMA: types.CONFIG_SCHEMA = OrderedDict([
             "value": "True",
             "help": "raise padding to failed_max_padding upon failed authentication taking longer than this value",
             "type": bool}),
+        ("server_timeout", {
+            "value": "30",
+            "help": "timeout for connecting to the ldap, imap or oauth2 server and for each wait for its answer (seconds, 0 disables)",
+            "type": auth_server_timeout}),
         ("ldap_uri", {
             "value": "ldap://localhost",
             "help": "URI to the LDAP server",

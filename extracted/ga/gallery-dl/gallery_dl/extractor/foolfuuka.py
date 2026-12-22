@@ -222,7 +222,7 @@ class FoolfuukaSearchExtractor(FoolfuukaExtractor):
         key = None
         for arg in self.groups[-1].split("/"):
             if key:
-                params[key] = text.unescape(arg)
+                params[key] = text.unquote(arg)
                 key = None
             else:
                 key = arg

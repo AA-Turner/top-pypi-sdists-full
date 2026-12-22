@@ -36,6 +36,7 @@ from . import (
     mcp_servers,
     models,
     packaging,
+    preview,
     programs,
     retry,
 )
@@ -307,11 +308,11 @@ class DeployFailed(RuntimeError):
 _TOOL_SERVERS_ROOT = "/api/v1/org/tool-servers"
 
 
-def _mcp_tool_references(module) -> list[Any]:
+def _mcp_tool_references(module, tools: tuple[Any, ...] = ()) -> list[Any]:
     """Every MCP reference the program's tools carry, deduplicated, in a stable order."""
     references: list[Any] = []
     seen: set[tuple[str, str]] = set()
-    for tool in packaging.declared_module_tools(module).values():
+    for tool in packaging.declared_module_tools(module, tools).values():
         reference = mcp_servers.mcp_tool_reference(tool)
         if reference is None:
             continue
@@ -569,7 +570,8 @@ def deploy_program_under(
             metadata,
             program_id,
             config,
-            routes=[route._manifest() for route in program.routes],
+            routes=program.routes,
+            tools=program.tools,
             credential_name=credential_name,
             kernel_line=kernel_line,
             lm_overrides=lm_overrides,
@@ -585,7 +587,8 @@ def deploy_module_under(
     program: str | None,
     config: configuration.Config,
     *,
-    routes: list[dict[str, Any]] | None = None,
+    routes: tuple[preview.Route, ...] = (),
+    tools: tuple[Any, ...] = (),
     credential_name: str | None = None,
     kernel_line: kernel_lines.KernelLine | None = None,
     lm_overrides: lm_settings.LMOverrides | None = None,
@@ -611,7 +614,7 @@ def deploy_module_under(
     # Refuse an MCP reference the org's registry cannot resolve before anything is
     # packaged, with the message that names the fix. The import check resolves the same
     # references again, and the deploy sends what it resolved.
-    references = _mcp_tool_references(module)
+    references = _mcp_tool_references(module, tools)
     if references:
         with _http.new_client(timeout=httpx.Timeout(_TIMEOUT_SECONDS, connect=_CONNECT_TIMEOUT_SECONDS)) as client:
             _resolve_mcp_tool_references(client, config, references)
@@ -619,7 +622,7 @@ def deploy_module_under(
     # sends the facts that check reads off the program the bundle builds, including the
     # MCP tool references it resolves against the org's registry.
     prepared = packaging.prepare_module(
-        module, metric, api_key=config.api_key, endpoint=config.endpoints, routes=routes
+        module, metric, api_key=config.api_key, endpoint=config.endpoints, routes=routes, tools=tools
     )
     return deploy_bundle_under(
         prepared.bundle,

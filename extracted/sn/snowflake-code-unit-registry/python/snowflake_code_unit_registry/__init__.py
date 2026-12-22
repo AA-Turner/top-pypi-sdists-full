@@ -47,9 +47,9 @@ from snowflake_code_unit_registry.cloud_state import run_cloud_state_schema_migr
 from snowflake_code_unit_registry.types import CodeUnit
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Iterator, Sequence
 
-__version__ = "0.9.41"
+__version__ = "0.9.43"
 __all__ = [
     "CodeUnitRegistry",
     "ScaiLogger",
@@ -655,16 +655,48 @@ class CodeUnitRegistry:
         """Find all code units using a single ``FindOptions`` argument.
 
         Passing ``None`` uses default options (no filter, no projection,
-        no dependency expansion).
+        no dependency expansion). Holds the whole result in memory; prefer
+        :meth:`find_each` or :meth:`count` for a registry that may be large.
         """
-        options = options or FindOptions()
+        items = self._inner.find_all(self._find_payload(options))
+        return [CodeUnit.model_validate(item) for item in items]
 
+    def find_each(
+        self,
+        options: FindOptions | None = None,
+        batch_size: int = 1000,
+    ) -> Iterator[CodeUnit]:
+        """Yield the code units :meth:`find_all` would return, in the same order,
+        converting ``batch_size`` of them at a time.
+
+        The query runs on the first ``next()``.
+        """
+        if batch_size < 1:
+            raise ValueError("batch_size must be at least 1")
+        payload = self._find_payload(options)
+        return self._find_each(payload, batch_size)
+
+    def _find_each(self, payload: dict, batch_size: int) -> Iterator[CodeUnit]:
+        cursor = self._inner.find_cursor(payload)
+        while batch := cursor.next_batch(batch_size):
+            for item in batch:
+                yield CodeUnit.model_validate(item)
+
+    def count(self, options: FindOptions | None = None) -> int:
+        """Count the code units :meth:`find_all` would return, without reading them.
+
+        ``fields`` and the bindings options do not affect the count.
+        """
+        return self._inner.count(self._find_payload(options))
+
+    @staticmethod
+    def _find_payload(options: FindOptions | None) -> dict:
+        options = options or FindOptions()
         if options.bindings is not None and options.bindings_path is not None:
             raise ValueError(
                 "FindOptions: pass either 'bindings' or 'bindings_path', not both"
             )
-
-        payload = {
+        return {
             "filter": options.filter,
             "fields": list(options.fields) if options.fields is not None else None,
             "include_dependencies": options.include_dependencies,
@@ -673,10 +705,6 @@ class CodeUnitRegistry:
                 str(options.bindings_path) if options.bindings_path is not None else None
             ),
         }
-        items = self._inner.find_all(
-            payload,
-        )
-        return [CodeUnit.model_validate(item) for item in items]
 
     def find_by_object(
         self,

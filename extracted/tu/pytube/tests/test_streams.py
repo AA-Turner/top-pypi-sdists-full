@@ -3,7 +3,7 @@ import random
 import pytest
 from datetime import datetime
 from unittest import mock
-from unittest.mock import MagicMock, Mock
+from unittest.mock import MagicMock
 from urllib.error import HTTPError
 
 from pytube import request, Stream
@@ -29,15 +29,19 @@ def test_stream_to_buffer(mock_request, cipher_signature):
 
 def test_filesize(cipher_signature):
     assert cipher_signature.streams[0].filesize == 3399554
-    
+
+
 def test_filesize_kb(cipher_signature):
     assert cipher_signature.streams[0].filesize_kb == float(3319.877)
+
 
 def test_filesize_mb(cipher_signature):
     assert cipher_signature.streams[0].filesize_mb == float(3.243)
 
+
 def test_filesize_gb(cipher_signature):
     assert cipher_signature.streams[0].filesize_gb == float(0.004)
+
 
 def test_filesize_approx(cipher_signature):
     stream = cipher_signature.streams[0]
@@ -179,8 +183,8 @@ def test_download_with_filename(cipher_signature):
 def test_download_with_existing(cipher_signature):
     with mock.patch("pytube.streams.open", mock.mock_open(), create=True):
         stream = cipher_signature.streams[0]
-        os.path.getsize = Mock(return_value=stream.filesize)
-        file_path = stream.download()
+        with mock.patch("os.path.getsize", return_value=stream.filesize):
+            file_path = stream.download()
         assert file_path == os.path.join(
             "/target",
             "YouTube Rewind 2019 For the Record  YouTubeRewind.3gpp"
@@ -200,8 +204,8 @@ def test_download_with_existing(cipher_signature):
 def test_download_with_existing_no_skip(cipher_signature):
     with mock.patch("pytube.streams.open", mock.mock_open(), create=True):
         stream = cipher_signature.streams[0]
-        os.path.getsize = Mock(return_value=stream.filesize)
-        file_path = stream.download(skip_existing=False)
+        with mock.patch("os.path.getsize", return_value=stream.filesize):
+            file_path = stream.download(skip_existing=False)
         assert file_path == os.path.join(
             "/target",
             "YouTube Rewind 2019 For the Record  YouTubeRewind.3gpp"
@@ -331,6 +335,7 @@ def test_segmented_stream_on_404(cipher_signature):
             response_headers = [
                 {
                     'content-length': len(r),
+                    'Content-Length': str(len(r)),
                     'Content-Range': '0-%s/%s' % (str(len(r)), str(len(r)))
                 }
                 for r in responses
@@ -345,7 +350,7 @@ def test_segmented_stream_on_404(cipher_signature):
 
             # Handle filesize requests
             mock_head.side_effect = [
-                HTTPError('', 404, 'Not Found', '', ''),
+                HTTPError('', 404, 'Not Found', None, None),
                 *response_headers[1:],
             ]
 
@@ -360,7 +365,7 @@ def test_segmented_stream_on_404(cipher_signature):
 
             # This handles the HEAD requests to get content-length
             mock_url_open_object.info.side_effect = [
-                HTTPError('', 404, 'Not Found', '', ''),
+                HTTPError('', 404, 'Not Found', None, None),
                 *response_headers
             ]
 
@@ -381,7 +386,94 @@ def test_segmented_stream_on_404(cipher_signature):
 def test_segmented_only_catches_404(cipher_signature):
     stream = cipher_signature.streams.filter(adaptive=True)[0]
     with mock.patch('pytube.request.stream') as mock_stream:
-        mock_stream.side_effect = HTTPError('', 403, 'Forbidden', '', '')
+        mock_stream.side_effect = HTTPError('', 403, 'Forbidden', None, None)
         with mock.patch("pytube.streams.open", mock.mock_open(), create=True):
             with pytest.raises(HTTPError):
                 stream.download()
+
+
+def test_stream_missing_bitrate(cipher_signature):
+    stream_data = {
+        "url": "https://example.com/videoplayback",
+        "itag": 18,
+        "mimeType": 'video/mp4; codecs="avc1.42001E, mp4a.40.2"',
+        "is_otf": False,
+        "contentLength": "1024",
+    }
+    stream = Stream(stream_data, cipher_signature.streams[0]._monostate)
+    assert stream.bitrate is None
+    assert stream.filesize_approx == 1024
+
+
+def test_download_atomic_success_and_cleanup_on_error(cipher_signature, tmp_path):
+    stream = cipher_signature.streams[0]
+    stream._filesize = 6
+    out_file = tmp_path / "video.mp4"
+    unrelated_part = tmp_path / "video.mp4.part"
+    unrelated_part.write_bytes(b"keep-me")
+
+    with mock.patch("pytube.streams.request.stream", return_value=iter([b"abc", b"def"])):
+        saved = stream.download(output_path=str(tmp_path), filename="video.mp4", atomic=True)
+    assert saved == str(out_file)
+    assert out_file.read_bytes() == b"abcdef"
+    assert unrelated_part.read_bytes() == b"keep-me"
+
+    if os.name == "posix":
+        import stat
+        os.chmod(out_file, 0o600)
+        stream._filesize = 3
+        with mock.patch("pytube.streams.request.stream", return_value=iter([b"new"])):
+            stream.download(
+                output_path=str(tmp_path),
+                filename="video.mp4",
+                skip_existing=False,
+                atomic=True,
+            )
+        assert out_file.read_bytes() == b"new"
+        assert stat.S_IMODE(out_file.stat().st_mode) == 0o600
+
+    stream._filesize = 10
+    short_target = tmp_path / "short.mp4"
+    with mock.patch("pytube.streams.request.stream", return_value=iter([b"abc"])):
+        with pytest.raises(IOError, match="incomplete download"):
+            stream.download(output_path=str(tmp_path), filename="short.mp4", atomic=True)
+    assert not short_target.exists()
+    assert not list(tmp_path.glob(".pytube-*.part"))
+
+    def failing_chunks(*args, **kwargs):
+        yield b"partial"
+        raise RuntimeError("interrupted")
+
+    target = tmp_path / "failed.mp4"
+    with mock.patch("pytube.streams.request.stream", side_effect=failing_chunks):
+        with pytest.raises(RuntimeError, match="interrupted"):
+            stream.download(output_path=str(tmp_path), filename="failed.mp4", atomic=True)
+    assert not target.exists()
+    assert not list(tmp_path.glob(".pytube-*.part"))
+
+
+def test_download_seq_stream_fallback_resets_partial_output(cipher_signature, tmp_path):
+    stream = cipher_signature.streams[0]
+    stream._filesize = 5
+
+    def stream_partial_404(*args, **kwargs):
+        yield b"stale"
+        raise HTTPError("", 404, "Not Found", None, None)
+
+    with mock.patch(
+        "pytube.streams.request.stream", side_effect=stream_partial_404
+    ), mock.patch(
+        "pytube.streams.request.seq_stream", return_value=iter([b"fresh"])
+    ):
+        fp = stream.download(output_path=str(tmp_path), filename="seq.mp4", atomic=True)
+    with open(fp, "rb") as fh:
+        assert fh.read() == b"fresh"
+
+
+def test_merged_stream_download_accepts_atomic():
+    import inspect
+    from pytube.merged_stream import MergedStream
+
+    sig = inspect.signature(MergedStream.download)
+    assert "atomic" in sig.parameters
+    assert sig.parameters["atomic"].default is False

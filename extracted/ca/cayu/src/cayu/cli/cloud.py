@@ -330,6 +330,8 @@ _CHANGING_COMMANDS: dict[tuple[str, ...], str] = {
     ("gateway", "keys", "create"): "agent",
     **{("gateway", "keys", action): "organization" for action in ("rotate", "restrict", "revoke")},
     ("gateway", "models", "set"): "agent",
+    ("gateway", "models", "pin"): "agent",
+    ("gateway", "models", "fallback"): "organization",
     ("gateway", "limits", "set"): "agent",
     ("gateway", "limits", "alerts"): "agent",
     ("gateway", "timezone", "set"): "organization",
@@ -348,6 +350,8 @@ _CHANGING_COMMANDS: dict[tuple[str, ...], str] = {
             "decline",
         )
     },
+    # Pointing the GitHub App's webhook at Cloud, and replacing its destination or secret.
+    ("connections", "github-events", "enable"): "organization",
     ("connectors", "personal"): "organization",
     ("connections", "bind"): "agent",
     ("connections", "unbind"): "agent",
@@ -6061,8 +6065,9 @@ def _read_secret_value(path: Path) -> str:
         value = value[:-1]
     if not value:
         raise CloudCommandError("secret_value_empty", "Secret values cannot be empty.")
-    if len(value) > 65_536:
-        raise CloudCommandError("secret_value_too_large", "Secret values are limited to 64 KiB.")
+    # The longest environment string Linux starts a process with; Cloud also counts the name.
+    if len(value) > 131_072:
+        raise CloudCommandError("secret_value_too_large", "Secret values are limited to 128 KiB.")
     return value
 
 

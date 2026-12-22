@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: otari
-Version: 0.80.0
+Version: 0.81.0
 Summary: Python client for the otari gateway
 Project-URL: Homepage, https://github.com/mozilla-ai/otari-sdk-python
 Project-URL: Documentation, https://mozilla-ai.github.io/otari/

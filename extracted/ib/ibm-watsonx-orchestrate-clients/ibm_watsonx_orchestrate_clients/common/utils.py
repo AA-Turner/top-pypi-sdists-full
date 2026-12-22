@@ -71,24 +71,51 @@ def is_local_dev(url: str | None = None) -> bool:
 
     return False
 
+def _get_hostname(url: str | None) -> str:
+    """Safely extract the hostname from a URL, supporting scheme-less URLs."""
+    if not url or not isinstance(url, str):
+        return ""
+    if "://" not in url:
+        url = f"https://{url}"
+    return urlparse(url).hostname or ""
+
+def _domain_matches(hostname: str, domain: str) -> bool:
+    """Check if a hostname matches domain or is a subdomain of domain."""
+    return hostname == domain or hostname.endswith(f".{domain}")
+
+def is_fedramp_url(url: str | None = None) -> bool:
+    if url is None:
+        try:
+            url = get_current_env_url()
+        except Exception:
+            return False
+    hostname = _get_hostname(url)
+    return _domain_matches(hostname, "ibmforusgov.com")
+
 def is_ga_platform(url: str | None = None) -> bool:
     if url is None:
-        url = get_current_env_url()
-
-    if url.__contains__("orchestrate.ibm.com"):
-        return True
-    return False
+        try:
+            url = get_current_env_url()
+        except Exception:
+            return False
+    hostname = _get_hostname(url)
+    return (
+        _domain_matches(hostname, "watson-orchestrate.ibm.com")
+        or _domain_matches(hostname, "orchestrate.ibm.com")
+        or _domain_matches(hostname, "ibmforusgov.com")
+    )
 
 def is_saas_env():
     return is_ga_platform() or is_ibm_cloud_platform()
 
-def is_ibm_cloud_platform(url:str | None = None) -> bool:
+def is_ibm_cloud_platform(url: str | None = None) -> bool:
     if url is None:
-        url = get_current_env_url()
-
-    if ".cloud.ibm.com" in url:
-        return True
-    return False
+        try:
+            url = get_current_env_url()
+        except Exception:
+            return False
+    hostname = _get_hostname(url)
+    return _domain_matches(hostname, "cloud.ibm.com")
 
 def detect_mcsp_key_type(api_key: str | None) -> str | None:
     """Detect MCSP key version by base64-decoding the key and checking its prefix.
@@ -131,6 +158,8 @@ def detect_mcsp_key_type(api_key: str | None) -> str | None:
 # name used in the IAM URL, so an explicit table is required.
 _MCSPV2_IAM_URL_BY_WXO_REGION: dict[str, str] = {
     "germanywestcentral": "https://account-iam.azure.westus3.platform.saas.ibm.com",
+    "prep.ibmforusgov.com": "https://dai.prep.ibmforusgov.com",
+    "ibmforusgov.com": "https://dai.ibmforusgov.com",
 }
 
 _MCSPV2_IAM_URL_DEFAULT = "https://account-iam.platform.saas.ibm.com"
@@ -150,11 +179,21 @@ def infer_mcspv2_iam_url(wxo_url: str | None) -> str:
         The MCSP v2 IAM base URL (no trailing slash).
     """
     if wxo_url:
-        hostname = urlparse(wxo_url).hostname or ""
+        hostname = _get_hostname(wxo_url)
         for region, iam_url in _MCSPV2_IAM_URL_BY_WXO_REGION.items():
             if region in hostname:
                 return iam_url
     return _MCSPV2_IAM_URL_DEFAULT
+
+def mcspv2_token_path(iam_or_wxo_url: str | None = None) -> str:
+    """Return the MCSP v2 token endpoint path.
+
+    Returns '/api/rest/mcsp/apikeys/token' for FedRAMP GovCloud (ibmforusgov.com),
+    and '/api/2.0/apikeys/token' for commercial MCSP v2.
+    """
+    if iam_or_wxo_url and is_fedramp_url(iam_or_wxo_url):
+        return "/api/rest/mcsp/apikeys/token"
+    return "/api/2.0/apikeys/token"
 
 def is_cpd_env(url: str | None = None, env_auth_type: EnvironmentAuthType | None = None) -> bool:
     try:

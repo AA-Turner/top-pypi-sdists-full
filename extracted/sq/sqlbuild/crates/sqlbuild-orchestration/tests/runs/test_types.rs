@@ -5,11 +5,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;
 
 use crate::group_outcomes::models::JobGroupRootFailure;
-use crate::runs::models::{
-    NodeOutcome, RerunRequest, RunChange, RunOrigin, RunOutcome, RunReasonCode, RunStatus,
-    RunWindow,
-};
+use crate::runs::models::{NodeOutcome, RunChange, RunOrigin, RunReasonCode, RunWindow};
 use dagnet_auth::access::models::BuiltinRole;
+use dagnet_server::groups::models::RunStatus;
+use dagnet_server::runs::models::RerunRequest;
+use dagnet_server::runs::models::RunOutcome;
 
 pub(crate) use crate::control_store::tests::fault_types::TransactionFault;
 use crate::control_store::tests::store_test_types::Backend;
@@ -777,15 +777,15 @@ pub(crate) struct MemberRetryBudgetTestCase {
     /// How the member's retry ends, and then the member held back behind it.
     pub(crate) retry_outcome: (
         crate::runs::models::NodeOutcome,
-        crate::runs::models::RunOutcome,
+        dagnet_server::runs::models::RunOutcome,
     ),
     pub(crate) marts_outcome: (
         crate::runs::models::NodeOutcome,
-        crate::runs::models::RunOutcome,
+        dagnet_server::runs::models::RunOutcome,
     ),
     /// Each member run claimed after the member's first try failed: its job and member attempt.
     pub(crate) expected_claims: &'static [(&'static str, Option<u8>)],
-    pub(crate) expected_group: crate::runs::models::RunStatus,
+    pub(crate) expected_group: dagnet_server::groups::models::RunStatus,
 }
 
 pub(crate) struct GroupMemberRetryTestCase {
@@ -1382,7 +1382,7 @@ pub(crate) struct GroupVersionTestCase {
     pub(crate) backend: Backend,
     /// The group file's `pin_version`.
     pub(crate) pin_version: bool,
-    pub(crate) expected_policy: crate::runs::models::VersionPolicy,
+    pub(crate) expected_policy: dagnet_server::groups::models::VersionPolicy,
     /// The version the later member starts on.
     pub(crate) expected_generation: i64,
     /// Each stale input: node, built on, changed in, and whether the earlier member built it.
@@ -1409,13 +1409,13 @@ pub(crate) struct ResumedMemberRetryTestCase {
     /// How the retried member's next attempt ends.
     pub(crate) upstream: (
         crate::runs::models::NodeOutcome,
-        crate::runs::models::RunOutcome,
+        dagnet_server::runs::models::RunOutcome,
     ),
     /// The nodes the blocked member's next attempt skips, with their causes.
     pub(crate) expected_skipped: &'static [(&'static str, &'static str)],
     /// The group's status and reason code once it ends.
     pub(crate) expected_group: (
-        crate::runs::models::RunStatus,
+        dagnet_server::groups::models::RunStatus,
         Option<crate::runs::models::RunReasonCode>,
     ),
 }
@@ -1542,12 +1542,12 @@ pub(crate) struct SkippedMemberResumeTestCase {
     /// How the load's first attempt ends: its nodes' outcome and its own.
     pub(crate) upstream_failure: (
         crate::runs::models::NodeOutcome,
-        crate::runs::models::RunOutcome,
+        dagnet_server::runs::models::RunOutcome,
     ),
     /// Whether the skipped member runs again, then the group's status and reason code once it ends.
     pub(crate) expected_outcome: (
         bool,
-        crate::runs::models::RunStatus,
+        dagnet_server::groups::models::RunStatus,
         Option<crate::runs::models::RunReasonCode>,
     ),
 }
@@ -1567,7 +1567,10 @@ pub(crate) struct SkipRootsTestCase {
     /// The DuckShop orchestration case.
     pub(crate) case: &'static str,
     /// How chain_job's nodes end, and how chain_job ends.
-    pub(crate) chain: (&'static [ChainNode], crate::runs::models::RunOutcome),
+    pub(crate) chain: (
+        &'static [ChainNode],
+        dagnet_server::runs::models::RunOutcome,
+    ),
     /// What orders_job's worker skips, as (node, root).
     pub(crate) expected_skipped: &'static [(&'static str, &'static str)],
     /// The roots made on purpose among the upstream outcomes orders_job's worker is told.
@@ -1579,7 +1582,7 @@ pub(crate) struct SkipRootsTestCase {
         &'static [&'static str],
     )>,
     /// How orders_job ends once its worker runs as told.
-    pub(crate) expected_orders: crate::runs::models::RunStatus,
+    pub(crate) expected_orders: dagnet_server::groups::models::RunStatus,
 }
 
 pub(crate) struct StartByTestCase {
@@ -1743,8 +1746,10 @@ pub(crate) struct GroupFinishCostTestCase {
     pub(crate) expected_group: RunStatus,
     /// The status every node of the wide member ends with.
     pub(crate) expected_wide_status: &'static str,
-    /// How many times the SQLite VM steps of its costliest writer turn may grow from 50 nodes to 5,000, 100 times as many: linear work grows about 100 times.
+    /// How many times the SQLite VM steps of its costliest writer turn, and PostgreSQL's median writer hold, may grow from 50 nodes to 5,000, 100 times as many: linear work grows about 100 times.
     pub(crate) expected_most_step_growth: u64,
+    /// How many times the group ends at each width, alternating widths; PostgreSQL's median writer hold is judged, so one slow round on a busy machine does not fail it.
+    pub(crate) rounds: usize,
 }
 
 /// What an ended group run stores of its nodes.
@@ -1767,11 +1772,16 @@ pub(crate) struct GroupFinishSummary {
 }
 
 /// How a wide group ended: its status, the statements and time the scheduler took to end it, and its wide member's counts and how many of its nodes were skipped with their cause, end time and stored finish.
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(crate) struct WideGroupEnd {
     pub(crate) status: RunStatus,
     pub(crate) statements: usize,
     /// The statements and SQLite VM steps of the costliest writer turn that ended it; PostgreSQL counts no steps.
     pub(crate) writer_turn: (usize, u64),
+    /// The longest a writer that ended it held the lock.
+    pub(crate) writer_held: std::time::Duration,
+    /// The most CPU time the process used while a writer that ended it held the lock; `None` where the platform reports none.
+    pub(crate) writer_cpu: Option<std::time::Duration>,
     pub(crate) wide_counts: BTreeMap<String, i64>,
     pub(crate) recorded_skips: usize,
 }
@@ -1821,7 +1831,7 @@ pub(crate) struct GroupFilterOrderTestCase {
     pub(crate) select: &'static [&'static str],
     /// The jobs each round claims together, in order.
     pub(crate) expected_rounds: &'static [&'static [&'static str]],
-    pub(crate) expected_status: crate::runs::models::RunStatus,
+    pub(crate) expected_status: dagnet_server::groups::models::RunStatus,
 }
 
 /// The four-job group failing at job_b on one store, then its failures rerun as a filter of the group.
@@ -1836,8 +1846,8 @@ pub(crate) struct GroupFailuresRerunTestCase {
     pub(crate) expected_rerun_rounds: &'static [&'static [&'static str]],
     /// The failed run's status and the rerun's.
     pub(crate) expected_statuses: (
-        crate::runs::models::RunStatus,
-        crate::runs::models::RunStatus,
+        dagnet_server::groups::models::RunStatus,
+        dagnet_server::groups::models::RunStatus,
     ),
 }
 

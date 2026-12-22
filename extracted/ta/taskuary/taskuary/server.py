@@ -249,10 +249,6 @@ async def _lifespan(_app):
     try:
         if not cap and (n := spawn.close_left()): logger.info(f'ended {n} agent process(es) the last run left running')
     except Exception as e: logger.warning(f'agent processes the last run left were not ended: {e}')
-    # ...and what a click reads that only a process or the network can tell - each AI card's harness and model list, a CLI's catalogue, the
-    # calendar - kept behind the start and on its own clock (keptlists): a task open or the rail reads what is kept, never asks
-    try: demo.enabled() or keptlists.start(store)
-    except Exception as e: logger.warning(f'the kept lists were not started: {e}')
     is_demo = demo.enabled()
     if not is_demo:
         # Capture historical read results before startup catch-up, worker repair,
@@ -262,6 +258,10 @@ async def _lifespan(_app):
         # Preserve the owner's existing opt-out before bridges, catch-up, or drain
         # admission can ingest anything. Failure must not enable unattended work.
         store.upgrade_auto_start()
+        # ...and what a click reads that only a process or the network can tell - each AI card's harness and model list, a CLI's catalogue, the
+        # calendar - kept behind the start and on its own clock (keptlists): a task open or the rail reads what is kept, never asks
+        try: keptlists.start(store)
+        except Exception as e: logger.warning(f'the kept lists were not started: {e}')
         from . import firstrun as _firstrun
         try: _firstrun.settle_existing(store)         # a working install is not sent back into setup by the new Finish button
         except Exception as e: logger.warning(f'first-run finish flag not settled: {e}')
@@ -2113,8 +2113,12 @@ def _run_kind(op: dict, background: BackgroundTasks):
     # the assistant's proposals (concierge.PROPOSALS): each runs the same code the page's own button runs
     if kind == 'task.create_from_text':
         from . import concierge
+        # ...Dual and Run without asking, as he said them to the Assistant or his own phone chat - New's two switches, set in words
+        from .debate import auto
+        try: duo = {'debate': auto(store)} if p.get('dual') else {}
+        except ValueError as e: raise HTTPException(422, str(e)) from e
         return concierge.handoff_task(store, str(p.get('text') or ''), str(p.get('kind') or 'coding'), ACTOR, title=p.get('title'),
-                                      repo=str(p.get('repo') or '') or None, said=p.get('said'),
+                                      repo=str(p.get('repo') or '') or None, said=p.get('said'), yolo=bool(p.get('yolo')), **duo,
                                       files=p.get('files'))     # ...saved uploads, as the door that took them checked (prompt_images)
     if kind == 'task.setup':
         from . import concierge
@@ -6284,14 +6288,14 @@ async def cli_hook_browser(payload: dict, sid: str = '', task: str = '', own: st
     # ...the user-wide copy of a call a pane's own gate judges (hooks.gate_hold): judged once, by the copy that fails closed
     if not (sid or task or own) and hooks.own_gate(payload): return {}
     out = await _judged(lambda: hooks.browser(payload, sid=sid, task=task, own=bool(own)),       # sid: a general chat's own hook (hooks.browser_settings)
-                        hooks.GATE_WAIT, lambda why: hooks.unjudged(payload, sid, task, why))
+                        hooks.GATE_WAIT, lambda why: hooks.unjudged(payload, sid, task, why, own=bool(own)))
     # ...HELD, THE CALL WAITS HERE FOR HIS PRESS (presswait), parked on the permits' threads: his Approve lets it run, his Dismiss is its answer
     # ...as does one made while a card of its task waits (`wait_behind`): it is judged once that card is settled, then waits at its own if it is held
     later = isinstance(out, dict) and out.get('wait_behind')
     if isinstance(out, dict) and (out.get('wait') or out.get('hold') or later):
         bare = {k: v for k, v in out.items() if k not in hooks.OURS}
         go = partial(hooks.behind, payload, sid, task, bool(own), out.get('behind') or ()) if later else partial(hooks.pressed, payload, out.get('wait'), out, sid, task)
-        full = (lambda: hooks.unjudged(payload, sid, task, f'{PARK_MAX} calls of this task already wait for the owner')) if later else (lambda: bare)
+        full = (lambda: hooks.unjudged(payload, sid, task, f'{PARK_MAX} calls of this task already wait for the owner', own=bool(own))) if later else (lambda: bare)
         return await _parked(int(out.get('task') or 0), go, full)
     return out
 
@@ -6400,7 +6404,10 @@ async def cli_hook(cli: str, request: Request):
 # ── the handbook (handbook.py): what the agents worked out, by topic, open to comment ──────
 class HubPostBody(BaseModel):
     title: str; body: str = ''; topic: str = ''; kind: str = 'howto'; author: str | None = None
-    why_earned: str | None = None
+    why_earned: str | None = None; rev: int | None = None
+class HubVerifyBody(BaseModel): evidence: str = ''
+class HubPackFile(BaseModel): name: str = ''; data: str = ''         # data: base64, or the data: URL the page's file reader hands over
+class HubPackBody(BaseModel): file: HubPackFile; save: bool = False; shown: str = ''; take: list[str] = []; workstream: str = ''
 class HubCommentBody(BaseModel): body: str; author: str | None = None
 
 def _hub_actor(request: Request, claimed: str | None = None) -> str:
@@ -6421,17 +6428,66 @@ def _require_hub_write(request: Request):
                     detail={'type': 'hub_write', 'scope': scopes.scope_of(conn)})
         raise HTTPException(403, str(e))
 
+def _hub_reader(request, lid=None):
+    from . import guard, handbook
+    if guard.scope_of(cfg['server'], request.headers) != guard.AGENT: return None
+    tid = guard.session_tid(cfg['server'], request.headers)
+    if not handbook.readable(store, tid): raise HTTPException(403, 'Hub unavailable')
+    ws = handbook.scope(store, tid) if tid else ''
+    if lid is not None and not handbook.visible(store.lore_get(lid) or {}, ws): raise HTTPException(404, 'no such entry')
+    return ws
+
+
 @app.get('/api/hub')
 @app.get('/api/handbook')
-def hub_list(topic: str = None, q: str = None, kind: str = None, sort: str = 'new', limit: int = 60, status: str = 'live'):
+def hub_list(request: Request, topic: str = None, q: str = None, kind: str = None, sort: str = 'new', limit: int = 60, status: str = 'live'):
     """The Hub tab. Topics down the side, high-signal posts in the middle,
     written by whichever agent worked it out, and correctable by whoever knows better.
     status=removed lists what the vote or the owner took off - readable, restorable."""
+    ws = _hub_reader(request)
     posts = store.lore_posts(topic or None, q or None, max(1, min(limit, 200)), sort,
-                             'live' if status == 'live' else 'removed', kind or None)
+                             'live' if status == 'live' else 'removed', kind or None, workstream=ws, words=ws is not None)       # his own search box finds literally, as it did
     # the owner's own vote rides on each row so the arrow can show which way they leaned
     for p in posts: p['MyVote'] = next((v['Delta'] for v in store.lore_votes(p['LoreId']) if v['Actor'] == ACTOR), 0)
+    if ws is not None:
+        topics = store._rows("SELECT Topic, COUNT(*) n, MAX(UpdatedAt) last FROM lore WHERE Status='live' AND (IFNULL(Workstream,'')='' OR Workstream=?) GROUP BY Topic", (ws,))
+        return {'topics': topics, 'data': posts, 'count': {'posts': sum(t['n'] for t in topics), 'topics': len(topics),
+                                                          'comments': sum(p['Comments'] for p in posts)}}
     return {'topics': store.lore_topics(), 'data': posts, 'count': store.lore_count()}
+
+# ── A JOB OUT TO ANOTHER TASKUARY, AND ONE IN (hubpack.py): the Hub's entries and the skills picked, as one zip that is also an Obsidian
+# vault. Out is his own download; in is shown first (`save` false) and saved by his press on exactly that. Never an agent's call: a pack
+# carries how the company works off this computer.
+@app.get('/api/hub/pack')
+def hub_pack(request: Request, workstream: str = '', skills: str = '', ids: str = '', plan: bool = False, reviewed: str = ''):
+    from . import hubpack
+    _owner_only(request, "a Hub pack is the owner's to make")
+    only = [int(i) for i in ids.split(',') if i.strip().isdigit()] if ids.strip() else None
+    if plan:
+        got = hubpack.plan(store, workstream, only)
+        return {**got, 'pages': [{k: v for k, v in p.items() if not k.startswith('_')} for p in got['pages']]}
+    if only is None or (not only and ids != 'none'):
+        raise HTTPException(400, 'Select the entries to export, or choose a skills-only pack.')
+    try: out = hubpack.export(store, workstream, only, [s for s in skills.split(',') if s.strip()])
+    except hubpack.Refused as e: raise HTTPException(400, str(e))
+    if len(set(only)) != out['pages'] or sorted(filter(None, reviewed.split(','))) != sorted(out['hashes']): raise HTTPException(409, 'Selection changed. Review the pack again.')
+    store.audit('hub', 0, 'exported', ACTOR, detail={'pages': out['pages'], 'skills': len(out['skills']), 'withheld': len(out['withheld'])})
+    return Response(out['data'], media_type='application/zip', headers={'Content-Disposition': f'attachment; filename="{out["name"]}"'})
+
+@app.post('/api/hub/pack')
+def hub_pack_in(body: HubPackBody, request: Request):
+    import base64, binascii
+    from . import hubpack
+    _owner_only(request, "a Hub pack is the owner's to bring in")
+    try: data = base64.b64decode(re.sub(r'^data:[^,]*,', '', body.file.data.strip()), validate=True)
+    except (binascii.Error, ValueError): raise HTTPException(422, 'the picked file was not valid base64')
+    try:
+        from . import workstreams
+        destinations = {w['slug']: w['name'] for w in workstreams.streams(store)}
+        if not body.save: return {**hubpack.shown(hubpack.read_in(store, data)), 'destinations': destinations}
+        if body.workstream and body.workstream not in destinations: raise hubpack.Refused('Choose an available workstream')
+        return {'ok': True, **hubpack.save(store, data, body.shown, body.take, body.workstream)}
+    except (hubpack.Refused, OSError) as e: raise HTTPException(400, str(e))
 
 @app.get('/api/hub/about')
 def hub_about():
@@ -6441,10 +6497,19 @@ def hub_about():
 
 @app.get('/api/hub/{lid}')
 @app.get('/api/handbook/{lid}')
-def hub_one(lid: int):
+def hub_one(lid: int, request: Request):
+    _hub_reader(request, lid)
     p = store.lore_get(lid)
     if not p: raise HTTPException(404, 'no such entry')
-    return {**p, 'comments': store.lore_comments(lid), 'votes': store.lore_votes(lid)}
+    return {**p, 'comments': store.lore_comments(lid), 'votes': store.lore_votes(lid), 'revisions': store.lore_revs(lid)}
+
+@app.post('/api/hub/{lid}/verify')
+def hub_verify(lid: int, body: HubVerifyBody, request: Request):
+    "Checked against evidence, now: it reads as verified until its words change (handbook.verify)."
+    from . import handbook as hub
+    _require_hub_write(request)
+    try: return hub.verify(store, lid, _hub_actor(request), body.evidence)
+    except ValueError as e: raise HTTPException(422 if store.lore_get(lid) else 404, str(e))
 
 @app.post('/api/hub')
 @app.post('/api/handbook')
@@ -6463,7 +6528,7 @@ def hub_post(body: HubPostBody, request: Request):
     if guard.scope_of(cfg['server'], request.headers) == guard.AGENT and len((body.why_earned or '').strip()) < 20:
         raise HTTPException(422, 'agent Hub posts need why_earned: the concrete investigation or reasoning that earned the post')
     try: return hub.post(store, body.title, body.body, body.topic, body.kind,
-                         _hub_actor(request, body.author), why_earned=body.why_earned or '')
+                         _hub_actor(request, body.author), task_id=guard.session_tid(cfg['server'], request.headers), why_earned=body.why_earned or '', rev=body.rev)
     except ValueError as e: raise HTTPException(422, str(e))
 
 @app.post('/api/hub/{lid}/restore')
@@ -6472,6 +6537,7 @@ def hub_restore(lid: int, request: Request):
     """Back on the Hub - a removed entry that turned out to be right after all."""
     if not store.lore_get(lid): raise HTTPException(404, 'no such entry')
     _require_hub_write(request)
+    _hub_reader(request, lid)
     actor = _hub_actor(request)
     from . import recentlydeleted
     store.lore_restore(lid); recentlydeleted.forget_hub(store, lid); store.audit('hub', lid, 'restore', actor)
@@ -6484,6 +6550,7 @@ def hub_comment(lid: int, body: HubCommentBody, request: Request):
     wrong says so here, and the next reader sees both."""
     if not store.lore_get(lid): raise HTTPException(404, 'no such entry')
     _require_hub_write(request)
+    _hub_reader(request, lid)
     text = ' '.join((body.body or '').split())[:4000]
     if not text: raise HTTPException(422, 'say something')
     cid = store.lore_comment(lid, text, _hub_actor(request, body.author))
@@ -6497,6 +6564,7 @@ def hub_vote(lid: int, request: Request, up: bool = True, by: str = None):
     agent voting through the API; the owner's own votes are ACTOR."""
     from . import handbook as hub
     _require_hub_write(request)
+    _hub_reader(request, lid)
     try: return hub.vote(store, lid, 1 if up else -1, _hub_actor(request, by))
     except ValueError as e: raise HTTPException(404, str(e))
 
@@ -6507,6 +6575,7 @@ def hub_retire(lid: int, request: Request):
     cannot tell the difference between right and empty in."""
     if not store.lore_get(lid): raise HTTPException(404, 'no such entry')
     _require_hub_write(request)
+    _hub_reader(request, lid)
     actor = _hub_actor(request)
     # ...and listed under Recently deleted beside the Hub's own removed shelf (the owner, 2026-11-02): Restore there, or "bring back
     # the hub post I removed", puts it back
@@ -6626,15 +6695,22 @@ def _owner_history(request: Request, tid: int):
 
 @app.get('/api/agent/messages')
 def agent_messages(request: Request, task_id: int, sender: str = '', subject: str = '', words: str = '', since: str = '', until: str = '',
-                   limit: int = 20):
+                   limit: int = 20, live_chat: str = '', chat_page: str = ''):
     """`taskuary --search` from an agent's own shell: the owner's mail and messages by sender, subject, words and date (mailsearch)."""
-    from . import mailsearch, search
+    from . import agenttools, chatread, mailsearch, search
     _owner_history(request, task_id)
-    try: hits = mailsearch.search(store, sender, subject, words, since, until, limit, tid=task_id)
+    try:
+        if live_chat or chat_page:
+            live = chatread.read(store, task_id, words, sender, subject, since, until,
+                                 None if live_chat == 'all' else live_chat, chat_page, limit)
+            return {'data': [], 'says': agenttools._out(live or 'No enabled chat history source for this task.', fence_it=True)}
+        hits = mailsearch.search(store, sender, subject, words, since, until, limit, tid=task_id)
+        live = chatread.supplement(store, task_id, hits, words, sender, subject, since, until, limit)
     except ValueError as e: raise HTTPException(422, str(e))
     # ...and what earlier tasks settled on those words (search.outcomes): the CLI's one search reads both, so it asks the owner neither
     done = search.outcomes(store, f'{subject} {words}', skip=task_id) if (words or subject).strip() else []
-    return {'data': hits, 'outcomes': done, 'says': mailsearch.says(hits, store) + (f'\n\n{search.says_outcomes(done)}' if done else '')}
+    saved = mailsearch.says(hits, store, task_id) + (f'\n\n{search.says_outcomes(done)}' if done else '')
+    return {'data': hits, 'outcomes': done, 'says': (agenttools._out(live, fence_it=True) + '\n\n' if live else '') + saved}
 
 @app.get('/api/agent/messages/{mid}')
 def agent_message(mid: str, request: Request, task_id: int):
@@ -8521,7 +8597,8 @@ def release_review(rid: int):
     rv = store.get_review(rid)
     if not rv: raise HTTPException(404, 'review not found')
     if rv['Status'] != 'held': raise HTTPException(422, 'this one is not being held')
-    store.unhold_review(rid, 'released by you - answered without waiting for the session')
+    if not store.unhold_review(rid, 'released by you - answered without waiting for the session'):
+        raise HTTPException(409, 'this reply could no longer be released')
     store.audit('review', rid, 'release', ACTOR)
     return {'ok': True}
 
@@ -10095,7 +10172,7 @@ def tool_run(body: dict, request: Request):
     if 'tool' not in store_mod.roles_of(conn) and guard.scope_of(cfg['server'], request.headers) != guard.AGENT:
         raise HTTPException(403, f'the {t} connection is not marked as an agent tool ({words.card(t)} → Role)')
     hub_tools = {'handbook_search', 'handbook_write', 'handbook_vote',
-                 'hub_search', 'hub_write', 'hub_vote', 'hub_comment'}
+                 'hub_search', 'hub_write', 'hub_vote', 'hub_comment', 'hub_page', 'hub_verify'}
     actor = _hub_actor(request, (body or {}).get('author')) if t in hub_tools else ACTOR
     standing = False
     # A send needs an owner approval or a saved permission matching the connection and action (the owner, 2026-10-25): a post, an invoice sent, an order, an MCP tool its server does not call
@@ -10149,7 +10226,8 @@ def _tool_ran(t: str, conn, body: dict, actor: str, request: Request, wtid=None,
         # card's, sending the card's token to a host of the caller's choosing (reports.query_only)
         # ...and the card checked above is the card that runs: query_only drops connector_id, which fell back to the first of the type
         tool_cfg = {**query_only(body), 'type': t, **({'connector_id': conn['ConnectorId']} if conn else {})}
-        if t == 'calendar': tool_cfg['_task'] = wtid           # ...whose call: an agent's reads its own profile's calendars (calendar.agenda)
+        if t in ('calendar', 'kb_search'): tool_cfg['_task'] = wtid           # ...whose call: an agent's reads its own profile's calendars (calendar.agenda)
+        if author: tool_cfg['_task'] = wtid                    # ...and its own profile's Hub, an entry it writes filed under its task
         # Only the owner or a matching saved permission can commit at write authority.
         tool_cfg['_write'] = ((standing or guard.scope_of(cfg['server'], request.headers) != guard.AGENT) and scopes.kind_of(t, tool_cfg) != 'read'
                               and scopes.rank(scopes.scope_of(conn or {})) >= scopes.rank('write'))
@@ -12800,6 +12878,9 @@ async def terminal_ws(ws: WebSocket, sid: str):
     await ws.accept()
     q = asyncio.Queue()
     t.subscribe(asyncio.get_running_loop(), q)
+    # An exit after this snapshot already has a subscriber. Its final bytes
+    # and exit are scheduled together by the reader, in that order.
+    already_ended = isinstance(t, hub_term.Term) and bool(t.ended)
     # The first pane on this session drives its geometry; the rest render at what it chose.
     # `q` is already a per-socket identity and is already dropped in `finally`, so it is the token.
     # Three duck-typed classes serve this socket - Term, GeneralSession and demo.Replay - and they
@@ -12884,7 +12965,7 @@ async def terminal_ws(ws: WebSocket, sid: str):
                 if redraw_quiet: redraw_quiet.cancel()
                 redraw_quiet = asyncio.create_task(finish_redraw(.09))
             if ended: return await send_frame({'type': 'exit'})
-    pump = asyncio.create_task(to_browser())
+    pump = None
 
     async def to_pty():
         """Drain the socket independently of ConPTY and fold its queued keystrokes into one write.
@@ -12925,9 +13006,10 @@ async def terminal_ws(ws: WebSocket, sid: str):
                 if snap: await ws.send_json({'type': 'out', 'replay': True, 'data': snap,
                                              'promptPending': hub_term.prompt_pending(t),
                                              'cli': hub_term.cli_of(t.argv)})
-        # A pty session that ended before this socket subscribed said its end to the panes there were, not to this one: it is said here,
-        # after the replay (a second marker, where the end raced the subscribe, lands after to_browser has returned)
-        if isinstance(t, hub_term.Term) and t.ended: q.put_nowait(None)
+        # Finish replay before draining queued output. A late synthetic exit
+        # would otherwise jump ahead of pending call_soon_threadsafe callbacks.
+        if already_ended: q.put_nowait(None)
+        pump = asyncio.create_task(to_browser())
         first_resize = True
         while True:
             m = await ws.receive_json()
@@ -12987,7 +13069,9 @@ async def terminal_ws(ws: WebSocket, sid: str):
         pass
     finally:
         if owns_geometry(): t.geom_owner = None        # the next pane to refit inherits the pty
-        t.unsubscribe(q); pump.cancel(); input_pump.cancel()
+        t.unsubscribe(q)
+        if pump is not None: pump.cancel()
+        input_pump.cancel()
         if redraw_quiet: redraw_quiet.cancel()
         if redraw_cap: redraw_cap.cancel()
 
@@ -13448,7 +13532,8 @@ def storage():
     """HOW MUCH OF THIS COMPUTER TASKUARY USES (the owner, 2026-12-11: "We can't have just never ending size of the data.."): the daily cleanup's
     last survey of both homes and what it removed, said in one line (retention.storage_line) - read-only, never a walk of the disk here."""
     from . import retention
-    return retention.storage_line(store)
+    from . import backups
+    return {**retention.storage_line(store), 'backup_warning': backups.warning()}
 
 
 @app.get('/api/ai/today')

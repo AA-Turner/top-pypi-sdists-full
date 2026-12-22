@@ -37,7 +37,7 @@ from guardian.exceptions import (
     WrongAppError,
 )
 from guardian.utils import (
-    get_anonymous_user,
+    get_anonymous_user_or_none,
     get_group_obj_perms_model,
     get_identity,
     get_user_obj_perms_model,
@@ -270,6 +270,7 @@ def get_perms(user_or_group: Any, obj: Model) -> list[str]:
     Note:
         For inactive users (is_active=False), returns empty list [].
         For superusers, returns all available permissions for the object's model.
+        For `AnonymousUser` when anonymous support is unavailable, returns empty list [].
     """
     check = ObjectPermissionChecker(user_or_group)
     return check.get_perms(obj)
@@ -292,6 +293,7 @@ def get_user_perms(user: Any, obj: Model) -> QuerySet:
     Note:
         For inactive users (is_active=False), returns empty QuerySet.
         Return type is QuerySet, not list (unlike get_perms()).
+        For `AnonymousUser` when anonymous support is unavailable, returns empty QuerySet.
     """
     check = ObjectPermissionChecker(user)
     return check.get_user_perms(obj)
@@ -316,6 +318,7 @@ def get_group_perms(user_or_group: Any, obj: Model) -> QuerySet[Permission]:
         For inactive users (is_active=False), returns empty QuerySet.
         Return type is QuerySet, not list (unlike get_perms()).
         Does NOT include direct user permissions.
+        For `AnonymousUser` when anonymous support is unavailable, returns empty QuerySet.
     """
     check = ObjectPermissionChecker(user_or_group)
     return check.get_group_perms(obj)
@@ -562,6 +565,36 @@ def _compute_queryset(
     return ctype, queryset
 
 
+def _get_user_global_perms(user: Any, ctype: ContentType, model: type[Model], codenames: set[str]) -> set[str]:
+    """Return the codenames `user` holds as global permissions of `model`.
+
+    `user.has_perm` only sees `<app_label>.<codename>`, so a codename that also belongs to another
+    model of the same app counts only if the user, directly or through a group, holds it for `model`.
+    """
+    global_perms = {code for code in codenames if user.has_perm(ctype.app_label + "." + code)}
+    if not global_perms:
+        return global_perms
+
+    # The model's own content type covers proxy models, whose permissions Django stores on the proxy.
+    model_ctypes = Q(content_type=ctype) | Q(
+        content_type__app_label=model._meta.app_label, content_type__model=model._meta.model_name
+    )
+    foreign_codenames = set(
+        Permission.objects.filter(content_type__app_label=ctype.app_label, codename__in=global_perms)
+        .exclude(model_ctypes)
+        .values_list("codename", flat=True)
+    )
+    if not foreign_codenames:
+        return global_perms
+
+    held_codenames = set(
+        Permission.objects.filter(model_ctypes, codename__in=foreign_codenames)
+        .filter(Q(pk__in=user.user_permissions.values("pk")) | Q(group__in=user.groups.all()))
+        .values_list("codename", flat=True)
+    )
+    return global_perms - (foreign_codenames - held_codenames)
+
+
 def get_objects_for_user(
     user: Any,
     perms: str | list[str],
@@ -661,6 +694,12 @@ def get_objects_for_user(
             - If `accept_global_perms` is `True`: An empty list is returned.
             - If `accept_global_perms` is `False`: An empty list is returned.
 
+    Note: Inactive users
+        For inactive users (`is_active=False`), including inactive superusers,
+        an empty QuerySet is returned, matching `user.has_perm()`. Setting
+        `GUARDIAN_LEGACY_INACTIVE_USER_OBJECTS = True` restores the pre-3.5.4
+        behaviour; it is deprecated and will be removed in 3.6.0.
+
     Note: Primary key types
         Standard PK types (integer family, ``UUIDField``, ``CharField``) use
         optimised native casts. Non-standard PK types (e.g. ``TextField``,
@@ -675,20 +714,37 @@ def get_objects_for_user(
     # match which means: ctype.model_class() == queryset.model
     # we should also have `codenames` list
 
-    # First check if user is superuser and if so, return queryset immediately
-    if with_superuser and user.is_superuser:
-        return queryset
-
     # Check if the user is anonymous. The
     # django.contrib.auth.models.AnonymousUser object doesn't work for queries
-    # and it's nice to be able to pass in request.user blindly.
+    # and it's nice to be able to pass in request.user blindly. If anonymous
+    # support is disabled or the anonymous user row is missing, they get nothing.
     if user.is_anonymous:
-        user = get_anonymous_user()
+        user = get_anonymous_user_or_none()
+        if user is None:
+            return queryset.none()
+
+    # Inactive users get no objects, the same way ObjectPermissionChecker and
+    # ObjectPermissionBackend deny them every permission. This is checked after
+    # the anonymous user lookup because AnonymousUser.is_active is always False.
+    if not user.is_active:
+        if not guardian_settings.LEGACY_INACTIVE_USER_OBJECTS:
+            return queryset.none()
+        # This feature will be removed in 3.6.0.
+        warnings.warn(
+            "GUARDIAN_LEGACY_INACTIVE_USER_OBJECTS is deprecated and will be removed in 3.6.0. "
+            "It makes get_objects_for_user return objects to inactive users.",
+            DeprecationWarning,
+            stacklevel=2,
+        )
+
+    # Check if user is superuser and if so, return queryset immediately
+    if with_superuser and user.is_superuser:
+        return queryset
 
     has_global_perms = False
     # a superuser has by default assigned global perms for any
     if accept_global_perms and with_superuser:
-        global_perms = {code for code in codenames if user.has_perm(ctype.app_label + "." + code)}
+        global_perms = _get_user_global_perms(user, ctype, queryset.model, codenames)
         for code in global_perms:
             codenames.remove(code)
         # prerequisite: there must be elements in global_perms otherwise just follow the procedure for
@@ -749,7 +805,9 @@ def get_objects_for_user(
         if not any_perm and len(codenames) > 1 and not legacy_group_union:
             user_obj_perms = user_obj_perms_queryset.values_list(*user_fields)
             groups_obj_perms = groups_obj_perms_queryset.values_list(*group_fields)
-            data = list(user_obj_perms) + list(groups_obj_perms)
+            # Generic rows hold object_pk as str, direct rows hold the pk as stored on the model (int, UUID, ...).
+            # Compare them as str so they sort and group together; unlike to_python this cannot raise on a bad row.
+            data = [(str(pk), codename) for pk, codename in [*user_obj_perms, *groups_obj_perms]]
             # sorting/grouping by pk (first in result tuple)
             data = sorted(data, key=_get_first)
             pk_list = []

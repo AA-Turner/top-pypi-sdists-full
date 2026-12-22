@@ -14,7 +14,31 @@ from pathlib import Path, PurePath
 from types import TracebackType
 from typing import Any, ClassVar, Literal, Protocol, Self, TextIO, TypedDict, overload
 
+from dagnet.diagnostics.models import ProcessResourceUsage
+from dagnet.provider.classes.container import ProviderContainer
 from dagnet.provider.classes.provider import Provider
+from dagnet.provider.classes.session import ProviderSession
+from dagnet.python_nodes.models import ColumnLineageRef, RetryPolicy
+from dagnet.python_nodes.types import PythonCheckSeverity
+from dagnet.runtime.compute_logs.models import (
+    CaptureByteCounts,
+    CaptureInventory,
+    CaptureMetadata,
+    ComputeLogReadChunk,
+    FinalCaptureMetadata,
+    PruneResult,
+)
+from dagnet.runtime.compute_logs.types import ComputeLogStream
+from dagnet.runtime.observability.classes.event_dispatcher import EventDispatcher
+from dagnet.runtime.observability.models import DiagnosticLog, LifecycleEvent
+from dagnet.runtime.observability.types import JSONValue
+from dagnet.runtime.output_capture.models import (
+    BoundCommandOutputSink,
+    CommandOutputCaptureSummary,
+    OutputCaptureContext,
+)
+from dagnet.runtime.output_capture.models import CommandOutputRecord as SharedOutputRecord
+from dagnet.runtime.output_capture.types import CommandOutputStream
 
 from sqlbuild.adapter.contract.classes.base_adapter import (
     BaseAdapter,
@@ -72,7 +96,6 @@ from sqlbuild.compiler.references.models import (
 from sqlbuild.cost.models import CostResourceContext, RunCostSummary, StatementExecutionTelemetry
 from sqlbuild.cost.types import CostStatus
 from sqlbuild.cursor_algebra.types import Bound, BoundSentinel, CursorScalar
-from sqlbuild.diagnostics.models import ProcessResourceUsage
 from sqlbuild.executor.auditing.models import (
     AuditExecutionResult,
 )
@@ -114,25 +137,8 @@ from sqlbuild.microbatches.models import (
     ReplayRequirementProjection,
 )
 from sqlbuild.microbatches.types import MicrobatchRecordType
-from sqlbuild.provider.classes.container import ProviderContainer
-from sqlbuild.provider.classes.session import ProviderSession
-from sqlbuild.python_nodes.models import (
-    AuditCase,
-    ColumnLineageRef,
-    RetryPolicy,
-    SqlResourceRef,
-)
-from sqlbuild.python_nodes.types import PythonCheckSeverity
+from sqlbuild.python_nodes.models import AuditCase, SqlResourceRef
 from sqlbuild.rule_engine.types import RuleCheck, RuleOptionValue
-from sqlbuild.runtime.compute_logs.models import (
-    CaptureByteCounts,
-    CaptureInventory,
-    CaptureMetadata,
-    ComputeLogReadChunk,
-    FinalCaptureMetadata,
-    PruneResult,
-)
-from sqlbuild.runtime.compute_logs.types import ComputeLogStream
 from sqlbuild.runtime.contracts.models import ConnectionHooks
 from sqlbuild.runtime.contracts.types import ExecutionResourceKind
 from sqlbuild.runtime.execution_history.models import (
@@ -148,16 +154,7 @@ from sqlbuild.runtime.execution_history.types import (
     LifecycleEventLogStorage,
     RunStorage,
 )
-from sqlbuild.runtime.observability.classes.event_dispatcher import EventDispatcher
-from sqlbuild.runtime.observability.models import DiagnosticLog, LifecycleEvent
-from sqlbuild.runtime.observability.types import JSONValue
-from sqlbuild.runtime.output_capture.models import (
-    BoundCommandOutputSink,
-    CommandOutputCaptureSummary,
-    CommandOutputRecord,
-    OutputCaptureContext,
-)
-from sqlbuild.runtime.output_capture.types import CommandOutputStream
+from sqlbuild.runtime.output_capture.models import CommandOutputRecord
 
 BUILD_IDENTITY: str
 HOST_ENTRIES: tuple[tuple[str, str, str], ...]
@@ -3000,7 +2997,7 @@ class EventExporterDispatcher:
     def enqueue(self, event: LifecycleEvent, /) -> None: ...
     def bind(self, exporters: Iterable[BoundEventExporter], /) -> None: ...
     def bind_command_output_sinks(self, sinks: Iterable[BoundCommandOutputSink], /) -> None: ...
-    def export_output(self, records: Iterable[CommandOutputRecord]) -> None: ...
+    def export_output(self, records: Iterable[SharedOutputRecord]) -> None: ...
     def shutdown(self) -> EventExportSummary: ...
     def finalize_when_idle(self, finalizer: Callable[[], object], /) -> None: ...
     def summary(self) -> EventExportSummary: ...
@@ -3043,7 +3040,7 @@ class EventExporterCommandScope:
     ): ...
     def close(self) -> EventExportSummary: ...
     def teardown_failures(self) -> list[str]: ...
-    def export_output(self, records: tuple[CommandOutputRecord, ...]) -> None: ...
+    def export_output(self, records: tuple[SharedOutputRecord, ...]) -> None: ...
 
 def current_event_exporter_command_scope() -> EventExporterCommandScope | None: ...
 def cached_event_exporter_extensions(
@@ -4157,15 +4154,25 @@ def project_relative_path(*, path: Path, project_dir: Path) -> Path: ...
 def resolve_target_config(
     *, project_config: ProjectConfig, local_config: LocalConfig, target_name: str
 ) -> TargetConfig: ...
+
+class SqlloadCancel:
+    """Cancels the SQLLoad run it is passed to as `cancel`, from any thread."""
+
+    def __init__(self) -> None: ...
+    def cancel(self) -> None: ...
+    @property
+    def cancelled(self) -> bool: ...
+
 def run_sqlload_project(
     *,
     project: str,
     sessions: dict[str, dict[str, object]],
     plan: tuple[list[str], list[str], bool],
-    callbacks: tuple[
+    hooks: tuple[
         Callable[[int], None] | None,
         TableHeard | None,
-    ] = (None, None),
+        SqlloadCancel | None,
+    ] = (None, None, None),
 ) -> str: ...
 def loader_projects(
     *,
@@ -4182,7 +4189,12 @@ def run_sqlload_loader(
     loader: object,
     sessions: dict[str, dict[str, object]],
     on_rows: Callable[[int], None] | None = None,
+    cancel: SqlloadCancel | None = None,
 ) -> str: ...
+def sqlload_sink_collisions(
+    *,
+    sinks: list[tuple[tuple[str, str | None], str, dict[str, dict[str, object]]]],
+) -> list[tuple[str, str, str]]: ...
 def plan_sqlload_project(
     *,
     project: str,
@@ -4638,6 +4650,8 @@ def build_scenario_expected_comparison_sql(
     expected_sql: str,
     set_difference_operator: str,
     compared_columns: tuple[str, ...] | None = None,
+    compared_names: tuple[str, ...] | None = None,
+    sql_analysis_dialect: str | None = None,
 ) -> str: ...
 def sql_test_resource_id(
     *, test_name: str, source_path: PurePath | None, block_index: int | None, case_name: str | None
@@ -14292,6 +14306,7 @@ class ModelPlanEntry(NativeRecord):
     cursor_type: str | None
     cursor_grain: str | None
     append_cursor_inclusive: bool
+    allow_partial_period: bool
     cursor_start: str | None
     cursor_end: str | None
     lookback: str | None
@@ -14398,6 +14413,7 @@ class ModelPlanEntry(NativeRecord):
         cursor_type: str | None = ...,
         cursor_grain: str | None = ...,
         append_cursor_inclusive: bool = ...,
+        allow_partial_period: bool = ...,
         cursor_start: str | None = ...,
         cursor_end: str | None = ...,
         lookback: str | None = ...,

@@ -1,9 +1,9 @@
 Metadata-Version: 2.4
 Name: sphinx-click
-Version: 6.2.0
+Version: 6.3.0
 Summary: Sphinx extension that automatically documents click applications
 Author-email: Stephen Finucane <stephen@that.guru>
-License: MIT License
+License-Expression: MIT
 Project-URL: Bug Tracker, https://github.com/click-contrib/sphinx-click/issues
 Project-URL: Documentation, https://sphinx-click.readthedocs.io/en/latest
 Project-URL: Source Code, https://github.com/click-contrib/sphinx-click
@@ -13,7 +13,6 @@ Classifier: Environment :: Console
 Classifier: Framework :: Sphinx :: Extension
 Classifier: Intended Audience :: Developers
 Classifier: Intended Audience :: Information Technology
-Classifier: License :: OSI Approved :: MIT License
 Classifier: Operating System :: OS Independent
 Classifier: Programming Language :: Python
 Classifier: Programming Language :: Python :: 3
@@ -21,7 +20,7 @@ Classifier: Programming Language :: Python :: 3 :: Only
 Classifier: Topic :: Documentation
 Classifier: Topic :: Documentation :: Sphinx
 Classifier: Topic :: Utilities
-Requires-Python: >=3.10
+Requires-Python: >=3.11
 Description-Content-Type: text/x-rst
 License-File: LICENSE
 Requires-Dist: sphinx>=4.0

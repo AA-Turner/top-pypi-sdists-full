@@ -935,6 +935,23 @@ def test_list_csv_include_exclude(project, pdm):
     assert expected == result.output
 
 
+@pytest.mark.usefixtures("working_set", "repository")
+@pytest.mark.parametrize(
+    "args,expected",
+    [
+        (["--include", "Dev_Tools", "--exclude", ":sub"], "name,groups\ndemo,dev-tools\n"),
+        (["--exclude", "Dev_Tools,:sub"], "name,groups\n"),
+    ],
+)
+def test_list_include_exclude_non_normalized_group(project, pdm, args, expected):
+    project.environment.python_requires = PySpecSet(">=3.6")
+    dep_path = FIXTURES.joinpath("projects/demo").as_posix()
+    pdm(["add", "-dG", "Dev_Tools", "-e", dep_path], obj=project, strict=True)
+
+    result = pdm(["list", "--csv", "--fields", "name,groups", *args], obj=project, strict=True)
+    assert result.output == expected
+
+
 @pytest.mark.parametrize(
     "metadata,expected",
     [
@@ -946,3 +963,8 @@ def test_list_csv_include_exclude(project, pdm):
 )
 def test_listable_licenses(metadata, expected):
     assert Listable(Distribution("foo", "1.0", metadata=metadata), set()).licenses == expected
+
+
+def test_listable_groups_are_sorted():
+    groups = {"test", "docs", "default", "dev", ":sub"}
+    assert Listable(Distribution("foo", "1.0"), groups).groups == "default|:sub|dev|docs|test"

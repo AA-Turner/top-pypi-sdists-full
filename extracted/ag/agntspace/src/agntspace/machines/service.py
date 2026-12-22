@@ -25,6 +25,8 @@ from typing import Any
 
 import aiosqlite
 
+from agntspace.agent_runs.gpu import clean_gpus, gpu_brief
+
 log = logging.getLogger(__name__)
 
 JOB_KINDS: frozenset[str] = frozenset({"command", "inference", "runner_install", "runner_remove"})  # arch:deterministic — the protocol's closed vocabulary; the machine refuses any other kind
@@ -59,6 +61,7 @@ _SCHEMA = (  # arch:deterministic — the tables' DDL
         last_seen_at TEXT NOT NULL,
         inference_json TEXT NOT NULL DEFAULT '{}',
         wsl_json TEXT NOT NULL DEFAULT '{}',
+        gpus_json TEXT NOT NULL DEFAULT '[]',
         removed_at TEXT DEFAULT NULL
     )
     """,
@@ -238,6 +241,10 @@ class MachineService:
                 await self._db.execute(f"ALTER TABLE machines ADD COLUMN {column} TEXT NOT NULL DEFAULT '{{}}'")
             except Exception:  # noqa: BLE001 — the column already exists
                 pass
+        try:
+            await self._db.execute("ALTER TABLE machines ADD COLUMN gpus_json TEXT NOT NULL DEFAULT '[]'")
+        except Exception:  # noqa: BLE001 — the column already exists
+            pass
         await self._db.commit()
 
     # ── registry ────────────────────────────────────────────────────
@@ -287,7 +294,7 @@ class MachineService:
     async def get(self, machine_id: str) -> dict[str, Any]:
         cur = await self._db.execute(
             "SELECT id, name, token_id, platform, arch, hostname, os_version, agent_version, cpu_percent, memory_used, memory_total, "
-            "cpu_count, runners_json, joined_at, last_seen_at, inference_json, wsl_json FROM machines WHERE id = ? AND removed_at IS NULL",
+            "cpu_count, runners_json, joined_at, last_seen_at, inference_json, wsl_json, gpus_json FROM machines WHERE id = ? AND removed_at IS NULL",
             (machine_id,),
         )
         row = await cur.fetchone()
@@ -310,6 +317,10 @@ class MachineService:
             wsl = clean_wsl(json.loads(row[16] or "{}")) if len(row) > 16 else {}
         except ValueError:
             wsl = {}
+        try:
+            gpus = clean_gpus(json.loads(row[17] or "[]")) if len(row) > 17 else []
+        except ValueError:
+            gpus = []
         return {
             "id": row[0], "name": row[1], "token_id": row[2], "platform": row[3], "arch": row[4], "hostname": row[5],
             "os_version": row[6], "agent_version": row[7], "cpu_percent": row[8], "memory_used": row[9],
@@ -317,12 +328,13 @@ class MachineService:
             "joined_at": row[13], "last_seen_at": row[14], "online": online,
             "inference": inference,
             "wsl": wsl,
+            "gpus": gpus,
         }
 
     async def list_machines(self) -> dict[str, Any]:
         cur = await self._db.execute(
             "SELECT id, name, token_id, platform, arch, hostname, os_version, agent_version, cpu_percent, memory_used, memory_total, "
-            "cpu_count, runners_json, joined_at, last_seen_at, inference_json, wsl_json FROM machines WHERE removed_at IS NULL ORDER BY name COLLATE NOCASE",
+            "cpu_count, runners_json, joined_at, last_seen_at, inference_json, wsl_json, gpus_json FROM machines WHERE removed_at IS NULL ORDER BY name COLLATE NOCASE",
         )
         rows = await cur.fetchall()
         machines = [self._machine_dict(r) for r in rows]
@@ -419,13 +431,16 @@ class MachineService:
         inference_json = json.dumps(clean_inference(inference)) if isinstance(inference, dict) else None
         wsl = report.get("wsl")
         wsl_json = json.dumps(clean_wsl(wsl)) if isinstance(wsl, dict) else None
+        gpus = report.get("gpus")
+        gpus_json = json.dumps(clean_gpus(gpus)) if isinstance(gpus, list) else None
         await self._db.execute(
             "UPDATE machines SET last_seen_at = ?, cpu_percent = COALESCE(?, cpu_percent), memory_used = COALESCE(?, memory_used), "
             "memory_total = COALESCE(?, memory_total), cpu_count = COALESCE(?, cpu_count), runners_json = COALESCE(?, runners_json), "
-            "inference_json = COALESCE(?, inference_json), wsl_json = COALESCE(?, wsl_json) "
+            "inference_json = COALESCE(?, inference_json), wsl_json = COALESCE(?, wsl_json), "
+            "gpus_json = COALESCE(?, gpus_json) "
             "WHERE id = ? AND removed_at IS NULL",
             (_iso(_now()), _num("cpu_percent", float), _num("memory_used", int), _num("memory_total", int),
-             _num("cpu_count", int), runners_json, inference_json, wsl_json, machine_id),
+             _num("cpu_count", int), runners_json, inference_json, wsl_json, gpus_json, machine_id),
         )
         await self._db.commit()
 
@@ -664,6 +679,7 @@ class MachineService:
                     for r in runners
                 ],
                 "inference": m["inference"],
+                "gpus": gpu_brief(m["gpus"]),
             })
         return {"total": listing["total"], "online": listing["online"], "machines": machines}
 

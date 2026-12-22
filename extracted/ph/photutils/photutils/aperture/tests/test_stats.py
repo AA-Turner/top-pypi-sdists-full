@@ -5,6 +5,7 @@ Tests for the stats module.
 
 import sys
 import tracemalloc
+from concurrent.futures import ThreadPoolExecutor
 from functools import cached_property
 from unittest.mock import patch
 
@@ -16,6 +17,7 @@ from astropy.modeling.models import Gaussian2D
 from astropy.nddata import NDData, StdDevUncertainty
 from astropy.stats import SigmaClip, biweight_location, biweight_scale, mad_std
 from astropy.utils.exceptions import AstropyUserWarning
+from astropy.utils.masked import Masked
 from astropy.wcs import WCS
 from numpy.testing import assert_allclose, assert_equal
 
@@ -28,16 +30,20 @@ from photutils.aperture.ellipse import (EllipticalAnnulus, EllipticalAperture,
                                         SkyEllipticalAperture)
 from photutils.aperture.flags import APERTURE_FLAGS
 from photutils.aperture.photometry import AperturePhotometry
+from photutils.aperture.pill import PillAnnulus, PillAperture
 from photutils.aperture.rectangle import (RectangularAnnulus,
                                           RectangularAperture)
 from photutils.aperture.stats import (_BLOCK_MAX_PIXELS, _MAD_STD_SCALE,
                                       ApertureStats)
 from photutils.aperture.tests.conftest import NoBatchCircularAperture
-from photutils.datasets import make_100gaussians_image, make_wcs
 from photutils.segmentation import (SEGMENTATION_FLAGS, SegmentationImage,
                                     SourceCatalog)
-from photutils.utils._optional_deps import HAS_REGIONS
+from photutils.simulation import make_gwcs, make_wcs
+from photutils.tests.helpers import make_100gaussians_image
+from photutils.utils._optional_deps import HAS_GWCS, HAS_REGIONS
 from photutils.utils.exceptions import PhotutilsDeprecationWarning
+from photutils.utils.tests.wcs_test_helpers import (INVALID_NDDATA_WCS_PARAMS,
+                                                    INVALID_WCS_PARAMS)
 
 
 @_enable_batch_photometry
@@ -52,6 +58,13 @@ class _NoneSpecCircular(CircularAperture):
         return None
 
 
+class _NdarraySubclass(np.ndarray):
+    """
+    A plain `~numpy.ndarray` subclass, which the fast batch driver does
+    not support, so data of this type use the mask-based code path.
+    """
+
+
 @pytest.fixture(scope='class')
 def stats_data(request):
     """
@@ -60,7 +73,12 @@ def stats_data(request):
     cls = request.cls
     cls.data = make_100gaussians_image()
     cls.error = np.sqrt(np.abs(cls.data))
-    cls.wcs = make_wcs(cls.data.shape)
+    cls.wcs = make_wcs(cls.data.shape, position_angle=60 * u.deg)
+    # Set up the WCS once, before any test threads copy it. Before
+    # astropy 8.1 (astropy PR 19862), copying a WCS rewrites its
+    # undefined parameters in place, which corrupts concurrent copies
+    # while the parameters used by the transforms are still unset.
+    cls.wcs.wcs.set()
     cls.positions = ((145.1, 168.3), (84.7, 224.1), (48.3, 200.3))
     cls.aperture = CircularAperture(cls.positions, r=5)
 
@@ -179,6 +197,30 @@ class TestProperties(BaseApertureStatsData):
         apstats = ApertureStats(self.data, self.aperture, sum_method='center')
         assert set(apstats._variance_cutout_center) == {None}
 
+    def test_error_sum_cutout_unavailable(self):
+        """
+        Test that error_sum_cutout, which is a list when ``error`` is
+        input, is a list of `None` when it is not.
+        """
+        apstats = ApertureStats(self.data, self.aperture)
+        value = apstats.error_sum_cutout
+        assert isinstance(value, list)
+        assert value == [None] * len(self.aperture)
+        assert apstats[1:3].error_sum_cutout == [None, None]
+        assert apstats[[2, 0]].error_sum_cutout == [None, None]
+        index = np.arange(len(self.aperture)) < 2
+        assert apstats[index].error_sum_cutout == [None, None]
+        assert apstats[1].error_sum_cutout is None
+
+        # A single aperture position
+        aperture = CircularAperture(self.aperture.positions[0], r=3.0)
+        apstats = ApertureStats(self.data, aperture)
+        assert apstats.error_sum_cutout is None
+
+        apstats = ApertureStats(self.data, self.aperture,
+                                error=self.error)
+        assert isinstance(apstats.error_sum_cutout, list)
+
     def test_tiny_source(self):
         data = np.zeros((21, 21))
         data[5, 5] = 1.0
@@ -206,19 +248,35 @@ class TestProperties(BaseApertureStatsData):
         assert apstats.x_centroid == 12.0
         assert apstats.y_centroid == 12.0
 
-    def test_cached_properties_class_cache(self):
+    def test_cached_properties_class_attribute(self):
         """
-        Test that _cached_properties is cached on the class and shared
-        across instances.
+        Test that _cached_properties is a class attribute that is set
+        when the class is created, including for subclasses.
         """
-        apstats2 = ApertureStats(self.data, self.aperture)
-        result1 = self.apstats1._cached_properties
-        result2 = apstats2._cached_properties
-        assert result1 is result2
+        class CustomStats(ApertureStats):
+            @cached_property
+            def custom(self):
+                return 1
+
+        names = ApertureStats._cached_properties
+        apstats = ApertureStats(self.data, self.aperture)
+        assert apstats._cached_properties is names
+        assert '_cached_properties' not in apstats.__dict__
+        assert 'sum' in names
+        assert 'custom' not in names
+        assert CustomStats._cached_properties == tuple(sorted(
+            (*names, 'custom')))
 
     def test_repr_str(self):
-        assert repr(self.apstats1) == str(self.apstats1)
-        assert 'Length: 3' in repr(self.apstats1)
+        """
+        Test the one-line repr and the multiline str.
+        """
+        assert repr(self.apstats1) == '<ApertureStats(n_positions=3)>'
+        expected = ('<photutils.aperture.ApertureStats>\n'
+                    'n_positions: 3')
+        assert str(self.apstats1) == expected
+
+        assert repr(self.apstats1[0]) == '<ApertureStats(n_positions=1)>'
 
 
 class TestSumMethod(BaseApertureStatsData):
@@ -283,11 +341,10 @@ class TestSumMethod(BaseApertureStatsData):
         mask = aperture.to_mask(method='center').to_image(data.shape) > 0
 
         fast = ApertureStats(data, aperture, mask=mask)
-        with patch.object(ApertureStats, '_batch_inputs',
-                          property(lambda _: None)):
-            slow = ApertureStats(data, aperture, mask=mask)
-            slow_sum = slow.sum
-            slow_area = slow.sum_aper_area
+        slow = ApertureStats(data, aperture, mask=mask)
+        slow._batch_inputs = None  # force the mask-based path
+        slow_sum = slow.sum
+        slow_area = slow.sum_aper_area
 
         assert fast._fast_sum is not None
         assert fast.sum > 0
@@ -337,6 +394,30 @@ class TestMasking(BaseApertureStatsData):
         apstats1 = ApertureStats(self.data, self.aperture, mask=None)
         apstats2 = ApertureStats(self.data, self.aperture, mask=np.ma.nomask)
         assert_equal(apstats1.centroid, apstats2.centroid)
+
+    @pytest.mark.parametrize('masked_cls', [np.ma.MaskedArray, Masked])
+    def test_masked_array(self, masked_cls):
+        """
+        Test that the mask of a masked array input is combined with the
+        input mask, including in the flags.
+        """
+        mask1 = np.zeros(self.data.shape, dtype=bool)
+        mask1[225:240, 80:90] = True  # partially mask id=2
+        mask2 = np.zeros(self.data.shape, dtype=bool)
+        mask2[190:210, 40:60] = True  # completely mask id=3
+
+        apstats0 = ApertureStats(self.data, self.aperture,
+                                 mask=mask1 | mask2, error=self.error)
+        apstats1 = ApertureStats(masked_cls(self.data, mask=mask1),
+                                 self.aperture, mask=mask2,
+                                 error=self.error)
+        assert apstats1.flags[1] & APERTURE_FLAGS.MASKED_PIXELS
+        tbl0 = apstats0.to_table()
+        tbl1 = apstats1.to_table()
+        for col in tbl0.colnames:
+            if col == 'sky_centroid':
+                continue
+            assert_allclose(tbl1[col], tbl0[col], equal_nan=True)
 
     def test_local_bkg(self):
         data = np.ones(self.data.shape) * 100.0
@@ -701,6 +782,7 @@ class TestInputValidation(BaseApertureStatsData):
 
     @pytest.mark.skipif(not HAS_REGIONS, reason='regions is required')
     def test_sky_region_without_wcs(self):
+        # regions is an optional dependency
         from regions import CircleSkyRegion
 
         region = CircleSkyRegion(SkyCoord(10.0, 30.0, unit='deg'),
@@ -708,6 +790,75 @@ class TestInputValidation(BaseApertureStatsData):
         match = 'A wcs is required when using a SkyAperture'
         with pytest.raises(ValueError, match=match):
             ApertureStats(self.data, region)
+
+    @pytest.mark.parametrize(('bad_wcs', 'error', 'match'),
+                             INVALID_WCS_PARAMS, indirect=['bad_wcs'])
+    def test_invalid_wcs(self, bad_wcs, error, match):
+        """
+        Test that an invalid WCS is deprecated and ignored for a pixel
+        aperture and is rejected for a sky aperture.
+        """
+        expected = ApertureStats(self.data, self.aperture).sum
+        with pytest.warns(PhotutilsDeprecationWarning, match=match) as record:
+            apstats = ApertureStats(self.data, self.aperture, wcs=bad_wcs)
+        assert record[0].filename == __file__
+        message = str(record[0].message)
+        assert (f'deprecated in version 3.2 and will raise a '
+                f'{error.__name__} in version 4.0') in message
+        assert_allclose(apstats.sum, expected)
+        assert set(apstats.sky_centroid) == {None}
+
+        # The WCS is needed to convert a sky aperture
+        sky_aperture = self.aperture.to_sky(self.wcs)
+        with pytest.raises(error, match=match):
+            ApertureStats(self.data, sky_aperture, wcs=bad_wcs)
+
+        nddata = NDData(self.data, wcs=self.wcs)
+        ignored_match = "The 'wcs' keyword is ignored"
+        with (pytest.warns(PhotutilsDeprecationWarning, match=match),
+              pytest.warns(AstropyUserWarning, match=ignored_match)):
+            ApertureStats(nddata, self.aperture, wcs=bad_wcs)
+
+        # The ignored wcs keyword is not needed for a sky aperture
+        with (pytest.warns(PhotutilsDeprecationWarning, match=match),
+              pytest.warns(AstropyUserWarning, match=ignored_match)):
+            apstats = ApertureStats(nddata, sky_aperture, wcs=bad_wcs)
+        assert_allclose(apstats.sum, expected, rtol=1e-6)
+
+    @pytest.mark.skipif(not HAS_REGIONS, reason='regions is required')
+    @pytest.mark.parametrize(('bad_wcs', 'error', 'match'),
+                             INVALID_WCS_PARAMS, indirect=['bad_wcs'])
+    def test_sky_region_invalid_wcs(self, bad_wcs, error, match):
+        """
+        Test that an invalid WCS is rejected for a sky region.
+        """
+        # regions is an optional dependency
+        from regions import CircleSkyRegion
+
+        region = CircleSkyRegion(SkyCoord(10.0, 30.0, unit='deg'),
+                                 radius=1.0 * u.arcsec)
+        with pytest.raises(error, match=match):
+            ApertureStats(self.data, region, wcs=bad_wcs)
+
+    @pytest.mark.parametrize(('bad_wcs', 'error', 'match'),
+                             INVALID_NDDATA_WCS_PARAMS, indirect=['bad_wcs'])
+    def test_nddata_invalid_wcs(self, bad_wcs, error, match):
+        """
+        Test that an invalid NDData WCS is deprecated and ignored for a
+        pixel aperture and is rejected for a sky aperture.
+        """
+        expected = ApertureStats(self.data, self.aperture).sum
+        nddata = NDData(self.data, wcs=bad_wcs)
+        with pytest.warns(PhotutilsDeprecationWarning, match=match) as record:
+            apstats = ApertureStats(nddata, self.aperture)
+        assert record[0].filename == __file__
+        assert_allclose(apstats.sum, expected)
+        assert set(apstats.sky_centroid) == {None}
+
+        # The WCS is needed to convert a sky aperture
+        sky_aperture = self.aperture.to_sky(self.wcs)
+        with pytest.raises(error, match=match):
+            ApertureStats(nddata, sky_aperture)
 
     @pytest.mark.parametrize('dtype', [int, np.uint8, float])
     def test_non_boolean_mask(self, dtype):
@@ -724,11 +875,7 @@ class TestInputValidation(BaseApertureStatsData):
         with pytest.raises(TypeError, match=match):
             ApertureStats(self.data, 10.0)
 
-        with (patch.dict(sys.modules, {'regions': None}),
-              pytest.raises(TypeError, match=match)):
-            ApertureStats(self.data, 10.0)
-
-        match = 'sigma_clip must be a SigmaClip instance'
+        match = 'sigma_clip must be an astropy SigmaClip instance'
         with pytest.raises(TypeError, match=match):
             ApertureStats(self.data, self.aperture, sigma_clip=10)
 
@@ -740,9 +887,17 @@ class TestInputValidation(BaseApertureStatsData):
         with pytest.raises(ValueError, match=match):
             ApertureStats(self.data, self.aperture, error=np.ones(3))
 
-        match = 'data and error must have the same shape'
+        match = 'error must have the same shape as data'
         with pytest.raises(ValueError, match=match):
             ApertureStats(self.data, self.aperture, error=np.ones((3, 3)))
+
+    @pytest.mark.thread_unsafe(
+        reason='patching sys.modules affects all threads')
+    def test_invalid_aperture_without_regions(self):
+        match = 'aperture must be an Aperture or Region object'
+        with (patch.dict(sys.modules, {'regions': None}),
+              pytest.raises(TypeError, match=match)):
+            ApertureStats(self.data, 10.0)
 
     @pytest.mark.parametrize('with_units', [True, False])
     def test_nddata_input(self, with_units):
@@ -798,6 +953,10 @@ class TestMaskPathParity(BaseApertureStatsData):
                             10, 6, theta=0.3),
         RectangularAnnulus(((145.1, 168.3), (84.7, 224.1), (48.3, 200.3)),
                            8, 12, 9, theta=0.3),
+        PillAperture(((145.1, 168.3), (84.7, 224.1), (48.3, 200.3)),
+                     12, 5, theta=0.5),
+        PillAnnulus(((145.1, 168.3), (84.7, 224.1), (48.3, 200.3)),
+                    8, 12, 7, theta=0.5),
     ])
     @pytest.mark.parametrize('sigma_clip', [
         None,
@@ -826,17 +985,16 @@ class TestMaskPathParity(BaseApertureStatsData):
 
         # Force the mask-based path by disabling the batch-driver
         # inputs, which disables both the fast center-value gather
-        # and the fast sum path. Patching only ``_fast_gather`` is
+        # and the fast sum path. Overriding only ``_fast_gather`` is
         # insufficient because ``_fast_sum`` would still handle the
         # ``sum``, ``sum_err``, and ``sum_aper_area`` comparisons.
-        with patch.object(ApertureStats, '_batch_inputs',
-                          property(lambda _: None)):
-            slow = ApertureStats(self.data, aperture, error=self.error,
-                                 sigma_clip=sigma_clip)
-            assert slow._fast_gather is None
-            assert slow._fast_sum is None
-            slow_values = {prop: getattr(slow, prop)
-                           for prop in numeric_props}
+        slow = ApertureStats(self.data, aperture, error=self.error,
+                             sigma_clip=sigma_clip)
+        slow._batch_inputs = None  # force the mask-based path
+        assert slow._fast_gather is None
+        assert slow._fast_sum is None
+        slow_values = {prop: getattr(slow, prop)
+                       for prop in numeric_props}
 
         for prop in numeric_props:
             assert_allclose(getattr(fast, prop), slow_values[prop],
@@ -897,11 +1055,18 @@ class TestMaskPathParity(BaseApertureStatsData):
     def test_data_mask_fallback(self):
         """
         Test that data inputs not supported by the fast batch driver
-        fall back to the mask-based code path.
+        fall back to the mask-based code path, and that masked array
+        inputs, which are split into plain data and a mask, do not.
         """
+        subdata = self.data.view(_NdarraySubclass)
+        apstats = ApertureStats(subdata, self.aperture)
+        assert apstats._fast_gather is None
+        ref = ApertureStats(self.data, self.aperture)
+        assert_allclose(apstats.mean, ref.mean, equal_nan=True)
+
         mdata = np.ma.MaskedArray(
             self.data, mask=np.zeros(self.data.shape, dtype=bool))
-        assert ApertureStats(mdata, self.aperture)._fast_gather is None
+        assert ApertureStats(mdata, self.aperture)._fast_gather is not None
 
     @pytest.mark.parametrize('sum_method', ['exact', 'center'])
     @pytest.mark.parametrize('with_units', [False, True])
@@ -1018,6 +1183,20 @@ class TestMaskPathParity(BaseApertureStatsData):
                      'median_err'):
             assert_allclose(getattr(fast, prop), getattr(slow, prop),
                             rtol=1e-7, equal_nan=True, err_msg=prop)
+
+    def test_gini_nonfinite_no_warning(self):
+        """
+        Test that the mask-based gini path does not warn for nonfinite
+        data values or for a source that does not overlap the data.
+        """
+        data = self.data.copy()
+        data[168, 145] = np.nan
+        positions = [*self.positions, (-50.0, -50.0)]
+        fast = ApertureStats(data, CircularAperture(positions, r=5))
+        slow = ApertureStats(data, NoBatchCircularAperture(positions, r=5))
+        assert slow._fast_gather is None
+        assert np.isnan(slow.gini[-1])
+        assert_allclose(fast.gini, slow.gini, rtol=1e-7, equal_nan=True)
 
 
 class TestEdgeClippedCentroid:
@@ -1166,11 +1345,14 @@ class TestDdof(BaseApertureStatsData):
 
     def test_ddof_invalid(self):
         """
-        Test that an invalid ``ddof`` raises a ``ValueError``.
+        Test that an invalid ``ddof`` raises an error.
         """
         match = 'ddof must be a nonnegative integer'
-        for bad in (-1, 1.5, True, False):
-            with pytest.raises(ValueError, match=match):
+        with pytest.raises(ValueError, match=match):
+            ApertureStats(self.data, self.aperture, ddof=-1)
+        match = 'ddof must be an integer'
+        for bad in (1.0, 1.5, True, False):
+            with pytest.raises(TypeError, match=match):
                 ApertureStats(self.data, self.aperture, ddof=bad)
 
 
@@ -1203,6 +1385,7 @@ class TestRegionInput:
 
     @pytest.mark.skipif(not HAS_REGIONS, reason='regions is required')
     def test_region_matches_aperture(self):
+        # regions is an optional dependency
         from regions import CirclePixelRegion, PixCoord
         region = CirclePixelRegion(center=PixCoord(5, 5), radius=3)
         aperture = CircularAperture((5, 5), r=3)
@@ -1247,7 +1430,7 @@ class TestApertureMetadata:
                     assert (tbl.meta[f'aperture_{param}']
                             == getattr(aper, param))
 
-        wcs = make_wcs(data.shape)
+        wcs = make_wcs(data.shape, position_angle=60 * u.deg)
         skycoord = wcs.pixel_to_world(10, 10)
         unit = u.arcsec
         saper = SkyEllipticalAnnulus(skycoord, a_in=0.1 * unit,
@@ -1309,8 +1492,6 @@ class TestSigmaClipSharedInstance:
         property concurrently on the same instance gives the same
         results as the serial computation.
         """
-        from concurrent.futures import ThreadPoolExecutor
-
         rng = np.random.default_rng(0)
         n_src = 200
         ny = 51
@@ -1360,10 +1541,10 @@ class TestSigmaClipBiweightStrings:
         do not support these options.
         """
 
-        def nanbiloc(data, axis=None):
+        def nanbiloc(data, *, axis=None):
             return biweight_location(data, axis=axis, ignore_nan=True)
 
-        def nanbiscale(data, axis=None):
+        def nanbiscale(data, *, axis=None):
             return biweight_scale(data, axis=axis, ignore_nan=True)
 
         try:
@@ -1398,15 +1579,15 @@ class TestSigmaClipBiweightStrings:
         sum1 = apstats1.sum
 
         # Force the mask-based fallback path.
-        monkeypatch.setattr(ApertureStats, '_fast_clip_spec',
-                            lambda _self: None)
-        apstats2 = ApertureStats(data, aper, sigma_clip=sigclip,
-                                 sum_method='exact')
-        assert apstats2._fast_clip_spec() is None
+        with monkeypatch.context() as mp:
+            mp.setattr(ApertureStats, '_fast_clip_spec', lambda _self: None)
+            apstats2 = ApertureStats(data, aper, sigma_clip=sigclip,
+                                     sum_method='exact')
+            assert apstats2._fast_clip_spec() is None
 
-        assert_allclose(mean1, apstats2.mean, rtol=1e-10)
-        assert_allclose(std1, apstats2.std, rtol=1e-10)
-        assert_allclose(sum1, apstats2.sum, rtol=1e-10)
+            assert_allclose(mean1, apstats2.mean, rtol=1e-10)
+            assert_allclose(std1, apstats2.std, rtol=1e-10)
+            assert_allclose(sum1, apstats2.sum, rtol=1e-10)
 
     def test_biweight_final_bounds_survivors(self):
         """
@@ -1545,7 +1726,7 @@ class TestNThreads:
         off-edge positions, masked pixels, and nonfinite data values.
         """
         data, error, mask, positions = self.make_inputs()
-        wcs = make_wcs(data.shape)
+        wcs = make_wcs(data.shape, position_angle=60 * u.deg)
         sigma_clip = (SigmaClip(sigma=3.0, maxiters=10) if use_sigma_clip
                       else None)
         aper = CircularAperture(positions, r=7.0)
@@ -1665,8 +1846,12 @@ class TestNThreads:
         data = np.ones((40, 40))
         aper = CircularAperture((20, 20), r=5.0)
         match = 'n_threads must be a positive integer'
-        for n_threads in (0, -1, 2.5, True):
+        for n_threads in (0, -1):
             with pytest.raises(ValueError, match=match):
+                ApertureStats(data, aper, n_threads=n_threads)
+        match = 'n_threads must be an integer'
+        for n_threads in (2.0, 2.5, True, np.True_):
+            with pytest.raises(TypeError, match=match):
                 ApertureStats(data, aper, n_threads=n_threads)
 
 
@@ -1684,9 +1869,12 @@ class TestBoundedMemory:
         with a small budget that forces block processing.
         """
         stats1 = ApertureStats(data, aper, **kwargs)
-        monkeypatch.setattr('photutils.aperture.stats._BLOCK_MAX_PIXELS',
-                            max_pixels)
-        stats2 = ApertureStats(data, aper, **kwargs)
+        # The budget is read when the object is created. Restoring it
+        # here keeps repeated calls (e.g., test iterations) independent.
+        with monkeypatch.context() as mp:
+            mp.setattr('photutils.aperture.stats._BLOCK_MAX_PIXELS',
+                       max_pixels)
+            stats2 = ApertureStats(data, aper, **kwargs)
         return stats1, stats2
 
     @pytest.mark.parametrize('n_threads', [1, 3])
@@ -1699,7 +1887,7 @@ class TestBoundedMemory:
         off-edge positions, masked pixels, and nonfinite data values.
         """
         data, error, mask, positions = TestNThreads.make_inputs()
-        wcs = make_wcs(data.shape)
+        wcs = make_wcs(data.shape, position_angle=60 * u.deg)
         sigma_clip = (SigmaClip(sigma=3.0, maxiters=10) if use_sigma_clip
                       else None)
         aper = CircularAperture(positions, r=7.0)
@@ -1877,6 +2065,7 @@ class TestBoundedMemory:
         for prop in ('median', 'mean', 'sum'):
             assert_equal(getattr(stats1, prop), getattr(stats2, prop))
 
+    @pytest.mark.thread_unsafe(reason='tracemalloc traces all threads')
     def test_peak_memory(self):
         """
         Test that the peak memory is bounded by the block size instead
@@ -1939,7 +2128,8 @@ class TestInputDtypes:
         return segm, np.arange(1, len(positions) + 1)
 
     @pytest.mark.parametrize('mask_method', ['none', 'mask', 'correct'])
-    @pytest.mark.parametrize('segm_dtype', [np.int16, np.int32, np.intp])
+    @pytest.mark.parametrize('segm_dtype', [np.int16, np.int32,
+                                            pytest.param(np.intp, id='intp')])
     @pytest.mark.parametrize('dtype', [np.float32, np.float64])
     def test_identical_results(self, dtype, segm_dtype, mask_method):
         """
@@ -2021,6 +2211,7 @@ class TestInputDtypes:
         finally:
             tracemalloc.stop()
 
+    @pytest.mark.thread_unsafe(reason='tracemalloc traces all threads')
     def test_float32_inputs_not_copied(self):
         """
         Test that C-contiguous float32 inputs are used without making
@@ -2041,9 +2232,9 @@ class TestInputDtypes:
         # A float64 copy of one image needs 8 bytes per pixel, while the
         # uint8 mask plane needs 1 byte per pixel.
         for func in (run_stats, run_photometry):
-            assert self.traced_peak(lambda f=func: f(error)) < 4 * data.size
+            assert self.traced_peak(lambda *, f=func: f(error)) < 4 * data.size
             # The images are copied when their dtypes differ.
-            peak = self.traced_peak(lambda f=func: f(error.astype(float)))
+            peak = self.traced_peak(lambda *, f=func: f(error.astype(float)))
             assert peak >= 8 * data.size
 
 
@@ -2133,15 +2324,14 @@ class TestCenterCutoutParity:
         assert fast._fast_cutouts_center is not None
         fast_cutouts = self.get_cutouts(fast)
 
-        with patch.object(ApertureStats, '_batch_inputs',
-                          property(lambda _: None)):
-            slow = ApertureStats(data, aperture, **kwargs)
-            assert slow._fast_cutouts_center is None
-            # The mask-based path multiplies nonfinite data values by
-            # the boolean masks (NaN * 0), which emits a numpy
-            # RuntimeWarning
-            with np.errstate(invalid='ignore'):
-                slow_cutouts = self.get_cutouts(slow)
+        slow = ApertureStats(data, aperture, **kwargs)
+        slow._batch_inputs = None  # force the mask-based path
+        assert slow._fast_cutouts_center is None
+        # The mask-based path multiplies nonfinite data values by
+        # the boolean masks (NaN * 0), which emits a numpy
+        # RuntimeWarning
+        with np.errstate(invalid='ignore'):
+            slow_cutouts = self.get_cutouts(slow)
 
         for key in fast_cutouts:
             if not use_error and key == 'variance':
@@ -2173,10 +2363,9 @@ class TestCenterCutoutParity:
         assert fast._fast_cutouts_center is not None
         fast_data = fast.data_cutout
 
-        with patch.object(ApertureStats, '_batch_inputs',
-                          property(lambda _: None)):
-            slow = ApertureStats(data, aperture, **kwargs)
-            slow_data = slow.data_cutout
+        slow = ApertureStats(data, aperture, **kwargs)
+        slow._batch_inputs = None  # force the mask-based path
+        slow_data = slow.data_cutout
 
         self.assert_cutout_lists_equal(fast_data, slow_data)
 
@@ -2441,6 +2630,22 @@ class TestSkyOrientation:
         assert np.isnan(sky_orient[0])
         assert np.isfinite(sky_orient[1])
 
+    @pytest.mark.skipif(not HAS_GWCS, reason='gwcs is required')
+    def test_gwcs_outside_bounding_box(self):
+        """
+        Test that the sky orientation is NaN for a centroid outside the
+        bounding box of a gwcs, where the sky centroid is also NaN.
+        """
+        gwcs = make_gwcs((31, 31), position_angle=60 * u.deg)
+        apstats = self._elongated_source_stats(30.0, gwcs)
+        assert np.isfinite(apstats.sky_orientation[0])
+
+        # The source centroid is at x = 15.2.
+        gwcs.bounding_box = ((-0.5, 14.5), (-0.5, 30.5))
+        apstats = self._elongated_source_stats(30.0, gwcs)
+        assert np.isnan(apstats.sky_centroid[0].ra)
+        assert np.isnan(apstats.sky_orientation[0])
+
     def test_no_wcs(self):
         """
         Test that sky_orientation is None without a wcs.
@@ -2515,7 +2720,7 @@ def agreement_inputs(request):
 
     cls.data = data
     cls.mask = mask
-    cls.wcs = make_wcs(shape)
+    cls.wcs = make_wcs(shape, position_angle=60 * u.deg)
     cls.apertures = apertures
     cls.segm = SegmentationImage(segm)
 
@@ -2649,22 +2854,74 @@ class TestSourceCatalogAgreement:
         Test a fully masked source.
 
         The shape properties are NaN and the undefined-shape flag is
-        set in both classes. The zeroth central moment equals the zeroth
-        raw moment, which is zero. The other central moments are NaN
-        because the centroid is undefined.
+        set in both classes. The raw and central moments are NaN in
+        both classes, like the other measurements of the source.
         """
         data = np.where(self.data < 0, 0.0, self.data)
         for stats, cat in self._compare(data, data):
             assert np.all(np.isnan(stats.covariance[0]))
             assert np.all(np.isnan(cat.covariance[0]))
-            assert_equal(stats.moments_central[0], cat.moments_central[0])
-            assert stats.moments_central[0, 0, 0] == 0.0
-            assert np.all(np.isnan(stats.moments_central[0].ravel()[1:]))
+            for name in ('moments', 'moments_central'):
+                assert np.all(np.isnan(getattr(stats, name)[0]))
+                assert np.all(np.isnan(getattr(cat, name)[0]))
+                assert np.all(np.isfinite(getattr(stats, name)[1:]))
+                assert np.all(np.isfinite(getattr(cat, name)[1:]))
 
             assert stats.flags[0] & APERTURE_FLAGS.ALL_MASKED
             assert stats.flags[0] & APERTURE_FLAGS.UNDEFINED_SHAPE
             assert cat.flags[0] & SEGMENTATION_FLAGS.ALL_MASKED
             assert cat.flags[0] & SEGMENTATION_FLAGS.UNDEFINED_SHAPE
+
+
+@pytest.mark.parametrize('name', ['eccentricity', 'elongation',
+                                  'ellipticity'])
+def test_dimensionless_ratio_properties(name):
+    """
+    Test that the dimensionless shape ratios are plain arrays that
+    still answer the Quantity attributes with a deprecation warning.
+    """
+    yy, xx = np.mgrid[0:41, 0:41]
+    data = np.exp(-((xx - 20)**2 / 18.0 + (yy - 20)**2 / 8.0))
+    aperture = CircularAperture([(20, 20), (21, 20)], r=8)
+    stats = ApertureStats(data, aperture)
+
+    value = getattr(stats, name)
+    assert isinstance(value, np.ndarray)
+    assert not isinstance(value, u.Quantity)
+    assert value.shape == (2,)
+    semimajor = stats.semimajor_axis.value
+    semiminor = stats.semiminor_axis.value
+    expected = {'eccentricity': np.sqrt(1 - (semiminor / semimajor)**2),
+                'elongation': semimajor / semiminor,
+                'ellipticity': 1 - semiminor / semimajor}[name]
+    assert np.all(np.isfinite(value))
+    assert_allclose(value, expected)
+
+    match = f"The '{name}' property is a plain array.*'value'"
+    with pytest.warns(PhotutilsDeprecationWarning, match=match):
+        assert_equal(value.value, np.asarray(value))
+    match = f"The '{name}' property is a plain array.*'to_value'"
+    with pytest.warns(PhotutilsDeprecationWarning, match=match):
+        assert_equal(value.to_value(), np.asarray(value))
+
+    # Arithmetic with a Quantity does not emit the warning
+    assert (stats.semimajor_axis / value).unit == u.pix
+
+    # A scalar object keeps the attributes
+    scalar = getattr(stats[1], name)
+    assert np.ndim(scalar) == 0
+    assert float(scalar) == value[1]
+    match = f"The '{name}' property is a plain array.*'value'"
+    with pytest.warns(PhotutilsDeprecationWarning, match=match):
+        assert scalar.value == value[1]
+
+    # The table column is a dimensionless Quantity until 4.0
+    for obj in (stats, stats[1]):
+        tbl = obj.to_table(columns=['id', name])
+        assert isinstance(tbl[name], u.Quantity)
+        assert tbl[name].unit == u.dimensionless_unscaled
+        assert_equal(tbl[name].value,
+                     np.atleast_1d(np.asarray(getattr(obj, name))))
 
 
 def test_default_columns_deprecated():
@@ -2676,7 +2933,7 @@ def test_default_columns_deprecated():
     data = np.ones((10, 10))
     apstats = ApertureStats(data, CircularAperture((5, 5), r=2))
 
-    match = 'DEFAULT_COLUMNS is deprecated'
+    match = 'DEFAULT_COLUMNS was deprecated in version 3.1'
     with pytest.warns(PhotutilsDeprecationWarning, match=match):
         columns = stats_module.DEFAULT_COLUMNS
     assert 'flags' not in columns

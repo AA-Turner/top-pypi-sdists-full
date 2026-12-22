@@ -8,12 +8,13 @@ import numpy as np
 import pytest
 from astropy.convolution import convolve
 from astropy.modeling.models import Gaussian2D
+from astropy.utils.masked import Masked
 from numpy.testing import assert_equal
 
-from photutils.datasets import make_100gaussians_image
 from photutils.segmentation.finder import SourceFinder
 from photutils.segmentation.flags import SEGMENTATION_FLAGS
 from photutils.segmentation.utils import make_2dgaussian_kernel
+from photutils.tests.helpers import make_100gaussians_image
 from photutils.utils.exceptions import (NoDetectionsWarning,
                                         PhotutilsDeprecationWarning)
 
@@ -31,11 +32,36 @@ class TestSourceFinder:
         """
         finder = SourceFinder(n_pixels=self.n_pixels)
         segm1 = finder(self.convolved_data, self.threshold)
-        assert segm1.n_labels == 94
+        assert segm1.n_labels == 95
 
         segm2 = finder(self.convolved_data << u.uJy, self.threshold * u.uJy)
-        assert segm2.n_labels == 94
+        assert segm2.n_labels == 95
         assert np.all(segm1.data == segm2.data)
+
+    @pytest.mark.parametrize('masked_cls', [np.ma.MaskedArray, Masked])
+    def test_masked_array(self, masked_cls):
+        """
+        Test that the mask of a masked array input is used.
+        """
+        mask = np.zeros(self.data.shape, dtype=bool)
+        mask[:, :250] = True
+        finder = SourceFinder(n_pixels=self.n_pixels)
+        data_ma = masked_cls(self.convolved_data, mask=mask)
+        segm1 = finder(data_ma, self.threshold)
+        segm2 = finder(self.convolved_data, self.threshold, mask=mask)
+        assert segm1.n_labels < 95
+        assert_equal(segm1.data, segm2.data)
+
+    @pytest.mark.parametrize('dtype', [int, float])
+    def test_non_bool_mask(self, dtype):
+        """
+        Test that a nonboolean mask raises an error.
+        """
+        finder = SourceFinder(n_pixels=self.n_pixels)
+        mask = np.zeros(self.data.shape, dtype=dtype)
+        match = 'mask must be a boolean array'
+        with pytest.raises(TypeError, match=match):
+            finder(self.convolved_data, self.threshold, mask=mask)
 
     def test_invalid_units(self):
         """
@@ -56,7 +82,7 @@ class TestSourceFinder:
         """
         finder = SourceFinder(n_pixels=self.n_pixels, deblend=False)
         segm = finder(self.convolved_data, self.threshold)
-        assert segm.n_labels == 87
+        assert segm.n_labels == 88
 
     def test_no_sources(self):
         """
@@ -129,22 +155,32 @@ def test_finder_n_threads():
     assert_equal(segm.data, expected.data)
 
 
-@pytest.mark.parametrize(('kwargs', 'match'), [
-    ({'connectivity': 3}, 'Invalid connectivity'),
-    ({'n_levels': 0}, 'n_levels must be a positive integer'),
-    ({'n_levels': 2.5}, 'n_levels must be a positive integer'),
-    ({'contrast': 1.5}, 'contrast must be'),
-    ({'contrast_method': 'invalid'}, 'contrast_method must be'),
-    ({'mode': 'invalid'}, 'mode must be'),
-    ({'n_threads': 0}, 'n_threads must be a positive integer'),
-    ({'n_threads': True}, 'n_threads must be a positive integer'),
+@pytest.mark.parametrize(('kwargs', 'error', 'match'), [
+    ({'connectivity': 3}, ValueError, 'connectivity must be 4 or 8'),
+    ({'n_levels': 0}, ValueError, 'n_levels must be a positive integer'),
+    ({'n_levels': 2.5}, TypeError, 'n_levels must be an integer'),
+    ({'contrast': 1.5}, ValueError, 'contrast must be'),
+    ({'contrast_method': 'invalid'}, ValueError, 'contrast_method must be'),
+    ({'mode': 'invalid'}, ValueError, 'mode must be'),
+    ({'n_threads': 0}, ValueError, 'n_threads must be a positive integer'),
+    ({'n_threads': True}, TypeError, 'n_threads must be an integer'),
 ])
-def test_finder_invalid_kwargs(kwargs, match):
+def test_finder_invalid_kwargs(kwargs, error, match):
     """
     Test that invalid keyword values are rejected at construction.
     """
-    with pytest.raises(ValueError, match=match):
+    with pytest.raises(error, match=match):
         SourceFinder(n_pixels=5, **kwargs)
+
+
+@pytest.mark.parametrize('n_pixels', [0, -1, (5, 0)])
+def test_finder_invalid_n_pixels(n_pixels):
+    """
+    Test that a nonpositive n_pixels is rejected at construction.
+    """
+    match = 'n_pixels must be >= 1'
+    with pytest.raises(ValueError, match=match):
+        SourceFinder(n_pixels=n_pixels)
 
 
 @pytest.mark.parametrize('name', ['deblend', 'relabel'])

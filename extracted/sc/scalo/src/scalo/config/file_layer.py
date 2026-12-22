@@ -13,6 +13,7 @@ files are read and merged here and handed to Dynaconf as one mapping. A mapping 
 into the mapping beneath it. Any other value, a list included, replaces the one beneath.
 """
 
+import copy
 import functools
 import hashlib
 import json
@@ -30,8 +31,10 @@ from typing import Any
 from dynaconf.loaders.base import SourceMetadata
 from dynaconf.utils import object_merge, upperfy
 from dynaconf.utils.files import get_local_filename
-from dynaconf.vendor.ruamel import yaml
 from dynaconf.vendor.ruamel.yaml.error import YAMLError, YAMLFutureWarning
+
+from scalo._yaml import hide_values
+from scalo.config.yaml12 import parse as parse_yaml
 
 # ruamel raises a duplicate key as a YAMLFutureWarning and a sequence used as a key as a
 # TypeError, not a YAMLError. All three parsers recurse per nesting level: ruamel
@@ -142,6 +145,12 @@ def _append(base: Any, top: list[Any]) -> list[Any]:
     return merged
 
 
+@functools.lru_cache(maxsize=16)
+def _parse_yaml(text: str) -> Any:
+    """Parse ``text`` once a process. The result is shared, so copy it."""
+    return parse_yaml(text)
+
+
 def read_file(path: str) -> dict[str, Any]:
     """Return the mapping in the config file at ``path``.
 
@@ -160,8 +169,9 @@ def read_file(path: str) -> dict[str, Any]:
                 data = tomllib.load(file)
         else:
             with open(path, encoding="utf-8") as file:
-                data = json.load(file) if suffix == ".json" else yaml.safe_load(file)
+                data = json.load(file) if suffix == ".json" else _parse_yaml(file.read())
     except _PARSE_ERRORS as exc:
+        hide_values(exc)
         raise ValueError(f"config file {path} does not parse: {exc}") from exc
     if data is None:
         return {}
@@ -169,7 +179,7 @@ def read_file(path: str) -> dict[str, Any]:
         raise ValueError(f"config file {path} holds a {type(data).__name__}, not a mapping")
     if _nests_deeper_than(data, _MAX_NESTING):
         raise ValueError(f"config file {path} nests more than {_MAX_NESTING} levels")
-    return data
+    return copy.deepcopy(data)
 
 
 # serde_json's nesting limit. The merge recurses once per level, so a deeper file
@@ -252,11 +262,10 @@ class FileLayer:
 def _load(
     layer: FileLayer,
     obj: Any,
-    env: Any = None,
-    silent: bool = True,
+    *_args: Any,
     key: str | None = None,
     validate: bool = False,
-    identifier: str = "global",
+    **_kwargs: Any,
 ) -> None:
     """Dynaconf loader entry point for ``layer``.
 

@@ -16,7 +16,14 @@ from ibm_cloud_sdk_core.authenticators import (
 )
 from ibm_cloud_sdk_core.token_managers.mcspv2_token_manager import MCSPV2TokenManager
 from ibm_watsonx_orchestrate_core.types.environment import EnvironmentAuthType
-from ibm_watsonx_orchestrate_clients.common.utils import check_token_validity, is_cpd_env, is_ibm_cloud_platform, detect_mcsp_key_type, infer_mcspv2_iam_url
+from ibm_watsonx_orchestrate_clients.common.utils import (
+    check_token_validity,
+    is_cpd_env,
+    is_ibm_cloud_platform,
+    detect_mcsp_key_type,
+    infer_mcspv2_iam_url,
+    mcspv2_token_path,
+)
 from ibm_watsonx_orchestrate_clients.common.service_instance.base_service_instance import BaseServiceInstance
 
 from ibm_watsonx_orchestrate_clients.common.errors import (
@@ -33,21 +40,25 @@ class _ScopelessMCSPV2TokenManager(MCSPV2TokenManager):
     The standard MCSPV2TokenManager embeds scope_collection_type and scope_id
     into the path: /api/2.0/{scopeCollectionType}/{scopeId}/apikeys/token
 
-    Some MCSP v2 deployments (e.g. Azure regional endpoints) only expose the
-    scopeless path: /api/2.0/apikeys/token — which is also what wxo-docker-proxy
-    uses. This subclass overrides OPERATION_PATH to use the scopeless variant
-    and ignores the scope path parameters entirely.
+    Some MCSP v2 deployments only expose scopeless paths:
+      - Commercial SaaS / Azure regional endpoints: /api/2.0/apikeys/token
+      - FedRAMP GovCloud DAI endpoints: /api/rest/mcsp/apikeys/token
+    This subclass uses the appropriate scopeless endpoint and ignores the scope
+    path parameters entirely.
     """
 
     OPERATION_PATH = '/api/2.0/apikeys/token'
 
     def request_token(self) -> dict:
-        """Invoke POST /api/2.0/apikeys/token (scopeless variant).
+        """Invoke scopeless token endpoint (/api/2.0/apikeys/token or /api/rest/mcsp/apikeys/token).
 
         The API key is sent both in the JSON body (standard MCSP v2 convention)
         and as an X-API-Key header. Some MCSP v2 proxy deployments (e.g. the
         WXO HIPAA/AWS regional proxy) only accept the header form and return
         HTTP 400 "API Key Missing" when only the body field is present.
+
+        Note: If a user specifies an explicit --iam-url pointing to a full token
+        endpoint, it is used verbatim.
         """
         required_headers = {
             'User-Agent': self.user_agent,
@@ -60,7 +71,12 @@ class _ScopelessMCSPV2TokenManager(MCSPV2TokenManager):
             request_headers.update(self.headers)
         request_headers.update(required_headers)
 
-        request_url = self.url + self.OPERATION_PATH
+        clean_url = (self.url or "").rstrip("/")
+        if clean_url.endswith("/apikeys/token"):
+            request_url = clean_url
+        else:
+            request_url = f"{clean_url}{mcspv2_token_path(clean_url)}"
+
         request_body = {'apikey': self.apikey}
         if self.caller_ext_claim is not None and isinstance(self.caller_ext_claim, dict):
             request_body['callerExtClaim'] = self.caller_ext_claim

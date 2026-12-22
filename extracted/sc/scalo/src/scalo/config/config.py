@@ -119,17 +119,20 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
 
+from dotenv import dotenv_values
 from dotenv import load_dotenv as dotenv_load
 from dynaconf import Dynaconf
 
-from scalo._bools import TRUE_WORDS
+from scalo._bools import TRUE_WORDS, read_bool
 from scalo._env_compat import control_flag, control_var, env_prefix
-from scalo._loguru import logger as _loguru_logger
+from scalo._loguru_guard import install as guard_loguru
 from scalo.config.env_layer import EnvLayer, warn_no_prefix
 from scalo.config.env_layer import loader_module as env_loader_module
 from scalo.config.file_layer import FileLayer
 from scalo.config.file_layer import loader_module as file_loader_module
 from scalo.config.managed import ManagedSource, loader_module
+
+guard_loguru()
 
 
 def _debug_log(msg: str) -> None:
@@ -140,7 +143,9 @@ def _debug_log(msg: str) -> None:
     get_logging_config() from this module before it has finished importing.
     """
     if control_var("DEBUG") or (os.getenv("LOG_LEVEL") == "DEBUG"):
-        _loguru_logger.debug(msg)
+        from scalo._loguru import logger
+
+        logger.debug(msg)
 
 
 # cgroup path segments only a containerised process sits under; host daemons such as docker.service do not match.
@@ -489,6 +494,30 @@ def get_default_mounts(environment: str, app_name: str, auto_detect: bool = True
 ENV_PREFIX = env_prefix()
 
 
+_ENV_REFERENCE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
+
+
+def _expand_env(value: Any) -> Any:
+    """Return ``value`` with each ``${VAR}`` in its strings, at any depth, taken from the environment.
+
+    Raises:
+        ValueError: A variable it names is not set.
+    """
+    if isinstance(value, dict):
+        return {key: _expand_env(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_expand_env(item) for item in value]
+    if not isinstance(value, str):
+        return value
+
+    def lookup(match: re.Match[str]) -> str:
+        if (found := os.environ.get(match[1])) is None:
+            raise ValueError(f"environment variable {match[1]!r} is not set")
+        return found
+
+    return _ENV_REFERENCE.sub(lookup, value)
+
+
 # Program names that say nothing about the application being run.
 _NON_APP_PROGRAM_NAMES = frozenset({"__main__", "pytest", "python"})
 
@@ -752,12 +781,15 @@ def _load_dotenv_cascade(dotenv_files: list[str] | None = None) -> None:
     if dotenv_files is None:
         dotenv_files = _default_dotenv_files(cascade=True)
 
-    # Higher-priority files are LATER in the list. Load in reverse with
-    # override=False so the higher-priority .env wins among the .env files,
-    # while a real exported ENV var (already in os.environ) beats them all.
-    for env_file in reversed(dotenv_files):
+    # Lowest priority first, so a later file's ${NAME} reads the files before it. A name an
+    # earlier file set makes way for this file's, and a name exported before the load never does.
+    exported = set(os.environ)
+    for env_file in dotenv_files:
         path = Path(env_file).expanduser()
         if path.exists():
+            for name, value in dotenv_values(path, interpolate=False).items():
+                if value is not None and name not in exported:
+                    os.environ.pop(name, None)
             dotenv_load(path, override=False)
             _debug_log(f"Loaded .env file: {path}")
 
@@ -1233,6 +1265,9 @@ def get_logging_config():
     ``max_line_bytes``, each present only when set. The remaining keys are
     resolved here and are not applied by it.
 
+    ``logging.color``, ``caller`` and ``console`` read as true/false, 1/0, yes/no
+    or on/off, and anything else raises ``ValueError``.
+
     - LOG_LEVEL: Log level (DEBUG, INFO, WARNING, ERROR, CRITICAL)
     - LOG_FORMAT: Output format (auto, json, text; console, pretty and human
       are aliases of text)
@@ -1283,10 +1318,8 @@ def get_logging_config():
         use_color = log_color.strip().lower() in TRUE_WORDS
     elif no_color is not None:
         use_color = False
-    elif isinstance(configured_color, str):
-        use_color = configured_color.strip().lower() in TRUE_WORDS
     elif configured_color is not None:
-        use_color = bool(configured_color)
+        use_color = read_bool(configured_color, "logging.color")
     else:
         isatty = getattr(sys.stderr, "isatty", None)
         use_color = bool(isatty()) if callable(isatty) else False
@@ -1301,7 +1334,7 @@ def get_logging_config():
     if log_caller is not None:
         include_caller = log_caller.strip().lower() in TRUE_WORDS
     else:
-        include_caller = logging_config.get("caller", True)
+        include_caller = read_bool(logging_config.get("caller"), "logging.caller", default=True)
 
     # LOG_STACKTRACE_LEVEL: Minimum level for stack traces
     stacktrace_level = os.getenv("LOG_STACKTRACE_LEVEL")
@@ -1337,7 +1370,7 @@ def get_logging_config():
         "timestamp_format": timestamp_format,
         "caller": include_caller,
         "stacktrace_level": stacktrace_level,
-        "console": logging_config.get("console", True),
+        "console": read_bool(logging_config.get("console"), "logging.console", default=True),
         "file": log_file,
         "intercept_stdlib": bool(intercept_stdlib),
     }
@@ -1358,7 +1391,8 @@ def get_target_config(target: str | None = None, targets_file: str | None = None
     """Get target-specific configuration for multi-environment setups.
 
     Loads configuration from a targets file (YAML) with environment-specific
-    settings. Supports environment variable overrides.
+    settings. Each ``${VAR}`` in the chosen target's strings is read from the
+    environment.
 
     Args:
         target: Target environment name (e.g., "production", "staging").
@@ -1368,6 +1402,11 @@ def get_target_config(target: str | None = None, targets_file: str | None = None
 
     Returns:
         Dictionary with target configuration
+
+    Raises:
+        FileNotFoundError: There is no targets file.
+        ValueError: No target is named, the file has no such target, or the
+            target names an unset environment variable.
 
     Example targets.yaml:
         default_target: development
@@ -1428,7 +1467,7 @@ def get_target_config(target: str | None = None, targets_file: str | None = None
         available = ", ".join(targets.keys())
         raise ValueError(f"Target '{target}' not found in configuration.\nAvailable targets: {available}")
 
-    target_config = targets[target].copy()
+    target_config = _expand_env(targets[target])
     target_config["target_name"] = target
 
     return target_config
@@ -1528,6 +1567,7 @@ targets:
 # Application settings
 # {ENV_PREFIX}_SETTING_NAME=value
 """
+            env_file.touch(mode=0o600)
             env_file.write_text(env_template, encoding="utf-8")
             _debug_log(f"Created .env template: {env_file}")
 

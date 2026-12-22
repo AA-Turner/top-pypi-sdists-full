@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any, TypeVar, cast
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..models.container_security_report_answer import ContainerSecurityReportAnswer
 from ..models.container_security_report_checked_item import ContainerSecurityReportCheckedItem
 from ..models.container_security_report_worst import ContainerSecurityReportWorst
 from ..types import UNSET, Unset
@@ -28,6 +29,10 @@ class ContainerSecurityReport:
         scanned_at (datetime.datetime | Unset):
         reached (bool | Unset): False when the app could not be reached; never read as clean.
         worst (ContainerSecurityReportWorst | Unset):
+        answer (ContainerSecurityReportAnswer | Unset): Why the live home page answers an error (the same cause the
+            owner is e-mailed): `websocket_only` when it accepts a WebSocket upgrade, `not_answering` otherwise, empty when
+            the home page answers normally or the app could not be reached.
+        answer_status (int | None | Unset): The HTTP status the home page answered when `answer` is set.
         checked (list[ContainerSecurityReportCheckedItem] | Unset):
         findings (list[ContainerSecurityReportFindingsItem] | Unset):
     """
@@ -38,6 +43,8 @@ class ContainerSecurityReport:
     scanned_at: datetime.datetime | Unset = UNSET
     reached: bool | Unset = UNSET
     worst: ContainerSecurityReportWorst | Unset = UNSET
+    answer: ContainerSecurityReportAnswer | Unset = UNSET
+    answer_status: int | None | Unset = UNSET
     checked: list[ContainerSecurityReportCheckedItem] | Unset = UNSET
     findings: list[ContainerSecurityReportFindingsItem] | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
@@ -62,6 +69,16 @@ class ContainerSecurityReport:
         worst: str | Unset = UNSET
         if not isinstance(self.worst, Unset):
             worst = self.worst.value
+
+        answer: str | Unset = UNSET
+        if not isinstance(self.answer, Unset):
+            answer = self.answer.value
+
+        answer_status: int | None | Unset
+        if isinstance(self.answer_status, Unset):
+            answer_status = UNSET
+        else:
+            answer_status = self.answer_status
 
         checked: list[str] | Unset = UNSET
         if not isinstance(self.checked, Unset):
@@ -93,6 +110,10 @@ class ContainerSecurityReport:
             field_dict["reached"] = reached
         if worst is not UNSET:
             field_dict["worst"] = worst
+        if answer is not UNSET:
+            field_dict["answer"] = answer
+        if answer_status is not UNSET:
+            field_dict["answer_status"] = answer_status
         if checked is not UNSET:
             field_dict["checked"] = checked
         if findings is not UNSET:
@@ -134,6 +155,22 @@ class ContainerSecurityReport:
         else:
             worst = ContainerSecurityReportWorst(_worst)
 
+        _answer = d.pop("answer", UNSET)
+        answer: ContainerSecurityReportAnswer | Unset
+        if isinstance(_answer, Unset):
+            answer = UNSET
+        else:
+            answer = ContainerSecurityReportAnswer(_answer)
+
+        def _parse_answer_status(data: object) -> int | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(int | None | Unset, data)
+
+        answer_status = _parse_answer_status(d.pop("answer_status", UNSET))
+
         _checked = d.pop("checked", UNSET)
         checked: list[ContainerSecurityReportCheckedItem] | Unset = UNSET
         if _checked is not UNSET:
@@ -159,6 +196,8 @@ class ContainerSecurityReport:
             scanned_at=scanned_at,
             reached=reached,
             worst=worst,
+            answer=answer,
+            answer_status=answer_status,
             checked=checked,
             findings=findings,
         )

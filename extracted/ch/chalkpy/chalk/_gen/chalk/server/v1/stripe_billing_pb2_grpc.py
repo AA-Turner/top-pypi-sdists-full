@@ -30,6 +30,11 @@ class StripeBillingServiceStub(object):
             request_serializer=chalk_dot_server_dot_v1_dot_stripe__billing__pb2.CreateSetupIntentRequest.SerializeToString,
             response_deserializer=chalk_dot_server_dot_v1_dot_stripe__billing__pb2.CreateSetupIntentResponse.FromString,
         )
+        self.CompleteSetupIntent = channel.unary_unary(
+            "/chalk.server.v1.StripeBillingService/CompleteSetupIntent",
+            request_serializer=chalk_dot_server_dot_v1_dot_stripe__billing__pb2.CompleteSetupIntentRequest.SerializeToString,
+            response_deserializer=chalk_dot_server_dot_v1_dot_stripe__billing__pb2.CompleteSetupIntentResponse.FromString,
+        )
         self.SetDefaultPaymentMethod = channel.unary_unary(
             "/chalk.server.v1.StripeBillingService/SetDefaultPaymentMethod",
             request_serializer=chalk_dot_server_dot_v1_dot_stripe__billing__pb2.SetDefaultPaymentMethodRequest.SerializeToString,
@@ -94,6 +99,14 @@ class StripeBillingServiceServicer(object):
 
     def CreateSetupIntent(self, request, context):
         """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details("Method not implemented!")
+        raise NotImplementedError("Method not implemented!")
+
+    def CompleteSetupIntent(self, request, context):
+        """Call after Stripe.js confirms setup. Verifies the card belongs to the Team
+        and sets it as the invoice default if there is none.
+        """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details("Method not implemented!")
         raise NotImplementedError("Method not implemented!")
@@ -169,6 +182,11 @@ def add_StripeBillingServiceServicer_to_server(servicer, server):
             servicer.CreateSetupIntent,
             request_deserializer=chalk_dot_server_dot_v1_dot_stripe__billing__pb2.CreateSetupIntentRequest.FromString,
             response_serializer=chalk_dot_server_dot_v1_dot_stripe__billing__pb2.CreateSetupIntentResponse.SerializeToString,
+        ),
+        "CompleteSetupIntent": grpc.unary_unary_rpc_method_handler(
+            servicer.CompleteSetupIntent,
+            request_deserializer=chalk_dot_server_dot_v1_dot_stripe__billing__pb2.CompleteSetupIntentRequest.FromString,
+            response_serializer=chalk_dot_server_dot_v1_dot_stripe__billing__pb2.CompleteSetupIntentResponse.SerializeToString,
         ),
         "SetDefaultPaymentMethod": grpc.unary_unary_rpc_method_handler(
             servicer.SetDefaultPaymentMethod,
@@ -301,6 +319,35 @@ class StripeBillingService(object):
             "/chalk.server.v1.StripeBillingService/CreateSetupIntent",
             chalk_dot_server_dot_v1_dot_stripe__billing__pb2.CreateSetupIntentRequest.SerializeToString,
             chalk_dot_server_dot_v1_dot_stripe__billing__pb2.CreateSetupIntentResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+        )
+
+    @staticmethod
+    def CompleteSetupIntent(
+        request,
+        target,
+        options=(),
+        channel_credentials=None,
+        call_credentials=None,
+        insecure=False,
+        compression=None,
+        wait_for_ready=None,
+        timeout=None,
+        metadata=None,
+    ):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            "/chalk.server.v1.StripeBillingService/CompleteSetupIntent",
+            chalk_dot_server_dot_v1_dot_stripe__billing__pb2.CompleteSetupIntentRequest.SerializeToString,
+            chalk_dot_server_dot_v1_dot_stripe__billing__pb2.CompleteSetupIntentResponse.FromString,
             options,
             channel_credentials,
             insecure,

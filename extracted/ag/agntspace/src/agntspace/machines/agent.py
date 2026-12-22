@@ -5,7 +5,7 @@ autostart entry ``agntspace machine install-service`` writes. Every call goes
 machine → hub over HTTP(S) with the machine's token; the machine never listens
 on a port.
 
-Each poll carries the heartbeat (CPU, memory, the runners and their state) and
+Each poll carries the heartbeat (CPU, memory, GPUs, the runners and their state) and
 waits up to the hub's poll window for work. A job is one of the hub's closed
 kinds; anything else is refused and reported as failed.
 
@@ -132,14 +132,19 @@ class MachineAgent:
         return resp.json() if resp.content else {}
 
     # ── the loop ────────────────────────────────────────────────────
-    def heartbeat(self) -> dict[str, Any]:
-        sample = self._probe.sample()
+    def heartbeat(self, sample: dict[str, Any] | None = None) -> dict[str, Any]:
+        """``sample`` is a probe reading taken off the event loop (the GPU
+        driver's first start takes a second or more); without one the probe
+        is read here."""
+        if sample is None:
+            sample = self._probe.sample()
         used, total = sample.get("memory_used_mb"), sample.get("memory_total_mb")
         return {
             "cpu_percent": sample.get("cpu_percent"),
             "memory_used": int(used * 1024 * 1024) if used is not None else None,
             "memory_total": int(total * 1024 * 1024) if total is not None else None,
             "cpu_count": os.cpu_count(),
+            "gpus": sample.get("gpus") or [],
             "runners": self.supervisor.status(),
             "running_jobs": sorted(self._tasks),
             "inference": self._inference,
@@ -167,7 +172,8 @@ class MachineAgent:
     async def poll_once(self, client: Any, *, wait: float | None = None) -> dict[str, Any]:
         await self._refresh_inference()
         await self._refresh_wsl()
-        body: dict[str, Any] = {"heartbeat": self.heartbeat()}
+        sample = await asyncio.to_thread(self._probe.sample)
+        body: dict[str, Any] = {"heartbeat": self.heartbeat(sample)}
         if wait is not None:
             body["wait"] = wait
         answer = await self._post(client, "poll", body)

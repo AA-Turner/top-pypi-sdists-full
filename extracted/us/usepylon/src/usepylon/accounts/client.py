@@ -72,7 +72,7 @@ class AccountsClient:
         """
         Returns a paginated list of accounts for the organization.
 
-        **Rate limit:** 300 requests per minute
+        **Rate limit:** 600 requests per minute
 
         Parameters
         ----------
@@ -392,7 +392,7 @@ class AccountsClient:
         - `external_ids`
         - `owner_id`
 
-        **Rate limit:** 120 requests per minute
+        **Rate limit:** 240 requests per minute
 
         Parameters
         ----------
@@ -445,7 +445,7 @@ class AccountsClient:
         """
         Returns a single account by ID or external ID.
 
-        **Rate limit:** 300 requests per minute
+        **Rate limit:** 600 requests per minute
 
         Parameters
         ----------
@@ -474,9 +474,11 @@ class AccountsClient:
         _response = self._raw_client.get(id, request_options=request_options)
         return _response.data
 
-    def delete(self, id: str, *, request_options: typing.Optional[RequestOptions] = None) -> DeleteAccountResponseBody:
+    def delete(
+        self, id: str, *, erase: typing.Optional[bool] = OMIT, request_options: typing.Optional[RequestOptions] = None
+    ) -> DeleteAccountResponseBody:
         """
-        Permanently deletes an account by ID or external ID.
+        Permanently deletes an account by ID or external ID. With `erase`, the account's personal data is erased in the background before the account is deleted.
 
         **Rate limit:** 30 requests per minute
 
@@ -484,6 +486,10 @@ class AccountsClient:
         ----------
         id : str
             The ID or external ID of the account to delete.
+
+        erase : typing.Optional[bool]
+            Erase the account's personal data, including its contacts and every issue on the account, before deleting it. Only available to admins.
+            The erasure runs in the background: the response is 202 with the ID of the job that performs it. Erasure can't be undone.
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
@@ -504,7 +510,7 @@ class AccountsClient:
             id="id",
         )
         """
-        _response = self._raw_client.delete(id, request_options=request_options)
+        _response = self._raw_client.delete(id, erase=erase, request_options=request_options)
         return _response.data
 
     def update(
@@ -529,7 +535,7 @@ class AccountsClient:
         """
         Updates an existing account by ID or external ID. Only provided fields are modified.
 
-        **Rate limit:** 300 requests per minute
+        **Rate limit:** 450 requests per minute
 
         Parameters
         ----------
@@ -619,7 +625,7 @@ class AccountsClient:
         """
         Returns the files uploaded to an account, newest first, by account ID or external ID.
 
-        **Rate limit:** 300 requests per minute
+        **Rate limit:** 600 requests per minute
 
         Parameters
         ----------
@@ -768,7 +774,7 @@ class AsyncAccountsClient:
         """
         Returns a paginated list of accounts for the organization.
 
-        **Rate limit:** 300 requests per minute
+        **Rate limit:** 600 requests per minute
 
         Parameters
         ----------
@@ -1121,7 +1127,7 @@ class AsyncAccountsClient:
         - `external_ids`
         - `owner_id`
 
-        **Rate limit:** 120 requests per minute
+        **Rate limit:** 240 requests per minute
 
         Parameters
         ----------
@@ -1183,7 +1189,7 @@ class AsyncAccountsClient:
         """
         Returns a single account by ID or external ID.
 
-        **Rate limit:** 300 requests per minute
+        **Rate limit:** 600 requests per minute
 
         Parameters
         ----------
@@ -1221,10 +1227,10 @@ class AsyncAccountsClient:
         return _response.data
 
     async def delete(
-        self, id: str, *, request_options: typing.Optional[RequestOptions] = None
+        self, id: str, *, erase: typing.Optional[bool] = OMIT, request_options: typing.Optional[RequestOptions] = None
     ) -> DeleteAccountResponseBody:
         """
-        Permanently deletes an account by ID or external ID.
+        Permanently deletes an account by ID or external ID. With `erase`, the account's personal data is erased in the background before the account is deleted.
 
         **Rate limit:** 30 requests per minute
 
@@ -1232,6 +1238,10 @@ class AsyncAccountsClient:
         ----------
         id : str
             The ID or external ID of the account to delete.
+
+        erase : typing.Optional[bool]
+            Erase the account's personal data, including its contacts and every issue on the account, before deleting it. Only available to admins.
+            The erasure runs in the background: the response is 202 with the ID of the job that performs it. Erasure can't be undone.
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
@@ -1260,7 +1270,7 @@ class AsyncAccountsClient:
 
         asyncio.run(main())
         """
-        _response = await self._raw_client.delete(id, request_options=request_options)
+        _response = await self._raw_client.delete(id, erase=erase, request_options=request_options)
         return _response.data
 
     async def update(
@@ -1285,7 +1295,7 @@ class AsyncAccountsClient:
         """
         Updates an existing account by ID or external ID. Only provided fields are modified.
 
-        **Rate limit:** 300 requests per minute
+        **Rate limit:** 450 requests per minute
 
         Parameters
         ----------
@@ -1383,7 +1393,7 @@ class AsyncAccountsClient:
         """
         Returns the files uploaded to an account, newest first, by account ID or external ID.
 
-        **Rate limit:** 300 requests per minute
+        **Rate limit:** 600 requests per minute
 
         Parameters
         ----------

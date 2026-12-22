@@ -8,10 +8,12 @@ import socket
 import struct
 from dataclasses import InitVar, dataclass
 from ipaddress import ip_address
+from typing import Self
 from urllib.parse import urlparse
 
 from ..common.utils import Buffer
 from ..ua import KeyValuePair
+from ..ua.uaerrors import UaError
 from ..ua.uaprotocol_auto import (
     NetworkAddressUrlDataType,
     PubSubConnectionDataType,
@@ -32,12 +34,18 @@ from .uadp import UadpNetworkMessage
 logger = logging.getLogger(__name__)
 
 
-def _get_address_adapter(address: NetworkAddressUrlDataType):
+def _url_addr(url: str) -> tuple[str, int]:
+    parsed = urlparse(url)
+    if parsed.hostname is None:
+        raise UaError(f"The UDP address {url} needs a host")
+    return parsed.hostname, parsed.port if parsed.port is not None else 4840
+
+
+def _get_address_adapter(address: NetworkAddressUrlDataType) -> tuple[tuple[str, int], str | None]:
     addr = None
     if address.NetworkInterface is not None:
         addr = address.NetworkInterface
-    url = urlparse(str(address.Url))
-    return (url.hostname, url.port), addr
+    return _url_addr(str(address.Url)), addr
 
 
 @dataclass
@@ -46,31 +54,43 @@ class UdpSettings:
     settings for the udp layer
     """
 
-    Addr: tuple[str, int] = None  # Address, Port
+    Addr: tuple[str, int] | None = None  # Address, Port
     Reuse: bool = True  # Reuse Port
     TTL: int | None = None  # Sets the time to live for UDP
     Loopback: bool = True  # Sends Messages to loopback
-    Adapter: tuple[str | None, int] = None  # Listening address
-    Url: InitVar[str] = None  # Url to generate the addr
+    Adapter: tuple[str | None, int] | None = None  # Listening address
+    Url: InitVar[str | None] = None  # Url to generate the addr
 
-    def __post_init__(self, Url: str):
+    def __post_init__(self, Url: str | None) -> None:
         if Url is not None:
-            url = urlparse(Url)
-            port = url.port if url.port is not None else 4840
-            self.Addr = (url.hostname, port)
+            self.Addr = _url_addr(Url)
         if self.Adapter is None:
-            self.Adapter = (None, self.Addr[1])
+            self.Adapter = (None, self.required_addr()[1])
+
+    def required_addr(self) -> tuple[str, int]:
+        if self.Addr is None:
+            raise UaError("UdpSettings needs an Addr or a Url")
+        return self.Addr
+
+    def _listening_adapter(self) -> tuple[str | None, int]:
+        if self.Adapter is None:
+            return None, self.required_addr()[1]
+        return self.Adapter
 
     @classmethod
-    def from_cfg(cls, cfg: PubSubConnectionDataType):
-        addr, adpater = _get_address_adapter(cfg.Address)
+    def from_cfg(cls, cfg: PubSubConnectionDataType) -> Self:
+        address = cfg.Address
+        if not isinstance(address, NetworkAddressUrlDataType):
+            raise UaError(f"A UDP connection needs a NetworkAddressUrlDataType address, got {address}")
+        addr, adpater = _get_address_adapter(address)
         s = cls(addr, Adapter=(adpater, addr[1]))
         s.set_key_value(cfg.ConnectionProperties)
         return s
 
     def get_address(self) -> NetworkAddressUrlDataType:
-        adapter = "" if self.Adapter[0] is None else self.Adapter[0]
-        return NetworkAddressUrlDataType(adapter, f"opc.udp://{self.Addr[0]}:{self.Addr[1]}")
+        host, port = self.required_addr()
+        interface = self._listening_adapter()[0]
+        return NetworkAddressUrlDataType("" if interface is None else interface, f"opc.udp://{host}:{port}")
 
     def set_key_value(self, kvs: list[KeyValuePair] | None) -> None:
         if kvs is not None:
@@ -87,46 +107,42 @@ class UdpSettings:
     def get_key_value(self) -> list[KeyValuePair]:
         kvs = []
         if self.TTL is not None:
-            kvs.append(KeyValuePair(QualifiedName("ttl"), Variant(self.TTL)))
-        kvs.append(KeyValuePair(QualifiedName("reuse"), Variant(self.Reuse)))
-        kvs.append(KeyValuePair(QualifiedName("loopback"), Variant(self.Loopback)))
+            kvs.append(KeyValuePair(QualifiedName("ttl"), Variant.from_python(self.TTL)))
+        kvs.append(KeyValuePair(QualifiedName("reuse"), Variant.from_python(self.Reuse)))
+        kvs.append(KeyValuePair(QualifiedName("loopback"), Variant.from_python(self.Loopback)))
         return kvs
 
     def create_socket(
         self,
     ) -> tuple[socket.socket, tuple[str, int] | tuple[str, int, int, int] | tuple[int, bytes], tuple[str, int]]:
-        family, typ, proto, _, addr = socket.getaddrinfo(self.Addr[0], self.Addr[1], 0, socket.SOCK_DGRAM)[0]
+        family, typ, proto, _, addr = socket.getaddrinfo(*self.required_addr(), 0, socket.SOCK_DGRAM)[0]
         sock = socket.socket(family, typ, proto)
         if self.Reuse:
             sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         if sock.family == socket.AF_INET:
-            if self.Adapter[0] is None:
-                local = ("0.0.0.0", self.Adapter[1])
-            else:
-                local = self.Adapter
+            host, port = self._listening_adapter()
+            local = ("0.0.0.0", port) if host is None else (host, port)
             if self.Loopback:
                 sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_LOOP, self.Loopback)
             if self.TTL is not None:
                 sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, self.TTL)
             try:
                 if ip_address(addr[0]).is_multicast:
-                    req = struct.pack("=4sl", socket.inet_aton(addr[0]), socket.INADDR_ANY)
+                    req = struct.pack("=4sl", socket.inet_aton(str(addr[0])), socket.INADDR_ANY)
                     sock.setsockopt(socket.IPPROTO_IP, socket.IP_ADD_MEMBERSHIP, req)
             except ValueError:
                 # Invalid IPAddress => no multicast
                 pass
         elif sock.family == socket.AF_INET6:
-            if self.Adapter[0] is None:
-                local = ("::", self.Adapter[1])
-            else:
-                local = self.Adapter
+            host, port = self._listening_adapter()
+            local = ("::", port) if host is None else (host, port)
             if self.Loopback:
                 sock.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_MULTICAST_LOOP, int(self.Loopback))
             if self.TTL is not None:
                 sock.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_MULTICAST_HOPS, self.TTL)
             try:
                 if ip_address(addr[0]).is_multicast:
-                    req = struct.pack("=16si", socket.inet_pton(socket.AF_INET6, addr[0]), 0)
+                    req = struct.pack("=16si", socket.inet_pton(socket.AF_INET6, str(addr[0])), 0)
                     sock.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_JOIN_GROUP, req)
             except ValueError:
                 # Invalid IPAddress => no multicast
@@ -138,19 +154,44 @@ class UdpSettings:
         return (sock, addr, local)
 
 
+_PUBLISHER_ID_WRAPPER_TYPES: dict[VariantType, type] = {
+    VariantType.Byte: Byte,
+    VariantType.UInt16: UInt16,
+    VariantType.UInt32: UInt32,
+    VariantType.UInt64: UInt64,
+    VariantType.String: String,
+}
+
+
+def _publisher_id_value(publisher_id: Variant) -> Byte | UInt16 | UInt32 | UInt64 | String:
+    """
+    Return a PublisherId as the wrapper type that matches its VariantType.
+
+    The UADP header encoder selects the wire type flags via isinstance checks,
+    so storing a bare ``Variant.Value`` (losing the type) would either emit the
+    id with the wrong type or raise when packing it. Wrapping here keeps the
+    natural int/str inputs that flow through the connection working.
+    """
+    try:
+        wrapper = _PUBLISHER_ID_WRAPPER_TYPES[publisher_id.VariantType]
+    except KeyError:
+        raise UaError(f"No valid publisher_id VariantType: {publisher_id.VariantType}") from None
+    return wrapper(publisher_id.Value)
+
+
 class OpcUdp(asyncio.DatagramProtocol):
     def __init__(self, cfg: UdpSettings, receiver: PubSubReceiver | None, publisher_id: Variant) -> None:
         super().__init__()
         self.cfg = cfg
         self.receiver = receiver
-        self.publisher_id = publisher_id.Value
+        self.publisher_id = _publisher_id_value(publisher_id)
 
-    def connection_made(self, transport: asyncio.transports.BaseTransport) -> None:
-        self.transport: asyncio.transports.DatagramTransport = transport
+    def connection_made(self, transport: asyncio.DatagramTransport) -> None:  # type: ignore[override]
+        self.transport = transport
 
-    def datagram_received(self, data: bytes, source: tuple[str, int]) -> None:
+    def datagram_received(self, data: bytes, addr: tuple[str, int]) -> None:
         try:
-            logger.debug("Received Datagram from %s - %s", source, data)
+            logger.debug("Received Datagram from %s - %s", addr, data)
             buffer = Buffer(data)
             msg = UadpNetworkMessage.from_binary(buffer)
             logger.debug(msg)
@@ -165,7 +206,7 @@ class OpcUdp(asyncio.DatagramProtocol):
     def send_uadp(self, msgs: list[UadpNetworkMessage]) -> None:
         for msg in msgs:
             logger.debug("Sending UadpMsg %s", msg)
-            self.transport.sendto(msg.to_binary(), self.cfg.Addr)
+            self.transport.sendto(msg.to_binary(), self.cfg.required_addr())
 
     def set_receiver(self, receiver: PubSubReceiver) -> None:
         self.receiver = receiver

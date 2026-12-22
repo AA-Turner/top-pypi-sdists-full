@@ -25,6 +25,7 @@ from botocore.eventstream import EventStream
 from botocore.response import StreamingBody
 
 from .literals import (
+    BaseSectionNameType,
     ChecklistItemStatusType,
     CustomTemplateBaseType,
     DatasetStatusType,
@@ -56,6 +57,7 @@ __all__ = (
     "ActivateSubscriptionInputTypeDef",
     "ActivateSubscriptionOutputTypeDef",
     "ArtifactDetailsTypeDef",
+    "BaseSectionSelectionTypeDef",
     "BlobTypeDef",
     "ChecklistItemTypeDef",
     "ChecklistTypeDef",
@@ -193,6 +195,10 @@ class ArtifactDetailsTypeDef(TypedDict):
     outputLocation: NotRequired[str]
     status: NotRequired[PostStreamArtifactGenerationStatusType]
     failureReason: NotRequired[str]
+
+class BaseSectionSelectionTypeDef(TypedDict):
+    allSections: NotRequired[Mapping[str, Any]]
+    sectionNames: NotRequired[Sequence[BaseSectionNameType]]
 
 BlobTypeDef = Union[str, bytes, IO[Any], StreamingBody]
 
@@ -562,7 +568,8 @@ class GetDomainOutputTypeDef(TypedDict):
 
 class CustomTemplateTypeDef(TypedDict):
     templateType: CustomTemplateBaseType
-    templateInstructions: Sequence[TemplateSectionInstructionTypeDef]
+    templateInstructions: NotRequired[Sequence[TemplateSectionInstructionTypeDef]]
+    baseSectionsToInclude: NotRequired[BaseSectionSelectionTypeDef]
 
 class DatasetArtifactsTypeDef(TypedDict):
     medicalCoding: NotRequired[MedicalCodingDatasetArtifactsTypeDef]

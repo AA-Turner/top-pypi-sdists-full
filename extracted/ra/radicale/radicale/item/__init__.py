@@ -27,12 +27,14 @@ Module for address books and calendar entries (see ``Item``).
 import binascii
 import contextlib
 import datetime
+import io
 import logging
 import math
 import os
 import re
+import sys
 from hashlib import sha256
-from itertools import chain
+from itertools import chain, islice
 from typing import (Any, Callable, List, MutableMapping, Optional, Sequence,
                     Tuple, Union)
 
@@ -66,6 +68,77 @@ RRULE_FREQUENCIES_TO_INTERVAL: dict[str, float] = {
                                   }
 
 
+def _has_line_break(value: Any) -> bool:
+    """Whether the value of a property can contain a line break"""
+    if isinstance(value, str):
+        return "\r" in value or "\n" in value
+    if isinstance(value, (list, tuple)):
+        return any(_has_line_break(part) for part in value)
+    # a value that vobject transformed. To save time: dates and durations
+    # are written without a line break and binary data as base64, and of
+    # a name or an address the parts are looked at. Anything else is
+    # looked at in its written form
+    if isinstance(value, (datetime.date, datetime.timedelta, bytes)):
+        return False
+    return not hasattr(value, "__dict__") or _has_line_break(
+        list(vars(value).values()))
+
+
+def _check_line_breaks(component: vobject.base.Component) -> None:
+    """Raise ``ValueError`` if a property of ``component`` or of one of its
+    components is not written as one line, or the name of one of them
+    contains a line break.
+
+    vobject escapes a line break in the value of a text property like
+    DESCRIPTION, but writes the value of a property like ATTENDEE, the
+    values of parameters and the name of a component as they are. The
+    rest of that value then is a line of its own in the stored item: a
+    property or a component that none of the checks has seen. A value can
+    get the line break from quoted-printable ("=0D=0A", "=0A", "=0D"; with
+    vobject 0.9.9 also from a line that ends with "=", contains
+    "quoted-printable" and is continued by the next one). A single
+    carriage return can also be sent as it is: it does not end a line for
+    the parser used here, but it does when the stored item is read.
+
+    """
+    if _has_line_break(component.name):
+        # from the value of BEGIN and END, which is written as it is
+        raise ValueError("Line break in the name of a component")
+    for line in component.lines():
+        if not (_has_line_break(line.value) or
+                _has_line_break(list(line.params.values()))):
+            continue
+        buffer = io.StringIO()
+        # without folding, which is slow for a long value
+        line.serialize(buffer, lineLength=sys.maxsize, validate=False)
+        text = buffer.getvalue()
+        # vobject ends the line with "\r\n"
+        if text.endswith("\r\n"):
+            text = text[:-2]
+        if "\r" in text or "\n" in text:
+            raise ValueError("Line break in property %s in %s"
+                             % (line.name, component.name))
+    for child in component.components():
+        _check_line_breaks(child)
+
+
+def _check_begin(component: vobject.base.Component) -> None:
+    """Raise ``ValueError`` if ``component`` or a component inside it is
+    written without BEGIN and END.
+
+    vobject does that for a component that started with a BEGIN without a
+    value, or with PROFILE or properties instead of BEGIN. The properties
+    and components of a component inside the item then belong to the
+    component around it in the stored item, where none of the checks has
+    seen them, and an item without BEGIN is stored without its name.
+
+    """
+    if not component.useBegin:
+        raise ValueError("Component without BEGIN, or BEGIN without a value")
+    for child in component.components():
+        _check_begin(child)
+
+
 def read_components(s: str) -> List[vobject.base.Component]:
     """Wrapper for vobject.readComponents"""
     # Workaround for bug in InfCloud
@@ -84,7 +157,11 @@ def read_components(s: str) -> List[vobject.base.Component]:
     # Delete trailing space on TZID and TZNAME (Microsoft Outlook bug)
     s = re.sub(r'(TZID|TZNAME)(:[^\r\n]+) (\r?\n)', r"\1\2\3", s)  # fix VTIMEZONE
     s = re.sub(r'(TZID=[^:]+) (:)', r"\1\2", s)  # fix DTSTART/DTEND
-    return list(vobject.readComponents(s, allowQP=True))
+    vobject_items = list(vobject.readComponents(s, allowQP=True))
+    for vobject_item in vobject_items:
+        _check_line_breaks(vobject_item)
+        _check_begin(vobject_item)
+    return vobject_items
 
 
 def predict_tag_of_parent_collection(
@@ -267,13 +344,23 @@ def check_and_sanitize_items(
                         or dtstart.tzinfo is None
                     )
                     rrule = vobject.icalendar.rrule.rrulestr(component.rrule.value, ignoretz=ignoretz)
+                # early check for INTERVAL <= 0 to avoid DoS: dateutil's generator
+                # never advances the period (dateutil issue #1441), so expansion
+                # either hangs (with UNTIL) or enumerates the same occurrence
+                # without end; RFC 5545 defines no behavior for such a rule
+                _nonpositive_interval = next(radicale_filter.nonpositive_interval_rules(
+                    [line.value for line in component.contents["rrule"]
+                     + component.contents.get("exrule", [])]), None)
+                if _nonpositive_interval is not None:
+                    logger.error("Recurrence rule %r in %s in object %r REJECTED, INTERVAL <= 0 (rule never advances)",
+                                 _nonpositive_interval, component.name, component_uid)
+                    raise ValueError("Recurrence rule in %s in object %r has INTERVAL <= 0"
+                                     % (component.name, component_uid))
                 # early check for unsatisfiable date-level parts (e.g. FREQ=DAILY;BYMONTH=2;BYMONTHDAY=31;COUNT=1) to avoid DoS:
                 # such a rule never yields an occurrence, so neither the COUNT nor the UNTIL heuristic below applies, and
                 # the "last resort" check below (len(list(rruleset))) would enumerate toward the far future without end
-                if hasattr(component, "dtstart"):
-                    _dtstart_probe = component.dtstart.value
-                    if isinstance(_dtstart_probe, datetime.datetime):
-                        _dtstart_probe = _dtstart_probe.date()
+                _dtstart_probe = radicale_filter.rrule_probe_start(component)
+                if _dtstart_probe is not None:
                     if not radicale_filter.probe_rrule_satisfiable(component.rrule.value, _dtstart_probe):
                         logger.error("Recurrence rule %r in %s in object %r REJECTED, rule has no occurrences (unsatisfiable date-level parts)",
                                      component.rrule.value, component.name, component_uid)
@@ -326,20 +413,60 @@ def check_and_sanitize_items(
                 except Exception as e:
                     raise ValueError("Invalid recurrence rules in %s in object %r"
                                      % (component.name, component_uid)) from e
+                # vobject merges every RRULE and EXRULE line into one set, and dateutil scans each of them;
+                # probe the lines after the first, which the generic check above has parsed
+                if _dtstart_probe is not None:
+                    _unsatisfiable = next(radicale_filter.unsatisfiable_rules(
+                        [line.value for line in component.contents["rrule"][1:] + component.contents.get("exrule", [])],
+                        _dtstart_probe), None)
+                    if _unsatisfiable is not None:
+                        logger.error("Recurrence rule %r in %s in object %r REJECTED, rule never matches (unsatisfiable date-level parts)",
+                                     _unsatisfiable, component.name, component_uid)
+                        raise ValueError("Recurrence rule line in %s in object %r never matches"
+                                         % (component.name, component_uid))
                 # check limit (last resort)
                 infinite = False
-                if (";UNTIL=" not in component.rrule.value and
-                        ";COUNT=" not in component.rrule.value):
+                # vobject merges every RRULE line into one set: it is infinite if any line is
+                if any(";UNTIL=" not in ";" + line.value.upper() and ";COUNT=" not in ";" + line.value.upper()
+                       for line in component.contents["rrule"]):
                     infinite = True
 
-                if infinite is False:
-                    rrule_entries = len(list(rruleset))
+                # vobject has no rule set without DTSTART or DUE
+                if infinite is False and rruleset is not None:
+                    # stop counting one past the limit
+                    rrule_entries = len(list(islice(rruleset,
+                                                    max_vevent_rrule_occurrence + 1 if max_vevent_rrule_occurrence > 0 else None)))
                     if max_vevent_rrule_occurrence > 0 and rrule_entries > max_vevent_rrule_occurrence:
                         logger.warning("Recurrence rule %r entries in %s in object %r: %d (calculated/REJECTED/limit: %d)", component.rrule.value, component.name, component_uid, rrule_entries, max_vevent_rrule_occurrence)
                         raise ValueError("Too many recurrence rule entries in %s in object %r: %d (limit: %d)"
                                          % (component.name, component_uid, rrule_entries, max_vevent_rrule_occurrence))
                     else:
                         logger.debug("Recurrence rule %r entries in %s in object %r: %d (calculated/PASSED/limit: %d)", component.rrule.value, component.name, component_uid, rrule_entries, max_vevent_rrule_occurrence)
+            elif hasattr(component, "exrule"):
+                # early check for INTERVAL <= 0 to avoid DoS (see RRULE branch above)
+                _nonpositive_interval = next(radicale_filter.nonpositive_interval_rules(
+                    [line.value for line in component.contents["exrule"]]), None)
+                if _nonpositive_interval is not None:
+                    logger.error("Recurrence rule %r in %s in object %r REJECTED, INTERVAL <= 0 (rule never advances)",
+                                 _nonpositive_interval, component.name, component_uid)
+                    raise ValueError("Recurrence rule in %s in object %r has INTERVAL <= 0"
+                                     % (component.name, component_uid))
+                # generic check by vobject
+                try:
+                    component.getrruleset()
+                except Exception as e:
+                    raise ValueError("Invalid recurrence rules in %s in object %r"
+                                     % (component.name, component_uid)) from e
+                # vobject adds the EXRULE lines to the rule set without an RRULE too, and dateutil scans each of them
+                _dtstart_probe = radicale_filter.rrule_probe_start(component)
+                if _dtstart_probe is not None:
+                    _unsatisfiable = next(radicale_filter.unsatisfiable_rules(
+                        [line.value for line in component.contents["exrule"]], _dtstart_probe), None)
+                    if _unsatisfiable is not None:
+                        logger.error("Recurrence rule %r in %s in object %r REJECTED, rule never matches (unsatisfiable date-level parts)",
+                                     _unsatisfiable, component.name, component_uid)
+                        raise ValueError("Recurrence rule line in %s in object %r never matches"
+                                         % (component.name, component_uid))
     elif tag == "VADDRESSBOOK":
         # https://tools.ietf.org/html/rfc6352#section-5.1
         object_uids = set()

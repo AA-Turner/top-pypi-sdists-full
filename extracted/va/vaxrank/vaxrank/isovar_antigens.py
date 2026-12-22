@@ -37,6 +37,8 @@ from .vaccine_antigen import (
 )
 
 
+SV_AUDIT_SCHEMA = 'isovar.sv_rna_audit_event.v1'
+
 _ISOVAR_KIND_TO_ANTIGEN_KIND = {
     'variant': 'mutation',
     'ncorf': 'mutation',
@@ -82,12 +84,14 @@ def is_isovar_result_document(document: Any) -> bool:
         return True
     schema = document.get('schema')
     adapters = getattr(rna_candidates, '_RESULT_ADAPTERS', ())
-    return isinstance(schema, str) and schema in adapters
+    return schema == SV_AUDIT_SCHEMA or isinstance(schema, str) and schema in adapters
 
 
 def isovar_result_family(source: Any, *, candidate_kinds: Sequence[str] = ()) -> str:
     """Return the Vaxrank source family name for an Isovar result or candidate set."""
     if isinstance(source, Mapping):
+        if source.get('schema') == SV_AUDIT_SCHEMA:
+            return 'sv'
         if 'protein_candidates' in source and 'models' in source:
             return 'variant_orfs'
         if 'events' in source:
@@ -165,16 +169,96 @@ def _fragment_support_dict(fragment: Any) -> dict[str, Any] | None:
     return payload or None
 
 
+def sv_audit_reconstruction(snapshot):
+    """Validate the scope and path joins before importing an Isovar audit event."""
+    result = snapshot.get('reconstruction')
+    assessment = snapshot.get('assessment')
+    reconciliation = snapshot.get('reconciliation')
+    if not result or not assessment or not reconciliation:
+        raise ValueError('Expected a completed Isovar SV audit with reconstruction, assessment and reconciliation')
+    if (assessment.get('schema') != 'isovar.sv_rna_assessment.v1'
+            or reconciliation.get('schema') != 'isovar.sv_rna_reconciliation.v1'
+            or result.get('schema') != 'isovar.sv_rna_candidates.v5'):
+        raise ValueError('Unsupported Isovar SV audit schema')
+    if not result.get('event_id') or snapshot.get('event_id') != result['event_id']:
+        raise ValueError('Inconsistent SV audit event_id')
+    for key in ('event_id', 'sample_id', 'reference_name', 'source'):
+        if any(record.get(key) != result.get(key) for record in (assessment, reconciliation)):
+            raise ValueError('Inconsistent SV audit ' + key)
+
+    paths = {p['path_id']: p for p in result['paths']}
+    if len(paths) != len(result['paths']):
+        raise ValueError('Duplicate SV audit path')
+    groups = [assessment['paths'], reconciliation['observed_paths']]
+    comparison = reconciliation.get('product_comparison')
+    if comparison:
+        groups.append(comparison['paths'])
+    for group in groups:
+        if len(group) != len(paths) or {p['path_id'] for p in group} != paths.keys():
+            raise ValueError('Inconsistent SV audit path identities')
+    assessed = {p['path_id']: p for p in assessment['paths']}
+    for path in assessment['paths']:
+        original = paths[path['path_id']]
+        if (path['sequence'] != original['sequence'] or path['blocks'] != original['blocks']
+                or [j['query_interval'] for j in path['junctions']]
+                != [j['query_interval'] for j in original['junctions']]
+                or [p['candidate'] for p in path['proteins']] != original.get('translations', [])
+                or [p['candidate'] for p in path['exploratory_orfs']]
+                != original.get('exploratory_orfs', {}).get('candidates', [])):
+            raise ValueError('Inconsistent SV audit path sequence, placement or readings')
+    for observed in reconciliation['observed_paths']:
+        if any(observed.get(k) != assessed[observed['path_id']].get(k)
+               for k in ('blocks', 'event_linkage', 'full_sequence_support')):
+            raise ValueError('Inconsistent SV audit observed path placement or support')
+    rna = [row['hypothesis'] for row in reconciliation['hypotheses']
+           if row['hypothesis'].get('kind') == 'reconstructed_rna']
+    if len(rna) != len(paths) or any(h['sequence'] != paths.get(h['path_id'], {}).get('sequence') for h in rna):
+        raise ValueError('Inconsistent SV audit reconciled RNA sequence')
+    if comparison:
+        models = {'prediction': comparison['predictions'], 'normal': comparison['normal_products']}
+        for path in comparison['paths']:
+            for match in path['matches']:
+                index = match['index']
+                if type(index) is not int or not 0 <= index < len(models.get(match['kind'], ())):
+                    raise ValueError('Invalid SV audit product identity')
+    return result
+
+
+def rna_start_support(assessment, *, extra_scorers=()):
+    """Keep each path's initiation assessment and counts for all retained readings."""
+    from isovar import rna_initiation_evidence
+    from topiary import rna_initiation_assessment
+
+    support, records = {}, []
+    for path in assessment['paths']:
+        record = rna_initiation_assessment(path, extra_scorers=extra_scorers)
+        records.append(record)
+        # A truncated search cannot supply measured zeroes. A model's length
+        # limit, however, does not invalidate existing exact read matches.
+        if path.get('exact_matches') is None or path.get('path_match_timeout') or path.get('path_match_limit_reached'):
+            continue
+        for site in rna_initiation_evidence(path):
+            counts = {key: None if site[key] is None else len(site[key]) for key in (
+                'codon_fragments', 'context_11nt_fragments', 'context_203nt_fragments', 'through_stop_fragments')}
+            support[assessment['event_id'], path['path_id'], site['start'], site['translation_table']] = dict(
+                codon=site['codon'], start=site['start'], **counts,
+                junctions=[dict(index=j['junction_index'], fragments=len(j['with_start']), crosses=j['crosses'])
+                           for j in site['junctions']])
+    return support, records
+
+
 def _raw_candidate_enrichment(raw_result: Mapping[str, Any] | None, family: str) -> dict[str, dict[str, Any]]:
     """Index display-only provenance fields carried on raw per-family Isovar dicts."""
     if not isinstance(raw_result, Mapping):
         return {}
     enrichment: dict[str, dict[str, Any]] = {}
     if family == 'variant_orfs':
-        models = {m['model_id']: m['reference'] for m in raw_result.get('models', ())}
+        models = {m['model_id']: m for m in raw_result.get('models', ())}
         for row in raw_result.get('protein_candidates', ()):
-            ref = models.get(row.get('model_id'), {})
+            model = models.get(row.get('model_id'), {})
+            ref = model.get('reference', {})
             extra: dict[str, Any] = {
+                'dna_initiation': model.get('dna_initiation'),
                 'coding_reference': reference_context(ref) if ref else None,
                 'reference_allele_counterfactual_protein': row.get('reference_allele_counterfactual_protein'),
                 'reference_protein_window': row.get('reference_protein_window'),
@@ -201,7 +285,7 @@ def _raw_candidate_enrichment(raw_result: Mapping[str, Any] | None, family: str)
     elif family == 'sv':
         for path in raw_result.get('paths', ()):
             for idx, row in enumerate(path.get('translations', ())):
-                cid = f"{path['path_id']}:translation:{idx}"
+                cid = f"{raw_result['event_id']}:{path['path_id']}:translation:{idx}"
                 enrichment[cid] = {
                     'translation_index': idx,
                     'translation_observed': row.get('translation_observed'),
@@ -358,6 +442,7 @@ def antigens_from_fragments(
     source_result: Mapping[str, Any] | None = None,
     source_family: str | None = None,
     evidence_identity: str | None = None,
+    extra_scorers=(),
 ) -> AntigenDataset:
     """Adapt Topiary :class:`~topiary.ProteinFragment` records into an :class:`AntigenDataset`.
 
@@ -419,6 +504,14 @@ def antigens_from_fragments(
     if options.reads or options.protein or options.reconstruction:
         raise ValueError('Reconstruction controls cannot be applied to a saved Isovar result')
 
+    original_result = source_result
+    starts = {}
+    initiation = []
+    if isinstance(source_result, Mapping) and source_result.get('schema') == SV_AUDIT_SCHEMA:
+        starts, initiation = rna_start_support(source_result['assessment'], extra_scorers=extra_scorers)
+        source_result = source_result['reconstruction']
+    elif extra_scorers:
+        raise ValueError('RNA initiation scorers require a completed Isovar SV audit event')
     sample = (
         (source_result.get('sample_id') or (source_result.get('provenance') or {}).get('sample_id')
          if isinstance(source_result, Mapping) else None)
@@ -445,8 +538,9 @@ def antigens_from_fragments(
 
     if evidence_identity is not None:
         identity = evidence_identity
-    elif source_result is not None:
-        identity = 'isovar:' + sha256(_json(source_result).encode()).hexdigest()
+    elif original_result is not None:
+        content = (original_result, initiation) if initiation else original_result
+        identity = 'isovar:' + sha256(_json(content).encode()).hexdigest()
     else:
         identity = 'isovar:' + sha256(
             _json([f.to_dict() for f in fragments]).encode()
@@ -477,6 +571,11 @@ def antigens_from_fragments(
         )
         raw_extra = enrichment.get(key)
         candidate_meta = _candidate_metadata_from_fragment(fragment, extra=raw_extra)
+        if starts:
+            site = (candidate_meta.get('event_id'), candidate_meta.get('path_id'),
+                    candidate_meta.get('coding_start'), candidate_meta['translation_table'])
+            if site in starts:
+                candidate_meta['start_support'] = starts[site]
         requested = _attestation(candidate_attestations.get(key, default_attestation))
         normals = candidate_normals.get(key, default_normals)
         adjudicated = adjudicate_somatic_attestation_with_normal(
@@ -587,8 +686,8 @@ def antigens_from_fragments(
         raise ValueError('Normal observations name unknown Isovar candidates')
 
     stored_result = (
-        dict(source_result)
-        if isinstance(source_result, Mapping)
+        dict(original_result)
+        if isinstance(original_result, Mapping)
         else {'sample_id': sample, 'fragments': [f.to_dict() for f in fragments]}
     )
     evidence = dict(
@@ -598,6 +697,8 @@ def antigens_from_fragments(
         decisions=decisions,
         topiary_fragment_ids=[str(f.fragment_id) for f in fragments],
     )
+    if initiation:
+        evidence['initiation_assessments'] = initiation
     return AntigenDataset(antigens, scope=resolved_scope, source_evidence={identity: evidence})
 
 
@@ -613,13 +714,15 @@ def antigens_from_isovar(
     normal_observations=(),
     candidate_normal_observations=None,
     normal_conflict_policy='hold_for_review',
+    extra_scorers=(),
 ):
     """Adapt any Isovar output into a native :class:`AntigenDataset` via Topiary.
 
     Accepts ``isovar.RNACandidateSet``, serialized candidate-set dicts, live
     ``isovar.IsovarResult`` objects, or per-family Isovar JSON exports across
-    all six families, delegating translation/interval/support normalization to
-    ``isovar.candidates_from_result`` and ``topiary.fragments_from_isovar``.
+    all six families, including completed SV audit events. Isovar and Topiary
+    own sequence normalization. For an SV audit, ``extra_scorers`` supplies
+    optional local ORFdata models such as TITER for each assessed path.
     """
     from isovar import RNACandidateSet, candidates_from_result
     from topiary import ProteinFragment, fragments_from_isovar
@@ -638,6 +741,7 @@ def antigens_from_isovar(
             normal_observations=normal_observations,
             candidate_normal_observations=candidate_normal_observations,
             normal_conflict_policy=normal_conflict_policy,
+            extra_scorers=extra_scorers,
         )
 
     raw_dict: dict[str, Any] | None = None
@@ -654,7 +758,8 @@ def antigens_from_isovar(
             raise ValueError(
                 'Unsupported Isovar result schema: ' + str(raw_dict.get('schema'))
             )
-        candidate_set = candidates_from_result(raw_dict)
+        reconstruction = sv_audit_reconstruction(raw_dict) if raw_dict.get('schema') == SV_AUDIT_SCHEMA else raw_dict
+        candidate_set = candidates_from_result(reconstruction)
         source_family = isovar_result_family(
             raw_dict, candidate_kinds=[c.kind for c in candidate_set]
         )
@@ -684,6 +789,7 @@ def antigens_from_isovar(
         normal_conflict_policy=normal_conflict_policy,
         source_result=raw_dict,
         source_family=source_family,
+        extra_scorers=extra_scorers,
     )
 
 
@@ -696,6 +802,8 @@ def isovar_evidence_summary(source_evidence):
         if 'isovar_result' not in evidence:
             continue
         result, decisions = evidence['isovar_result'], evidence['decisions']
+        if result.get('schema') == SV_AUDIT_SCHEMA:
+            result = result['reconstruction']
         admitted = sum(d['status'] in ('admitted', 'overridden') for d in decisions)
         reasons = Counter(reason for d in decisions for reason in d['reasons'])
         reasons.update(m['reason'] for m in result.get('models', ()) if m.get('reason'))

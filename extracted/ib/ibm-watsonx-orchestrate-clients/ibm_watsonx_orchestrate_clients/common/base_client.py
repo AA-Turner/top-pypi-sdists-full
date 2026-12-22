@@ -124,7 +124,7 @@ class BaseAPIClient:
         return self.verify is False and not self._is_debug_mode()
 
     def _request(self, method: str, path: str, **kwargs) -> requests.Response:
-        url = f"{self.base_url}{path}"
+        url = path if path.startswith(("http://", "https://")) else f"{self.base_url}{path}"
 
         request_kwargs = {
             "headers": self._get_headers(),
@@ -233,12 +233,11 @@ class BaseAPIClient:
 
 class BaseWXOClient(BaseAPIClient):
     def __init__(self, base_url: str, api_key: str = None, is_local: bool = False, verify: str = None, authenticator: Authenticator = None):
-        super().__init__(base_url=base_url, api_key=api_key, verify=verify, authenticator=authenticator) 
+        super().__init__(base_url=base_url, api_key=api_key, verify=verify, authenticator=authenticator)
         
-        self.is_local = is_local       
+        self.is_local = is_local
         
         if not self.is_local:
             self.base_url = f"{self.base_url}/v1/orchestrate"
         else:
             self.base_url = f"{self.base_url}/v1"
-            

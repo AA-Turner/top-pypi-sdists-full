@@ -61,6 +61,7 @@ class GoonboxImageExtractor(GoonboxExtractor):
 
         img = data["image"]
         img["count"] = 1
+        img["user"] = data.get("uploader")
         img["num"] = 0
 
         if "album_nav" in data:

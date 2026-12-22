@@ -498,7 +498,7 @@ def hipaa_off_claude(store) -> list:
 
 def strong_to_hard(store, cfg=None) -> dict:
     """HARD WORK'S MODEL HAS ONE PLACE (the owner, 2026-12-02): the Hard row under AI routing. A strong model he saved on a brain before -
-    an AI card's or a CLI connection's - becomes that row where none is set (the agents' own brain's first, else the first found), and every
+    an AI card's or a CLI connection's - can migrate only for the configured general provider, and every
     one is taken off its brain, logged with what it was. The row he set wins. {pick, model} moved there, else {}."""
     from . import aidefaults, brainroute, config, llm
     cfg = config.load() if cfg is None else cfg
@@ -506,12 +506,15 @@ def strong_to_hard(store, cfg=None) -> dict:
            and (m := str(_boxes(store, r['ConnectorId'])[1].get('strong_model') or '').strip())]
     had += [(f'cli:{k}', m) for k, c in (cfg.get('cli_connections') or {}).items() if (m := str((c or {}).get('strong_model') or '').strip())]
     if not had: return {}
-    lv, moved = brainroute.by_level(store), {}
-    if 'hard' not in lv:
-        try: agents_on = brainroute.choose(store, 'general').pick
-        except Exception: agents_on = ''
-        p, m = next((h for h in had if h[0] == agents_on), had[0])
-        brainroute.save_by_level(store, {**lv, 'hard': (moved := {'pick': p, 'model': m})}, 'migration')
+    lv, moved = brainroute._levels(store), {}
+    if not lv.get('hard', {}).get('pick') and store.setting_writer(brainroute.LEVEL_KEY) != 'owner':
+        from . import agents
+        agents_on = agents.resolve_brain(store, 'general')
+        # Never turn an unrelated connector's old model into a provider override.
+        if agents_on and agents_on in dict(had):
+            moved = {'pick': agents_on, 'model': dict(had)[agents_on]}
+            lv['hard'] = {**lv.get('hard', {}), **moved}
+            brainroute.save_by_level(store, lv, 'migration')
     for p, m in had:
         if p.startswith('cli:'): aidefaults._save_gear(store, cfg, p[4:], 'strong_model', '')
         else: store.merge_connector_config(int(p[10:]), {'strong_model': None})
@@ -552,7 +555,13 @@ def choose_cli(store, cfg: dict, name: str) -> dict:
     except Exception as e:
         logger.info(f'first run: {name} did not answer - {e}')
         agents.record_cli_test(store, key, False)          # connected, but never a brain nobody chose (agents.ready_brains)
-        from . import clisetup
+        from . import cliinstall, clisetup, say
+        # ...ONE THAT DOES NOT EVEN START IS NOT ONE THAT NEEDS A SIGN-IN (a fresh install, 2026-12-21: Windows refused to start Claude, and the
+        # card said "installed but needs you to sign in once" - its Sign in then failed the same way): asked to start, it says why not
+        if (why := cliinstall.broken(name, cliinstall.find(name) or name)):
+            return failed({'ok': False, 'fix': 'install' if k.get('installable') else 'retry', 'detail': why[:400],
+                'why': f"{label} is on this computer but doesn't start - {say.plain(why, 'any').rstrip('.')}."
+                       + (f' Press Install {label} to put it in again, or pick another AI.' if k.get('installable') else ' Pick another AI.')})
         if clisetup.signed_in(name):
             # signed in and still failing: the sign-in is not what is wrong, so it is never the move (clisetup.STATUS)
             return failed({'ok': False, 'fix': 'update' if k.get('installable') else 'retry',

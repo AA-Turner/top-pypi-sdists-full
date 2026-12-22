@@ -93,10 +93,12 @@ def sync_detailed(
 ) -> Response[ContainerRelease | Error]:
     """Deploy an image as a new release.
 
-     Gated on `hosting.deploy.manage`. The image must be pinned by digest (`name@sha256:<64 hex>`, `400
-    IMAGE_NOT_PINNED` otherwise) so every release names exactly the bytes it runs and a rollback is
-    exact. The release is applied in the background; `GET /v1/containers/{app_id}` shows the app become
-    `running`.
+     Gated on `hosting.deploy.manage`. The image is pinned by digest (`name@sha256:<64 hex>`) or given as
+    a tag on a known public registry (Docker Hub, ghcr.io, quay.io, gcr.io, public.ecr.aws,
+    mcr.microsoft.com, registry.gitlab.com), which the engine pins to its digest at deploy time: the
+    release stores `name:tag@sha256:<digest>`. A tag that cannot be pinned is `400 IMAGE_NOT_PINNED`.
+    Every release names exactly the bytes it runs and a rollback is exact. The release is applied in the
+    background; `GET /v1/containers/{app_id}` shows the app become `running`.
 
     Args:
         app_id (UUID):
@@ -130,10 +132,12 @@ def sync(
 ) -> ContainerRelease | Error | None:
     """Deploy an image as a new release.
 
-     Gated on `hosting.deploy.manage`. The image must be pinned by digest (`name@sha256:<64 hex>`, `400
-    IMAGE_NOT_PINNED` otherwise) so every release names exactly the bytes it runs and a rollback is
-    exact. The release is applied in the background; `GET /v1/containers/{app_id}` shows the app become
-    `running`.
+     Gated on `hosting.deploy.manage`. The image is pinned by digest (`name@sha256:<64 hex>`) or given as
+    a tag on a known public registry (Docker Hub, ghcr.io, quay.io, gcr.io, public.ecr.aws,
+    mcr.microsoft.com, registry.gitlab.com), which the engine pins to its digest at deploy time: the
+    release stores `name:tag@sha256:<digest>`. A tag that cannot be pinned is `400 IMAGE_NOT_PINNED`.
+    Every release names exactly the bytes it runs and a rollback is exact. The release is applied in the
+    background; `GET /v1/containers/{app_id}` shows the app become `running`.
 
     Args:
         app_id (UUID):
@@ -162,10 +166,12 @@ async def asyncio_detailed(
 ) -> Response[ContainerRelease | Error]:
     """Deploy an image as a new release.
 
-     Gated on `hosting.deploy.manage`. The image must be pinned by digest (`name@sha256:<64 hex>`, `400
-    IMAGE_NOT_PINNED` otherwise) so every release names exactly the bytes it runs and a rollback is
-    exact. The release is applied in the background; `GET /v1/containers/{app_id}` shows the app become
-    `running`.
+     Gated on `hosting.deploy.manage`. The image is pinned by digest (`name@sha256:<64 hex>`) or given as
+    a tag on a known public registry (Docker Hub, ghcr.io, quay.io, gcr.io, public.ecr.aws,
+    mcr.microsoft.com, registry.gitlab.com), which the engine pins to its digest at deploy time: the
+    release stores `name:tag@sha256:<digest>`. A tag that cannot be pinned is `400 IMAGE_NOT_PINNED`.
+    Every release names exactly the bytes it runs and a rollback is exact. The release is applied in the
+    background; `GET /v1/containers/{app_id}` shows the app become `running`.
 
     Args:
         app_id (UUID):
@@ -197,10 +203,12 @@ async def asyncio(
 ) -> ContainerRelease | Error | None:
     """Deploy an image as a new release.
 
-     Gated on `hosting.deploy.manage`. The image must be pinned by digest (`name@sha256:<64 hex>`, `400
-    IMAGE_NOT_PINNED` otherwise) so every release names exactly the bytes it runs and a rollback is
-    exact. The release is applied in the background; `GET /v1/containers/{app_id}` shows the app become
-    `running`.
+     Gated on `hosting.deploy.manage`. The image is pinned by digest (`name@sha256:<64 hex>`) or given as
+    a tag on a known public registry (Docker Hub, ghcr.io, quay.io, gcr.io, public.ecr.aws,
+    mcr.microsoft.com, registry.gitlab.com), which the engine pins to its digest at deploy time: the
+    release stores `name:tag@sha256:<digest>`. A tag that cannot be pinned is `400 IMAGE_NOT_PINNED`.
+    Every release names exactly the bytes it runs and a rollback is exact. The release is applied in the
+    background; `GET /v1/containers/{app_id}` shows the app become `running`.
 
     Args:
         app_id (UUID):

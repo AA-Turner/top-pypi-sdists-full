@@ -9,7 +9,9 @@ from ..core.client_wrapper import AsyncClientWrapper, SyncClientWrapper
 from ..core.pagination import AsyncPager, SyncPager
 from ..core.request_options import RequestOptions
 from ..types.create_issue_ai_response_response_body import CreateIssueAiResponseResponseBody
+from ..types.create_issue_custom_field import CreateIssueCustomField
 from ..types.create_issue_draft_reply_response_body import CreateIssueDraftReplyResponseBody
+from ..types.create_issue_draft_response_body import CreateIssueDraftResponseBody
 from ..types.create_issue_note_email_info import CreateIssueNoteEmailInfo
 from ..types.create_issue_note_response_body import CreateIssueNoteResponseBody
 from ..types.create_issue_reply_email_info import CreateIssueReplyEmailInfo
@@ -33,6 +35,8 @@ from ..types.snooze_issue_response_body import SnoozeIssueResponseBody
 from ..types.update_issue_response_body import UpdateIssueResponseBody
 from ..types.update_issues_response_body import UpdateIssuesResponseBody
 from .raw_client import AsyncRawIssuesClient, RawIssuesClient
+from .types.create_draft_issues_request_destination_metadata import CreateDraftIssuesRequestDestinationMetadata
+from .types.create_draft_issues_request_priority import CreateDraftIssuesRequestPriority
 from .types.create_issue_request_priority import CreateIssueRequestPriority
 from .types.create_issue_request_type import CreateIssueRequestType
 from .types.link_external_incident_request_body_source import LinkExternalIncidentRequestBodySource
@@ -85,7 +89,7 @@ class IssuesClient:
         """
         Returns a paginated list of issues created within a required time range (max 365 days). Results are sorted by created_at, newest first. To filter on updated_at or other timestamps, use POST /issues/search.
 
-        **Rate limit:** 30 requests per minute
+        **Rate limit:** 45 requests per minute
 
         Parameters
         ----------
@@ -141,13 +145,14 @@ class IssuesClient:
         *,
         body_html: str,
         title: str,
+        draft: typing.Literal[False] = False,
         account_id: typing.Optional[str] = OMIT,
         assignee_id: typing.Optional[str] = OMIT,
         attachment_urls: typing.Optional[typing.Sequence[str]] = OMIT,
         author_unverified: typing.Optional[bool] = OMIT,
         contact_id: typing.Optional[str] = OMIT,
         created_at: typing.Optional[dt.datetime] = OMIT,
-        custom_fields: typing.Optional[typing.Sequence[CustomFieldValue]] = OMIT,
+        custom_fields: typing.Optional[typing.Sequence[CreateIssueCustomField]] = OMIT,
         custom_issue_source_id: typing.Optional[str] = OMIT,
         customer_portal_visible: typing.Optional[bool] = OMIT,
         destination_metadata: typing.Optional[DestinationMetadata] = OMIT,
@@ -167,6 +172,8 @@ class IssuesClient:
         Creates a new issue and its first message. Requires either an account_id or requester information.
 
         Requester fields identify the customer, user_id or contact_id identifies the first-message author, and destination_metadata controls delivery. These choices are independent. If destination_metadata is omitted, the first message is an internal note and no customer is contacted. See the request-field descriptions and examples for destination-specific requirements.
+
+        If WhatsApp rejects the template message sent to open a whatsapp-destination issue, the issue is not created and the response is HTTP 502 with code whatsapp_send_rejected. errors names the failed step and includes WhatsApp's error code and message, such as 131000.
 
         **Rate limit:** 30 requests per minute
 
@@ -196,7 +203,7 @@ class IssuesClient:
         created_at : typing.Optional[dt.datetime]
             Timestamp of when the issue was created. If not specified, the current time will be used. (RFC3339)
 
-        custom_fields : typing.Optional[typing.Sequence[CustomFieldValue]]
+        custom_fields : typing.Optional[typing.Sequence[CreateIssueCustomField]]
             An array of custom fields to be used on this issue.
 
         custom_issue_source_id : typing.Optional[str]
@@ -235,7 +242,7 @@ class IssuesClient:
             Set to "ticket" to create the issue as a ticket. Issues with destination "slack" are otherwise created as conversations so that new top-level channel messages can be grouped into them; all other issues are created as tickets.
 
         user_id : typing.Optional[str]
-            The internal Pylon user to attribute the first message to. This does not assign the user as the requester. Only one of user_id or contact_id can be provided. If neither is set, the API token's user is used. A token that acts as a non-admin teammate may only use that teammate's own ID.
+            For drafts, the owner must be an active human teammate with issue write access on the account. Defaults to the token's human user. Service and unlinked tokens must specify user_id. For immediate creation, the internal Pylon user to attribute the first message to. This does not assign the user as the requester. Only one of user_id or contact_id can be provided. If neither is set, the API token's user is used. A token that acts as a non-admin teammate may only use that teammate's own ID.
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
@@ -262,6 +269,8 @@ class IssuesClient:
             title="Unable to sign in",
         )
         """
+        if draft is not False:
+            raise ValueError("Use issues.create_draft() for draft: true")
         _response = self._raw_client.create(
             body_html=body_html,
             title=title,
@@ -518,6 +527,12 @@ class IssuesClient:
         `number_of_child_issues` | `equals`, `greater_than`, `greater_than_or_equals`, `less_than`, `less_than_or_equals`, `is_set`, `is_unset` |
         `created_in_channel_id` | `equals`, `in`, `not_in`, `string_contains`, `starts_with`, `ends_with`, `is_set`, `is_unset` |
         `product_area` | `equals`, `in`, `not_in`, `is_set`, `is_unset` |
+        `first_response_breach_time` | `time_is_after`, `time_is_before`, `time_range`, `time_is_in_last`, `time_is_not_in_last`, `is_set`, `is_unset` |
+        `resolution_breach_time` | `time_is_after`, `time_is_before`, `time_range`, `time_is_in_last`, `time_is_not_in_last`, `is_set`, `is_unset` |
+        `is_first_response_breach` | `equals`, `in`, `not_in` |
+        `is_resolution_breach` | `equals`, `in`, `not_in` |
+        `ai_agent_has_been_assigned` | `equals`, `in`, `not_in` |
+        `ai_agent_has_escalated` | `equals`, `in`, `not_in` |
 
         ### Filter syntax and operators
 
@@ -544,6 +559,9 @@ class IssuesClient:
         `parent_issue_group_id` | The ID of the issue group the issue belongs to. |
         `product_area` | A product area slug, such as `billing`. |
         `tags` | A tag name or ID. |
+        `is_first_response_breach`, `is_resolution_breach` | `true` or `false`. Evaluated against the issue's stored `first_response_breach_time` / `resolution_breach_time` columns, which can differ from the SLA-record-backed `first_response_breached` / `resolution_breached` response fields when an SLA policy is applied after the issue already received a first response or resolution. |
+        `ai_agent_has_been_assigned` | `true` or `false`. Matches issues an AI support agent has been assigned to. |
+        `ai_agent_has_escalated` | `true` or `false`. Matches issues an AI support agent escalated or handed off. |
 
         ### Messages, timestamps, and counts
 
@@ -668,7 +686,7 @@ class IssuesClient:
         """
         Returns a single issue by ID or issue number.
 
-        **Rate limit:** 300 requests per minute
+        **Rate limit:** 600 requests per minute
 
         Parameters
         ----------
@@ -752,7 +770,7 @@ class IssuesClient:
         """
         Updates an existing issue. Only provided fields are modified.
 
-        **Rate limit:** 120 requests per minute
+        **Rate limit:** 180 requests per minute
 
         Parameters
         ----------
@@ -1169,6 +1187,7 @@ class IssuesClient:
         attachment_urls: typing.Optional[typing.Sequence[str]] = OMIT,
         contact_id: typing.Optional[str] = OMIT,
         custom_source: typing.Optional[CustomSourceInfo] = OMIT,
+        disallow_state_transition: typing.Optional[bool] = OMIT,
         email_info: typing.Optional[CreateIssueReplyEmailInfo] = OMIT,
         user_id: typing.Optional[str] = OMIT,
         request_options: typing.Optional[RequestOptions] = None,
@@ -1200,6 +1219,9 @@ class IssuesClient:
             Optional contact ID to post the message as. Only one of user_id or contact_id can be provided.
 
         custom_source : typing.Optional[CustomSourceInfo]
+
+        disallow_state_transition : typing.Optional[bool]
+            Set to true to send this reply without automatically changing the issue's status. Triggers can still change the status. Defaults to false.
 
         email_info : typing.Optional[CreateIssueReplyEmailInfo]
 
@@ -1234,6 +1256,7 @@ class IssuesClient:
             attachment_urls=attachment_urls,
             contact_id=contact_id,
             custom_source=custom_source,
+            disallow_state_transition=disallow_state_transition,
             email_info=email_info,
             user_id=user_id,
             request_options=request_options,
@@ -1246,7 +1269,7 @@ class IssuesClient:
         """
         Snoozes an issue until the specified date and time.
 
-        **Rate limit:** 120 requests per minute
+        **Rate limit:** 180 requests per minute
 
         Parameters
         ----------
@@ -1281,6 +1304,117 @@ class IssuesClient:
         )
         """
         _response = self._raw_client.snooze(issue_id, snooze_until=snooze_until, request_options=request_options)
+        return _response.data
+
+    def create_draft(
+        self,
+        *,
+        account_id: str,
+        body_html: str,
+        title: str,
+        destination_metadata: CreateDraftIssuesRequestDestinationMetadata,
+        assignee_id: typing.Optional[str] = OMIT,
+        attachment_urls: typing.Optional[typing.Sequence[str]] = OMIT,
+        custom_fields: typing.Optional[typing.Sequence[CreateIssueCustomField]] = OMIT,
+        customer_portal_visible: typing.Optional[bool] = OMIT,
+        priority: typing.Optional[CreateDraftIssuesRequestPriority] = OMIT,
+        requester_email: typing.Optional[str] = OMIT,
+        requester_id: typing.Optional[str] = OMIT,
+        tags: typing.Optional[typing.Sequence[str]] = OMIT,
+        team_id: typing.Optional[str] = OMIT,
+        user_id: typing.Optional[str] = OMIT,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> CreateIssueDraftResponseBody:
+        """
+        Save a private Slack draft without creating an issue or sending a message. The owner can review and send it from Drafts. Each call saves a separate draft.
+
+        Parameters
+        ----------
+        account_id : str
+            The account that this issue belongs to. If requester_id is also provided, the requester must belong to this account. If requester_email is provided, the contact is found or created in this account.
+
+        body_html : str
+            The HTML content of the body of the issue.
+
+        title : str
+            The title of the issue.
+
+        destination_metadata : CreateDraftIssuesRequestDestinationMetadata
+
+        assignee_id : typing.Optional[str]
+            The user the issue should be assigned to.
+
+        attachment_urls : typing.Optional[typing.Sequence[str]]
+            URLs of files to attach to the issue's first message.
+
+        custom_fields : typing.Optional[typing.Sequence[CreateIssueCustomField]]
+            An array of custom fields to be used on this issue.
+
+        customer_portal_visible : typing.Optional[bool]
+            Whether the issue should be visible in the customer portal. When destination is "customer_portal", this is set to true and cannot be false.
+
+        priority : typing.Optional[CreateDraftIssuesRequestPriority]
+            The priority of the issue. Can be one of: urgent, high, medium, or low.
+
+        requester_email : typing.Optional[str]
+            Email of an existing requester on this account.
+
+        requester_id : typing.Optional[str]
+            The customer this issue is for. Sets the "Requester" shown in the issue sidebar but does not control who authored the first message. If account_id is omitted, the requester's primary account is used when available. If requester_email is also provided, requester_id takes precedence.
+
+        tags : typing.Optional[typing.Sequence[str]]
+            An array of strings to use as tags on this issue. If provided, the issue tags will be updated to the given tags.
+
+        team_id : typing.Optional[str]
+            The ID of the team this issue should be assigned to.
+
+        user_id : typing.Optional[str]
+            Draft owner. Required for service and unlinked tokens.
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        CreateIssueDraftResponseBody
+
+
+        Examples
+        --------
+        from usepylon import Pylon
+        from usepylon.issues import CreateDraftIssuesRequestDestinationMetadata
+
+        client = Pylon(
+            token="YOUR_TOKEN",
+        )
+        client.issues.create_draft(
+            account_id="acc_123",
+            body_html="<p>Subscriptions grew 12% this week.</p>",
+            title="Campaign results",
+            user_id="user_123",
+            destination_metadata=CreateDraftIssuesRequestDestinationMetadata(
+                destination="slack",
+                slack_channel_id="C0123456789",
+            ),
+        )
+        """
+        _response = self._raw_client.create_draft(
+            account_id=account_id,
+            body_html=body_html,
+            title=title,
+            destination_metadata=destination_metadata,
+            assignee_id=assignee_id,
+            attachment_urls=attachment_urls,
+            custom_fields=custom_fields,
+            customer_portal_visible=customer_portal_visible,
+            priority=priority,
+            requester_email=requester_email,
+            requester_id=requester_id,
+            tags=tags,
+            team_id=team_id,
+            user_id=user_id,
+            request_options=request_options,
+        )
         return _response.data
 
     @property
@@ -1366,7 +1500,7 @@ class AsyncIssuesClient:
         """
         Returns a paginated list of issues created within a required time range (max 365 days). Results are sorted by created_at, newest first. To filter on updated_at or other timestamps, use POST /issues/search.
 
-        **Rate limit:** 30 requests per minute
+        **Rate limit:** 45 requests per minute
 
         Parameters
         ----------
@@ -1430,13 +1564,14 @@ class AsyncIssuesClient:
         *,
         body_html: str,
         title: str,
+        draft: typing.Literal[False] = False,
         account_id: typing.Optional[str] = OMIT,
         assignee_id: typing.Optional[str] = OMIT,
         attachment_urls: typing.Optional[typing.Sequence[str]] = OMIT,
         author_unverified: typing.Optional[bool] = OMIT,
         contact_id: typing.Optional[str] = OMIT,
         created_at: typing.Optional[dt.datetime] = OMIT,
-        custom_fields: typing.Optional[typing.Sequence[CustomFieldValue]] = OMIT,
+        custom_fields: typing.Optional[typing.Sequence[CreateIssueCustomField]] = OMIT,
         custom_issue_source_id: typing.Optional[str] = OMIT,
         customer_portal_visible: typing.Optional[bool] = OMIT,
         destination_metadata: typing.Optional[DestinationMetadata] = OMIT,
@@ -1456,6 +1591,8 @@ class AsyncIssuesClient:
         Creates a new issue and its first message. Requires either an account_id or requester information.
 
         Requester fields identify the customer, user_id or contact_id identifies the first-message author, and destination_metadata controls delivery. These choices are independent. If destination_metadata is omitted, the first message is an internal note and no customer is contacted. See the request-field descriptions and examples for destination-specific requirements.
+
+        If WhatsApp rejects the template message sent to open a whatsapp-destination issue, the issue is not created and the response is HTTP 502 with code whatsapp_send_rejected. errors names the failed step and includes WhatsApp's error code and message, such as 131000.
 
         **Rate limit:** 30 requests per minute
 
@@ -1485,7 +1622,7 @@ class AsyncIssuesClient:
         created_at : typing.Optional[dt.datetime]
             Timestamp of when the issue was created. If not specified, the current time will be used. (RFC3339)
 
-        custom_fields : typing.Optional[typing.Sequence[CustomFieldValue]]
+        custom_fields : typing.Optional[typing.Sequence[CreateIssueCustomField]]
             An array of custom fields to be used on this issue.
 
         custom_issue_source_id : typing.Optional[str]
@@ -1524,7 +1661,7 @@ class AsyncIssuesClient:
             Set to "ticket" to create the issue as a ticket. Issues with destination "slack" are otherwise created as conversations so that new top-level channel messages can be grouped into them; all other issues are created as tickets.
 
         user_id : typing.Optional[str]
-            The internal Pylon user to attribute the first message to. This does not assign the user as the requester. Only one of user_id or contact_id can be provided. If neither is set, the API token's user is used. A token that acts as a non-admin teammate may only use that teammate's own ID.
+            For drafts, the owner must be an active human teammate with issue write access on the account. Defaults to the token's human user. Service and unlinked tokens must specify user_id. For immediate creation, the internal Pylon user to attribute the first message to. This does not assign the user as the requester. Only one of user_id or contact_id can be provided. If neither is set, the API token's user is used. A token that acts as a non-admin teammate may only use that teammate's own ID.
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
@@ -1559,6 +1696,8 @@ class AsyncIssuesClient:
 
         asyncio.run(main())
         """
+        if draft is not False:
+            raise ValueError("Use issues.create_draft() for draft: true")
         _response = await self._raw_client.create(
             body_html=body_html,
             title=title,
@@ -1839,6 +1978,12 @@ class AsyncIssuesClient:
         `number_of_child_issues` | `equals`, `greater_than`, `greater_than_or_equals`, `less_than`, `less_than_or_equals`, `is_set`, `is_unset` |
         `created_in_channel_id` | `equals`, `in`, `not_in`, `string_contains`, `starts_with`, `ends_with`, `is_set`, `is_unset` |
         `product_area` | `equals`, `in`, `not_in`, `is_set`, `is_unset` |
+        `first_response_breach_time` | `time_is_after`, `time_is_before`, `time_range`, `time_is_in_last`, `time_is_not_in_last`, `is_set`, `is_unset` |
+        `resolution_breach_time` | `time_is_after`, `time_is_before`, `time_range`, `time_is_in_last`, `time_is_not_in_last`, `is_set`, `is_unset` |
+        `is_first_response_breach` | `equals`, `in`, `not_in` |
+        `is_resolution_breach` | `equals`, `in`, `not_in` |
+        `ai_agent_has_been_assigned` | `equals`, `in`, `not_in` |
+        `ai_agent_has_escalated` | `equals`, `in`, `not_in` |
 
         ### Filter syntax and operators
 
@@ -1865,6 +2010,9 @@ class AsyncIssuesClient:
         `parent_issue_group_id` | The ID of the issue group the issue belongs to. |
         `product_area` | A product area slug, such as `billing`. |
         `tags` | A tag name or ID. |
+        `is_first_response_breach`, `is_resolution_breach` | `true` or `false`. Evaluated against the issue's stored `first_response_breach_time` / `resolution_breach_time` columns, which can differ from the SLA-record-backed `first_response_breached` / `resolution_breached` response fields when an SLA policy is applied after the issue already received a first response or resolution. |
+        `ai_agent_has_been_assigned` | `true` or `false`. Matches issues an AI support agent has been assigned to. |
+        `ai_agent_has_escalated` | `true` or `false`. Matches issues an AI support agent escalated or handed off. |
 
         ### Messages, timestamps, and counts
 
@@ -1998,7 +2146,7 @@ class AsyncIssuesClient:
         """
         Returns a single issue by ID or issue number.
 
-        **Rate limit:** 300 requests per minute
+        **Rate limit:** 600 requests per minute
 
         Parameters
         ----------
@@ -2100,7 +2248,7 @@ class AsyncIssuesClient:
         """
         Updates an existing issue. Only provided fields are modified.
 
-        **Rate limit:** 120 requests per minute
+        **Rate limit:** 180 requests per minute
 
         Parameters
         ----------
@@ -2565,6 +2713,7 @@ class AsyncIssuesClient:
         attachment_urls: typing.Optional[typing.Sequence[str]] = OMIT,
         contact_id: typing.Optional[str] = OMIT,
         custom_source: typing.Optional[CustomSourceInfo] = OMIT,
+        disallow_state_transition: typing.Optional[bool] = OMIT,
         email_info: typing.Optional[CreateIssueReplyEmailInfo] = OMIT,
         user_id: typing.Optional[str] = OMIT,
         request_options: typing.Optional[RequestOptions] = None,
@@ -2596,6 +2745,9 @@ class AsyncIssuesClient:
             Optional contact ID to post the message as. Only one of user_id or contact_id can be provided.
 
         custom_source : typing.Optional[CustomSourceInfo]
+
+        disallow_state_transition : typing.Optional[bool]
+            Set to true to send this reply without automatically changing the issue's status. Triggers can still change the status. Defaults to false.
 
         email_info : typing.Optional[CreateIssueReplyEmailInfo]
 
@@ -2638,6 +2790,7 @@ class AsyncIssuesClient:
             attachment_urls=attachment_urls,
             contact_id=contact_id,
             custom_source=custom_source,
+            disallow_state_transition=disallow_state_transition,
             email_info=email_info,
             user_id=user_id,
             request_options=request_options,
@@ -2650,7 +2803,7 @@ class AsyncIssuesClient:
         """
         Snoozes an issue until the specified date and time.
 
-        **Rate limit:** 120 requests per minute
+        **Rate limit:** 180 requests per minute
 
         Parameters
         ----------
@@ -2692,6 +2845,125 @@ class AsyncIssuesClient:
         asyncio.run(main())
         """
         _response = await self._raw_client.snooze(issue_id, snooze_until=snooze_until, request_options=request_options)
+        return _response.data
+
+    async def create_draft(
+        self,
+        *,
+        account_id: str,
+        body_html: str,
+        title: str,
+        destination_metadata: CreateDraftIssuesRequestDestinationMetadata,
+        assignee_id: typing.Optional[str] = OMIT,
+        attachment_urls: typing.Optional[typing.Sequence[str]] = OMIT,
+        custom_fields: typing.Optional[typing.Sequence[CreateIssueCustomField]] = OMIT,
+        customer_portal_visible: typing.Optional[bool] = OMIT,
+        priority: typing.Optional[CreateDraftIssuesRequestPriority] = OMIT,
+        requester_email: typing.Optional[str] = OMIT,
+        requester_id: typing.Optional[str] = OMIT,
+        tags: typing.Optional[typing.Sequence[str]] = OMIT,
+        team_id: typing.Optional[str] = OMIT,
+        user_id: typing.Optional[str] = OMIT,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> CreateIssueDraftResponseBody:
+        """
+        Save a private Slack draft without creating an issue or sending a message. The owner can review and send it from Drafts. Each call saves a separate draft.
+
+        Parameters
+        ----------
+        account_id : str
+            The account that this issue belongs to. If requester_id is also provided, the requester must belong to this account. If requester_email is provided, the contact is found or created in this account.
+
+        body_html : str
+            The HTML content of the body of the issue.
+
+        title : str
+            The title of the issue.
+
+        destination_metadata : CreateDraftIssuesRequestDestinationMetadata
+
+        assignee_id : typing.Optional[str]
+            The user the issue should be assigned to.
+
+        attachment_urls : typing.Optional[typing.Sequence[str]]
+            URLs of files to attach to the issue's first message.
+
+        custom_fields : typing.Optional[typing.Sequence[CreateIssueCustomField]]
+            An array of custom fields to be used on this issue.
+
+        customer_portal_visible : typing.Optional[bool]
+            Whether the issue should be visible in the customer portal. When destination is "customer_portal", this is set to true and cannot be false.
+
+        priority : typing.Optional[CreateDraftIssuesRequestPriority]
+            The priority of the issue. Can be one of: urgent, high, medium, or low.
+
+        requester_email : typing.Optional[str]
+            Email of an existing requester on this account.
+
+        requester_id : typing.Optional[str]
+            The customer this issue is for. Sets the "Requester" shown in the issue sidebar but does not control who authored the first message. If account_id is omitted, the requester's primary account is used when available. If requester_email is also provided, requester_id takes precedence.
+
+        tags : typing.Optional[typing.Sequence[str]]
+            An array of strings to use as tags on this issue. If provided, the issue tags will be updated to the given tags.
+
+        team_id : typing.Optional[str]
+            The ID of the team this issue should be assigned to.
+
+        user_id : typing.Optional[str]
+            Draft owner. Required for service and unlinked tokens.
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        CreateIssueDraftResponseBody
+
+
+        Examples
+        --------
+        import asyncio
+
+        from usepylon import AsyncPylon
+        from usepylon.issues import CreateDraftIssuesRequestDestinationMetadata
+
+        client = AsyncPylon(
+            token="YOUR_TOKEN",
+        )
+
+
+        async def main() -> None:
+            await client.issues.create_draft(
+                account_id="acc_123",
+                body_html="<p>Subscriptions grew 12% this week.</p>",
+                title="Campaign results",
+                user_id="user_123",
+                destination_metadata=CreateDraftIssuesRequestDestinationMetadata(
+                    destination="slack",
+                    slack_channel_id="C0123456789",
+                ),
+            )
+
+
+        asyncio.run(main())
+        """
+        _response = await self._raw_client.create_draft(
+            account_id=account_id,
+            body_html=body_html,
+            title=title,
+            destination_metadata=destination_metadata,
+            assignee_id=assignee_id,
+            attachment_urls=attachment_urls,
+            custom_fields=custom_fields,
+            customer_portal_visible=customer_portal_visible,
+            priority=priority,
+            requester_email=requester_email,
+            requester_id=requester_id,
+            tags=tags,
+            team_id=team_id,
+            user_id=user_id,
+            request_options=request_options,
+        )
         return _response.data
 
     @property

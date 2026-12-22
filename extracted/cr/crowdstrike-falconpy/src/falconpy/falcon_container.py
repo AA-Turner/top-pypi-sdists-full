@@ -600,8 +600,12 @@ class FalconContainer(ServiceClass):
             body=body
             )
 
-    @force_default(defaults=["body"], default_types=["dict"])
-    def update_registry_entities(self: object, body: dict = None, **kwargs) -> Union[Dict[str, Union[int, dict]], Result]:
+    @force_default(defaults=["body", "parameters"], default_types=["dict", "dict"])
+    def update_registry_entities(self: object,
+                                 body: dict = None,
+                                 parameters: dict = None,
+                                 **kwargs
+                                 ) -> Union[Dict[str, Union[int, dict]], Result]:
         """Update the registry entity, as identified by the entity UUID, using the provided details.
 
         HTTP Method: PATCH
@@ -617,6 +621,10 @@ class FalconContainer(ServiceClass):
                 {
                     Payload here
                 }
+        id : str
+            UUID of the registry entity to update.
+        parameters : dict
+            Full parameters payload. Not required if using other keywords.
 
         This method only supports keywords for providing arguments.
 
@@ -632,7 +640,9 @@ class FalconContainer(ServiceClass):
             calling_object=self,
             endpoints=Endpoints,
             operation_id="UpdateRegistryEntities",
-            body=body
+            keywords=kwargs,
+            body=body,
+            params=parameters
             )
 
     @force_default(defaults=["body"], default_types=["dict"])
@@ -900,10 +910,95 @@ class FalconContainer(ServiceClass):
 
         return returned
 
+    @force_default(defaults=["parameters"], default_types=["dict"])
+    def handle_get_report_by_reference(self: object,
+                                       parameters: dict = None,
+                                       **kwargs
+                                       ) -> Union[Dict[str, Union[int, dict]], Result]:
+        """Handle get report by reference.
+
+        HTTP Method: GET
+
+        Swagger URL
+        -----------
+        https://assets.falcon.crowdstrike.com/support/api/swagger.html#/falcon-container-image/HandleGetReportByReference
+
+        Keyword arguments
+        -----------------
+        repository : str
+            Repository.
+        tag : str
+            Tag.
+        image_id : str
+            Image ID.
+        digest : str
+            Digest.
+        architecture : str
+            Platform architecture to filter multi-arch images (e.g. amd64, arm64)
+        parameters : dict
+            Full parameters payload. Not required if using other keywords.
+
+        This method only supports keywords for providing arguments.
+
+        Returns
+        -------
+        dict
+            Dictionary object containing API response.
+        """
+        return process_service_request(
+            calling_object=self,
+            endpoints=Endpoints,
+            operation_id="HandleGetReportByReference",
+            keywords=kwargs,
+            params=parameters
+            )
+
+    @force_default(defaults=["parameters"], default_types=["dict"])
+    def handle_get_report_by_scan_id(self: object,
+                                     parameters: dict = None,
+                                     **kwargs
+                                     ) -> Union[Dict[str, Union[int, dict]], Result]:
+        """Handle get report by scan ID.
+
+        HTTP Method: GET
+
+        Swagger URL
+        -----------
+        https://assets.falcon.crowdstrike.com/support/api/swagger.html#/falcon-container-image/HandleGetReportByScanID
+
+        Keyword arguments
+        -----------------
+        uuid : str
+            Scan ID.
+
+        This method only supports keywords for providing arguments.
+
+        Returns
+        -------
+        dict
+            Dictionary object containing API response.
+        """
+        target_uuid = kwargs.get("uuid", None)
+        if not target_uuid:
+            return generate_error_result(
+                message="The uuid keyword is required for this operation.",
+                code=400
+            )
+        return process_service_request(
+            calling_object=self,
+            endpoints=Endpoints,
+            operation_id="HandleGetReportByScanID",
+            keywords=kwargs,
+            params=parameters,
+            path_id=target_uuid
+            )
+
     # These method names align to the operation IDs in the API but
     # do not conform to snake_case / PEP8 and are defined here for
     # backwards compatibility / ease of use purposes
     DownloadExportFile = download_export_file
+    HandleGetReportByReference = handle_get_report_by_reference
+    HandleGetReportByScanID = handle_get_report_by_scan_id
     ReadExportJobs = read_export_jobs
     LaunchExportJob = launch_export_job
     GetCredentials = get_credentials

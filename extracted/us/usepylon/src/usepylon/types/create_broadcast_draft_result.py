@@ -20,6 +20,11 @@ class CreateBroadcastDraftResult(UniversalBaseModel):
     True when the original broadcast was returned. No edits or sends occurred.
     """
 
+    revision: str = pydantic.Field()
+    """
+    Opaque saved-state revision for subsequent updates or sends.
+    """
+
     send_method: str = pydantic.Field()
     """
     Current campaign kind, including changes made in the editor since creation.

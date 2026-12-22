@@ -34,6 +34,7 @@ from django_cfg.modules.django_telegram import DjangoTelegram
 from ...models import CustomUser
 from ...models.oauth import OAuthConnection, OAuthState
 from ...utils.notification_policy import sign_in_flow
+from ..registration import has_account, may_register
 from .base import OAuthError, OAuthErrorCode, OAuthIdentity, OAuthProvider, TokenSet
 
 logger = logging.getLogger(__name__)
@@ -50,6 +51,14 @@ class LoginResult:
     user_created: bool
     connection_created: bool
     email_verified: bool
+
+
+def _site_key(source_url: str) -> str | None:
+    """The key of the registered site a sign-in started on, for the invitation hook."""
+    from django_cfg.core.site import resolve_source_url, sites
+
+    site_url = resolve_source_url(source_url)
+    return next((site.key for site in sites() if site.site_url == site_url), None)
 
 
 def pkce_challenge(verifier: str) -> str:
@@ -212,7 +221,6 @@ class OAuthService:
                         provider_username=identity.username[:100],
                         provider_avatar_url=identity.avatar_url[:500],
                         provider_name=identity.name[:200],
-                        access_token=tokens.access_token,
                         scopes=tokens.scopes,
                         raw_data=identity.raw,
                     )
@@ -300,6 +308,9 @@ class OAuthService:
                     raise OAuthError(OAuthErrorCode.LINK_NOT_ALLOWED)
             if not (email.endswith("@gmail.com") or identity.raw.get("hd")):
                 raise OAuthError(OAuthErrorCode.EMAIL_NOT_VERIFIED)
+        # Only an address the provider vouched for can match an invitation.
+        if not has_account(user) and not may_register(email if verified else "", _site_key(source_url)):
+            raise OAuthError(OAuthErrorCode.LINK_NOT_ALLOWED, "Registration is closed: ask for an invitation")
         if user is not None:
             if not user.is_active:
                 raise OAuthError(OAuthErrorCode.ACCOUNT_INACTIVE)
@@ -323,7 +334,6 @@ class OAuthService:
             provider_username=identity.username[:100],
             provider_avatar_url=identity.avatar_url[:500],
             provider_name=identity.name[:200],
-            access_token=tokens.access_token if tokens is not None else "",
             scopes=tokens.scopes if tokens is not None else [],
             raw_data=identity.raw,
         )
@@ -360,7 +370,6 @@ class OAuthService:
         connection.provider_avatar_url = identity.avatar_url[:500]
         connection.provider_name = identity.name[:200]
         if tokens is not None:
-            connection.access_token = tokens.access_token
             connection.scopes = tokens.scopes
         connection.raw_data = identity.raw
         connection.last_login_at = timezone.now()

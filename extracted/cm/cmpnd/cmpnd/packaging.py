@@ -25,7 +25,7 @@ import textwrap
 import types
 import typing
 import urllib.parse
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -34,11 +34,13 @@ import typing_extensions
 
 from cmpnd_ingest.endpoints import Endpoints
 
-from . import authored, field_types, helpers
+from . import authored, field_types, helpers, preview
 from ._runtime_tools import is_react_final_tool, is_runtime_tool
 
 if TYPE_CHECKING:
     import dspy
+
+    from .mcp_servers import McpToolReference
 
 
 def _extract_lm_object(module: dspy.Module) -> dspy.LM | None:
@@ -152,7 +154,9 @@ class CallableSource(typing.NamedTuple):
 _DEPLOY_SAFE_MODULES: set[str] = {"dspy", "cmpnd", "pydantic", "requests", "numpy", "pandas"}
 
 
-def get_callable_source(fn: typing.Callable[..., Any]) -> CallableSource | None:
+def get_callable_source(
+    fn: typing.Callable[..., Any], *, route_scope: Mapping[str, Any] | None = None
+) -> CallableSource | None:
     """Best-effort source and import recovery from a live callable.
 
     Returns a :class:`CallableSource` with the function source, a list
@@ -188,7 +192,20 @@ def get_callable_source(fn: typing.Callable[..., Any]) -> CallableSource | None:
     local_constants: list[str] = []
     fn_globals = getattr(fn, "__globals__", {})
     fn_module = getattr(fn, "__module__", None)
-    co_names = set(getattr(getattr(fn, "__code__", None), "co_names", ()))
+    co_names: set[str] = set(getattr(getattr(fn, "__code__", None), "co_names", ()))
+    source = None
+    if route_scope is not None:
+        # Parameter defaults and annotations are evaluated outside the function body.
+        try:
+            source = textwrap.dedent(inspect.getsource(fn))
+        except (OSError, TypeError):
+            return None
+        fn_globals = route_scope
+        co_names = {
+            n.id for n in ast.walk(ast.parse(source)) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load)
+        }
+        if not inspect.isclass(fn):
+            co_names.difference_update(fn.__code__.co_varnames)
     for local_name in sorted(co_names):
         if local_name not in fn_globals:
             # Name in co_names but absent from globals — it may be a module
@@ -274,10 +291,11 @@ def get_callable_source(fn: typing.Callable[..., Any]) -> CallableSource | None:
                 f"({', '.join(sorted(_DEPLOY_SAFE_MODULES))}) are supported."
             )
 
-    try:
-        source = textwrap.dedent(inspect.getsource(fn))
-    except (OSError, TypeError):
-        return None
+    if source is None:
+        try:
+            source = textwrap.dedent(inspect.getsource(fn))
+        except (OSError, TypeError):
+            return None
 
     return CallableSource(
         source=source,
@@ -821,14 +839,24 @@ def _program_bindings(cls: type) -> Iterator[tuple[str, Any]]:
                 yield name, value
 
 
-def declared_module_tools(module: dspy.Module) -> dict[str, typing.Any]:
+def _program_tool_reference(tool: dspy.Tool) -> McpToolReference:
+    from .mcp_servers import mcp_tool_reference
+
+    reference = mcp_tool_reference(tool)
+    if reference is None:
+        raise ValueError("Program tools must come from cmpnd.mcp_tool or cmpnd.mcp_tools.")
+    return reference
+
+
+def declared_module_tools(module: dspy.Module, extra_tools: Sequence[dspy.Tool] = ()) -> dict[str, typing.Any]:
     """Collect tools throughout a module and refuse ambiguous worker routing names."""
     import dspy
 
+    from . import named_programs
     from .mcp_servers import mcp_tool_reference
 
     collected: dict[str, typing.Any] = {}
-    pending: list[typing.Any] = [module]
+    pending: list[typing.Any] = [module, *extra_tools]
     visited: set[int] = set()
     while pending:
         member = pending.pop()
@@ -844,6 +872,9 @@ def declared_module_tools(module: dspy.Module) -> dict[str, typing.Any]:
         if isinstance(member, dspy.Tool) and mcp_tool_reference(member) is not None:
             tools = {str(member.name): member}
         elif isinstance(member, dspy.Module):
+            if isinstance(member, named_programs.Program):
+                for tool in member.tools:
+                    _program_tool_reference(tool)
             pending.extend(vars(member).values())
             if not type(member).__module__.startswith("dspy"):
                 pending.extend(value for _, value in _program_bindings(type(member)))
@@ -1068,7 +1099,9 @@ def _render_imports(entries: Iterable[ImportEntry]) -> list[str]:
     return rendered
 
 
-def generate_program_files(module: dspy.Module) -> ProgramFiles:
+def generate_program_files(
+    module: dspy.Module, *, routes: Sequence[preview.Route] = (), tools: Sequence[dspy.Tool] = ()
+) -> ProgramFiles:
     """The files a deploy from Python writes for ``module``.
 
     ``program.py`` holds the source ``inspect.getsource`` recovers: the program's class,
@@ -1153,6 +1186,7 @@ def generate_program_files(module: dspy.Module) -> ProgramFiles:
         except (OSError, TypeError):
             sig_is_user_defined = False
 
+    module_source = None
     if is_user_module:
         scope = vars(sys.modules[cls.__module__]) if cls.__module__ in sys.modules else {}
         # A class @cmpnd.program decorated was renamed then, so its source was read
@@ -1166,7 +1200,7 @@ def generate_program_files(module: dspy.Module) -> ProgramFiles:
                 "Define the class in a file or a notebook cell, or write a file that builds the program "
                 "and deploy it with `cmpnd deploy FILE PROGRAM_NAME`."
             ) from exc
-        lines.append(_without_program_decorator(source, scope, decorated=declared is not None))
+        module_source = _without_program_decorator(source, scope, decorated=declared is not None)
 
     # Collect functions and classes that need to be included in the generated source,
     # following local_dependencies transitively. Used for both ReAct tool functions and
@@ -1175,6 +1209,82 @@ def generate_program_files(module: dspy.Module) -> ProgramFiles:
     emitted_sources: set[str] = {cls.__name__} if is_user_module else set()
     if sig_is_user_defined and sig is not None:
         emitted_sources.add(sig.__name__)
+
+    route_expressions: list[str] = []
+    route_sources: dict[str, Any] = {}
+    module_bindings: set[str] = set()
+    servers = _McpServers()
+    route_tools = {id(tool): servers.expression(_program_tool_reference(tool), str(tool.name)) for tool in tools}
+
+    def collect_route_source(fn: Any, *, method: bool = False) -> None:
+        if not (inspect.isclass(fn) or inspect.isfunction(fn)):
+            raise ValueError("Cmpnd can't rebuild a route dependency. Deploy the source file instead.")
+        name = fn.__name__
+        if not method:
+            if route_sources.get(name) is fn:
+                return
+            if name in emitted_sources:
+                if fn is sig or fn is cls:
+                    return
+                raise ValueError(f"Two definitions share the name {name!r}. Deploy the source file instead.")
+            emitted_sources.add(name)
+            route_sources[name] = fn
+        if inspect.isclass(fn):
+            namespace = vars(sys.modules[fn.__module__])
+        else:
+            namespace = {**fn.__globals__, **inspect.getclosurevars(fn).nonlocals}
+        result = get_callable_source(fn, route_scope=namespace)
+        if result is None or not name.isidentifier():
+            raise ValueError(f"Cmpnd can't read route source for {name!r}. Deploy the source file instead.")
+        dep_imports.extend(result.imports)
+        for key in [*result.local_dependencies, *result.local_constants]:
+            if namespace[key] is module:
+                module_bindings.add(key)
+                continue
+            dependency = namespace[key]
+            binding = route_tools.get(id(dependency))
+            if key in result.local_dependencies and binding is None:
+                collect_route_source(dependency)
+                if key == dependency.__name__:
+                    continue
+                # The definition uses its own name, but the caller kept its alias.
+                binding = dependency.__name__
+            if key in route_sources:
+                if route_sources[key] is not dependency:
+                    raise ValueError(f"Routes use different values for {key!r}. Deploy the source file instead.")
+                continue
+            route_sources[key] = dependency
+            if binding is not None:
+                lines.append(f"{key} = {binding}")
+                continue
+            assignment, imports = _serialize_constant(key, dependency, referenced_by=name)
+            dep_imports.extend(imports)
+            lines.append(assignment)
+        if not method:
+            lines.append(result.source.rstrip())
+
+    for route in routes:
+        handler = route.handler
+        if isinstance(handler, preview.Selection):
+            expression = f"cmpnd.preview.Selection({handler.field!r}, {handler.limit!r})"
+        elif isinstance(handler, preview._Asset):
+            expression = f"cmpnd.preview.asset({handler.file!r})"
+        elif handler is module:
+            if is_user_module:
+                collect_route_source(getattr(cls, "forward", None), method=True)
+            expression = ENTRYPOINT_NAME
+        elif inspect.ismethod(handler) and handler.__self__ is module:
+            collect_route_source(handler.__func__, method=True)
+            expression = f"{ENTRYPOINT_NAME}.{handler.__name__}"
+        elif inspect.isfunction(handler):
+            collect_route_source(handler)
+            expression = f"_route_source.{handler.__name__}"
+        else:
+            raise ValueError(f"Cmpnd can't rebuild the handler for {route.path}. Deploy the source file instead.")
+        route_expressions.append(f"cmpnd.preview.Route({route.method!r}, {route.path!r}, {expression})")
+
+    if module_source is not None:
+        lines.append(module_source)
 
     def _extract_method_dependencies(owner: type) -> None:
         for method_name in ("__init__", "forward"):
@@ -1229,7 +1339,6 @@ def generate_program_files(module: dspy.Module) -> ProgramFiles:
 
     # Extract the tools a tool-using module carries, of both kinds.
     tool_expressions: list[str] = []
-    servers = _McpServers()
     tools_dict = declared_module_tools(module)
     if tools_dict:
         from dspy import Tool
@@ -1361,7 +1470,7 @@ def generate_program_files(module: dspy.Module) -> ProgramFiles:
     header = "\n".join(["import dspy", *imports])
     program_source = "\n\n".join([header, *servers.lines(), *lines]) + "\n"
 
-    if not is_user_module:
+    if not is_user_module or route_tools:
         entry_names.extend(servers.names())
     names = list(dict.fromkeys(entry_names))
     entry_lines = [
@@ -1375,6 +1484,13 @@ def generate_program_files(module: dspy.Module) -> ProgramFiles:
         f"{ENTRYPOINT_NAME} = {construction}\n"
         f"{ENTRYPOINT_NAME}.load(Path(__file__).with_name({json.dumps(STATE_MEMBER)}))"
     )
+    if route_tools:
+        entry_lines.append(f"{ENTRYPOINT_NAME}._cmpnd_tools = ({', '.join(route_tools.values())},)")
+    if route_expressions:
+        entry_lines.insert(1, "import cmpnd.preview\nimport program as _route_source")
+        for name in sorted(module_bindings):
+            entry_lines.append(f"_route_source.{name} = {ENTRYPOINT_NAME}")
+        entry_lines.append(f"{ENTRYPOINT_NAME}._cmpnd_routes = (\n    " + ",\n    ".join(route_expressions) + ",\n)")
     entrypoint = "\n\n".join(line for line in entry_lines if line) + "\n"
 
     return ProgramFiles(program=program_source, entrypoint=entrypoint, state=_program_state(module))
@@ -1534,7 +1650,8 @@ def prepare_module(
     module: dspy.Module,
     metric: typing.Callable[..., Any] | None = None,
     *,
-    routes: list[dict[str, Any]] | None = None,
+    routes: Sequence[preview.Route] = (),
+    tools: Sequence[dspy.Tool] = (),
     api_key: str | None = None,
     endpoint: str | Endpoints | None = None,
 ) -> authored.PreparedSource:
@@ -1555,12 +1672,10 @@ def prepare_module(
     """
     from . import lm_configuration
 
-    members = generate_program_files(module).members()
+    members = generate_program_files(module, routes=routes, tools=tools).members()
     # The manifest states which member is the version's state, so serve answers the state
     # it records for the version under that name and entrypoint.py loads it.
     manifest: dict[str, typing.Any] = {"state": STATE_MEMBER}
-    if routes:
-        manifest["routes"] = routes
     if metric is not None:
         metric_source = _generate_metric_source(metric)
         if metric_source is not None:

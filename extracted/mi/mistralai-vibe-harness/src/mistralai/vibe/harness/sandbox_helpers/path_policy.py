@@ -13,6 +13,7 @@ from pathlib import Path
 from .results import SandboxToolError
 
 _TEMPORARY_PATH = Path("/tmp")
+_SYSTEM_WORKSPACE_ALIAS_ROOTS: tuple[Path, ...] = (Path("/var"),)
 HOST_FILES_FOLDER_NAME = "mistral-vibe-harness-local-host-files"
 """The folder, under `/tmp` or the system temporary folder, where a host sandbox writes files."""
 _GIT_BASH_DRIVE_PATH = re.compile(r"/([A-Za-z])(?:[/\\](.*))?")
@@ -291,7 +292,8 @@ def resolve_file_tool_path(
     temporary_root = _resolved_temporary_root()
     host_files_root = _resolved_host_files_root(temporary_root)
     extra_aliases = _resolved_extra_roots(extra_roots, temporary_root, host_files_root)
-    allowed_roots = {**extra_aliases, workspace_root: workspace_root}
+    workspace_aliases = _workspace_system_aliases(workspace_root)
+    allowed_roots = {**extra_aliases, **workspace_aliases, workspace_root: workspace_root}
     supplied = Path(native_path_spelling(requested))
     lexical = (
         _rewrite_temporary_prefix(Path(os.path.abspath(supplied)), temporary_root, host_files_root)
@@ -387,6 +389,23 @@ def _resolve_under_roots(path: Path, roots: Mapping[Path, Path]) -> ResolvedFile
             best_depth = len(prefix.parts)
             best = ResolvedFileToolPath(path=resolved_root / relative, root=resolved_root)
     return best
+
+
+def _workspace_system_aliases(workspace_root: Path) -> dict[Path, Path]:
+    aliases: dict[Path, Path] = {}
+    for alias_root in _SYSTEM_WORKSPACE_ALIAS_ROOTS:
+        try:
+            if not alias_root.is_symlink():
+                continue
+            target = alias_root.resolve(strict=True)
+        except OSError:
+            continue
+        if target == alias_root or not target.is_dir():
+            continue
+        relative = _relative_to(workspace_root, target)
+        if relative is not None and relative != Path("."):
+            aliases[alias_root / relative] = workspace_root
+    return aliases
 
 
 def _resolved_temporary_root() -> Path | None:

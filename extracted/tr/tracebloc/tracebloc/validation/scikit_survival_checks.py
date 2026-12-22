@@ -9,7 +9,7 @@ def non_averageable_survival_estimator_reason(model: UserEstimator) -> str | Non
     scikit-survival ships on the same pickle-family upload path as plain
     sklearn (``_PICKLE_FRAMEWORKS``), so the link-time federated gate must cover
     it too — naming only ``sklearn`` would let these slip through and
-    dead-letter in averaging (BUGBOT.md). The averaging service registers
+    dead-letter in averaging. The averaging service registers
     survival mergers only for Cox PH (``CoxPHSurvivalAnalysis``), the
     tree-bagging forests (``RandomSurvivalForest`` / ``ExtraSurvivalTrees``) and
     the gradient-boosted survival ensembles (``GradientBoostingSurvivalAnalysis``

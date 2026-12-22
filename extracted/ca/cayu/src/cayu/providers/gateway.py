@@ -11,16 +11,17 @@ import json
 import logging
 import math
 import time
-from collections.abc import AsyncIterator, Callable, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from contextlib import suppress
 from functools import partial
 from hashlib import sha256
-from typing import Any, Protocol
+from typing import Any, Protocol, TypeVar
 from urllib.parse import urlencode, urlsplit
 
 import httpx
 
 from cayu._validation import copy_json_value, require_clean_nonblank
+from cayu.budgets.billing import BillingIdentity, PricingContext
 from cayu.budgets.pricing import ModelCatalog, PriceBook, default_price_book
 from cayu.providers._credential_boundary import (
     aclosing_provider_stream,
@@ -40,6 +41,7 @@ from cayu.providers._http import (
 )
 from cayu.providers._limit_refusals import server_retry_verdict, should_retry_header
 from cayu.providers._policy_refusals import apply_refusal, policy_refusal
+from cayu.providers._system_messages import leading_system_text
 from cayu.providers.base import (
     ModelContextOverflowError,
     ModelProviderError,
@@ -77,6 +79,11 @@ _RETRYABLE_GATEWAY_CODES = frozenset({"rate_limited", "gateway_unavailable", "up
 # a model step gets when its run sets none: the same attempts, backoff and time budget
 # (`max_retry_elapsed_s`).
 _LOOKUP_RETRY_POLICY = RetryPolicy()
+# The ``service_tier`` values that ask the Gateway for a tier it prices apart, with the
+# tier each asks for: "fast" is its other name for priority. "auto" and "default" ask
+# for the default tier, and the Gateway refuses any other value.
+_PRICED_SERVICE_TIERS = {"flex": "flex", "priority": "priority", "fast": "priority"}
+_Read = TypeVar("_Read")
 _RESPONSE_UNAVAILABLE_MESSAGE = (
     "Gateway already ran this request under the same Idempotency-Key and cannot return "
     "its response (response_unavailable). It is not sent again; read its outcome with "
@@ -309,7 +316,7 @@ class GatewayProvider(ChatCompletionsProvider):
         timeout_s: float = DEFAULT_CHAT_COMPLETIONS_TIMEOUT_SECONDS,
         stream_deadlines: ProviderStreamDeadlines | None = None,
         transport: GatewayTransport | None = None,
-        prompt_cache_key: bool = False,
+        prompt_cache_key: bool = True,
     ) -> None:
         self.gateway_transport = transport if transport is not None else HttpxGatewayTransport()
         super().__init__(
@@ -320,8 +327,9 @@ class GatewayProvider(ChatCompletionsProvider):
             timeout_s=timeout_s,
             stream_deadlines=stream_deadlines,
             transport=self.gateway_transport,
-            # Off by default: a Gateway that refuses unknown Chat Completions
-            # fields would refuse every request that carried it.
+            # On by default: the Cayu Gateway accepts the field, and on a Claude route
+            # the key adds the conversation to the cached prefix (``_prefix_cache_key``).
+            # Off also asks the Gateway for no prompt cache at all.
             prompt_cache_key=prompt_cache_key,
         )
         parts = urlsplit(self.base_url)
@@ -336,7 +344,10 @@ class GatewayProvider(ChatCompletionsProvider):
             )
         # The catalog lookup in flight for each Gateway URL and credential, shared by the
         # price book and the served model limits.
-        self._catalog_lookups: dict[tuple[str, str], asyncio.Future[list[dict[str, Any]]]] = {}
+        self._catalog_lookups: dict[tuple[str, str, bool], asyncio.Future[Any]] = {}
+        # The recorded-usage book being built for each Gateway URL and credential, shared
+        # the same way, so concurrent reports read ``/v1/retired-models`` once.
+        self._usage_lookups: dict[tuple[str, str, bool], asyncio.Future[Any]] = {}
         # The served model limits, kept once a lookup has read them (None if it found none).
         self._served_limits: ModelCatalog | None = None
         self._served_limits_read = False
@@ -347,12 +358,15 @@ class GatewayProvider(ChatCompletionsProvider):
 
         preflight_openai_native_structured_output_schema(json_schema)
 
-    def _gateway_request(self, request: ModelRequest) -> ModelRequest:
+    def _request_options(self, request: ModelRequest) -> dict[str, Any]:
+        """The request's options with the slot and native structured output in the
+        Gateway's own section, on a copy: the request stays the one the runtime built."""
+
         from cayu.providers.openai import _openai_structured_output_format
 
         output = _openai_structured_output_format(request.options)
         if output is None and request.model_slot is None:
-            return request
+            return request.options
         options = copy_json_value(request.options, "options")
         gateway = dict(options.get(self.name, {}))
         if output is not None:
@@ -374,20 +388,53 @@ class GatewayProvider(ChatCompletionsProvider):
                 "model_slot": request.model_slot,
             }
         options[self.name] = gateway
-        # model_copy retains the runtime's private peer serialization observer.
-        return request.model_copy(update={"options": options})
+        return options
 
-    def request_footprint_options(self, request: ModelRequest) -> dict[str, Any]:
-        return super().request_footprint_options(self._gateway_request(request))
+    def _prompt_cache_key(self, request: ModelRequest) -> str | None:
+        return _prefix_cache_key(request)
+
+    def _apply_prompt_cache(self, request: ModelRequest, payload: dict[str, Any]) -> None:
+        super()._apply_prompt_cache(request, payload)
+        if self.send_prompt_cache_key or "prompt_cache_key" in payload:
+            return
+        # The Gateway caches a Claude route's stable prefix even without a key, so
+        # turning the setting off also says so in its extension, unless the
+        # caller's options already chose.
+        extension = payload.get(_EXTENSION, {})
+        if type(extension) is not dict:
+            raise ValueError(f"The Gateway's {_EXTENSION} extension must be an object.")
+        if "prompt_cache" not in extension:
+            payload[_EXTENSION] = {
+                "schema_version": _EXTENSION_SCHEMA_VERSION,
+                **extension,
+                "prompt_cache": False,
+            }
+
+    async def billing_identity_for_request(self, request: ModelRequest) -> BillingIdentity | None:
+        """The service tier ``request`` asks for, when the Gateway prices it apart.
+
+        A request whose ``service_tier`` option asks for ``flex`` or ``priority`` (also
+        named ``fast``) is charged at that tier's rates, so it is priced by the book's
+        price for its model in the ``service_tier`` pricing context of that tier, which
+        ``price_book()`` reads from the catalog. Any other request is priced at the
+        default tier's rates, as one without an identity.
+        """
+        options = request.options.get(self.name)
+        asked = options.get("service_tier") if type(options) is dict else None
+        tier = _PRICED_SERVICE_TIERS.get(asked) if type(asked) is str else None
+        if tier is None:
+            return None
+        return BillingIdentity(
+            provider_name=self.name,
+            resource_id=request.model,
+            pricing_contexts=(PricingContext(dimensions={"service_tier": tier}),),
+        )
 
     def _request_headers(self, request: ModelRequest, payload: Mapping[str, Any]) -> dict[str, str]:
         headers = super()._request_headers(request, payload)
         if request.step_key is not None:
             headers["Idempotency-Key"] = _gateway_idempotency_key(request.step_key, payload)
         return headers
-
-    def request_fingerprint_options(self, request: ModelRequest) -> dict[str, Any]:
-        return super().request_fingerprint_options(self._gateway_request(request))
 
     def _state_target_endpoint(self, endpoint: str) -> str:
         # The Gateway is one service reached at a deployment-specific URL, so
@@ -400,7 +447,7 @@ class GatewayProvider(ChatCompletionsProvider):
     async def stream(self, request: ModelRequest) -> AsyncIterator[ModelStreamEvent]:
         keyed = request.step_key is not None
         started = False
-        events = super().stream(self._gateway_request(request))
+        events = super().stream(request)
         async with aclosing_provider_stream(events):
             async for event in events:
                 if event.type is ModelStreamEventType.ERROR:
@@ -493,10 +540,44 @@ class GatewayProvider(ChatCompletionsProvider):
         lookup, attempts and waits included. A shared lookup retries once for all
         of its callers.
         """
+        return await self._price_book(retry=True)
+
+    @detach_provider_call_traceback
+    async def _price_book(self, *, retry: bool) -> PriceBook:
+        """``price_book()``, or one attempt of it for a caller that can't wait."""
+        from cayu.providers._gateway_pricing import catalog_price_book
+
+        models = await self._catalog_models(retry=retry)
+        return catalog_price_book(models, url=f"{self.base_url.rstrip('/')}/models")
+
+    @detach_provider_call_traceback
+    async def usage_price_book(self) -> PriceBook:
+        """``price_book()`` with the ids the Gateway retired, for pricing recorded usage.
+
+        Besides the catalog it reads ``/v1/retired-models``, the ids the Gateway no longer
+        serves: a renamed id at the price of the id it is served under now, a removed
+        model at its last price. This book prices them too, so a cost report keeps the
+        cost of the calls made under them. It is for what already ran: a budget given it
+        would admit a new step for a retired id and reserve for it, and the Gateway
+        refuses the request, so budgets take ``price_book()``. A Gateway without the
+        route (404) gives the same prices as ``price_book()``. Both reads are retried
+        like ``price_book()``'s lookup, and a failure of either raises. Concurrent calls
+        share one build, as ``price_book()`` calls share one lookup.
+        """
+        return await self._shared(self._usage_lookups, self._build_usage_price_book, retry=True)
+
+    async def _build_usage_price_book(self) -> PriceBook:
         from cayu.providers._gateway_pricing import catalog_price_book
 
         models = await self._catalog_models()
-        return catalog_price_book(models, url=f"{self.base_url.rstrip('/')}/models")
+        retired = await self._retrying(self._retired_models, retry=True)
+        base_url = self.base_url.rstrip("/")
+        return catalog_price_book(
+            models,
+            url=f"{base_url}/models",
+            retired=retired,
+            retired_url=f"{base_url}/retired-models",
+        )
 
     @detach_provider_call_traceback
     async def served_model_catalog(self) -> ModelCatalog | None:
@@ -536,24 +617,51 @@ class GatewayProvider(ChatCompletionsProvider):
         if not self._served_limits_read:
             self._served_limits, self._served_limits_read = served, True
 
-    async def _catalog_models(self) -> list[dict[str, Any]]:
+    async def _catalog_models(self, *, retry: bool = True) -> list[dict[str, Any]]:
         """The Gateway's ``/v1/models`` rows, from a lookup shared with concurrent callers.
 
         One caller's cancellation leaves the lookup running for the others. A finished
         lookup is never reused, because the Gateway serves its catalog with
-        ``Cache-Control: no-store``; a failure reaches every current caller.
+        ``Cache-Control: no-store``; a failure reaches every current caller. Without
+        ``retry`` it is one attempt, shared only with others like it.
         """
-        key = (self.base_url, self.api_key)
-        lookup = self._catalog_lookups.get(key)
+        return await self._shared(
+            self._catalog_lookups, lambda: self._lookup_catalog(retry=retry), retry=retry
+        )
+
+    async def _shared(
+        self,
+        lookups: dict[tuple[str, str, bool], asyncio.Future[Any]],
+        start: Callable[[], Awaitable[_Read]],
+        *,
+        retry: bool,
+    ) -> _Read:
+        """``start()``'s result, joined by concurrent callers for this URL and key.
+
+        One caller's cancellation leaves it running for the others, a failure reaches
+        every current caller, and a finished one is never reused.
+        """
+        key = (self.base_url, self.api_key, retry)
+        lookup = lookups.get(key)
         # A done lookup awaits its removal callback; it is finished, so it is not joined.
         if lookup is None or lookup.done() or lookup.get_loop() is not asyncio.get_running_loop():
-            lookup = asyncio.ensure_future(self._lookup_catalog())
-            self._catalog_lookups[key] = lookup
-            lookup.add_done_callback(partial(self._end_catalog_lookup, key))
+            lookup = asyncio.ensure_future(start())
+            lookups[key] = lookup
+            lookup.add_done_callback(partial(_end_lookup, lookups, key))
         return await asyncio.shield(lookup)
 
-    async def _lookup_catalog(self) -> list[dict[str, Any]]:
+    async def _lookup_catalog(self, *, retry: bool) -> list[dict[str, Any]]:
         from cayu.providers._gateway_pricing import catalog_model_limits
+
+        models = await self._retrying(self._get_models, retry=retry)
+        # Every successful lookup keeps the served limits, so a price-book read
+        # also serves the first context policy that needs them.
+        with suppress(ValueError):
+            self._keep_served_limits(catalog_model_limits(models))
+        return models
+
+    async def _retrying(self, read: Callable[[float], Awaitable[_Read]], *, retry: bool) -> _Read:
+        """``read`` with the timeout each attempt has, retried like a model call's lookup."""
         from cayu.runtime.retry_policy import retry_decision
 
         policy = _LOOKUP_RETRY_POLICY
@@ -566,7 +674,7 @@ class GatewayProvider(ChatCompletionsProvider):
             if budget_s is not None:
                 timeout_s = min(timeout_s, budget_s - (loop.time() - started))
             try:
-                models = await self._get_models(timeout_s)
+                return await read(timeout_s)
             except ModelProviderError as failure:
                 elapsed_s = loop.time() - started
                 decision = retry_decision(
@@ -579,27 +687,38 @@ class GatewayProvider(ChatCompletionsProvider):
                     elapsed_s=elapsed_s,
                 )
                 # Another attempt needs time left after the wait.
-                if not decision.retry or (
-                    budget_s is not None and elapsed_s + decision.delay_seconds >= budget_s
+                if (
+                    not retry
+                    or not decision.retry
+                    or (budget_s is not None and elapsed_s + decision.delay_seconds >= budget_s)
                 ):
                     raise
-            else:
-                # Every successful lookup keeps the served limits, so a price-book read
-                # also serves the first context policy that needs them.
-                with suppress(ValueError):
-                    self._keep_served_limits(catalog_model_limits(models))
-                return models
             await asyncio.sleep(decision.delay_seconds)
             attempt += 1
 
-    def _end_catalog_lookup(
-        self, key: tuple[str, str], lookup: asyncio.Future[list[dict[str, Any]]]
-    ) -> None:
-        if self._catalog_lookups.get(key) is lookup:
-            del self._catalog_lookups[key]
-        if not lookup.cancelled():
-            # Retrieved here so a failure every caller abandoned is not logged as unhandled.
-            lookup.exception()
+    async def _retired_models(self, timeout_s: float) -> object:
+        """``/v1/retired-models``'s ``data``: ids the Gateway no longer serves, with the
+        price their past calls are settled at. A Gateway without the route answers 404,
+        read as none."""
+        try:
+            result = await self._read("retired-models", timeout_s=timeout_s)
+        except ModelProviderError as failure:
+            if failure.status_code == 404:
+                return None
+            raise
+        return result.get("data")
+
+
+def _end_lookup(
+    lookups: dict[tuple[str, str, bool], asyncio.Future[Any]],
+    key: tuple[str, str, bool],
+    lookup: asyncio.Future[Any],
+) -> None:
+    if lookups.get(key) is lookup:
+        del lookups[key]
+    if not lookup.cancelled():
+        # Retrieved here so a failure every caller abandoned is not logged as unhandled.
+        lookup.exception()
 
 
 class GatewayPricesUnavailable(RuntimeError):
@@ -639,15 +758,26 @@ class GatewayPrices:
         self.refresh_after_s = float(refresh_after_s)
         self._clock = clock
         self._cached: tuple[float, PriceBook] | None = None
+        self._cached_usage: tuple[float, PriceBook] | None = None
 
     async def price_book(self) -> PriceBook:
         """The Gateway's prices, read at most once per ``refresh_after_s``."""
+        return await self._price_book(retry=True)
+
+    async def _price_book(self, *, retry: bool) -> PriceBook:
         cached = self._cached
         if cached is not None and self._clock() - cached[0] < self.refresh_after_s:
             return cached[1]
+        book = await self._read(
+            self.provider.price_book() if retry else self.provider._price_book(retry=False)
+        )
+        self._cached = (self._clock(), book)
+        return book
+
+    async def _read(self, lookup: Awaitable[PriceBook]) -> PriceBook:
         url = f"{self.provider.base_url.rstrip('/')}/models"
         try:
-            book = await self.provider.price_book()
+            return await lookup
         except ModelProviderError as exc:
             # The provider's lookup errors carry fixed messages and never an upstream body.
             detail = str(exc).rstrip(".")
@@ -664,8 +794,6 @@ class GatewayPrices:
                 "Models served through the Gateway have no price, so estimated-cost "
                 "budgets refuse them."
             ) from None
-        self._cached = (self._clock(), book)
-        return book
 
     async def priced(self, base: PriceBook | None = None) -> PriceBook:
         """``base`` with the Gateway's prices added for the models it does not price.
@@ -676,6 +804,24 @@ class GatewayPrices:
         list stays unpriced.
         """
         gateway = await self.price_book()
+        return (default_price_book() if base is None else base).with_fallback(gateway)
+
+    async def usage_price_book(self) -> PriceBook:
+        """``GatewayProvider.usage_price_book()``, read at most once per ``refresh_after_s``.
+
+        For cost reports of what already ran, never for a budget: it prices the ids the
+        Gateway retired. It fails like ``price_book()``, with ``GatewayPricesUnavailable``.
+        """
+        cached = self._cached_usage
+        if cached is not None and self._clock() - cached[0] < self.refresh_after_s:
+            return cached[1]
+        book = await self._read(self.provider.usage_price_book())
+        self._cached_usage = (self._clock(), book)
+        return book
+
+    async def usage_priced(self, base: PriceBook | None = None) -> PriceBook:
+        """``priced()`` from ``usage_price_book()``: for cost reports, never a budget."""
+        gateway = await self.usage_price_book()
         return (default_price_book() if base is None else base).with_fallback(gateway)
 
 
@@ -747,6 +893,32 @@ def _gateway_error_event(
         retryable = False
     payload["retryable"] = retryable
     return event.model_copy(update={"payload": payload})
+
+
+_PREFIX_CACHE_KEY_DOMAIN = b"cayu.gateway-prompt-cache-prefix.v1\x00"
+
+
+def _prefix_cache_key(request: ModelRequest) -> str:
+    """The ``prompt_cache_key`` a Gateway request is sent with: one per stable prefix.
+
+    A prompt cache matches a request's prefix from its first token, and the prefix
+    starts with the model's tools and leading system prompt. Requests that share
+    those share one key, whether they are the turns of one session or many one-call
+    sessions of one agent; requests that differ there get different keys even when
+    they share a shorter prefix, and can share one through the option. On a Claude
+    route the key adds the conversation to the cached prefix; on an OpenAI route
+    it groups the requests that can reuse each other's prefix. A
+    ``prompt_cache_key`` in the request's options still wins.
+    """
+
+    material = json.dumps(
+        [request.model, leading_system_text(request.messages), request.tools],
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=False,
+    )
+    digest = sha256(_PREFIX_CACHE_KEY_DOMAIN + material.encode("utf-8")).hexdigest()
+    return f"cayu-{digest[:32]}"
 
 
 def _execution_profile_material(provider: GatewayProvider) -> dict[str, Any] | None:

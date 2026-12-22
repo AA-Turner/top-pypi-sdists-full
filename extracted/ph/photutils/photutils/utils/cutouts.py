@@ -9,8 +9,11 @@ import numpy as np
 from astropy.nddata import extract_array
 
 from photutils.utils._deprecation import deprecated_positional_kwargs
+from photutils.utils._misc import deepcopy_instance
 from photutils.utils._overlap import overlap_slices
+from photutils.utils._repr import make_repr, make_str
 from photutils.utils._round import round_half_away
+from photutils.utils._validation import validate_array
 
 __all__ = ['CutoutImage']
 
@@ -115,6 +118,10 @@ class CutoutImage:
         self.data = self._make_cutout(data)
         self.shape = self.data.shape
 
+    def __deepcopy__(self, memo):
+        # Other threads may add cached properties while the copy runs
+        return deepcopy_instance(self, memo)
+
     def _make_cutout(self, data):
         """
         Create the cutout data array.
@@ -156,14 +163,12 @@ class CutoutImage:
         """
         return np.array(self.data, dtype=dtype, copy=copy)
 
-    def __str__(self):
-        cls_name = f'<{self.__class__.__module__}.{self.__class__.__name__}>'
-        props = f'Shape: {self.data.shape}'
-        return f'{cls_name}\n' + props
-
     def __repr__(self):
-        return (f'{self.__class__.__name__}(position={self.position}, '
-                f'shape={self.shape})')
+        return make_repr(self, ('position', 'shape'), brackets=True)
+
+    def __str__(self):
+        params = ('position', 'input_shape', 'shape', 'mode')
+        return make_str(self, params)
 
     @cached_property
     def slices_original(self):
@@ -197,7 +202,7 @@ class CutoutImage:
         slices : tuple of slice
             The slices for the bounding box.
         """
-        # Prevent circular import
+        # Avoid a circular import with photutils.aperture
         from photutils.aperture import BoundingBox
 
         return BoundingBox(ixmin=slices[1].start, ixmax=slices[1].stop,
@@ -309,16 +314,9 @@ def _make_cutouts(data, xpos, ypos, cutout_shape, *, fill_value=0.0):
         * No overlap (entirely outside): ``~overlap_mask[i].any()``
         * Partial overlap: neither of the above
     """
-    data = np.asarray(data)
-    if data.ndim != 2:
-        msg = 'data must be a 2D array'
-        raise ValueError(msg)
-
-    xpos = np.atleast_1d(np.asarray(xpos))
-    ypos = np.atleast_1d(np.asarray(ypos))
-    if xpos.ndim != 1 or ypos.ndim != 1:
-        msg = 'xpos and ypos must be 1D arrays'
-        raise ValueError(msg)
+    data = validate_array(np.asarray(data), 'data')
+    xpos = validate_array(np.atleast_1d(np.asarray(xpos)), 'xpos', ndim=1)
+    ypos = validate_array(np.atleast_1d(np.asarray(ypos)), 'ypos', ndim=1)
 
     if len(xpos) != len(ypos):
         msg = 'xpos and ypos must have the same length'

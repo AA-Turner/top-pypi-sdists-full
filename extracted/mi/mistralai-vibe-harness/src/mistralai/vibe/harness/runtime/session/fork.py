@@ -75,14 +75,13 @@ from ...app_server.session.transport import (
     SessionForkRejectedCode,
 )
 from ...core import protocol as core_protocol
-from ...core._native import ContextDoesNotFitError, InvalidConfigurationError
 from ..agents.control_plane import SESSION_NOT_FOUND, SessionControlPlaneError
 from ..completion.config import parse_completion_config
-from ..completion.profile.types import ProfileError
 from ..model import keep_unknown_fields
 from .configuration import (
     MOVE_WRITABLE_CONFIG_FIELDS,
     WRITABLE_CONFIG_FIELDS,
+    config_refusal_code,
     immutable_config_message,
     merge_config_patch,
     refused_config_fields,
@@ -653,18 +652,18 @@ async def fork_config(
 
 def fork_start_refusal(error: Exception) -> ForkConfigRejectedError | None:
     """The refusal a fork's failed start answers with, or None for a failure that is not one."""
-    if isinstance(error, ContextDoesNotFitError):
-        return ForkConfigRejectedError(
-            f"The fork's model cannot hold the copied context: {error}",
-            code="context_does_not_fit",
-        )
-    # A model setting the profile refuses, or a Core configuration error, which names the Core
-    # setting it concerns: the fork's configuration cannot run.
-    if isinstance(error, ProfileError | InvalidConfigurationError):
-        return ForkConfigRejectedError(
-            f"The fork's configuration cannot run: {error}", code="invalid_config"
-        )
-    return None
+    match config_refusal_code(error):
+        case "context_does_not_fit":
+            return ForkConfigRejectedError(
+                f"The fork's model cannot hold the copied context: {error}",
+                code="context_does_not_fit",
+            )
+        case "invalid_config":
+            return ForkConfigRejectedError(
+                f"The fork's configuration cannot run: {error}", code="invalid_config"
+            )
+        case None:
+            return None
 
 
 class ForkRefusal(SessionModel):

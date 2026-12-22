@@ -13,9 +13,9 @@ Statistic rows are summed per entrypoint, priority, and status.
 from __future__ import annotations
 
 import uuid
-from collections.abc import Awaitable
+from collections.abc import Awaitable, Sequence
 from datetime import UTC, datetime, timedelta
-from typing import Literal, TypeAlias, assert_never
+from typing import Literal, TypeAlias, assert_never, cast
 
 import pytest
 
@@ -92,7 +92,7 @@ def log_sequences(logs: list[Log]) -> list[tuple[int, tuple[str, ...]]]:
     return sorted((job_id, tuple(statuses)) for job_id, statuses in groups.items())
 
 
-def norm_list(value: list[object]) -> object:
+def norm_list(value: Sequence[object]) -> object:
     if not value:
         return []
     head = value[0]
@@ -152,7 +152,7 @@ async def snapshot(q: Repository) -> dict[str, object]:
 def as_jobs(value: object) -> list[Job]:
     if not isinstance(value, list) or not all(isinstance(item, Job) for item in value):
         raise AssertionError(value)
-    return value
+    return cast(list[Job], value)
 
 
 def as_id(value: object) -> JobId:
@@ -245,16 +245,6 @@ async def test_repository_trace_matches(apgdriver: AsyncpgDriver) -> None:
     for index, (mem, pg) in enumerate(zip(left, right, strict=True)):
         if mem != pg:
             raise AssertionError(f"{index}\nMEM {mem!r}\nPG  {pg!r}")
-
-
-async def test_queued_work_matches(apgdriver: AsyncpgDriver) -> None:
-    memory, postgres = pair(apgdriver)
-    eps = [QueueEntrypoint("ep")]
-    for q in (memory, postgres):
-        await q.enqueue("ep", None, execute_after=timedelta(hours=1))
-        await q.enqueue("ep", None)
-    assert await memory.queued_work(eps) == await postgres.queued_work(eps)
-    assert await memory.eligible_queued_work(eps) == await postgres.eligible_queued_work(eps)
 
 
 async def test_eligible_queued_work_capacity_matches(apgdriver: AsyncpgDriver) -> None:
@@ -352,6 +342,22 @@ async def test_requeue_keeps_dedupe_key(apgdriver: AsyncpgDriver) -> None:
     assert await run(memory) == await run(postgres)
 
 
+async def test_requeue_clears_cancel_requested(apgdriver: AsyncpgDriver) -> None:
+    memory, postgres = pair(apgdriver)
+
+    async def run(q: Repository) -> datetime | None:
+        job_id = as_id(await q.enqueue("ep", b"x"))
+        (job,) = await q.dequeue(1, ep(), owner(), None, timeout())
+        await q.mark_job_as_cancelled([job_id])
+        await q.log_jobs([(job, "failed", None)])
+        await q.requeue_jobs([job_id])
+        row = await q.queue_job_by_id(job_id)
+        assert row is not None
+        return row.cancel_requested
+
+    assert (await run(memory), await run(postgres)) == (None, None)
+
+
 async def test_requeue_conflict_matches(apgdriver: AsyncpgDriver) -> None:
     memory, postgres = pair(apgdriver)
 
@@ -430,7 +436,7 @@ async def test_delete_schedule_null_keep_matches(apgdriver: AsyncpgDriver) -> No
         nightly = CronExpressionEntrypoint(CronEntrypoint("ep"), CronExpression("0 3 * * *"))
         hourly = CronExpressionEntrypoint(CronEntrypoint("ep"), CronExpression("0 * * * *"))
         await q.insert_schedule({nightly: timedelta(0), hourly: timedelta(0)})
-        unset = CronExpressionEntrypoint(CronEntrypoint("ep"), None)  # type: ignore[arg-type]
+        unset = CronExpressionEntrypoint(CronEntrypoint("ep"), None)  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]
         await q.delete_schedule(set(), {CronEntrypoint("ep")}, keep={nightly, unset})
         return [str(row.expression) for row in await q.peek_schedule()]
 

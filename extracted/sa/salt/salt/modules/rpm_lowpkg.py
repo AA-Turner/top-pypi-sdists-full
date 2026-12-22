@@ -464,7 +464,7 @@ def diff(package_path, path):
     NOTE: this function includes all files (configuration and not), but does
     not work on binary content.
 
-    :param package: Full pack of the RPM file
+    :param package_path: Full pack of the RPM file
     :param path: Full path to the installed file
     :return: Difference or empty string. For binary files only a notification.
 
@@ -710,12 +710,6 @@ def version_cmp(ver1, ver2, ignore_epoch=False):
 
     (ver1_e, ver1_v, ver1_r) = salt.utils.pkg.rpm.version_to_evr(ver1)
     (ver2_e, ver2_v, ver2_r) = salt.utils.pkg.rpm.version_to_evr(ver2)
-    # If one EVR is missing a release but not the other and they
-    # otherwise would be equal, ignore the release. This can happen if
-    # e.g. you are checking if a package version 3.2 is satisfied by
-    # 3.2-1.
-    if not ver1_r or not ver2_r:
-        ver1_r = ver2_r = ""
 
     if HAS_RPM:
         try:

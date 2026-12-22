@@ -38,7 +38,7 @@ class RawTicketFormsClient:
         """
         Returns all ticket forms for the organization.
 
-        **Rate limit:** 300 requests per minute
+        **Rate limit:** 600 requests per minute
 
         Parameters
         ----------
@@ -146,7 +146,7 @@ class RawTicketFormsClient:
         """
         Returns a single ticket form by ID.
 
-        **Rate limit:** 300 requests per minute
+        **Rate limit:** 600 requests per minute
 
         Parameters
         ----------
@@ -412,7 +412,7 @@ class AsyncRawTicketFormsClient:
         """
         Returns all ticket forms for the organization.
 
-        **Rate limit:** 300 requests per minute
+        **Rate limit:** 600 requests per minute
 
         Parameters
         ----------
@@ -520,7 +520,7 @@ class AsyncRawTicketFormsClient:
         """
         Returns a single ticket form by ID.
 
-        **Rate limit:** 300 requests per minute
+        **Rate limit:** 600 requests per minute
 
         Parameters
         ----------

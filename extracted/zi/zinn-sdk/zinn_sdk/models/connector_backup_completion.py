@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Any, TypeVar
+from typing import Any, TypeVar, cast
 from uuid import UUID
 
 from attrs import define as _attrs_define
@@ -21,6 +21,9 @@ class ConnectorBackupCompletion:
         status (ConnectorBackupCompletionStatus):
         size_bytes (int | Unset): The plugin's own figure. A cross-check only — the recorded size comes from HEAD-ing
             the stored object.
+        has_database (bool | None | Unset): Whether the archive carries the database dump (connector 1.5.30+). Recorded
+            as the backup's `has_database`; absent leaves it unrecorded (null), never false. A hint only: a restore still
+            looks for the dump itself.
         detail (str | Unset): Why it failed. Kept for staff and never rendered to the customer: untranslated English
             that can carry a path from their server.
     """
@@ -28,6 +31,7 @@ class ConnectorBackupCompletion:
     job_id: UUID
     status: ConnectorBackupCompletionStatus
     size_bytes: int | Unset = UNSET
+    has_database: bool | None | Unset = UNSET
     detail: str | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -37,6 +41,12 @@ class ConnectorBackupCompletion:
         status = self.status.value
 
         size_bytes = self.size_bytes
+
+        has_database: bool | None | Unset
+        if isinstance(self.has_database, Unset):
+            has_database = UNSET
+        else:
+            has_database = self.has_database
 
         detail = self.detail
 
@@ -50,6 +60,8 @@ class ConnectorBackupCompletion:
         )
         if size_bytes is not UNSET:
             field_dict["size_bytes"] = size_bytes
+        if has_database is not UNSET:
+            field_dict["has_database"] = has_database
         if detail is not UNSET:
             field_dict["detail"] = detail
 
@@ -64,12 +76,22 @@ class ConnectorBackupCompletion:
 
         size_bytes = d.pop("size_bytes", UNSET)
 
+        def _parse_has_database(data: object) -> bool | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(bool | None | Unset, data)
+
+        has_database = _parse_has_database(d.pop("has_database", UNSET))
+
         detail = d.pop("detail", UNSET)
 
         connector_backup_completion = cls(
             job_id=job_id,
             status=status,
             size_bytes=size_bytes,
+            has_database=has_database,
             detail=detail,
         )
 

@@ -221,6 +221,10 @@ summary = true
 unwrap_annotated = true
 
 [project.plugins.optimize]
-optimize_exclude = ["assets/images/favicon.png"]
+optimize_png = false
 
 [project.plugins.privacy]
+assets_exclude = [
+    "img.shields.io/*",
+    "github.com/*/workflows/*/badge.svg",
+]

@@ -1,3 +1,3 @@
 """Generated at build time. Do not edit or commit."""
 
-BUILD_COMMIT = "e02f591"
+BUILD_COMMIT = "639b7b6"

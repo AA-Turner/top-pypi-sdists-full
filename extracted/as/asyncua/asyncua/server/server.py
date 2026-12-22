@@ -8,10 +8,10 @@ import asyncio
 import logging
 import math
 import socket
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import Any
 from urllib.parse import ParseResult, urlparse
 
 from asyncua import ua
@@ -20,17 +20,18 @@ from ..client import Client
 from ..common.callback import CallbackType
 from ..common.connection import TransportLimits
 from ..common.event_objects import BaseEvent
+from ..common.events import get_default_filter_from_event_type, get_filter_from_event_type
 from ..common.manage_nodes import delete_nodes
 from ..common.node import Node
 from ..common.shortcuts import Shortcuts
-from ..common.structures import load_enums, load_type_definitions
+from ..common.structures import StructGenerator, load_enums, load_type_definitions
 from ..common.structures104 import load_data_type_definitions
-from ..common.subscription import Subscription
-from ..common.ua_utils import get_nodes_of_namespace
+from ..common.subscription import Subscription, SubscriptionHandler
+from ..common.ua_utils import get_nodes_of_namespace, require_type
 from ..common.xmlexporter import XmlExporter
 from ..common.xmlimporter import XmlImporter
 from ..crypto import security_policies, uacrypto, validator
-from ..crypto.permission_rules import SimpleRoleRuleset
+from ..crypto.permission_rules import PermissionRuleset, SimpleRoleRuleset
 from ..pubsub.pubsub import PubSub
 from .address_space import NodeData
 from .binary_server_asyncio import BinaryServer
@@ -39,18 +40,7 @@ from .internal_server import InternalServer
 from .reverse_connect import ReverseConnectConfig, ReverseConnectManager
 from .user_managers import UserManager
 
-if TYPE_CHECKING:
-    from .internal_session import InternalSession
-
 _logger = logging.getLogger(__name__)
-
-
-def _get_node(isession: InternalSession, whatever: Node | ua.NodeId | int) -> Node:
-    if isinstance(whatever, Node):
-        return whatever
-    if isinstance(whatever, ua.NodeId):
-        return Node(isession, whatever)
-    return Node(isession, ua.NodeId(whatever))
 
 
 class Server:
@@ -83,7 +73,6 @@ class Server:
 
     :ivar product_uri:
     :ivar name:
-    :ivar default_timeout: timeout in milliseconds for sessions and secure channel
     :ivar iserver: `InternalServer` instance
     :ivar bserver: binary protocol server `BinaryServer`
     :ivar nodes: shortcuts to common nodes - `Shortcuts` instance
@@ -101,7 +90,6 @@ class Server:
         self.name: str = "FreeOpcUa Python Server"
         self.manufacturer_name: str = "FreeOpcUa"
         self.application_type: ua.ApplicationType = ua.ApplicationType.ClientAndServer
-        self.default_timeout: int = 60 * 60 * 1000
         self.iserver: InternalServer = iserver if iserver else InternalServer(user_manager=user_manager)
         self.bserver: BinaryServer | None = None
         self.socket_address: tuple[str, int] | None = None
@@ -123,7 +111,7 @@ class Server:
             ua.SecurityPolicyType.Aes256Sha256RsaPss_SignAndEncrypt,
         ]
         # allow all certificates by default
-        self._permission_ruleset: SimpleRoleRuleset = SimpleRoleRuleset()
+        self._permission_ruleset: PermissionRuleset = SimpleRoleRuleset()
         # Use acceptable limits
         buffer_sz = 65535
         max_msg_sz = 100 * 1024 * 1024  # 100mb
@@ -134,15 +122,16 @@ class Server:
             max_message_size=max_msg_sz,
         )
         self._pubsub: PubSub | None = None
+        self._started: bool = False
 
     async def init(self, shelf_file: Path | None = None) -> None:
         await self.iserver.init(shelf_file)
         await self.set_application_uri(self._application_uri)
-        sa_node = self.get_node(ua.NodeId(ua.ObjectIds.Server_ServerArray))
+        sa_node = self.get_node(ua.NodeIds.Server_ServerArray)
         await sa_node.write_value([self._application_uri])
         # TODO: ServiceLevel is 255 default, should be calculated in later Versions
-        sl_node = self.get_node(ua.NodeId(ua.ObjectIds.Server_ServiceLevel))
-        await sl_node.write_value(ua.Variant(255, ua.VariantType.Byte))
+        sl_node = self.get_node(ua.NodeIds.Server_ServiceLevel)
+        await sl_node.write_value(255, ua.VariantType.Byte)
 
         await self.set_build_info(self.product_uri, self.manufacturer_name, self.name, "1.0pre", "0", datetime.now())
 
@@ -172,6 +161,15 @@ class Server:
         """
         self.iserver.aspace.force_server_timestamp = force_server_timestamp
 
+    def set_enforce_value_rank(self, enforce_value_rank: bool) -> None:
+        """
+        Enables or disables rejecting writes whose value does not match the ValueRank of the variable
+
+        When True (default), client writes and server-side Node writes of such a value fail with BadTypeMismatch.
+        Server.write_attribute_value skips this check.
+        """
+        self.iserver.aspace.enforce_value_rank = enforce_value_rank
+
     async def set_build_info(
         self,
         product_uri: str,
@@ -196,8 +194,8 @@ class Server:
         if not isinstance(build_date, datetime):
             raise TypeError(f"Expected datetime got {type(build_date)} instead!")
 
-        status_node = self.get_node(ua.NodeId(ua.ObjectIds.Server_ServerStatus))
-        build_node = self.get_node(ua.NodeId(ua.ObjectIds.Server_ServerStatus_BuildInfo))
+        status_node = self.get_node(ua.NodeIds.Server_ServerStatus)
+        build_node = self.get_node(ua.NodeIds.Server_ServerStatus_BuildInfo)
 
         status = await status_node.read_value()
         if status is None:
@@ -216,16 +214,12 @@ class Server:
         await build_node.write_value(status.BuildInfo)
 
         # we also need to update all individual nodes :/
-        product_uri_node = self.get_node(ua.NodeId(ua.ObjectIds.Server_ServerStatus_BuildInfo_ProductUri))
-        product_name_node = self.get_node(ua.NodeId(ua.ObjectIds.Server_ServerStatus_BuildInfo_ProductName))
-        product_manufacturer_name_node = self.get_node(
-            ua.NodeId(ua.ObjectIds.Server_ServerStatus_BuildInfo_ManufacturerName)
-        )
-        product_software_version_node = self.get_node(
-            ua.NodeId(ua.ObjectIds.Server_ServerStatus_BuildInfo_SoftwareVersion)
-        )
-        product_build_number_node = self.get_node(ua.NodeId(ua.ObjectIds.Server_ServerStatus_BuildInfo_BuildNumber))
-        product_build_date_node = self.get_node(ua.NodeId(ua.ObjectIds.Server_ServerStatus_BuildInfo_BuildDate))
+        product_uri_node = self.get_node(ua.NodeIds.Server_ServerStatus_BuildInfo_ProductUri)
+        product_name_node = self.get_node(ua.NodeIds.Server_ServerStatus_BuildInfo_ProductName)
+        product_manufacturer_name_node = self.get_node(ua.NodeIds.Server_ServerStatus_BuildInfo_ManufacturerName)
+        product_software_version_node = self.get_node(ua.NodeIds.Server_ServerStatus_BuildInfo_SoftwareVersion)
+        product_build_number_node = self.get_node(ua.NodeIds.Server_ServerStatus_BuildInfo_BuildNumber)
+        product_build_date_node = self.get_node(ua.NodeIds.Server_ServerStatus_BuildInfo_BuildDate)
 
         await product_uri_node.write_value(status.BuildInfo.ProductUri)
         await product_name_node.write_value(status.BuildInfo.ProductName)
@@ -264,7 +258,27 @@ class Server:
         for debugging you may want to disable clock that write every second
         to address space
         """
+        self._check_not_started("disable_clock")
         self.iserver.disabled_clock = val
+
+    async def enable_diagnostics(self) -> None:
+        """
+        Start collecting ServerDiagnostics data (Part 5 §6.3.3). Equivalent to
+        writing TRUE to the EnabledFlag node: all counters are reset and the
+        diagnostics nodes start updating. Diagnostics are disabled by default.
+        May be called before or after start(); before start() the request is
+        applied while the diagnostics nodes are initialized.
+        """
+        await self.iserver.enable_diagnostics()
+
+    async def disable_diagnostics(self) -> None:
+        """
+        Stop collecting ServerDiagnostics data (Part 5 §6.3.3). Equivalent to
+        writing FALSE to the EnabledFlag node: the diagnostics nodes freeze at
+        their current values and counters stop advancing. May be called before
+        or after start().
+        """
+        await self.iserver.disable_diagnostics()
 
     def get_application_uri(self) -> str:
         return self._application_uri
@@ -281,7 +295,7 @@ class Server:
         shall equal the ApplicationUri.
         """
         self._application_uri = uri
-        ns_node = self.get_node(ua.NodeId(ua.ObjectIds.Server_NamespaceArray))
+        ns_node = self.get_node(ua.NodeIds.Server_NamespaceArray)
         uries = await ns_node.read_value()
         if len(uries) > 1:
             uries[1] = uri  # application uri is always namespace 1
@@ -290,7 +304,7 @@ class Server:
         await ns_node.write_value(uries)
 
         # Keep ServerArray in sync (Part 5 §6.3.1)
-        sa_node = self.get_node(ua.NodeId(ua.ObjectIds.Server_ServerArray))
+        sa_node = self.get_node(ua.NodeIds.Server_ServerArray)
         server_array = await sa_node.read_value()
         if server_array:
             server_array[0] = uri
@@ -368,6 +382,7 @@ class Server:
         self.iserver.allow_remote_admin = allow
 
     def set_endpoint(self, url: str) -> None:
+        self._check_not_started("set_endpoint")
         self.endpoint = urlparse(url)
 
     async def get_endpoints(self) -> list[ua.EndpointDescription]:
@@ -376,7 +391,7 @@ class Server:
     def set_security_policy(
         self,
         security_policy: list[ua.SecurityPolicyType],
-        permission_ruleset: SimpleRoleRuleset | None = None,
+        permission_ruleset: PermissionRuleset | None = None,
     ) -> None:
         """
         Method setting up the security policies for connections
@@ -394,7 +409,13 @@ class Server:
                 set_security_policy([
                             ua.SecurityPolicyType.Basic256Sha256_SignAndEncrypt])
 
+        A client can still open a channel with SecurityPolicy None when NoSecurity is not in the list,
+        but only GetEndpoints and FindServers are answered on it.
+
         """
+        self._check_not_started("set_security_policy")
+        if permission_ruleset is not None and not isinstance(permission_ruleset, PermissionRuleset):
+            raise TypeError(f"{permission_ruleset!r} is not a PermissionRuleset: it has no check_validity method")
         self._security_policy = security_policy
         if permission_ruleset is not None:
             self._permission_ruleset = permission_ruleset
@@ -406,7 +427,7 @@ class Server:
         Use set_identity_tokens instead.
         """
         _logger.warning("set_security_IDs is deprecated, use set_identity_tokens instead!")
-        tokens = []
+        tokens: list[type] = []
         if "Anonymous" in policy_ids:
             tokens.append(ua.AnonymousIdentityToken)
         if "Basic256Sha256" in policy_ids:
@@ -472,7 +493,7 @@ class Server:
                     token_policy, token_mode, _ = security_policies.SECURITY_POLICY_TYPE_MAP[token_policy_type]
                     if token_mode == ua.MessageSecurityMode.None_:
                         continue
-                    idtoken.SecurityPolicyUri = token_policy.URI  # type: ignore[attr-defined]
+                    idtoken.SecurityPolicyUri = token_policy.URI
                     idtokens.append(idtoken)
                     break
                 else:
@@ -494,7 +515,7 @@ class Server:
                     token_policy, token_mode, _ = security_policies.SECURITY_POLICY_TYPE_MAP[token_policy_type]
                     if token_mode != ua.MessageSecurityMode.SignAndEncrypt:
                         continue
-                    idtoken.SecurityPolicyUri = token_policy.URI  # type: ignore[attr-defined]
+                    idtoken.SecurityPolicyUri = token_policy.URI
                     break
                 else:
                     _logger.warning("No encrypting policy available, password may get transferred in plaintext")
@@ -524,7 +545,12 @@ class Server:
         self.iserver.add_endpoint(edp)
 
     def set_server_name(self, name: str) -> None:
+        self._check_not_started("set_server_name")
         self.name = name
+
+    def _check_not_started(self, setter: str) -> None:
+        if self._started:
+            raise ua.UaError(f"{setter} has no effect on a started server; call it before start()")
 
     async def start(self) -> None:
         """
@@ -545,6 +571,7 @@ class Server:
             await self.iserver.stop()
             raise exp
         else:
+            self._started = True
             _logger.debug("%s server started", self)
 
         if self.reverse_connect is not None:
@@ -568,6 +595,7 @@ class Server:
         """
         Stop server
         """
+        self._started = False
         if self._discovery_handle:
             self._discovery_handle.cancel()
             self._discovery_handle = None
@@ -587,27 +615,38 @@ class Server:
         """
         Get Root node of server. Returns a Node object.
         """
-        return self.get_node(ua.TwoByteNodeId(ua.ObjectIds.RootFolder))
+        return self.get_node(ua.NodeIds.RootFolder)
 
     def get_objects_node(self) -> Node:
         """
         Get Objects node of server. Returns a Node object.
         """
-        return self.get_node(ua.TwoByteNodeId(ua.ObjectIds.ObjectsFolder))
+        return self.get_node(ua.NodeIds.ObjectsFolder)
 
-    def get_node(self, nodeid: Node | ua.NodeId | str | int) -> Node:
-        """
-        Get a specific node using NodeId object or a string representing a NodeId
-        """
+    def get_node(self, nodeid: ua.NodeId) -> Node:
         return Node(self.iserver.isession, nodeid)
+
+    def get_node_from_string(self, nodeid: str) -> Node:
+        """
+        Get the node of a NodeId string such as "ns=2;i=3".
+        """
+        return self.get_node(ua.NodeId.from_string(nodeid))
 
     async def create_subscription(
         self,
         period: float,
-        handler: Any = None,
+        handler: SubscriptionHandler | None = None,
         *,
         queue_maxsize: int = 1000,
     ) -> Subscription:
+        """
+        Create a subscription; without a handler, iterate the subscription to receive its notifications.
+        """
+        if not isinstance(period, int | float):
+            raise TypeError(
+                f"period must be a number of milliseconds, got {type(period).__name__}: "
+                "use create_subscription_with_params for ua.CreateSubscriptionParameters"
+            )
         params = ua.CreateSubscriptionParameters()
         params.RequestedPublishingInterval = period
         params.RequestedLifetimeCount = 3000
@@ -615,6 +654,15 @@ class Server:
         params.MaxNotificationsPerPublish = 0
         params.PublishingEnabled = True
         params.Priority = 0
+        return await self.create_subscription_with_params(params, handler, queue_maxsize=queue_maxsize)
+
+    async def create_subscription_with_params(
+        self,
+        params: ua.CreateSubscriptionParameters,
+        handler: SubscriptionHandler | None = None,
+        *,
+        queue_maxsize: int = 1000,
+    ) -> Subscription:
         subscription = Subscription(
             self.iserver.isession,
             params,
@@ -623,6 +671,25 @@ class Server:
         )
         await subscription.init()
         return subscription
+
+    async def get_event_filter(
+        self, evtypes: Sequence[ua.NodeId], where_clause_generation: bool = True
+    ) -> ua.EventFilter:
+        """
+        Build an event filter selecting every field of the event types, as `events.get_filter_from_event_type`.
+        """
+        nodes = [self.get_node(evtype) for evtype in evtypes]
+        return await get_filter_from_event_type(nodes, where_clause_generation)
+
+    async def get_default_event_filter(
+        self, evtypes: Sequence[ua.NodeId], where_clause_generation: bool = True
+    ) -> ua.EventFilter:
+        """
+        Build an event filter selecting the default fields of the event types,
+        as `events.get_default_filter_from_event_type`.
+        """
+        nodes = [self.get_node(evtype) for evtype in evtypes]
+        return await get_default_filter_from_event_type(nodes, where_clause_generation)
 
     async def get_namespace_array(self) -> list[str]:
         """
@@ -649,61 +716,66 @@ class Server:
         return uries.index(uri)
 
     async def get_event_generator(
-        self,
-        etype: BaseEvent | Node | ua.NodeId | int | None = None,
-        emitting_node: ua.NodeId | int = ua.ObjectIds.Server,
+        self, etype: ua.NodeId = ua.NodeIds.BaseEventType, emitting_node: ua.NodeId = ua.NodeIds.Server
     ) -> EventGenerator:
         """
-        Returns an event object using an event type from address space.
-        Use this object to fire events
+        Return a generator firing events of an event type from the address space.
         """
-        if not etype:
-            etype = BaseEvent()
         ev_gen = EventGenerator(self.iserver.isession)
-        await ev_gen.init(etype, emitting_node=emitting_node)
+        await ev_gen.init(etype, emitting_node)
+        return ev_gen
+
+    async def get_event_generator_from_event(
+        self, event: BaseEvent, emitting_node: ua.NodeId = ua.NodeIds.Server
+    ) -> EventGenerator:
+        """
+        Return a generator firing the given event object.
+        """
+        ev_gen = EventGenerator(self.iserver.isession)
+        await ev_gen.init_from_event(event, emitting_node)
         return ev_gen
 
     async def create_custom_data_type(
         self,
-        idx: int | ua.NodeId,
-        name: str | ua.QualifiedName,
-        basetype: ua.NodeId | int = ua.ObjectIds.BaseDataType,
-        properties: list[tuple] | None = None,
+        ns: int,
+        name: str,
+        basetype: ua.NodeId = ua.NodeIds.BaseDataType,
+        properties: list[tuple[Any, ...]] | None = None,
         description: str | None = None,
     ) -> Node:
         if properties is None:
             properties = []
-        base_t = _get_node(self.iserver.isession, basetype)
+        base_t = self.get_node(basetype)
 
-        custom_t = await base_t.add_data_type(idx, name, description)
+        custom_t = await base_t.add_data_type(ns, name, description)
         for prop in properties:
             datatype = None
             if len(prop) > 2:
                 datatype = prop[2]
             await custom_t.add_property(
-                idx, prop[0], ua.get_default_value(prop[1]), varianttype=prop[1], datatype=datatype
+                ns, prop[0], ua.get_default_value(prop[1]), varianttype=prop[1], datatype=datatype
             )
         return custom_t
 
     async def create_custom_event_type(
         self,
-        idx: int | ua.NodeId,
-        name: str | ua.QualifiedName,
-        basetype: ua.NodeId | int = ua.ObjectIds.BaseEventType,
-        properties: list[tuple] | None = None,
+        ns: int,
+        name: str,
+        basetype: ua.NodeId = ua.NodeIds.BaseEventType,
+        properties: list[tuple[Any, ...]] | None = None,
     ) -> Node:
         if properties is None:
             properties = []
-        return await self._create_custom_type(idx, name, basetype, properties, [], [])
+        return await self._create_custom_type(ns, name, basetype, properties, [], [])
 
     async def create_custom_object_type(
         self,
-        idx: int | ua.NodeId,
-        name: str | ua.QualifiedName,
-        basetype: ua.NodeId | int = ua.ObjectIds.BaseObjectType,
-        properties: list[tuple] | None = None,
-        variables: list[tuple] | None = None,
-        methods: list[tuple] | None = None,
+        ns: int,
+        name: str,
+        basetype: ua.NodeId = ua.NodeIds.BaseObjectType,
+        properties: list[tuple[Any, ...]] | None = None,
+        variables: list[tuple[Any, ...]] | None = None,
+        methods: list[tuple[Any, ...]] | None = None,
     ) -> Node:
         if properties is None:
             properties = []
@@ -711,19 +783,19 @@ class Server:
             variables = []
         if methods is None:
             methods = []
-        return await self._create_custom_type(idx, name, basetype, properties, variables, methods)
+        return await self._create_custom_type(ns, name, basetype, properties, variables, methods)
 
-    # def create_custom_reference_type(self, idx, name, basetype=ua.ObjectIds.BaseReferenceType, properties=[]):
-    # return self._create_custom_type(idx, name, basetype, properties)
+    # def create_custom_reference_type(self, ns, name, basetype=ua.ObjectIds.BaseReferenceType, properties=[]):
+    # return self._create_custom_type(ns, name, basetype, properties)
 
     async def create_custom_variable_type(
         self,
-        idx: int | ua.NodeId,
-        name: str | ua.QualifiedName,
-        basetype: ua.NodeId | int = ua.ObjectIds.BaseVariableType,
-        properties: list[tuple] | None = None,
-        variables: list[tuple] | None = None,
-        methods: list[tuple] | None = None,
+        ns: int,
+        name: str,
+        basetype: ua.NodeId = ua.NodeIds.BaseVariableType,
+        properties: list[tuple[Any, ...]] | None = None,
+        variables: list[tuple[Any, ...]] | None = None,
+        methods: list[tuple[Any, ...]] | None = None,
     ) -> Node:
         if properties is None:
             properties = []
@@ -731,61 +803,66 @@ class Server:
             variables = []
         if methods is None:
             methods = []
-        base_t = _get_node(self.iserver.isession, basetype)
-        custom_t = await base_t.add_variable_type(idx, name, await base_t.read_data_type())
-        return await self._add_custom_type_children(custom_t, idx, properties, variables, methods)
+        base_t = self.get_node(basetype)
+        custom_t = await base_t.add_variable_type(ns, name, await base_t.read_data_type())
+        return await self._add_custom_type_children(custom_t, ns, properties, variables, methods)
 
     async def _create_custom_type(
         self,
-        idx: int | ua.NodeId,
-        name: str | ua.QualifiedName,
-        basetype: ua.NodeId | int,
-        properties: list[tuple],
-        variables: list[tuple],
-        methods: list[tuple],
+        ns: int,
+        name: str,
+        basetype: ua.NodeId,
+        properties: list[tuple[Any, ...]],
+        variables: list[tuple[Any, ...]],
+        methods: list[tuple[Any, ...]],
     ) -> Node:
-        base_t = _get_node(self.iserver.isession, basetype)
-        custom_t = await base_t.add_object_type(idx, name)
-        return await self._add_custom_type_children(custom_t, idx, properties, variables, methods)
+        base_t = self.get_node(basetype)
+        custom_t = await base_t.add_object_type(ns, name)
+        return await self._add_custom_type_children(custom_t, ns, properties, variables, methods)
 
     async def _add_custom_type_children(
         self,
         custom_t: Node,
-        idx: int | ua.NodeId,
-        properties: list[tuple],
-        variables: list[tuple],
-        methods: list[tuple],
+        ns: int,
+        properties: list[tuple[Any, ...]],
+        variables: list[tuple[Any, ...]],
+        methods: list[tuple[Any, ...]],
     ) -> Node:
         for prop in properties:
             datatype = None
             if len(prop) > 2:
                 datatype = prop[2]
             await custom_t.add_property(
-                idx, prop[0], ua.get_default_value(prop[1]), varianttype=prop[1], datatype=datatype
+                ns, prop[0], ua.get_default_value(prop[1]), varianttype=prop[1], datatype=datatype
             )
         for variable in variables:
             datatype = None
             if len(variable) > 2:
                 datatype = variable[2]
             await custom_t.add_variable(
-                idx, variable[0], ua.get_default_value(variable[1]), varianttype=variable[1], datatype=datatype
+                ns, variable[0], ua.get_default_value(variable[1]), varianttype=variable[1], datatype=datatype
             )
         for method in methods:
-            await custom_t.add_method(idx, method[0], method[1], method[2], method[3])
+            await custom_t.add_method(ns, method[0], method[1], method[2], method[3])
         return custom_t
 
     async def import_xml(
-        self,
-        path: str | None = None,
-        xmlstring: str | None = None,
-        strict_mode: bool = True,
-        auto_load_definitions: bool = True,
+        self, path: str | Path, strict_mode: bool = True, auto_load_definitions: bool = True
     ) -> list[ua.NodeId]:
         """
-        Import nodes defined in xml
+        Import the nodes of an XML nodeset file and return their NodeIds.
         """
         importer = XmlImporter(self, strict_mode, auto_load_definitions)
-        return await importer.import_xml(path, xmlstring)
+        return await importer.import_xml(path)
+
+    async def import_xml_string(
+        self, xml: str, strict_mode: bool = True, auto_load_definitions: bool = True
+    ) -> list[ua.NodeId]:
+        """
+        Import the nodes of an XML nodeset text and return their NodeIds.
+        """
+        importer = XmlImporter(self, strict_mode, auto_load_definitions)
+        return await importer.import_xml_string(xml)
 
     async def export_xml(self, nodes: Iterable[Node], path: str, export_values: bool = False) -> None:
         """
@@ -813,53 +890,45 @@ class Server:
         await self.export_xml(nodes, path, export_values=export_values)
 
     async def delete_nodes(
-        self, nodes: Iterable[Node], recursive: bool = False
+        self, nodes: Sequence[Node], recursive: bool = False
     ) -> tuple[list[Node], list[ua.StatusCode]]:
         return await delete_nodes(self.iserver.isession, nodes, recursive)
 
     async def historize_node_data_change(
-        self, node: Node | list[Node] | tuple[Node, ...], period: timedelta = timedelta(days=7), count: int = 0
+        self, node: Node, period: timedelta | None = timedelta(days=7), count: int = 0
     ) -> None:
         """
-        Start historizing supplied nodes; see history module
-        :param node: node or list of nodes that can be historized (variables/properties)
+        Start historizing the value of a variable or property; see history module
         :param period: time delta to store the history; older data will be deleted from the storage
         :param count: number of changes to store in the history
         """
-        nodes = node if isinstance(node, list | tuple) else [node]
-        for n in nodes:
-            await self.iserver.enable_history_data_change(n, period, count)
+        require_type(node, Node, "node", "pass one Node and loop over several nodes")
+        await self.iserver.enable_history_data_change(node, period, count)
 
-    async def dehistorize_node_data_change(self, node: Node | list[Node] | tuple[Node, ...]) -> None:
+    async def dehistorize_node_data_change(self, node: Node) -> None:
         """
-        Stop historizing supplied nodes; see history module
-        :param node: node or list of nodes that can be historized (UA variables/properties)
+        Stop historizing the value of a variable or property; see history module
         """
-        nodes = node if isinstance(node, list | tuple) else [node]
-        for n in nodes:
-            await self.iserver.disable_history_data_change(n)
+        require_type(node, Node, "node", "pass one Node and loop over several nodes")
+        await self.iserver.disable_history_data_change(node)
 
     async def historize_node_event(
-        self, node: Node | list[Node] | tuple[Node, ...], period: timedelta = timedelta(days=7), count: int = 0
+        self, node: Node, period: timedelta | None = timedelta(days=7), count: int = 0
     ) -> None:
         """
-        Start historizing events from node (typically a UA object); see history module
-        :param node: node or list of nodes that can be historized (UA objects)
+        Start historizing the events a node (typically a UA object) emits; see history module
         :param period: time delta to store the history; older data will be deleted from the storage
         :param count: number of events to store in the history
         """
-        nodes = node if isinstance(node, list | tuple) else [node]
-        for n in nodes:
-            await self.iserver.enable_history_event(n, period, count)
+        require_type(node, Node, "node", "pass one Node and loop over several nodes")
+        await self.iserver.enable_history_event(node, period, count)
 
-    async def dehistorize_node_event(self, node: Node | list[Node] | tuple[Node, ...]) -> None:
+    async def dehistorize_node_event(self, node: Node) -> None:
         """
-        Stop historizing events from node (typically a UA object); see history module
-        :param node: node or list of nodes that can be historized (UA objects)
+        Stop historizing the events a node (typically a UA object) emits; see history module
         """
-        nodes = node if isinstance(node, list | tuple) else [node]
-        for n in nodes:
-            await self.iserver.disable_history_event(n)
+        require_type(node, Node, "node", "pass one Node and loop over several nodes")
+        await self.iserver.disable_history_event(node)
 
     def subscribe_server_callback(self, event: CallbackType, handle: Callable[..., Any]) -> None:
         self.iserver.subscribe_server_callback(event, handle)
@@ -876,7 +945,9 @@ class Server:
         """
         self.iserver.isession.add_method_callback(node.nodeid, callback)
 
-    async def load_type_definitions(self, nodes: Iterable[Node] | None = None) -> Any:
+    async def load_type_definitions(
+        self, nodes: list[Node] | None = None
+    ) -> tuple[list[StructGenerator], dict[str, Any]]:
         """
         load custom structures from our server.
         Server side this can be used to create python objects from custom structures
@@ -885,7 +956,7 @@ class Server:
         _logger.warning("Deprecated since spec 1.04, call load_data_type_definitions")
         return await load_type_definitions(self, nodes)
 
-    async def load_data_type_definitions(self, node: Node | None = None) -> dict[str, type]:
+    async def load_data_type_definitions(self, node: Node | None = None) -> dict[str, type[Any]]:
         """
         Load custom types (custom structures/extension objects) definition from server
         Generate Python classes for custom structures/extension objects defined in server
@@ -893,7 +964,7 @@ class Server:
         """
         return await load_data_type_definitions(self, node)
 
-    async def load_enums(self) -> dict[str, type]:
+    async def load_enums(self) -> dict[str, type[Any]]:
         """
         load UA structures and generate python Enums in ua module for custom enums in server
         """
@@ -905,9 +976,9 @@ class Server:
     ) -> None:
         """
         directly write datavalue to the Attribute, bypassing some checks and structure creation,
-        so it is a little faster
+        so it is a little faster; raise `UaStatusCodeError` if the write fails
         """
-        return await self.iserver.write_attribute_value(nodeid, datavalue, attr)
+        (await self.iserver.write_attribute_value(nodeid, datavalue, attr)).check()
 
     def set_attribute_value_callback(
         self,
@@ -935,14 +1006,14 @@ class Server:
         """
         self.iserver.set_attribute_value_setter(nodeid, setter, attr)
 
-    def read_attribute_value(self, nodeid: ua.NodeId, attr: ua.AttributeIds = ua.AttributeIds.Value) -> ua.DataValue:
+    def read_attribute_value(self, nodeid: ua.NodeId, attr: int = ua.AttributeIds.Value) -> ua.DataValue:
         """
         directly read datavalue of the Attribute
         """
         return self.iserver.read_attribute_value(nodeid, attr)
 
     async def read_attributes(
-        self, nodes: Iterable[Node], attr: ua.AttributeIds = ua.AttributeIds.Value
+        self, nodes: Sequence[Node], attr: ua.AttributeIds = ua.AttributeIds.Value
     ) -> list[ua.DataValue]:
         """
         directly read the attributes of multiple nodes.

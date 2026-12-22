@@ -240,6 +240,53 @@ def adopt_remote_branch_claim(
     )
 
 
+def tracked_work_like_assignment(
+    board: Board,
+    repo_name: str,
+    issue_number: int,
+    branch: str | None,
+) -> Assignment | None:
+    """The work-like row already tracking *branch* for `(repo_name,
+    issue_number)`, or ``None`` (#4463).
+
+    `coord.gates.assignments_for_issue`'s active+completed union returns
+    EVERY board row for the issue — including a `size-triage` leg (a
+    read-only decomposition pass that never pushes code) or a `chat`/
+    `troubleshoot` session. A caller asking "is this issue already claimed
+    by real work?" must not treat one of those as a claim: it leaves an
+    issue whose only board row is non-work-like permanently unadoptable,
+    since every such row survives forever ("done", never retried) while
+    still reading as "already tracked". `coord.gates.build_gate_report`
+    already answers the analogous "does this issue have real work?"
+    question with :data:`coord.models.WORK_LIKE_TYPES` (work /
+    test-author / mock-author / epic-decompose); this reuses the same set
+    rather than growing a second, independent notion of "real assignment".
+
+    *branch* must also match the candidate row's own recorded branch: a
+    work-like row tracking a DIFFERENT branch for this issue is genuine
+    work, but it is not a claim on the specific branch the caller is
+    asking about (e.g. a PR on a branch the board has no row for at all,
+    while an older, unrelated branch for the same issue is already
+    tracked). Pass the exact branch being checked — never ``None`` unless
+    the caller genuinely has no branch to compare against.
+
+    A work-like row can finish ``status=done`` with ``branch=None`` even
+    though it already pushed ``issue-{N}-*``: the #611/#1083 backfill
+    sweep is the only thing that later fills the field in
+    (`coord.reconcile`). A row in that window must still count as a claim
+    on ANY branch for this issue — treating ``branch=None`` as "doesn't
+    match" would let the same work get adopted a second time while the
+    backfill hasn't run yet.
+    """
+    from coord.gates import assignments_for_issue  # noqa: PLC0415
+    from coord.models import WORK_LIKE_TYPES  # noqa: PLC0415
+
+    for a in assignments_for_issue(board, repo_name, issue_number):
+        if a.type in WORK_LIKE_TYPES and (a.branch is None or a.branch == branch):
+            return a
+    return None
+
+
 # ── Dedupe for downstream auto-dispatch (review / smoke) ────────────────────
 
 

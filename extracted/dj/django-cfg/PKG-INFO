@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: django-cfg
-Version: 2.4.224
+Version: 2.4.232
 Summary: Build SaaS apps with Django using typed settings and reusable modules.
 Project-URL: Homepage, https://djangocfg.cmdop.ai
 Project-URL: Documentation, https://djangocfg.cmdop.ai
@@ -29,6 +29,7 @@ Classifier: Topic :: System :: Systems Administration
 Classifier: Typing :: Typed
 Requires-Python: <3.14,>=3.12
 Requires-Dist: adrf<0.2.0,>=0.1.11
+Requires-Dist: aiogram<4.0,>=3.34.0
 Requires-Dist: aiohttp<4.0,>=3.14.5
 Requires-Dist: aiometer<2.0,>=1.0.0
 Requires-Dist: anyio<5.0,>=4.14.2
@@ -82,7 +83,6 @@ Requires-Dist: pydantic[email]<3.0,>=2.14.4
 Requires-Dist: pygments<3.0,>=2.20.0
 Requires-Dist: pyjwt<3.0,>=2.15.1
 Requires-Dist: pyotp<3.0,>=2.9.0
-Requires-Dist: pytelegrambotapi<5.0,>=4.28.0
 Requires-Dist: pyyaml<7.0,>=6.0
 Requires-Dist: qrcode<9.0,>=8.2
 Requires-Dist: questionary<3.0,>=2.1.0

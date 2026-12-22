@@ -8,16 +8,17 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::IntoResponse;
 
 use crate::platform::models::{
-    LocationHealth, LocationHealthObservation, LocationHealthReport, PlatformEvent,
-    PlatformEventEnvelope, RunFailureEvent,
+    LocationHealth, LocationHealthObservation, LocationHealthReport, RunFailureEvent,
 };
+use crate::platform::types::{PlatformEvent, PlatformEventEnvelope};
 use crate::run_output::models::{RecallBatch, RecallRecord};
 use crate::runs::main::execution::claim_next_run::claim_next_run;
 use crate::runs::main::execution::publish_run_recall::publish_run_recall;
-use crate::runs::models::{RunKind, RunOutcome, RunTrigger, RunTriggerKind};
+use crate::runs::models::{RunKind, RunTrigger, RunTriggerKind};
 use crate::snapshots::models::{SnapshotInput, SnapshotNode};
 use crate::store_recall::tests::helpers::read_recall_events;
 use chrono::{TimeDelta, Utc};
+use dagnet_server::runs::models::RunOutcome;
 use dagnet_store::store::errors::ControlError;
 use dagnet_store::store::models::ControlStore;
 use serde_json::json;
@@ -475,7 +476,7 @@ pub(crate) fn failing_sync_of(
         retry_at: (!halted).then(|| at(4)),
         retry_seconds: (!halted).then_some(60),
         last_success_at: Some(at(-30)),
-        tier: crate::platform::models::ProblemTier::NeedsAttention,
+        tier: dagnet_server::acknowledgements::models::ProblemTier::NeedsAttention,
     }
 }
 
@@ -523,7 +524,7 @@ pub(crate) fn failing_sink_of(sink: &str, reason: &str) -> crate::platform::mode
         reason: reason.into(),
         run_id: Some(uuid::Uuid::from_u128(3)),
         last_success_at: None,
-        tier: crate::platform::models::ProblemTier::NeedsAttention,
+        tier: dagnet_server::acknowledgements::models::ProblemTier::NeedsAttention,
     }
 }
 
@@ -547,7 +548,9 @@ pub(crate) async fn drain_webhook(store: &ControlStore, sink: &crate::webhooks::
 /// Skip every stored platform event this release can't read, as webhook delivery does.
 pub(crate) async fn skip_unreadable(store: &ControlStore) {
     let (mut transaction, rows) =
-        crate::platform::main::installation::read_platform_events::read_platform_events(
+        dagnet_server::events::main::read_platform_events::read_platform_events::<
+            crate::platform::types::PlatformEvent,
+        >(
             dagnet_store::store::main::begin::begin(
                 store,
                 dagnet_store::store::models::TransactionMode::Write,

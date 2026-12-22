@@ -14,7 +14,6 @@ from typing import NamedTuple
 import numpy as np
 from astropy.modeling.fitting import TRFLSQFitter
 from astropy.nddata import NoOverlapError, PartialOverlapError
-from astropy.stats import SigmaClip
 from astropy.table import Table
 from astropy.utils.decorators import deprecated, deprecated_attribute
 from astropy.utils.exceptions import AstropyUserWarning
@@ -25,11 +24,15 @@ from photutils.psf.epsf_stars import EPSFStar, EPSFStars, LinkedEPSFStar
 from photutils.psf.image_models import ImagePSF
 from photutils.psf.utils import _interpolate_missing_data
 from photutils.utils._overlap import overlap_slices
-from photutils.utils._parameters import (SigmaClipSentinelDefault, as_pair,
-                                         create_default_sigmaclip)
+from photutils.utils._parameters import SigmaClipSentinelDefault
 from photutils.utils._progress_bars import add_progress_bar
+from photutils.utils._repr import make_repr, make_str
 from photutils.utils._round import round_half_away
 from photutils.utils._stats import nanmedian
+from photutils.utils._validation import (as_pair, validate_array,
+                                         validate_bool, validate_callable,
+                                         validate_int, validate_number,
+                                         validate_sigma_clip)
 from photutils.utils.exceptions import PhotutilsDeprecationWarning
 
 __all__ = ['EPSFBuildResults', 'EPSFBuilder', 'EPSFFitter']
@@ -363,7 +366,7 @@ def _phase_uniformity_pvalue(centers, *, nbins=4):
         The p-value of the chi-square test of a uniform phase
         distribution, combining both axes.
     """
-    # scipy.stats is slow to import, so it is imported only when needed.
+    # scipy.stats is slow to import, so it is imported only when needed
     from scipy.stats import chi2 as chi2_dist
 
     chi2 = 0.0
@@ -476,10 +479,7 @@ class _SmoothingKernel:
         ``'quadratic'`` kernel is the degree 2 counterpart.
         """
         if isinstance(kernel_type, np.ndarray):
-            if kernel_type.ndim != 2:
-                msg = 'smoothing_kernel must be a 2D array'
-                raise ValueError(msg)
-            return kernel_type
+            return validate_array(kernel_type, 'smoothing_kernel')
         if kernel_type == 'quartic':
             return cls.QUARTIC_KERNEL
         if kernel_type == 'quadratic':
@@ -549,7 +549,7 @@ class _EPSFValidator:
 
         try:
             oversampling = as_pair('oversampling', oversampling,
-                                   lower_bound=(0, 0))
+                                   minimum=1)
         except (TypeError, ValueError) as e:
             msg = f'Invalid oversampling parameter - {e}'
             if context:
@@ -732,15 +732,7 @@ class _EPSFValidator:
         ValueError
             If center accuracy is not positive.
         """
-        if not isinstance(center_accuracy, numbers.Real):
-            msg = (f'center_accuracy must be a number, got '
-                   f'{type(center_accuracy)}')
-            raise TypeError(msg)
-
-        if center_accuracy <= 0.0:
-            msg = ('center_accuracy must be positive, got '
-                   f'{center_accuracy}. Typical values are 1e-3 to 1e-4.')
-            raise ValueError(msg)
+        validate_number(center_accuracy, 'center_accuracy')
 
         if center_accuracy > 1.0:
             msg = (f'center_accuracy {center_accuracy} seems unusually large. '
@@ -767,16 +759,8 @@ class _EPSFValidator:
         ValueError
             If converged_fraction is not in the range (0, 1].
         """
-        if (isinstance(converged_fraction, bool)
-                or not isinstance(converged_fraction, numbers.Real)):
-            msg = (f'converged_fraction must be a number, got '
-                   f'{type(converged_fraction)}')
-            raise TypeError(msg)
-
-        if not 0.0 < converged_fraction <= 1.0:
-            msg = (f'converged_fraction must be in the range (0, 1], got '
-                   f'{converged_fraction}')
-            raise ValueError(msg)
+        validate_number(converged_fraction, 'converged_fraction',
+                        maximum=1)
 
     @staticmethod
     def validate_maxiters(maxiters):
@@ -796,14 +780,7 @@ class _EPSFValidator:
         ValueError
             If maxiters is not positive.
         """
-        if isinstance(maxiters, bool) or not isinstance(maxiters,
-                                                        numbers.Integral):
-            msg = f'maxiters must be an integer, got {type(maxiters)}'
-            raise TypeError(msg)
-
-        if maxiters <= 0:
-            msg = 'maxiters must be a positive number'
-            raise ValueError(msg)
+        validate_int(maxiters, 'maxiters')
 
         maxiters_warn_threshold = 100
         if maxiters > maxiters_warn_threshold:
@@ -1367,6 +1344,8 @@ class EPSFBuildResults:
         call. Alternatively, you can append a semicolon to the end of
         the function call to suppress the display of the return value.
         """
+        # matplotlib is an optional dependency, and astropy.visualization
+        # imports it
         import matplotlib.pyplot as plt
         from astropy.visualization import simple_norm
 
@@ -1442,9 +1421,10 @@ class EPSFBuildResults:
 
 
 @deprecated(since='3.0',
-            message=('EPSFFitter is deprecated and will be removed in '
-                     'version 4.0. Use EPSFBuilder with the fitter, '
-                     'fit_shape, and fitter_maxiters parameters instead.'),
+            message=('EPSFFitter was deprecated in version 3.0 and will '
+                     'be removed in version 4.0. Use EPSFBuilder with the '
+                     'fitter, fit_shape, and fitter_maxiters parameters '
+                     'instead.'),
             warning_type=PhotutilsDeprecationWarning)
 class EPSFFitter:
     """
@@ -1481,7 +1461,7 @@ class EPSFFitter:
         self._fitter_accepts_weights = _fitter_accepts_weights(self.fitter)
         if fit_boxsize is not None:
             self.fit_boxsize = as_pair('fit_boxsize', fit_boxsize,
-                                       lower_bound=(3, 1), check_odd=True)
+                                       minimum=3, check_odd=True)
         else:
             self.fit_boxsize = None
 
@@ -2125,6 +2105,8 @@ class EPSFBuilder:
 
     coord_transformer = deprecated_attribute(
         'coord_transformer', '3.1',
+        message=('The coord_transformer attribute was deprecated in '
+                 'version 3.1 and will be removed in version 4.0.'),
         warning_type=PhotutilsDeprecationWarning)
 
     def __init__(self, *, oversampling=4, shape=None,
@@ -2145,7 +2127,7 @@ class EPSFBuilder:
         self._coord_transformer = _CoordinateTransformer(self.oversampling)
 
         if shape is not None:
-            shape = as_pair('shape', shape, lower_bound=(0, 0))
+            shape = as_pair('shape', shape, minimum=1)
             even = shape % 2 == 0
             if np.any(even):
                 new_shape = shape + even.astype(int)
@@ -2157,16 +2139,11 @@ class EPSFBuilder:
         self.shape = shape
 
         self.recentering_func = recentering_func
-        msg = 'recentering_maxiters must be a strictly-positive integer'
-        if (isinstance(recentering_maxiters, bool)
-                or not isinstance(recentering_maxiters, numbers.Integral)):
-            raise TypeError(msg)
-        if recentering_maxiters <= 0:
-            raise ValueError(msg)
-        self.recentering_maxiters = int(recentering_maxiters)
+        self.recentering_maxiters = validate_int(
+            recentering_maxiters, 'recentering_maxiters')
         self.recentering_boxsize = as_pair('recentering_boxsize',
                                            recentering_boxsize,
-                                           lower_bound=(3, 1), check_odd=True)
+                                           minimum=3, check_odd=True)
         if (recentering_func is centroid_symmetry
                 and np.any(self.recentering_boxsize * self.oversampling < 4)):
             msg = ('The recentering box (recentering_boxsize times '
@@ -2207,8 +2184,9 @@ class EPSFBuilder:
         # Handle fitter parameter. Accept both astropy Fitter and
         # deprecated EPSFFitter for backward compatibility.
         if isinstance(fitter, EPSFFitter):
-            msg = ('Passing an EPSFFitter instance to EPSFBuilder is '
-                   'deprecated. Use the fitter, fit_shape, and '
+            msg = ('Passing an EPSFFitter instance to EPSFBuilder was '
+                   'deprecated in version 3.0 and will be removed in '
+                   'version 4.0. Use the fitter, fit_shape, and '
                    'fitter_maxiters parameters instead.')
             warnings.warn(msg, PhotutilsDeprecationWarning)
             self.fitter = fitter.fitter
@@ -2218,10 +2196,7 @@ class EPSFBuilder:
         else:
             if fitter is None:
                 fitter = TRFLSQFitter()
-            if not callable(fitter):
-                msg = 'fitter must be a callable astropy Fitter instance'
-                raise TypeError(msg)
-            self.fitter = fitter
+            self.fitter = validate_callable(fitter, 'fitter')
 
             # Validate fit_shape
             if isinstance(fit_shape, str) and not self._is_auto(fit_shape):
@@ -2232,7 +2207,7 @@ class EPSFBuilder:
                 self.fit_shape = fit_shape
             else:
                 self.fit_shape = as_pair('fit_shape', fit_shape,
-                                         lower_bound=(3, 1), check_odd=True)
+                                         minimum=3, check_odd=True)
 
             # Validate fitter_maxiters
             self.fitter_maxiters = self._validate_fitter_maxiters(
@@ -2246,13 +2221,12 @@ class EPSFBuilder:
         self._fitter_has_fit_info = hasattr(self.fitter, 'fit_info')
         self._fitter_accepts_weights = _fitter_accepts_weights(self.fitter)
 
-        if not isinstance(constrain_fluxes, (bool, np.bool_)):
-            msg = 'constrain_fluxes must be a bool'
-            raise TypeError(msg)
-        self.constrain_fluxes = bool(constrain_fluxes)
+        self.constrain_fluxes = validate_bool(constrain_fluxes,
+                                              'constrain_fluxes')
 
         # Validate center accuracy using the validator
         _EPSFValidator.validate_center_accuracy(center_accuracy)
+        self._center_accuracy = center_accuracy
         self.center_accuracy_sq = center_accuracy**2
 
         # Validate converged_fraction using the validator
@@ -2263,29 +2237,34 @@ class EPSFBuilder:
         _EPSFValidator.validate_maxiters(maxiters)
         self.maxiters = maxiters
 
-        msg = 'refinement_iters must be a nonnegative integer'
-        if (isinstance(refinement_iters, bool)
-                or not isinstance(refinement_iters, numbers.Integral)):
-            raise TypeError(msg)
-        if refinement_iters < 0:
-            raise ValueError(msg)
-        self.refinement_iters = int(refinement_iters)
+        self.refinement_iters = validate_int(
+            refinement_iters, 'refinement_iters', minimum=0)
 
-        if not isinstance(wing_smoothing, (bool, np.bool_)):
-            msg = 'wing_smoothing must be a bool'
-            raise TypeError(msg)
-        self.wing_smoothing = bool(wing_smoothing)
+        self.wing_smoothing = validate_bool(wing_smoothing, 'wing_smoothing')
 
         self.progress_bar = progress_bar
 
-        if sigma_clip is SIGMA_CLIP:
-            sigma_clip = create_default_sigmaclip(sigma=SIGMA_CLIP.sigma,
-                                                  maxiters=SIGMA_CLIP.maxiters)
-        if sigma_clip is not None and not isinstance(sigma_clip, SigmaClip):
-            msg = ('sigma_clip must be an astropy.stats.SigmaClip '
-                   'instance or None')
-            raise TypeError(msg)
-        self._sigma_clip = sigma_clip
+        self._sigma_clip = validate_sigma_clip(sigma_clip)
+
+    def _repr_str_params(self):
+        params = ('oversampling', 'shape', 'smoothing_kernel',
+                  'alias_passband', 'sigma_clip', 'recentering_func',
+                  'recentering_boxsize', 'recentering_maxiters',
+                  'center_accuracy', 'converged_fraction', 'fitter',
+                  'fit_shape', 'fitter_maxiters', 'constrain_fluxes',
+                  'maxiters', 'refinement_iters', 'wing_smoothing',
+                  'progress_bar')
+        overrides = {'sigma_clip': self._sigma_clip,
+                     'center_accuracy': self._center_accuracy}
+        return params, overrides
+
+    def __repr__(self):
+        params, overrides = self._repr_str_params()
+        return make_repr(self, params, overrides=overrides)
+
+    def __str__(self):
+        params, overrides = self._repr_str_params()
+        return make_str(self, params, overrides=overrides)
 
     def __call__(self, stars):
         """
@@ -2424,14 +2403,8 @@ class EPSFBuilder:
             The validated value, or `None` if the fitter does not
             support the ``maxiter`` parameter.
         """
-        if isinstance(fitter_maxiters, bool) or not isinstance(
-                fitter_maxiters, numbers.Integral):
-            msg = ('fitter_maxiters must be an integer, got '
-                   f'{type(fitter_maxiters)}')
-            raise TypeError(msg)
-        if fitter_maxiters <= 0:
-            msg = 'fitter_maxiters must be a positive integer'
-            raise ValueError(msg)
+        fitter_maxiters = validate_int(fitter_maxiters,
+                                       'fitter_maxiters')
 
         spec = inspect.signature(self.fitter.__call__)
         has_maxiter = ('maxiter' in spec.parameters
@@ -2469,7 +2442,7 @@ class EPSFBuilder:
 
         # Define the ePSF shape using coordinate transformer
         if shape is not None:
-            shape = as_pair('shape', shape, lower_bound=(0, 0), check_odd=True)
+            shape = as_pair('shape', shape, minimum=1, check_odd=True)
         else:
             # Use coordinate transformer to compute shape from star
             # dimensions (use the flat star list so that stars within
@@ -2730,8 +2703,7 @@ class EPSFBuilder:
         weight_large = np.clip((radius - _WING_LARGE_START) / _WING_BLEND,
                                0.0, 1.0)
 
-        # scipy.signal is slow to import, so it is imported only when
-        # needed.
+        # scipy.signal is slow to import, so it is imported only when needed
         from scipy.signal import fftconvolve
 
         def box_fit(width):
@@ -3502,8 +3474,8 @@ class EPSFBuilder:
 
     def _finalize_build(self, epsf, stars, iter_num, converged,
                         final_center_accuracy,
-                        final_converged_fraction=None, *, history=None,
-                        initial_epsf=None):
+                        final_converged_fraction, *, history,
+                        initial_epsf):
         """
         Finalize the ePSF building process and create result object.
 
@@ -3528,15 +3500,15 @@ class EPSFBuilder:
         final_center_accuracy : float
             Final center accuracy achieved.
 
-        final_converged_fraction : float, optional
+        final_converged_fraction : float
             The fraction of the successfully fitted stars whose centers
             changed by less than the center accuracy in the final
             iteration.
 
-        history : list of `_IterationRecord` or `None`, optional
+        history : list of `_IterationRecord`
             The record of each building and refinement iteration.
 
-        initial_epsf : 2D `~numpy.ndarray` or `None`, optional
+        initial_epsf : 2D `~numpy.ndarray` or `None`
             The image of the input ePSF that the build started from.
 
         Returns
@@ -3564,12 +3536,9 @@ class EPSFBuilder:
         if fit_shape is not None:
             fit_shape = tuple(int(size) for size in fit_shape)
 
-        iteration_epsfs = None
-        iteration_info = None
-        if history is not None:
-            iteration_epsfs = [record.epsf_data for record in history]
-            iteration_info = self._make_iteration_info(
-                history, initial_epsf=initial_epsf)
+        iteration_epsfs = [record.epsf_data for record in history]
+        iteration_info = self._make_iteration_info(
+            history, initial_epsf=initial_epsf)
 
         center_asymmetry = self._measure_center_asymmetry(epsf)
 
@@ -3633,20 +3602,33 @@ class EPSFBuilder:
         The structured result object contains:
 
         - epsf: The final constructed ePSF
+
         - fitted_stars: Stars with updated centers/fluxes
+
         - iterations: Number of iterations performed
+
         - converged: Whether convergence was achieved
+
         - final_center_accuracy: Final center movement accuracy
+
         - final_converged_fraction: Fraction of stars that met the
           accuracy
+
         - n_excluded_stars: Number of stars excluded due to fit failures
+
         - excluded_star_indices: Indices of excluded stars
+
         - smoothing_kernel: Smoothing kernel of the final iteration
+
         - fit_shape: Fitting box of the final iteration
+
         - iteration_epsfs: ePSF image after each iteration
+
         - iteration_info: Table of the convergence statistics of each
           iteration
+
         - initial_epsf: Image of the input ePSF, if any
+
         - center_asymmetry: Offset of the center of mass of the final
           ePSF from its symmetry center
         """
@@ -3815,8 +3797,8 @@ class EPSFBuilder:
 def __getattr__(name):
     # EPSFBuildResult was renamed to EPSFBuildResults in 3.1.
     if name == 'EPSFBuildResult':
-        msg = ('EPSFBuildResult is deprecated and will be removed in '
-               'version 4.0. Use EPSFBuildResults instead.')
+        msg = ('EPSFBuildResult was deprecated in version 3.1 and will be '
+               'removed in version 4.0. Use EPSFBuildResults instead.')
         warnings.warn(msg, PhotutilsDeprecationWarning, stacklevel=2)
         return EPSFBuildResults
 

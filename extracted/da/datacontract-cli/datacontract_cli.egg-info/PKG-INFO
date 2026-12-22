@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: datacontract-cli
-Version: 1.3.0
+Version: 1.3.1
 Summary: The datacontract CLI is an open source command-line tool for working with Data Contracts. It uses data contract YAML files to lint the data contract, connect to data sources and execute schema and quality tests, detect breaking changes, and export to different formats. The tool is written in Python. It can be used as a standalone CLI tool, in a CI/CD pipeline, or directly as a Python library.
 Author-email: Jochen Christ <jochen.christ@entropy-data.com>, Stefan Negele <stefan.negele@innoq.com>, Simon Harrer <simon.harrer@entropy-data.com>
 License-Expression: MIT
@@ -74,7 +74,7 @@ Requires-Dist: rich>=12.4.4; extra == "dataframe"
 Provides-Extra: databricks
 Requires-Dist: ibis-framework[databricks]<13.0.0,>=10.0.0; extra == "databricks"
 Requires-Dist: databricks-sql-connector<4.12.0,>=3.7.0; extra == "databricks"
-Requires-Dist: databricks-sdk<0.176.0,>=0.79.0; extra == "databricks"
+Requires-Dist: databricks-sdk<0.177.0,>=0.79.0; extra == "databricks"
 Requires-Dist: packaging<27.0,>=21.3; extra == "databricks"
 Provides-Extra: databricks-runtime
 Requires-Dist: datacontract-cli[databricks]; extra == "databricks-runtime"
@@ -174,10 +174,10 @@ Requires-Dist: pre-commit<4.7.0,>=3.7.1; extra == "dev"
 Requires-Dist: pytest; extra == "dev"
 Requires-Dist: pytest-cov; extra == "dev"
 Requires-Dist: pytest-xdist; extra == "dev"
-Requires-Dist: pymssql==2.4.7; extra == "dev"
+Requires-Dist: pymssql==2.4.8; extra == "dev"
 Requires-Dist: psycopg2-binary<3.0,>=2.9; extra == "dev"
 Requires-Dist: mysql-connector-python<26.11.0,>=8.0.30; extra == "dev"
-Requires-Dist: ruff==0.17.6; extra == "dev"
+Requires-Dist: ruff==0.17.8; extra == "dev"
 Requires-Dist: testcontainers[kafka,minio,mssql,mysql,postgres]==4.15.0; extra == "dev"
 Requires-Dist: trino==0.340.0; extra == "dev"
 Dynamic: license-file
@@ -344,7 +344,7 @@ $ datacontract test odcs.yaml
 $ datacontract dbt sync orders.odcs.yaml --project-dir ./warehouse
 $ datacontract dbt test orders.odcs.yaml --project-dir ./warehouse
 
-# export data contract as html (other formats: avro, dbt-models, dbt-sources, dbt-staging-sql, jsonschema, odcs, rdf, sql, sodacl, terraform, ...)
+# export data contract as html (other formats: avro, dbt-models, dbt-sources, dbt-staging-sql, jsonschema, odcs, rdf, sql, sodacl, ...)
 $ datacontract export html datacontract.yaml --output odcs.html
 
 # import sql (other formats: avro, glue, bigquery, jsonschema, excel ...)
@@ -464,15 +464,18 @@ A list of available extras:
 | Avro | `pip install datacontract-cli[avro]` |
 | Azure | `pip install datacontract-cli[azure]` |
 | Google BigQuery | `pip install datacontract-cli[bigquery]` |
+| ClickHouse | `pip install datacontract-cli[clickhouse]` |
 | Databricks | `pip install datacontract-cli[databricks]` (also inside a Databricks Runtime, using the cluster's own Spark session) |
 | DataFrame (Spark) | `pip install datacontract-cli[dataframe]` (PySpark not included — you supply the Spark session) |
 | DBML | `pip install datacontract-cli[dbml]` |
+| Dremio | `pip install datacontract-cli[dremio]` |
 | DuckDB (local file, CSV import and API response testing) | `pip install datacontract-cli[duckdb]` |
 | Exasol | `pip install datacontract-cli[exasol]` |
 | Excel | `pip install datacontract-cli[excel]` |
 | Excel workbooks (testing) | `pip install datacontract-cli[xlsx]` |
 | GCS | `pip install datacontract-cli[gcs]` |
 | SAP HANA / Datasphere | `pip install datacontract-cli[hana]` (not part of `all`: `hdbcli` is proprietary) |
+| Apache Hive | `pip install datacontract-cli[hive]` |
 | Apache Iceberg (schema import and export, REST catalog testing) | `pip install datacontract-cli[iceberg]` |
 | Impala | `pip install datacontract-cli[impala]` |
 | Kafka | `pip install datacontract-cli[kafka]` |

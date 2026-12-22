@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: oci-cli
-Version: 3.99.0
+Version: 3.99.1
 Summary: Oracle Cloud Infrastructure CLI
 Home-page: https://docs.cloud.oracle.com/iaas/Content/API/Concepts/cliconcepts.htm
 Author: Oracle
@@ -24,7 +24,7 @@ Classifier: Programming Language :: Python :: 3.13
 Requires-Python: >=3.6
 License-File: LICENSE.txt
 License-File: THIRD_PARTY_LICENSES.txt
-Requires-Dist: oci==2.195.0
+Requires-Dist: oci==2.195.1
 Requires-Dist: arrow<2.0.0,>=1.0.0
 Requires-Dist: certifi>=2025.1.31; python_version < "3.7"
 Requires-Dist: certifi>=2026.10.19; python_version >= "3.7"

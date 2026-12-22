@@ -6,10 +6,13 @@ Tests for the core module.
 import astropy.units as u
 import numpy as np
 import pytest
+from astropy.utils.masked import Masked
 from numpy.testing import assert_allclose
 
-from photutils.datasets import make_wcs
 from photutils.morphology import data_properties
+from photutils.simulation import make_wcs
+from photutils.utils.exceptions import PhotutilsDeprecationWarning
+from photutils.utils.tests.wcs_test_helpers import INVALID_WCS_PARAMS
 
 
 def test_data_properties():
@@ -28,9 +31,25 @@ def test_data_properties():
     assert props.area.value == 4.0
     assert props2.area.value == 2.0
 
-    wcs = make_wcs(data.shape)
+    wcs = make_wcs(data.shape, position_angle=60 * u.deg)
     props = data_properties(data, mask=None, wcs=wcs)
     assert props.sky_centroid is not None
+
+
+@pytest.mark.parametrize(('bad_wcs', 'error', 'match'), INVALID_WCS_PARAMS,
+                         indirect=['bad_wcs'])
+def test_data_properties_invalid_wcs(bad_wcs, error, match):
+    """
+    Test that an invalid WCS is deprecated and ignored.
+    """
+    with pytest.warns(PhotutilsDeprecationWarning, match=match) as record:
+        props = data_properties(np.ones((5, 5)), wcs=bad_wcs)
+    assert record[0].filename == __file__
+    message = str(record[0].message)
+    assert (f'deprecated in version 3.2 and will raise a '
+            f'{error.__name__} in version 4.0') in message
+    assert_allclose(props.x_centroid, 2.0)
+    assert props.sky_centroid is None
 
 
 def test_data_properties_invalid_data_shape():
@@ -46,6 +65,17 @@ def test_data_properties_invalid_data_shape():
 
     with pytest.raises(ValueError, match=match):
         data_properties(np.ones((3, 3, 3)))  # 3D
+
+
+@pytest.mark.parametrize('dtype', [int, float])
+def test_data_properties_non_bool_mask(dtype):
+    """
+    Test that a nonboolean mask raises an error.
+    """
+    data = np.ones((10, 10))
+    match = 'mask must be a boolean array'
+    with pytest.raises(TypeError, match=match):
+        data_properties(data, mask=np.zeros(data.shape, dtype=dtype))
 
 
 def test_data_properties_mask_invalid_shape():
@@ -128,7 +158,8 @@ def test_data_properties_all_masked():
         data_properties(data, mask=mask)
 
 
-def test_data_properties_masked_array():
+@pytest.mark.parametrize('masked_cls', [np.ma.MaskedArray, Masked])
+def test_data_properties_masked_array(masked_cls):
     """
     Test that the mask of a masked array is used and is combined with
     the ``mask`` keyword.
@@ -139,7 +170,7 @@ def test_data_properties_masked_array():
     mask1[2:5, 3:7] = True
     mask2 = np.zeros(data.shape, dtype=bool)
     mask2[8:, :4] = True
-    data_ma = np.ma.MaskedArray(data, mask=mask1)
+    data_ma = masked_cls(data, mask=mask1)
 
     props1 = data_properties(data_ma)
     props2 = data_properties(data, mask=mask1)
@@ -152,7 +183,7 @@ def test_data_properties_masked_array():
     assert props1.area == props2.area
     assert_allclose(props1.centroid, props2.centroid)
 
-    data_ma = np.ma.MaskedArray(data, mask=True)
+    data_ma = masked_cls(data, mask=np.ones(data.shape, dtype=bool))
     match = 'All pixels in data are masked'
     with pytest.raises(ValueError, match=match):
         data_properties(data_ma)

@@ -58,6 +58,12 @@ class VolumeKind(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     VOLUME_KIND_UNSPECIFIED: _ClassVar[VolumeKind]
     VOLUME_KIND_SOURCE_CODE: _ClassVar[VolumeKind]
 
+class DeleteVolumeStatus(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+    __slots__ = ()
+    DELETE_VOLUME_STATUS_UNSPECIFIED: _ClassVar[DeleteVolumeStatus]
+    DELETE_VOLUME_STATUS_PENDING: _ClassVar[DeleteVolumeStatus]
+    DELETE_VOLUME_STATUS_COMPLETE: _ClassVar[DeleteVolumeStatus]
+
 VOLUME_ACCESS_MODE_UNSPECIFIED: VolumeAccessMode
 VOLUME_ACCESS_MODE_READ_ONLY: VolumeAccessMode
 VOLUME_ACCESS_MODE_READ_WRITE: VolumeAccessMode
@@ -80,6 +86,9 @@ UPLOADED_OBJECT_KIND_PACK: UploadedObjectKind
 UPLOADED_OBJECT_KIND_INTENT: UploadedObjectKind
 VOLUME_KIND_UNSPECIFIED: VolumeKind
 VOLUME_KIND_SOURCE_CODE: VolumeKind
+DELETE_VOLUME_STATUS_UNSPECIFIED: DeleteVolumeStatus
+DELETE_VOLUME_STATUS_PENDING: DeleteVolumeStatus
+DELETE_VOLUME_STATUS_COMPLETE: DeleteVolumeStatus
 
 class VolumeInfo(_message.Message):
     __slots__ = ("volume_id", "name", "created_at", "access_mode", "ref", "object_store_uri", "parent_id", "created_by")
@@ -793,18 +802,21 @@ class ListVolumesRequest(_message.Message):
     ) -> None: ...
 
 class ListVolumesFilters(_message.Message):
-    __slots__ = ("name_prefix", "volume_kind", "parent_id")
+    __slots__ = ("name_prefix", "volume_kind", "parent_id", "exact_name")
     NAME_PREFIX_FIELD_NUMBER: _ClassVar[int]
     VOLUME_KIND_FIELD_NUMBER: _ClassVar[int]
     PARENT_ID_FIELD_NUMBER: _ClassVar[int]
+    EXACT_NAME_FIELD_NUMBER: _ClassVar[int]
     name_prefix: str
     volume_kind: VolumeKind
     parent_id: str
+    exact_name: str
     def __init__(
         self,
         name_prefix: _Optional[str] = ...,
         volume_kind: _Optional[_Union[VolumeKind, str]] = ...,
         parent_id: _Optional[str] = ...,
+        exact_name: _Optional[str] = ...,
     ) -> None: ...
 
 class ListedVolume(_message.Message):
@@ -874,8 +886,10 @@ class VolumePreconditions(_message.Message):
     ) -> None: ...
 
 class DeleteVolumeResponse(_message.Message):
-    __slots__ = ()
-    def __init__(self) -> None: ...
+    __slots__ = ("status",)
+    STATUS_FIELD_NUMBER: _ClassVar[int]
+    status: DeleteVolumeStatus
+    def __init__(self, status: _Optional[_Union[DeleteVolumeStatus, str]] = ...) -> None: ...
 
 class ListVolumeVersionsRequest(_message.Message):
     __slots__ = ("volume", "limit", "cursor", "ref")

@@ -29,9 +29,13 @@ from photutils.background.interpolators import (BkgIDWInterpolator,
 from photutils.utils import ShepardIDWInterpolator
 from photutils.utils._deprecation import (deprecated,
                                           deprecated_renamed_argument)
-from photutils.utils._parameters import as_pair, create_default_sigmaclip
-from photutils.utils._repr import make_repr
+from photutils.utils._misc import split_masked_array
+from photutils.utils._repr import array_placeholder, make_repr, make_str
 from photutils.utils._stats import nanmedian, nanmin
+from photutils.utils._validation import (as_pair, mask_nonfinite,
+                                         validate_array, validate_int,
+                                         validate_mask, validate_number,
+                                         validate_sigma_clip)
 
 __all__ = ['Background2D']
 
@@ -65,13 +69,18 @@ class Background2D:
     image.
 
     The background is estimated using (sigma-clipped) statistics in
-    each box of a grid that covers the input ``data`` to create a
-    low-resolution, and possibly irregularly-gridded, background map.
+    each box of a grid of nonoverlapping boxes that covers the input
+    ``data``. Each box gives one pixel, or mesh, of a low-resolution,
+    and possibly irregularly gridded, background map.
 
     The final background map is calculated by interpolating the
     low-resolution background map.
 
-    Invalid data values (i.e., NaN or inf) are automatically masked.
+    Sources should be masked with the ``mask`` keyword (e.g., using
+    `~photutils.background.make_morans_i_mask`). Nonfinite data values
+    (NaN or inf) are automatically masked, and an
+    `~astropy.utils.exceptions.AstropyUserWarning` is issued if any of
+    them are not already masked.
 
     .. note::
 
@@ -83,10 +92,13 @@ class Background2D:
     Parameters
     ----------
     data : 2D `~numpy.ndarray`, `~numpy.ma.MaskedArray`, \
-            `~astropy.units.Quantity`, or `~astropy.nddata.NDData`
+            `~astropy.utils.masked.Masked`, `~astropy.units.Quantity`, or \
+            `~astropy.nddata.NDData`
         The 2D array from which to estimate the background and/or
-        background RMS map. If ``data`` is a `~numpy.ma.MaskedArray`,
-        its mask is combined with the input ``mask``.
+        background RMS map. If ``data`` is a `~numpy.ma.MaskedArray`, an
+        `~astropy.utils.masked.Masked` array, or an
+        `~astropy.nddata.NDData` with a ``mask``, its mask is combined
+        with the input ``mask``.
 
     box_size : int or array_like (int)
         The box size along each axis. If ``box_size`` is a scalar then
@@ -106,10 +118,11 @@ class Background2D:
         RMS calculations. ``mask`` is intended to mask sources or bad
         pixels, but a background and background RMS value will be
         calculated for them based on interpolation of the low-resolution
-        background and background RMS maps. Use ``coverage_mask`` to
-        mask blank areas of an image. ``coverage_mask`` pixels are
-        assigned a value of ``fill_value`` (default = 0) in the output
-        background and background RMS maps.
+        background and background RMS maps. A source mask can be made,
+        e.g., with `~photutils.background.make_morans_i_mask`. Use
+        ``coverage_mask`` to mask blank areas of an image.
+        ``coverage_mask`` pixels are assigned a value of ``fill_value``
+        (default = 0) in the output background and background RMS maps.
 
     coverage_mask : array_like (bool), optional
         A boolean mask, with the same shape as ``data``, where a `True`
@@ -121,9 +134,13 @@ class Background2D:
         assigned a value of ``fill_value`` (default = 0) in the output
         background and background RMS maps.
 
-    fill_value : float, optional
+    fill_value : float or `~astropy.units.Quantity`, optional
         The value used to fill the output background and background RMS
-        maps where the input ``coverage_mask`` is `True`.
+        maps where the input ``coverage_mask`` is `True`. The same value
+        is used for both maps. It can be NaN. A
+        `~astropy.units.Quantity` must have units that can be
+        converted to the units of ``data`` (or be dimensionless if
+        ``data`` has no units). A float is in the units of ``data``.
 
     exclude_percentile : float in the range of [0, 100], optional
         The percentage of masked pixels allowed in a box for it to be
@@ -138,22 +155,31 @@ class Background2D:
         always excluded. In general, ``exclude_percentile`` should be
         kept as low as possible to ensure there are a sufficient number
         of unmasked pixels in each box for reasonable statistical
-        estimates. The default is 10.0.
+        estimates. If ``mask`` includes a source mask that covers a
+        large fraction of the image (e.g., from
+        `~photutils.background.make_morans_i_mask`), a larger value
+        (e.g., 50) keeps the boxes that are partly covered by the mask.
+        A `ValueError` is raised if all boxes are excluded. The default
+        is 10.0.
 
     filter_size : int or array_like (int), optional
         The window size of the 2D median filter to apply to the
-        low-resolution background map. If ``filter_size`` is a scalar
-        then a square box of size ``filter_size`` will be used. If
-        ``filter_size`` has two elements, they must be in ``(ny, nx)``
-        order. ``filter_size`` must be odd along both axes. A filter
-        size of ``1`` (or ``(1, 1)``) means no filtering.
+        low-resolution background and background RMS maps. If
+        ``filter_size`` is a scalar then a square box of size
+        ``filter_size`` will be used. If ``filter_size`` has two
+        elements, they must be in ``(ny, nx)`` order. ``filter_size``
+        must be odd along both axes. A filter size of ``1`` (or
+        ``(1, 1)``) means no filtering. The default is ``(3, 3)``.
 
-    filter_threshold : float or `None`, optional
+    filter_threshold : float, `~astropy.units.Quantity`, or `None`, optional
         The threshold value used for selective median filtering of the
         low-resolution 2D background and background RMS maps. The
         median filter will be applied to only the boxes with background
-        values larger than ``filter_threshold``. Set to `None` to filter
-        all boxes (default).
+        values larger than ``filter_threshold``. It must not be NaN.
+        A `~astropy.units.Quantity` must have units that can be
+        converted to the units of ``data`` (or be dimensionless if
+        ``data`` has no units). A float is in the units of ``data``.
+        Set to `None` to filter all boxes (default).
 
     sigma_clip : `~astropy.stats.SigmaClip` or `None`, optional
         A `~astropy.stats.SigmaClip` object that defines the sigma
@@ -161,8 +187,13 @@ class Background2D:
         be performed. The default is a `~astropy.stats.SigmaClip`
         instance with ``sigma=3.0`` and ``maxiters=10``.
 
+        .. deprecated:: 3.2
+           A callable that is not a `~astropy.stats.SigmaClip`
+           instance is deprecated and will raise a ``TypeError`` in
+           version 4.0.
+
     bkg_estimator : callable, optional
-        A callable object (a function or e.g., an instance of
+        A callable object (a function or, e.g., an instance of
         any `~photutils.background.BackgroundBase` subclass)
         used to estimate the background in each of the boxes.
         The callable object must take in a `~numpy.ndarray`, in which
@@ -178,7 +209,7 @@ class Background2D:
         `~photutils.background.SExtractorBackground`.
 
     bkg_rms_estimator : callable, optional
-        A callable object (a function or e.g., an instance of
+        A callable object (a function or, e.g., an instance of
         any `~photutils.background.BackgroundRMSBase` subclass)
         used to estimate the background RMS in each of the boxes.
         The callable object must take in a `~numpy.ndarray`, in which
@@ -212,9 +243,10 @@ class Background2D:
     interpolator : callable, optional
         A callable object (a function or object) used to interpolate
         the low-resolution background or background RMS image to the
-        full-size background or background RMS maps. The default
-        is an instance of `BkgZoomInterpolator`, which uses the
-        `scipy.ndimage.zoom` function.
+        full-size background or background RMS maps. The default uses
+        the `scipy.ndimage.zoom` cubic spline interpolator, which is
+        equivalent to the deprecated `BkgZoomInterpolator` with its
+        default parameters.
 
         .. deprecated:: 3.0
            This keyword argument is deprecated and will be removed in
@@ -232,11 +264,13 @@ class Background2D:
     same dtype as the input data. Other floating-point dtypes (e.g.,
     ``np.float16``) are not supported.
 
-    When the ``sigma_clip`` input is `None` or uses the string
-    ``cenfunc`` and ``stdfunc`` options, and the ``bkg_estimator``
-    and ``bkg_rms_estimator`` inputs are standard photutils estimator
-    classes, the sigma clipping and box statistics are computed
-    together in compiled code. Otherwise, a generic path that calls
+    When the ``sigma_clip`` input is `None` or a
+    `~astropy.stats.SigmaClip` instance that uses the string
+    ``cenfunc`` and ``stdfunc`` options without ``grow``, and the
+    ``bkg_estimator`` and ``bkg_rms_estimator`` inputs are instances
+    of the standard photutils estimator classes (not subclasses), the
+    sigma clipping and box statistics are computed together in
+    compiled code. Otherwise, a generic path that calls
     ``sigma_clip`` and the estimators is used. Both paths produce the
     same results to within floating-point rounding.
 
@@ -259,25 +293,25 @@ class Background2D:
             data = data.value
         elif isinstance(data, NDData):  # includes CCDData
             self._unit = data.unit
-            data = data.data
+            # An NDData mask is combined with the input mask below, in
+            # the same way as the mask of a masked array
+            if (nddata_mask := validate_mask(data.mask)) is not None:
+                data = np.ma.MaskedArray(data.data, mask=nddata_mask)
+            else:
+                data = data.data
         else:
             self._unit = None
 
         # For masked-array input, extract the data values. The data mask
         # is combined with the input mask below.
-        data_mask = None
-        if isinstance(data, np.ma.MaskedArray):
-            if data.mask is not np.ma.nomask:
-                data_mask = np.asarray(data.mask, dtype=bool)
-            data = data.data
+        data, data_mask = split_masked_array(data, None)
 
         # self._data is a temporary instance variable to store the input
         # data (the variable is deleted in self._calculate_stats)
-        self._data = self._validate_array(data, 'data', shape=False)
+        self._data = validate_array(data, 'data')
         self._data_dtype = self._data.dtype
         self._data_shape = self._data.shape
-        nonfinite_mask = ~np.isfinite(self._data)
-        if np.all(nonfinite_mask):
+        if not np.any(np.isfinite(self._data)):
             msg = ('Input data contains all nonfinite (NaN or infinity) '
                    'values. Cannot compute a background.')
             raise ValueError(msg)
@@ -285,40 +319,55 @@ class Background2D:
         # self._mask is a temporary instance variable to store the input
         # mask array (deleted in self._calculate_stats). self._has_mask
         # records whether a mask was provided for use after deletion.
-        self._mask = self._validate_array(mask, 'mask')
+        self._mask = validate_array(validate_mask(mask), 'mask',
+                                    shape=self._data_shape)
         if data_mask is not None:
             if self._mask is None:
                 self._mask = data_mask
             else:
                 self._mask = np.logical_or(self._mask, data_mask)
         self._has_mask = self._mask is not None
-        self.coverage_mask = self._validate_array(coverage_mask,
-                                                  'coverage_mask')
+        self.coverage_mask = validate_array(
+            validate_mask(coverage_mask, name='coverage_mask'),
+            'coverage_mask', shape=self._data_shape)
 
         # box_size cannot be larger than the data array size
-        self.box_size = as_pair('box_size', box_size, lower_bound=(0, 0),
+        self.box_size = as_pair('box_size', box_size, minimum=1,
                                 upper_bound=self._data_shape)
 
-        self.fill_value = fill_value
-        if exclude_percentile < 0 or exclude_percentile > 100:
-            msg = 'exclude_percentile must be between 0 and 100 (inclusive)'
-            raise ValueError(msg)
+        # The fill_value is validated here so that an invalid value fails
+        # at construction, and it is converted again where it is used so
+        # that a new value assigned to the attribute takes effect. The
+        # attribute keeps a Quantity as given and stores a plain number
+        # as a Python float.
+        plain_fill_value = self._to_data_units(fill_value, 'fill_value',
+                                               allow_nan=True)
+        self.fill_value = (fill_value if isinstance(fill_value, u.Quantity)
+                           else plain_fill_value)
+        validate_number(exclude_percentile, 'exclude_percentile',
+                        allow_zero=True, maximum=100)
         self.exclude_percentile = exclude_percentile
         self.filter_size = as_pair('filter_size', filter_size,
-                                   lower_bound=(0, 0), check_odd=True)
-        self.filter_threshold = filter_threshold
+                                   minimum=1, check_odd=True)
+        # The private attribute holds the threshold in the data units.
+        # The public attribute keeps a Quantity as given and stores a
+        # plain number as a Python float. A NaN threshold is rejected
+        # because no background value is larger than NaN, so nothing
+        # would be filtered.
+        self._filter_threshold = (
+            None if filter_threshold is None
+            else self._to_data_units(filter_threshold, 'filter_threshold',
+                                     allow_nan=False))
+        self.filter_threshold = (
+            filter_threshold if isinstance(filter_threshold, u.Quantity)
+            else self._filter_threshold)
 
-        if (isinstance(n_threads, bool)
-                or not isinstance(n_threads, (int, np.integer))
-                or n_threads < 1):
-            msg = 'n_threads must be a positive integer'
-            raise ValueError(msg)
-        self.n_threads = int(n_threads)
+        self.n_threads = validate_int(n_threads, 'n_threads')
 
-        if sigma_clip is SIGMA_CLIP:
-            sigma_clip = create_default_sigmaclip(sigma=SIGMA_CLIP.sigma,
-                                                  maxiters=SIGMA_CLIP.maxiters)
-        self.sigma_clip = sigma_clip
+        # The stack level skips the frames of the two
+        # deprecated_renamed_argument decorators.
+        self.sigma_clip = validate_sigma_clip(sigma_clip, warn_callable=True,
+                                              stacklevel=5)
 
         if interpolator is None:
             interpolator = _BkgZoomInterpolator()
@@ -359,8 +408,7 @@ class Background2D:
 
         # Perform the initial calculations to avoid storing large data
         # arrays and to keep the memory usage minimal
-        bkg_stats, bkgrms_stats, self._n_good = self._calculate_stats(
-            nonfinite_mask)
+        bkg_stats, bkgrms_stats, self._n_good = self._calculate_stats()
 
         # This is used to selectively filter the low-resolution maps
         self._min_bkg_stats = nanmin(bkg_stats)
@@ -393,17 +441,17 @@ class Background2D:
         params = ('data', 'box_size', 'mask', 'coverage_mask', 'fill_value',
                   'exclude_percentile', 'filter_size', 'filter_threshold',
                   'sigma_clip', 'bkg_estimator', 'bkg_rms_estimator',
-                  'n_threads', 'interpolator')
+                  'n_threads')
+        # Show only an interpolator that was input with the deprecated
+        # keyword. Remove in 4.0.
+        if type(self.interpolator) is not _BkgZoomInterpolator:
+            params += ('interpolator',)
 
-        data_repr = f'<array; shape={self._interp_kwargs["shape"]}>'
-
-        mask_repr = None if not self._has_mask else data_repr
-
-        coverage_mask_repr = (None if self.coverage_mask is None
-                              else data_repr)
-
-        overrides = {'data': data_repr, 'mask': mask_repr,
-                     'coverage_mask': coverage_mask_repr}
+        # The input data and mask arrays are not stored.
+        shape = self._interp_kwargs['shape']
+        data_repr = array_placeholder(shape, unit=self._unit)
+        mask_repr = array_placeholder(shape) if self._has_mask else None
+        overrides = {'data': data_repr, 'mask': mask_repr}
 
         return params, overrides
 
@@ -413,27 +461,64 @@ class Background2D:
 
     def __str__(self):
         params, overrides = self._repr_str_params()
-        return make_repr(self, params, overrides=overrides, long=True)
+        return make_str(self, params, overrides=overrides)
 
-    def _validate_array(self, array, name, *, shape=True):
+    def _to_data_units(self, value, name, *, allow_nan):
         """
-        Validate the input data, mask, and coverage_mask arrays.
+        Validate a scalar input and return it in the data units.
+
+        The input can be negative or infinite.
+
+        Parameters
+        ----------
+        value : float or `~astropy.units.Quantity`
+            The input value. A `~astropy.units.Quantity` is converted
+            to the units of the input data (or to dimensionless if the
+            data have no units). A float is in the data units.
+
+        name : str
+            The name of the input used in the error messages.
+
+        allow_nan : bool
+            Whether NaN is a valid value.
+
+        Returns
+        -------
+        result : float
+            The value as a plain float in the units of the input data.
+
+        Raises
+        ------
+        TypeError
+            If ``value`` is not a real scalar or a scalar
+            `~astropy.units.Quantity`.
+
+        ValueError
+            If a `~astropy.units.Quantity` has units that cannot be
+            converted to the data units, or if ``value`` is NaN and
+            ``allow_nan`` is `False`.
         """
-        if name in ('mask', 'coverage_mask') and array is np.ma.nomask:
-            array = None
-        if array is not None:
-            array = np.asanyarray(array)
-            if (name in ('mask', 'coverage_mask')
-                    and array.dtype != bool):
-                msg = f'{name} must be a boolean array'
-                raise TypeError(msg)
-            if array.ndim != 2:
-                msg = f'{name} must be a 2D array'
-                raise ValueError(msg)
-            if shape and array.shape != self._data.shape:
-                msg = f'data and {name} must have the same shape'
-                raise ValueError(msg)
-        return array
+        if isinstance(value, u.Quantity):
+            unit = (u.dimensionless_unscaled if self._unit is None
+                    else self._unit)
+            try:
+                plain_value = value.to_value(unit)
+            except u.UnitConversionError as exc:
+                msg = (f'{name} must have units that can be converted to '
+                       f'the data units ({unit!r}), got {value!r}')
+                raise ValueError(msg) from exc
+        else:
+            plain_value = value
+
+        array = np.asarray(plain_value)
+        if array.ndim != 0 or array.dtype.kind not in 'fiu':
+            msg = (f'{name} must be a real number or a scalar Quantity, '
+                   f'got {value!r}')
+            raise TypeError(msg)
+        if not allow_nan and np.isnan(array):
+            msg = f'{name} must not be NaN'
+            raise ValueError(msg)
+        return float(array)
 
     def _apply_units(self, data):
         """
@@ -468,27 +553,15 @@ class Background2D:
 
         return np.logical_or(self._mask, self.coverage_mask)
 
-    def _combine_all_masks(self, mask):
+    def _combine_all_masks(self):
         """
         Combine the input masks (mask and coverage_mask) with the mask
-        of invalid data values.
+        of nonfinite data values.
         """
-        input_mask = self._combine_input_masks()
-
-        msg = ('Input data contains nonfinite (NaN or infinity) values, '
-               'which were automatically masked.')
-
-        if input_mask is None:
-            if np.any(mask):
-                warnings.warn(msg, AstropyUserWarning)
-
-            total_mask = mask
-        else:
-            condition = np.logical_and(np.logical_not(input_mask), mask)
-            if np.any(condition):
-                warnings.warn(msg, AstropyUserWarning)
-
-            total_mask = np.logical_or(input_mask, mask)
+        total_mask = mask_nonfinite(self._data,
+                                    mask=self._combine_input_masks())
+        if total_mask is None:
+            total_mask = np.zeros(self._data.shape, dtype=bool)
 
         if np.all(total_mask):
             msg = 'All input pixels are masked. Cannot compute a background.'
@@ -509,7 +582,9 @@ class Background2D:
 
         Boxes that are completely masked are always excluded.
         """
-        return (1 - (self.exclude_percentile / 100.0)) * self._box_n_pixels
+        # Multiply before dividing so that the threshold is exact when
+        # it is an integer (e.g., (1 - 0.41) * 100 is 59.00000000000001)
+        return self._box_n_pixels * (100.0 - self.exclude_percentile) / 100.0
 
     def _make_box_stats_spec(self):
         """
@@ -733,9 +808,10 @@ class Background2D:
 
         sigma_clip : `~astropy.stats.SigmaClip` or `None`, optional
             The sigma-clipping instance to apply. If `None`, no sigma
-            clipping is performed. `~astropy.stats.SigmaClip` stores
-            internal state on the instance during calls, so each thread
-            must use its own instance.
+            clipping is performed. In astropy versions before 8.1,
+            `~astropy.stats.SigmaClip` stores internal state on the
+            instance during calls, so each thread must use its own
+            instance.
 
         Returns
         -------
@@ -757,13 +833,17 @@ class Background2D:
             The array of box data, where NaN values mark masked pixels.
 
         sigma_clip : `~astropy.stats.SigmaClip` or `None`, optional
-            The sigma-clipping instance to apply to the box data. If
-            `None`, no sigma clipping is performed.
+            The sigma-clipping instance to apply to the box data on the
+            generic path. If `None`, no sigma clipping is performed on
+            that path. The fused kernel path ignores this argument and
+            uses the clipping parameters of the ``sigma_clip`` input
+            given at initialization.
 
-        axis : int, tuple of int, or `None`, optional
-            The axis or axes along which to compute the statistics. If
-            `None`, the entire array is treated as a single box and
-            scalar values are returned.
+        axis : int or `None`, optional
+            The axis along which to compute the statistics. It must be
+            the last axis (``-1``) on the fused kernel path. If `None`,
+            the entire array is treated as a single box and scalar
+            values are returned.
 
         Returns
         -------
@@ -843,8 +923,10 @@ class Background2D:
                 data, axis=-1, sigma_clip=self.sigma_clip)
 
         def worker(chunk):
-            # SigmaClip stores internal state on the instance during
-            # calls, so each thread needs its own copy
+            # In astropy versions before 8.1, SigmaClip stores internal
+            # state on the instance during calls, so each thread needs
+            # its own copy. The copy can be removed when astropy >= 8.1
+            # is required.
             sigma_clip = (None if self.sigma_clip is None
                           else copy.copy(self.sigma_clip))
             return self._compute_box_statistics(chunk, axis=-1,
@@ -859,16 +941,10 @@ class Background2D:
         n_good = np.vstack([result[2] for result in results])
         return bkg, bkgrms, n_good
 
-    def _calculate_stats(self, nonfinite_mask):
+    def _calculate_stats(self):
         """
         Calculate the background and background RMS statistics in each
         box.
-
-        Parameters
-        ----------
-        nonfinite_mask : 2D bool `~numpy.ndarray`
-            A mask of the nonfinite (NaN or infinity) values in the
-            input data.
 
         Returns
         -------
@@ -887,7 +963,7 @@ class Background2D:
 
         # Automatically mask nonfinite values that aren't already
         # masked and combine all masks
-        mask = self._combine_all_masks(nonfinite_mask)
+        mask = self._combine_all_masks()
 
         self._box_n_pixels = np.prod(self.box_size)
         n_boxes = self._data.shape // self.box_size
@@ -1081,7 +1157,7 @@ class Background2D:
         result : 2D `~numpy.ndarray`
             The filtered 2D array of mesh values.
         """
-        above_threshold = bkg_grid > self.filter_threshold
+        above_threshold = bkg_grid > self._filter_threshold
         if not np.any(above_threshold):
             return data
 
@@ -1115,8 +1191,8 @@ class Background2D:
         if tuple(self.filter_size) == (1, 1):
             return data
 
-        if (self.filter_threshold is None
-                or self.filter_threshold < self._min_bkg_stats):
+        if (self._filter_threshold is None
+                or self._filter_threshold < self._min_bkg_stats):
             # Filter the entire array
             filtdata = generic_filter(data, nanmedian, size=self.filter_size,
                                       mode='constant', cval=np.nan)
@@ -1128,9 +1204,9 @@ class Background2D:
 
     def _calculate_mesh_yxcen(self):
         """
-        Calculate the y and x positions of the centers of the low-
-        resolution background and background RMS meshes with respect to
-        the input data array.
+        Calculate the y and x positions of the centers of the included
+        (not excluded) low-resolution mesh boxes with respect to the
+        input data array.
 
         This is used by the IDW interpolator to expand the low-
         resolution mesh to the full-size image. It is also used to plot
@@ -1145,7 +1221,7 @@ class Background2D:
         """
         The low-resolution background image.
 
-        This image is equivalent to the low-resolution "MINIBACK"
+        This image is equivalent to the low-resolution "MINIBACKGROUND"
         background map check image in SourceExtractor.
         """
         return self._background_mesh
@@ -1161,7 +1237,8 @@ class Background2D:
         return self._background_rms_mesh
 
     @property
-    @deprecated(since='3.0', alternative='n_pixels_mesh', until='4.0')
+    @deprecated(since='3.0', alternative='n_pixels_mesh', until='4.0',
+                obj_type='attribute')
     def npixels_mesh(self):
         """
         A 2D array of the number of pixels used to compute the
@@ -1178,7 +1255,8 @@ class Background2D:
         return self._n_good
 
     @property
-    @deprecated(since='3.0', alternative='n_pixels_map', until='4.0')
+    @deprecated(since='3.0', alternative='n_pixels_map', until='4.0',
+                obj_type='attribute')
     def npixels_map(self):
         """
         A 2D map of the number of pixels used to compute the statistics
@@ -1234,8 +1312,8 @@ class Background2D:
         """
         The median value of the low-resolution background RMS map.
 
-        This is equivalent to the value SourceExtractor prints to stdout
-        (i.e., "(M+D) RMS: <value>").
+        This is equivalent to the "RMS" value SourceExtractor prints to
+        stdout (i.e., "(M+D) Background: <value> RMS: <value>").
 
         .. note::
 
@@ -1257,7 +1335,8 @@ class Background2D:
         data = self.interpolator(data, **self._interp_kwargs)
 
         if self.coverage_mask is not None:
-            data[self.coverage_mask] = self.fill_value
+            data[self.coverage_mask] = self._to_data_units(
+                self.fill_value, 'fill_value', allow_nan=True)
 
         return self._apply_units(data)
 
@@ -1331,10 +1410,11 @@ class Background2D:
             `matplotlib.patches.Patch`, which is used to draw the box
             outlines. Used only if ``outlines`` is True.
         """
-        import matplotlib.pyplot as plt
-
         kwargs['color'] = color
         if ax is None:
+            # matplotlib is an optional dependency
+            import matplotlib.pyplot as plt
+
             ax = plt.gca()
 
         mesh_xycen = np.flipud(self._calculate_mesh_yxcen())

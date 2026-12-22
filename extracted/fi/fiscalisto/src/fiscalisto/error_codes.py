@@ -201,7 +201,7 @@ class ErrorCode:
     """La exportación aún se genera (status processing) o falló (failed). Consulte GET /v1/exports/{id}; si falló, pídala otra vez."""
 
     FEATURE_NOT_IN_PLAN: Final = "feature_not_in_plan"
-    """En producción, inventario avanzado, portal de proveedores, pedidos de venta y comprobación de gastos siguen el plan de la empresa, como en la app: vienen con Operaciones (se agrega a cualquier plan de pago; incluida en Corporativo). La contabilidad (/v1/accounting/…, salvo DIOT, cross_checks, vat_refund y fixed_assets) viene con Contabilidad (se agrega a Independiente, Emprendedor o Negocio; incluida en Despacho y Corporativo): sin ella, cambiar los libros responde este error, y leerlos solo funciona hasta el último mes en que la tuvo. Los módulos de RH (asistencia, portal del empleado, organigrama, REPSE, reclutamiento, capacitación, desempeño y clima) y conectar el IDSE con un RFC de su empresa vienen con Nómina (se agrega a cualquier plan de pago a precio fijo; incluida en Corporativo). Los emisores que crea la API pagan su nómina por timbre, sin límite de empleados; los RFC de su empresa siguen su plan. Se agregan en Ajustes › Plan y pagos, y en el plan Gratis no hay módulos. En modo de pruebas están todos. Vea [Precios](/docs/api/precios)."""
+    """En producción, inventario avanzado, portal de proveedores, pedidos de venta y comprobación de gastos siguen el plan de la empresa, como en la app: vienen con Operaciones (se agrega a cualquier plan de pago; incluida en Corporativo). La contabilidad (/v1/accounting/…, salvo DIOT, cross_checks, vat_refund y fixed_assets) viene con Contabilidad (se agrega a Independiente, Emprendedor o Negocio; incluida en Despacho y Corporativo): sin ella, cambiar los libros responde este error, y leerlos solo funciona hasta el último mes en que la tuvo. Los módulos de RH (asistencia, portal del empleado, organigrama, REPSE, reclutamiento, capacitación, desempeño y clima) y conectar el IDSE con un RFC de su empresa vienen con Nómina (se agrega a cualquier plan de pago a precio fijo; incluida en Corporativo). Un turno nuevo de Punto de venta pide un plan de pago y que su sucursal quepa en las que cubre Punto de venta (3, o 10 en Corporativo, más las adicionales). Los emisores que crea la API pagan su nómina por timbre, sin límite de empleados; los RFC de su empresa siguen su plan. Se agregan en Ajustes › Plan y pagos, y en el plan Gratis no hay módulos. En modo de pruebas están todos. Vea [Precios](/docs/api/precios)."""
 
     FINDING_RESOLVED: Final = "finding_resolved"
     """El hallazgo ya no aplica: lo que lo causó cambió (status resolved). No hay nada que revisar."""
@@ -361,6 +361,9 @@ class ErrorCode:
 
     MOVEMENT_INVALID: Final = "movement_invalid"
     """El movimiento tiene datos faltantes o inválidos que el IMSS rechazaría (NSS, CURP, salario o fecha). Corríjalo antes de enviarlo."""
+
+    MOVEMENT_LATE: Final = "movement_late"
+    """El movimiento tiene más de 7 días naturales y el IDSE suele no recibirlo en línea: preséntelo en la ventanilla de su subdelegación del IMSS, o mande allow_late: true para intentarlo de todas formas. No se envió ni se cobró nada."""
 
     NUMBERING_INVALID: Final = "numbering_invalid"
     """La serie o el folio no se pueden: la serie no cumple el patrón del SAT, el folio no es mayor que el último emitido en la serie, o la serie ya es la predeterminada de otro tipo. message dice cuál."""
@@ -724,6 +727,7 @@ ErrorCodeValue = Literal[
     "movement_already_reported",
     "movement_already_submitted",
     "movement_invalid",
+    "movement_late",
     "numbering_invalid",
     "online_payment_invalid",
     "org_chart_invalid",

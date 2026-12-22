@@ -455,6 +455,26 @@ class TestDataJob(TestJob):
         for line in file.getvalue().split():
             self.assertRegex(line, r"""^\[[23],("http[^"]+",)?\{.+\}\]$""")
 
+    def test_jsonl_exception(self):
+        config.set(("output",), "jsonl", True)
+
+        extr = TestExtractorException.from_url("test:exception")
+        file = io.StringIO()
+        tjob = self.jobclass(extr, file=file)
+        tjob.run()
+
+        self.assertEqual(
+            tjob.data[0],
+            (-1, {
+                "error"  : "ZeroDivisionError",
+                "message": "division by zero",
+            })
+        )
+        self.assertEqual(
+            file.getvalue(),
+            '[-1,{"error":"ZeroDivisionError",'
+            '"message":"division by zero"}]\n')
+
     def test_opt_init(self):
         config.setg("init", True)
 

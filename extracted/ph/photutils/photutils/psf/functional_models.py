@@ -12,6 +12,8 @@ from astropy.modeling.utils import ellipse_extent
 from astropy.units import UnitsError
 from scipy.special import erf, j0, j1, jn_zeros, ndtr, owens_t
 
+from photutils.utils._validation import validate_int, validate_number
+
 __all__ = [
     'AiryDiskPRF',
     'AiryDiskPSF',
@@ -560,11 +562,7 @@ def _validate_n_nodes(n_nodes):
     """
     Validate the number of quadrature nodes along each axis of a pixel.
     """
-    if (isinstance(n_nodes, bool)
-            or not isinstance(n_nodes, (int, np.integer)) or n_nodes < 1):
-        msg = 'n_nodes must be a positive integer'
-        raise ValueError(msg)
-    return int(n_nodes)
+    return validate_int(n_nodes, 'n_nodes')
 
 
 class _PixelQuadratureMixin:
@@ -769,6 +767,7 @@ class GaussianPSF(Fittable2DModel):
                  theta=theta.default, bbox_factor=5.5, **kwargs):
         super().__init__(flux=flux, x_0=x_0, y_0=y_0, x_fwhm=x_fwhm,
                          y_fwhm=y_fwhm, theta=theta, **kwargs)
+        validate_number(bbox_factor, 'bbox_factor')
         self.bbox_factor = bbox_factor
 
     @property
@@ -1161,6 +1160,7 @@ class CircularGaussianPSF(Fittable2DModel):
     def __init__(self, *, flux=flux.default, x_0=x_0.default, y_0=y_0.default,
                  fwhm=fwhm.default, bbox_factor=5.5, **kwargs):
         super().__init__(flux=flux, x_0=x_0, y_0=y_0, fwhm=fwhm, **kwargs)
+        validate_number(bbox_factor, 'bbox_factor')
         self.bbox_factor = bbox_factor
 
     @property
@@ -1527,6 +1527,7 @@ class GaussianPRF(Fittable2DModel):
                  theta=theta.default, bbox_factor=5.5, **kwargs):
         super().__init__(flux=flux, x_0=x_0, y_0=y_0, x_fwhm=x_fwhm,
                          y_fwhm=y_fwhm, theta=theta, **kwargs)
+        validate_number(bbox_factor, 'bbox_factor')
         self.bbox_factor = bbox_factor
 
     @property
@@ -1902,6 +1903,7 @@ class CircularGaussianPRF(Fittable2DModel):
     def __init__(self, *, flux=flux.default, x_0=x_0.default, y_0=y_0.default,
                  fwhm=fwhm.default, bbox_factor=5.5, **kwargs):
         super().__init__(flux=flux, x_0=x_0, y_0=y_0, fwhm=fwhm, **kwargs)
+        validate_number(bbox_factor, 'bbox_factor')
         self.bbox_factor = bbox_factor
 
     @property
@@ -1998,15 +2000,25 @@ class CircularGaussianPRF(Fittable2DModel):
         y0 = y - y_0
         sigma = fwhm * _GAUSSIAN_FWHM_TO_SIGMA
 
-        dpix = 0.5
-        if isinstance(x0, u.Quantity):
-            dpix <<= x0.unit
+        if has_units := isinstance(x0, u.Quantity):
+            # A pixel has a size of one in the units of the positions.
+            # Plain arrays are passed to erf because scipy.special
+            # functions do not reliably accept Quantity inputs.
+            sigma = sigma.to_value(x0.unit)
+            y0 = y0.to_value(x0.unit)
+            x0 = x0.value
 
-        return (flux / 4.0
-                * ((erf((x0 + dpix) / (np.sqrt(2) * sigma))
-                    - erf((x0 - dpix) / (np.sqrt(2) * sigma)))
-                   * (erf((y0 + dpix) / (np.sqrt(2) * sigma))
-                      - erf((y0 - dpix) / (np.sqrt(2) * sigma)))))
+        dpix = 0.5
+        fraction = 0.25 * ((erf((x0 + dpix) / (np.sqrt(2) * sigma))
+                            - erf((x0 - dpix) / (np.sqrt(2) * sigma)))
+                           * (erf((y0 + dpix) / (np.sqrt(2) * sigma))
+                              - erf((y0 - dpix) / (np.sqrt(2) * sigma))))
+
+        if has_units:
+            # Inputs with units give an output with units
+            fraction <<= u.dimensionless_unscaled
+
+        return flux * fraction
 
     @staticmethod
     def fit_deriv(x, y, flux, x_0, y_0, fwhm):
@@ -2197,6 +2209,7 @@ class CircularGaussianSigmaPRF(Fittable2DModel):
     def __init__(self, *, flux=flux.default, x_0=x_0.default, y_0=y_0.default,
                  sigma=sigma.default, bbox_factor=5.5, **kwargs):
         super().__init__(sigma=sigma, x_0=x_0, y_0=y_0, flux=flux, **kwargs)
+        validate_number(bbox_factor, 'bbox_factor')
         self.bbox_factor = bbox_factor
 
     @property
@@ -2292,15 +2305,25 @@ class CircularGaussianSigmaPRF(Fittable2DModel):
         x0 = x - x_0
         y0 = y - y_0
 
-        dpix = 0.5
-        if isinstance(x0, u.Quantity):
-            dpix <<= x0.unit
+        if has_units := isinstance(x0, u.Quantity):
+            # A pixel has a size of one in the units of the positions.
+            # Plain arrays are passed to erf because scipy.special
+            # functions do not reliably accept Quantity inputs.
+            sigma = sigma.to_value(x0.unit)
+            y0 = y0.to_value(x0.unit)
+            x0 = x0.value
 
-        return (flux / 4.0
-                * ((erf((x0 + dpix) / (np.sqrt(2) * sigma))
-                    - erf((x0 - dpix) / (np.sqrt(2) * sigma)))
-                   * (erf((y0 + dpix) / (np.sqrt(2) * sigma))
-                      - erf((y0 - dpix) / (np.sqrt(2) * sigma)))))
+        dpix = 0.5
+        fraction = 0.25 * ((erf((x0 + dpix) / (np.sqrt(2) * sigma))
+                            - erf((x0 - dpix) / (np.sqrt(2) * sigma)))
+                           * (erf((y0 + dpix) / (np.sqrt(2) * sigma))
+                              - erf((y0 - dpix) / (np.sqrt(2) * sigma))))
+
+        if has_units:
+            # Inputs with units give an output with units
+            fraction <<= u.dimensionless_unscaled
+
+        return flux * fraction
 
     @staticmethod
     def fit_deriv(x, y, flux, x_0, y_0, sigma):
@@ -2500,6 +2523,7 @@ class MoffatPSF(Fittable2DModel):
                  **kwargs):
         super().__init__(flux=flux, x_0=x_0, y_0=y_0, alpha=alpha, beta=beta,
                          **kwargs)
+        validate_number(bbox_factor, 'bbox_factor')
         self.bbox_factor = bbox_factor
 
     @property
@@ -3039,6 +3063,7 @@ class AiryDiskPSF(Fittable2DModel):
     def __init__(self, *, flux=flux.default, x_0=x_0.default, y_0=y_0.default,
                  radius=radius.default, bbox_factor=10.0, **kwargs):
         super().__init__(flux=flux, x_0=x_0, y_0=y_0, radius=radius, **kwargs)
+        validate_number(bbox_factor, 'bbox_factor')
         self.bbox_factor = bbox_factor
 
     @property

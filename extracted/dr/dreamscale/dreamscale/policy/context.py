@@ -284,17 +284,15 @@ class TickHistory:
     it). A request at tick ``s`` carries, oldest first, the latest observation taken at or
     before ``s - offset`` for each offset ``s`` has reached; offsets not yet reached are
     left out (the server fills their slots with black, as Hy-VLA was trained), so a
-    camera's strip holds 1-6 frames. With ``start`` (Long-WAM) they are the episode's first
-    observation instead, sent once and repeated by the server, as upstream's window repeats
-    its first frame. Only an episode start (``clear``) resets it: a new instruction keeps the
-    frames before it.
+    camera's strip holds 1-6 frames. Only an episode start (``clear``) resets it: a new
+    instruction keeps the frames before it.
     """
 
     sparse = True
     sends_ahead = False
     state_steps = 0
 
-    def __init__(self, offsets: tuple[int, ...], *, start: bool = False):
+    def __init__(self, offsets: tuple[int, ...]):
         offsets = tuple(offsets)
         if (
             not offsets
@@ -304,9 +302,7 @@ class TickHistory:
             raise ValueError("a tick history needs distinct offsets of 1-64 ticks, oldest first")
         self.offsets = offsets
         self.frames = len(offsets) + 1
-        self.start = start
         self._observed: deque[tuple[int, Any]] = deque()
-        self._first: Any | None = None  # the episode's tick-0 observation (``start``)
         self._tick = 0
         self.padded_ticks = 0
 
@@ -327,8 +323,6 @@ class TickHistory:
         if self._observed and self._observed[-1][0] == self._tick:
             self._observed.pop()  # the latest observation of a tick stands for it
         self._observed.append((self._tick, observation))
-        if self._tick == 0:
-            self._first = observation
         # Keep the newest observation at or before the oldest tick a request can still need.
         oldest = self._tick - self.offsets[0]
         while len(self._observed) > 1 and self._observed[1][0] <= oldest:
@@ -344,15 +338,10 @@ class TickHistory:
                         None)
             if seen is not None:
                 older.append(seen)
-        first = self._first
-        if (self.start and first is not None and self._tick < self.offsets[0]
-                and (older[0] if older else observation) is not first):
-            older.insert(0, first)
         return ContextObservation(observation, tuple(older)) if older else observation
 
     def clear(self) -> None:
         self._observed.clear()
-        self._first = None
         self._tick = 0
 
     def hold(self, start: float, end: float) -> None:
@@ -360,76 +349,6 @@ class TickHistory:
 
     def begin_motion(self, at: float | None = None) -> None:
         """Ticks count executed actions from the episode's start, whenever motion begins."""
-
-
-class EpisodeHistory:
-    """The episode's first observation and the one ``recent_offset`` executed actions before
-    each request (a contract with ``history_anchor``; InternW0-Δ's first).
-
-    Ticks are the robot's executed actions, upstream's logical step: a wait for a chunk
-    doesn't advance them. Each observation is stamped with the tick it was taken at; a
-    request at tick ``s`` carries the anchor and, from tick ``recent_offset`` on, the latest
-    observation taken at or before ``s - recent_offset``. Upstream's deploy pipeline reads
-    the same frame: its memory repeats the last observed frame over ticks it didn't observe.
-    The run loop observes every tick before a request, so the frame is exact there.
-    """
-
-    frames = 3
-    sparse = True
-    sends_ahead = False
-
-    def __init__(self, recent_offset: int):
-        if type(recent_offset) is not int or not 1 <= recent_offset <= 64:
-            raise ValueError("an episode history needs a tick offset of 1-64")
-        self.recent_offset = recent_offset
-        self._observed: deque[tuple[int, Any]] = deque()
-        self._anchor: Any | None = None
-        self._tick = 0
-
-    @property
-    def observe_steps(self) -> range:
-        """Ticks ahead of a request on which the run loop keeps an observation."""
-        return range(1, self.recent_offset + 1)
-
-    def executed(self) -> None:
-        """The robot executed one action of a chunk (a held tick doesn't count)."""
-        self._tick += 1
-
-    def push(self, observation: Any, at: float | None = None, key: int | None = None) -> None:
-        if self._anchor is None:
-            self._anchor = observation
-        if self._observed and self._observed[-1][0] == self._tick:
-            self._observed.pop()  # the latest observation of a tick stands for it
-        self._observed.append((self._tick, observation))
-        # Keep the newest observation at or before the oldest tick a request can still need.
-        oldest = self._tick - self.recent_offset
-        while len(self._observed) > 1 and self._observed[1][0] <= oldest:
-            self._observed.popleft()
-
-    def window(self, observation: Any, at: float | None = None) -> Any:
-        if self._anchor is None:
-            # The episode's first request: these frames are its anchor.
-            self._anchor = observation
-            return observation
-        older = [self._anchor]
-        if self._tick >= self.recent_offset:
-            target = self._tick - self.recent_offset
-            older.append(next(
-                (seen for tick, seen in reversed(self._observed) if tick <= target),
-                self._anchor,
-            ))
-        return ContextObservation(observation, tuple(older))
-
-    def clear(self) -> None:
-        self._observed.clear()
-        self._anchor = None
-        self._tick = 0
-
-    def hold(self, start: float, end: float) -> None:
-        """A wait for a chunk advances no tick."""
-
-    def begin_motion(self, at: float | None = None) -> None:
-        """The anchor is the episode's first frame, whenever motion begins."""
 
 
 class EpisodeObservation:
@@ -627,9 +546,8 @@ def window_from_ticks(history: Any, observation: Any, past: Any) -> tuple[Any, i
     ticks = list(past or ())[-need:]
     if isinstance(history, TickHistory):
         # One past observation per executed tick: the observation is tick len(ticks) of a
-        # fresh episode, so offsets past its start are left out (black on the server) or,
-        # with ``start``, its first tick sent once.
-        episode = TickHistory(history.offsets, start=history.start)
+        # fresh episode, so offsets past its start are left out (filled by the server).
+        episode = TickHistory(history.offsets)
         for tick in ticks:
             episode.push(tick)
             episode.executed()

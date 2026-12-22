@@ -61,7 +61,12 @@ from cayu.knowledge.records import (
     KnowledgeRevisionRef,
     KnowledgeStatus,
 )
-from cayu.knowledge.usage import KnowledgeShown, KnowledgeShownAs, knowledge_lookup_payload
+from cayu.knowledge.usage import (
+    KnowledgeShown,
+    KnowledgeShownAs,
+    knowledge_lookup_payload,
+    knowledge_store_identity,
+)
 from cayu.memory.base import (
     AutomaticRecallContribution,
     AutomaticRecallDiagnostics,
@@ -615,16 +620,18 @@ class AutomaticRecallContextPolicy(RuntimeManagedContextPolicy):
             self.check_knowledge
             and checks is not None
             and bool(checks.checks.checks)
-            and request.knowledge_store is not None
+            and request.reported_knowledge_store() is not None
         )
-        marking = self.mark_unrecheckable and request.knowledge_store is not None
+        marking = self.mark_unrecheckable and request.reported_knowledge_store() is not None
         # Withholding while a person is asked never depends on showing flags or checking.
         asking = checks is not None and checks.checks.ask_wait is not None
         if not self.show_knowledge_flags and not checking and not marking and not asking:
             return NO_KNOWLEDGE_USE_NOTES
         refs = [ref for item in items if (ref := _recalled_knowledge_ref(item)) is not None]
         reader = (
-            scoped_knowledge_reader(request.knowledge_store, _knowledge_access_scope(request))
+            scoped_knowledge_reader(
+                request.reported_knowledge_store(), _knowledge_access_scope(request)
+            )
             if checking or marking
             else None
         )
@@ -1056,7 +1063,15 @@ class AutomaticRecallContextPolicy(RuntimeManagedContextPolicy):
                     ContextRecallTelemetry(
                         event_type=EventType.KNOWLEDGE_LOOKUP,
                         payload=knowledge_lookup_payload(
-                            self.sources.knowledge_namespace, (), None, admitted_shown
+                            self.sources.knowledge_namespace,
+                            (),
+                            None,
+                            admitted_shown,
+                            # None when the store can't give it now: the admission
+                            # stands, and its lookup names no store.
+                            store_id=await knowledge_store_identity(
+                                request.reported_knowledge_store()
+                            ),
                         ),
                     )
                 )
@@ -1395,7 +1410,7 @@ class AutomaticRecallContextPolicy(RuntimeManagedContextPolicy):
             raise RuntimeError("Memory-delta evaluation lost its runtime identity.")
         if delta_state["last_evaluated_model_step_id"] == request.model_step_id:
             return state, None
-        store = request.knowledge_store
+        store = request.reported_knowledge_store()
         if not isinstance(store, KnowledgeStore):
             raise RuntimeError("Memory deltas require an available KnowledgeStore.")
         scope = _knowledge_access_scope(request)
@@ -2489,7 +2504,7 @@ class AutomaticRecallContextPolicy(RuntimeManagedContextPolicy):
     ) -> tuple[int, int] | None:
         if self.delta_policy is None:
             return None
-        store = request.knowledge_store
+        store = request.reported_knowledge_store()
         if not isinstance(store, KnowledgeStore):
             raise RuntimeError("Memory deltas require an available KnowledgeStore.")
         scope = _knowledge_access_scope(request)
@@ -2525,7 +2540,7 @@ class AutomaticRecallContextPolicy(RuntimeManagedContextPolicy):
         frontier: tuple[int, int],
         revision_refs: tuple[KnowledgeRevisionRef, ...],
     ) -> tuple[RecallSource, ...]:
-        store = request.knowledge_store
+        store = request.reported_knowledge_store()
         if not isinstance(store, KnowledgeStore):
             raise RuntimeError("Memory deltas require an available KnowledgeStore.")
         return (
@@ -2562,11 +2577,11 @@ class AutomaticRecallContextPolicy(RuntimeManagedContextPolicy):
     ) -> tuple[RecallSource, ...]:
         sources: list[RecallSource] = []
         if self.sources.include_knowledge:
-            if isinstance(request.knowledge_store, KnowledgeStore):
+            if isinstance(request.reported_knowledge_store(), KnowledgeStore):
                 if revision_refs is not None:
                     sources.append(
                         KnowledgeRevisionRecallSource(
-                            request.knowledge_store,
+                            request.reported_knowledge_store(),
                             revision_refs,
                             knowledge_sequence=(None if frontier is None else frontier[0]),
                             index_readiness_sequence=(None if frontier is None else frontier[1]),
@@ -2580,7 +2595,7 @@ class AutomaticRecallContextPolicy(RuntimeManagedContextPolicy):
                 elif frontier is not None:
                     sources.append(
                         KnowledgeFrontierRecallSource(
-                            request.knowledge_store,
+                            request.reported_knowledge_store(),
                             knowledge_sequence=frontier[0],
                             index_readiness_sequence=frontier[1],
                             required=self.sources.knowledge_required,
@@ -2593,7 +2608,7 @@ class AutomaticRecallContextPolicy(RuntimeManagedContextPolicy):
                 else:
                     sources.append(
                         KnowledgeRecallSource(
-                            request.knowledge_store,
+                            request.reported_knowledge_store(),
                             required=self.sources.knowledge_required,
                             candidate_limit=self.sources.knowledge_candidate_limit,
                             max_bytes=self.sources.knowledge_max_bytes,
@@ -2867,7 +2882,7 @@ def _context_policy_contains_automatic_recall(
 def _knowledge_access_scope(request: ContextRequest) -> Any:
     if request.knowledge_access_scope is not None:
         return request.knowledge_access_scope
-    bound_scope = getattr(request.knowledge_store, "bound_access_scope", None)
+    bound_scope = getattr(request.reported_knowledge_store(), "bound_access_scope", None)
     return bound_scope() if callable(bound_scope) else None
 
 
@@ -4497,7 +4512,7 @@ async def _still_eligible_placements(
             )
         )
     )
-    knowledge = request.knowledge_store
+    knowledge = request.reported_knowledge_store()
     scope = _knowledge_access_scope(request)
     entries: dict[str, Any] = {}
     if entry_ids and knowledge is not None:

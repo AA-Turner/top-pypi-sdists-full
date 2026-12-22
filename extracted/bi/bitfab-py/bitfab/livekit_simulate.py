@@ -263,6 +263,24 @@ def _label(prefix: str, lines: Sequence[tuple[str, str]], role: str) -> str:
 
 
 def recorded_call_scenario(output: Any) -> dict[str, Any] | None:
+    """The LiveKit scenario a replay runs for a real call, written from its recorded output.
+
+    The simulated person plays the caller, or with ``callDirection``
+    ``"outbound"`` the party the agent phoned, with the same facts and goals
+    as in the call's ``transcript`` (``Agent:`` and ``You:`` lines, cut after
+    8,000 characters). Use it to see, or adapt, what ``simulate_call()`` and
+    ``replay_calls()`` will run for a recorded or imported call.
+
+    Args:
+        output: A whole call's recorded output, with ``transcript`` (lines of
+            ``role`` ``"agent"`` or ``"user"`` and ``text``) and optionally
+            ``callDirection``.
+
+    Returns:
+        The scenario's ``label``, ``instructions``, and
+        ``agent_expectations``, or ``None`` when the other party never spoke,
+        since there is then nothing to play.
+    """
     lines = _transcript_lines(output)
     if not any(role == "user" for role, _ in lines):
         return None

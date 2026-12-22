@@ -4,7 +4,6 @@ Base aperture classes.
 """
 
 import abc
-import inspect
 import re
 import textwrap
 import warnings
@@ -36,6 +35,12 @@ from photutils.aperture.mask import ApertureMask
 from photutils.utils._deprecation import (deprecated,
                                           deprecated_positional_kwargs)
 from photutils.utils._flags import define_flag_docstring
+from photutils.utils._misc import (deepcopy_instance,
+                                   get_cached_property_names,
+                                   split_masked_array)
+from photutils.utils._repr import (Placeholder, format_value, get_param_value,
+                                   make_str)
+from photutils.utils._validation import validate_array, validate_origin
 
 __all__ = ['Aperture', 'PixelAperture', 'SkyAperture']
 
@@ -53,6 +58,7 @@ _METHOD_BULLETS = """\
 * ``'exact'`` (default):
   Calculates the exact geometric overlap area. Weights are
   continuous in the range [0, 1].
+
 * ``'center'``:
   Binary weighting based on the pixel center. Weights are
   either 0 or 1. A pixel is included only if its center lies
@@ -60,6 +66,7 @@ _METHOD_BULLETS = """\
   on the outer aperture boundary are excluded (weight 0). For
   an annulus, pixel centers lying exactly on the inner boundary
   are included (weight 1).
+
 * ``'subpixel'``:
   Approximates the overlap by averaging binary samples on a
   subgrid. The number of samples is set by the ``subpixels``
@@ -115,18 +122,22 @@ mask_method : {'none', 'mask', 'source_only', 'background_only', \
     * ``'none'`` (default):
       The ``segmentation_image`` is ignored and all pixels within the
       aperture are included.
+
     * ``'mask'``:
       Pixels belonging to neighboring sources (i.e., labeled but not
       the target source) are excluded.
+
     * ``'source_only'``:
       Only pixels belonging to the target source are included. Both
       neighboring sources and background pixels are excluded.
+
     * ``'background_only'``:
       Only background pixels are included. Pixels belonging to any
       source are excluded, including the source at the aperture
       position (if any). This method is intended for estimating the
       local background, e.g., within an annulus aperture. The
       ``labels`` keyword is not used.
+
     * ``'correct'``:
       Pixels belonging to neighboring sources are replaced by the
       values of the pixels mirrored across the aperture center. If a
@@ -190,15 +201,20 @@ def _update_method_subpixels_docstring(obj):
 
     * ``<method_subpixels_descriptions>`` : the full ``method`` and
       ``subpixels`` parameter descriptions.
+
     * ``<method_bullets>`` : only the ``'exact'``, ``'center'``, and
       ``'subpixel'`` bullet list, e.g., for a parameter that uses a
       custom name and introduction.
+
     * ``<subpixels_description>`` : only the ``subpixels`` parameter
       description.
+
     * ``<segmentation_descriptions>`` : the ``segmentation_image``,
       ``labels``, and ``mask_method`` parameter descriptions.
+
     * ``<flag_descriptions>`` : the bullet list of aperture quality
       flags.
+
     * ``<compute_overlap_docs>`` : the Parameters and Returns sections
       of the ``_compute_overlap`` method.
 
@@ -222,40 +238,6 @@ def _update_method_subpixels_docstring(obj):
 
     obj.__doc__ = _DOC_PLACEHOLDER_RE.sub(replace, docstring)
     return obj
-
-
-def _validate_mask(mask, shape):
-    """
-    Validate that ``mask`` is a boolean array with the given shape.
-
-    Parameters
-    ----------
-    mask : array_like (bool) or `None`
-        The input mask.
-
-    shape : tuple of int
-        The required mask shape (i.e., the data shape).
-
-    Returns
-    -------
-    mask : `~numpy.ndarray` (bool) or `None`
-        The validated mask as a boolean array, or `None` if ``mask`` is
-        `None`.
-    """
-    if mask is None:
-        return None
-
-    # asarray demotes ndarray subclasses (e.g., a boolean MaskedArray)
-    # to a plain array of the underlying data, which the batch and
-    # mask-based code paths handle identically.
-    mask = np.asarray(mask)
-    if mask.dtype != bool:
-        msg = 'mask must be a boolean array'
-        raise TypeError(msg)
-    if mask.shape != shape:
-        msg = 'mask and data must have the same shape'
-        raise ValueError(msg)
-    return mask
 
 
 def _enable_batch_photometry(cls):
@@ -349,39 +331,42 @@ class Aperture(metaclass=abc.ABCMeta):
         for i in range(len(self)):
             yield self.__getitem__(i)
 
-    def _positions_str(self, *, prefix=None):
-        if isinstance(self, PixelAperture):
-            return np.array2string(self.positions, separator=', ',
-                                   prefix=prefix)
+    def _format_param(self, param, *, prefix):
+        """
+        Format a parameter value for the repr or str.
 
-        if isinstance(self, SkyAperture):
-            return repr(self.positions)
+        A NumPy array (e.g., the pixel positions or the polygon vertex
+        offsets) is shown in full, with its rows aligned after
+        ``prefix``, the text that precedes it on its line. Other values
+        are formatted with `format_value`.
+        """
+        value = get_param_value(self, param)
+        if not isinstance(value, np.ndarray) or value.ndim == 0:
+            return format_value(value)
 
-        msg = 'Aperture must be a subclass of PixelAperture or SkyAperture'
-        raise TypeError(msg)
+        unit = ''
+        if isinstance(value, u.Quantity):
+            unit = f' {value.unit}'
+            value = value.value
+        return np.array2string(value, separator=', ', prefix=prefix) + unit
 
     def __repr__(self):
-        prefix = f'{self.__class__.__name__}'
-        cls_info = []
-        for param in self._params:
-            if param == 'positions':
-                cls_info.append(self._positions_str(prefix=prefix))
-            else:
-                cls_info.append(f'{param}={getattr(self, param)}')
-        cls_info = ', '.join(cls_info)
-        return f'<{prefix}({cls_info})>'
+        # The positions are the first positional argument of every
+        # aperture class.
+        text = f'{self.__class__.__name__}('
+        for i, param in enumerate(self._params):
+            if i > 0:
+                text += ', '
+            if param != 'positions':
+                text += f'{param}='
+            prefix = text.rsplit('\n', maxsplit=1)[-1]
+            text += self._format_param(param, prefix=prefix)
+        return f'{text})'
 
     def __str__(self):
-        cls_info = [('Aperture', self.__class__.__name__)]
-        for param in self._params:
-            if param == 'positions':
-                prefix = 'positions'
-                cls_info.append((prefix,
-                                 self._positions_str(prefix=prefix + ': ')))
-            else:
-                cls_info.append((param, getattr(self, param)))
-        fmt = [f'{key}: {val}' for key, val in cls_info]
-        return '\n'.join(fmt)
+        overrides = {param: Placeholder(self._format_param(
+            param, prefix=f'{param}: ')) for param in self._params}
+        return make_str(self, self._params, overrides=overrides)
 
     def __eq__(self, other):
         """
@@ -421,25 +406,12 @@ class Aperture(metaclass=abc.ABCMeta):
 
         return True
 
-    @property
-    def _cached_properties(self):
-        """
-        A list of all class cached properties (even in superclasses).
-
-        The result depends only on the class, so it is computed once
-        per class and cached (it is looked up on every aperture
-        parameter reassignment).
-        """
-        cls = self.__class__
-        cached = cls.__dict__.get('_cached_properties_cache')
-        if cached is None:
-            def is_cached_property(obj):
-                return isinstance(obj, cached_property)
-
-            cached = [i[0] for i in inspect.getmembers(
-                cls, predicate=is_cached_property)]
-            cls._cached_properties_cache = cached
-        return cached
+    def __init_subclass__(cls, **kwargs):
+        super().__init_subclass__(**kwargs)
+        # The cached-property names are found once, when the class is
+        # created, so the class is never modified while other threads
+        # may read it
+        cls._cached_properties = get_cached_property_names(cls)
 
     def copy(self):
         """
@@ -454,6 +426,10 @@ class Aperture(metaclass=abc.ABCMeta):
         for param in list(self._params):
             params_copy[param] = deepcopy(getattr(self, param))
         return self.__class__(**params_copy)
+
+    def __deepcopy__(self, memo):
+        # Other threads may add cached properties while the copy runs
+        return deepcopy_instance(self, memo)
 
     @abc.abstractmethod
     def positions(self):
@@ -478,6 +454,10 @@ class Aperture(metaclass=abc.ABCMeta):
         Whether the instance is scalar (i.e., a single position).
         """
         return self.shape == ()
+
+
+# Subclasses get their names from __init_subclass__
+Aperture._cached_properties = get_cached_property_names(Aperture)
 
 
 class _RotatableApertureMixin:
@@ -548,7 +528,7 @@ class PixelAperture(Aperture):
             subpixels = 1
         elif method == 'subpixel':
             use_exact = 0
-        elif method == 'exact':
+        else:  # 'exact'
             use_exact = 1
             subpixels = 1
 
@@ -694,8 +674,11 @@ class PixelAperture(Aperture):
 
         Parameters
         ----------
-        data : `~numpy.ndarray` or `~astropy.units.Quantity`
-            A 2D array.
+        data : `~numpy.ndarray`, `~numpy.ma.MaskedArray`, \
+                `~astropy.utils.masked.Masked`, or `~astropy.units.Quantity`
+            A 2D array. If ``data`` is a `~numpy.ma.MaskedArray` or an
+            `~astropy.utils.masked.Masked` array, its mask is combined
+            with the input ``mask``.
 
         mask : array_like (bool), optional
             A boolean mask with the same shape as ``data`` where a
@@ -720,7 +703,8 @@ class PixelAperture(Aperture):
         if self.isscalar:
             apermasks = (apermasks,)
 
-        mask = _validate_mask(mask, data.shape)
+        data, mask = split_masked_array(data, mask)
+        validate_array(mask, 'mask', shape=data.shape)
 
         areas = []
         for apermask in apermasks:
@@ -1043,8 +1027,9 @@ class PixelAperture(Aperture):
                 inputs.data, inputs.error, inputs.mask, pos,
                 inputs.shape_code, inputs.params, inputs.ext_x,
                 inputs.ext_y, inputs.off_x, inputs.off_y, inputs.use_exact,
-                inputs.subpixels, inputs.segmentation, src_labels,
-                inputs.seg_method, mask_nonfinite=int(mask_nonfinite))
+                inputs.subpixels, segmentation=inputs.segmentation,
+                labels=src_labels, seg_method=inputs.seg_method,
+                mask_nonfinite=int(mask_nonfinite))
 
         # The per-source outside-weight indicator of the driver is not
         # used here, because the aperture flags resolve the clipped
@@ -1098,7 +1083,9 @@ class PixelAperture(Aperture):
         ----------
         data : array_like or `~astropy.units.Quantity` instance
             The 2D array on which to perform photometry. ``data`` should
-            be background subtracted.
+            be background subtracted. If ``data`` is a
+            `~numpy.ma.MaskedArray` or an `~astropy.utils.masked.Masked`
+            array, its mask is combined with the input ``mask``.
 
         error : array_like or `~astropy.units.Quantity`, optional
             The pixel-wise Gaussian 1-sigma errors of the input
@@ -1162,17 +1149,10 @@ class PixelAperture(Aperture):
               <flag_descriptions>
         """
         data = np.asanyarray(data)
-        if data.ndim != 2:
-            msg = 'data must be a 2D array'
-            raise ValueError(msg)
-
-        if error is not None:
-            error = np.asanyarray(error)
-            if error.shape != data.shape:
-                msg = 'error and data must have the same shape'
-                raise ValueError(msg)
-
-        mask = _validate_mask(mask, data.shape)
+        data, mask = split_masked_array(data, mask)
+        validate_array(data, 'data')
+        error = validate_array(error, 'error', shape=data.shape)
+        validate_array(mask, 'mask', shape=data.shape)
 
         # Check Quantity inputs
         unit = {getattr(arr, 'unit', None) for arr in (data, error)
@@ -1250,7 +1230,9 @@ class PixelAperture(Aperture):
         ----------
         data : array_like or `~astropy.units.Quantity` instance
             The 2D array on which to perform photometry. ``data`` should
-            be background subtracted.
+            be background subtracted. If ``data`` is a
+            `~numpy.ma.MaskedArray` or an `~astropy.utils.masked.Masked`
+            array, its mask is combined with the input ``mask``.
 
         error : array_like or `~astropy.units.Quantity`, optional
             The pixel-wise Gaussian 1-sigma errors of the input
@@ -1349,6 +1331,7 @@ class PixelAperture(Aperture):
         This preserves the cubic Bézier curves (CURVE4) of the aperture
         paths.
         """
+        # matplotlib is an optional dependency
         import matplotlib.path as mpath
 
         path_inner = patch_inner.get_path()
@@ -1375,8 +1358,9 @@ class PixelAperture(Aperture):
         Parameters
         ----------
         origin : array_like, optional
-            The ``(x, y)`` position of the origin of the displayed
-            image.
+            The ``(x, y)`` pixel position of the ``(0, 0)`` pixel of the
+            displayed image. The aperture positions are shifted by
+            ``-origin``.
 
         **kwargs : dict, optional
             Any keyword arguments accepted by
@@ -1391,6 +1375,7 @@ class PixelAperture(Aperture):
             The matplotlib patch keywords, consisting of the default
             patch properties updated with ``kwargs``.
         """
+        origin = validate_origin(origin)
         xy_positions = deepcopy(self._positions)
         xy_positions[:, 0] -= origin[0]
         xy_positions[:, 1] -= origin[1]
@@ -1408,8 +1393,9 @@ class PixelAperture(Aperture):
         Parameters
         ----------
         origin : array_like, optional
-            The ``(x, y)`` position of the origin of the displayed
-            image.
+            The ``(x, y)`` pixel position of the ``(0, 0)`` pixel of the
+            displayed image. The aperture positions are shifted by
+            ``-origin``.
 
         **kwargs : dict, optional
             Any keyword arguments accepted by
@@ -1437,8 +1423,17 @@ class PixelAperture(Aperture):
             current `~matplotlib.axes.Axes` instance is used.
 
         origin : array_like, optional
-            The ``(x, y)`` position of the origin of the displayed
-            image.
+            The ``(x, y)`` pixel position of the ``(0, 0)`` pixel of the
+            displayed image, in the same pixel frame as the aperture
+            positions. The aperture positions are shifted by ``-origin``
+            before plotting, which is useful when the displayed image is
+            a cutout of a larger image. For a slice
+            ``data[y0:y1, x0:x1]``, use ``(x0, y0)``. For a
+            `~photutils.utils.CutoutImage`, use its ``xyorigin``
+            attribute. For an `~astropy.nddata.Cutout2D`, use its
+            ``origin_original`` attribute minus its ``origin_cutout``
+            attribute. It must contain two finite real numbers, which do
+            not need to be integers.
 
         **kwargs : dict, optional
             Any keyword arguments accepted by
@@ -1450,9 +1445,10 @@ class PixelAperture(Aperture):
             A list of matplotlib patches for the plotted aperture. The
             patches can be used, for example, when adding a plot legend.
         """
-        import matplotlib.pyplot as plt
-
         if ax is None:
+            # matplotlib is an optional dependency
+            import matplotlib.pyplot as plt
+
             ax = plt.gca()
 
         patches = self._to_patch(origin=origin, **kwargs)
@@ -1476,12 +1472,17 @@ class PixelAperture(Aperture):
             A world coordinate system (WCS) transformation that
             supports the `astropy shared interface for WCS
             <https://docs.astropy.org/en/stable/wcs/wcsapi.html>`_
-            (e.g., `astropy.wcs.WCS`, `gwcs.wcs.WCS`).
+            (e.g., `astropy.wcs.WCS`, `gwcs.wcs.WCS`). The WCS must be a
+            two-dimensional celestial WCS.
 
         Returns
         -------
         aperture : `SkyAperture` object
             A `SkyAperture` object.
+
+        See Also
+        --------
+        SkyAperture.to_pixel
         """
 
 
@@ -1503,12 +1504,17 @@ class SkyAperture(Aperture):
             A world coordinate system (WCS) transformation that
             supports the `astropy shared interface for WCS
             <https://docs.astropy.org/en/stable/wcs/wcsapi.html>`_
-            (e.g., `astropy.wcs.WCS`, `gwcs.wcs.WCS`).
+            (e.g., `astropy.wcs.WCS`, `gwcs.wcs.WCS`). The WCS must be a
+            two-dimensional celestial WCS.
 
         Returns
         -------
         aperture : `PixelAperture` object
             A `PixelAperture` object.
+
+        See Also
+        --------
+        PixelAperture.to_sky
         """
 
 

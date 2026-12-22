@@ -20,6 +20,7 @@ use crate::generated::types::{CodeUnit, Dependencies, Dependency};
 use crate::validation::{needs_postgres_source_write_check, validate_postgres_source_write};
 use snafu::IntoError;
 
+mod find_cursor;
 mod graph;
 mod in_memory;
 mod loader;
@@ -33,6 +34,7 @@ pub(crate) mod test_helpers;
 pub(crate) mod test_hooks;
 mod threads;
 mod unit_edits;
+pub use find_cursor::FindCursor;
 use in_memory::InMemoryRegistry;
 use storage::index::Prefilter;
 pub use storage::{LockGuard, INDEX_ENV_VAR};
@@ -1298,21 +1300,8 @@ impl CodeUnitRegistry {
                 }
                 (None, fields) => InMemoryRegistry::build(self)?.all_units(fields),
                 (Some(parsed_filter), fields) => {
-                    let prefilter = prefilter_for_filter(&parsed_filter);
-                    let in_memory = if options.include_dependencies {
-                        self.load_for_query_with_dependencies(prefilter)?
-                    } else {
-                        self.load_for_query(prefilter)?
-                    };
-                    let selected = {
-                        let query = in_memory.query();
-                        let mut selected =
-                            query.matching_indices(|json| parsed_filter.matches(json))?;
-                        if options.include_dependencies {
-                            query.include_transitive_dependencies(&mut selected);
-                        }
-                        selected
-                    };
+                    let (in_memory, selected) =
+                        self.select_matching(&parsed_filter, options.include_dependencies)?;
                     in_memory.selected_units(selected, fields)
                 }
             }?;
@@ -1337,6 +1326,32 @@ impl CodeUnitRegistry {
                 }
             }
             Ok(units)
+        })
+    }
+
+    /// Run a [`Self::find_all`] query and hand its result out in batches, so a
+    /// binding never copies the whole result across its boundary at once.
+    pub fn find_cursor(&self, options: FindOptions<'_>) -> Result<FindCursor> {
+        self.find_all(options).map(FindCursor::new)
+    }
+
+    /// Count the code units [`Self::find_all`] would return for `options`,
+    /// without materializing them.
+    ///
+    /// `fields`, `bindings` and `bindings_path` change what a read returns, not
+    /// which units, so they are ignored. Without a filter, each document is
+    /// checked as a projected read checks it (JSON syntax, `schemaVersion`,
+    /// id/key match): a type error elsewhere in a document does not fail the
+    /// count.
+    pub fn count(&self, options: FindOptions<'_>) -> Result<usize> {
+        threads::run(|| match options.filter.map(Filter::parse).transpose()? {
+            None => Ok(loader::RegistryLoader::new(self)
+                .read_all_projected(&["id"])?
+                .len()),
+            Some(filter) => Ok(self
+                .select_matching(&filter, options.include_dependencies)?
+                .1
+                .len()),
         })
     }
 
@@ -2196,6 +2211,30 @@ impl CodeUnitRegistry {
             }
         }
         InMemoryRegistry::build(self)
+    }
+
+    /// Load what `filter` needs and select the indices of its matches, plus
+    /// their transitive dependencies when `include_dependencies` is set.
+    fn select_matching(
+        &self,
+        filter: &Filter,
+        include_dependencies: bool,
+    ) -> Result<(InMemoryRegistry, HashSet<usize>)> {
+        let prefilter = prefilter_for_filter(filter);
+        let in_memory = if include_dependencies {
+            self.load_for_query_with_dependencies(prefilter)?
+        } else {
+            self.load_for_query(prefilter)?
+        };
+        let selected = {
+            let query = in_memory.query();
+            let mut selected = query.matching_indices(|json| filter.matches(json))?;
+            if include_dependencies {
+                query.include_transitive_dependencies(&mut selected);
+            }
+            selected
+        };
+        Ok((in_memory, selected))
     }
 
     /// [`Self::load_for_query`] plus the candidates' transitive dependency

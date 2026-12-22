@@ -124,40 +124,34 @@ class LeakgalleryMostlikedExtractor(LeakgalleryExtractor):
 class LeakgalleryPostExtractor(LeakgalleryExtractor):
     """Extractor for individual posts on leakgallery.com"""
     subcategory = "post"
-    pattern = BASE_PATTERN + r"/([^/?#]+)/(\d+)"
-    example = "https://leakgallery.com/CREATOR/12345"
+    browser = "firefox"
+    pattern = BASE_PATTERN + r"/([^/?#]+)/((?:[\w-]+-)?\d+)"
+    example = "https://leakgallery.com/CREATOR/SLUG-12345"
 
     def items(self):
-        creator, post_id = self.groups
-        url = f"{self.root}/{creator}/{post_id}"
+        creator, path = self.groups
+        url = f"{self.root}/{creator}/{path}"
 
         try:
             page = self.request(url).text
-            video_urls = text.re(
-                r"https://cdn\.leakgallery\.com/content[^/?#]*/"
-                r"(?!profile_pic/)[^/?#]+/"
-                r"(?:compressed_)?(?:watermark_)?[^\"]+\."
-                r"(?:mp4|mov|m4a|webm)"
-            ).findall(page)
-            image_urls = text.re(
-                r"https://cdn\.leakgallery\.com/content[^/?#]*/"
-                r"(?!profile_pic/)[^/?#]+/"
-                r"watermark_[^\"]+\.(?:jpe?g|png)"
-            ).findall(page)
+            data = self._extract_jsonld(page)
 
-            seen = set()
-            for url in video_urls + image_urls:
-                if url in seen:
-                    continue
-                seen.add(url)
-                data = {
-                    "id": post_id,
-                    "creator": creator,
-                    "url": url,
-                }
-                text.nameext_from_url(url, data)
-                yield Message.Directory, "", data
-                yield Message.Url, url, data
+            url = data["contentUrl"]
+            post = text.nameext_from_url(url, {
+                "id"      : data["identifier"],
+                "creator" : data["creator"]["name"],
+                "date"    : self.parse_datetime_iso(data.get("datePublished")),
+                "description": data.get("description"),
+                "duration": data.get("duration"),
+                "url"     : url,
+            })
+            if stats := data.get("interactionStatistic"):
+                post["views"] = stats[0]["userInteractionCount"]
+                post["likes"] = stats[1]["userInteractionCount"]
+                post["dislikes"] = stats[2]["userInteractionCount"]
+
+            yield Message.Directory, "", post
+            yield Message.Url, url, post
         except Exception as exc:
             self.log.error("Failed to extract post page %s/%s: %s",
-                           creator, post_id, exc)
+                           creator, path, exc)

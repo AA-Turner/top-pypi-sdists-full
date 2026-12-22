@@ -14,15 +14,22 @@ use crate::cdc::main::follow_cdc::follow_cdc;
 use crate::cdc::main::load_cdc::load_cdc;
 use crate::committed_rows::main::with_committed::with_committed;
 use crate::committed_rows::types::CommittedTotal;
+use crate::load_cancel::constants::LOAD_CANCELLED;
+use crate::load_cancel::main::interrupt_error::interrupt_error;
+use crate::load_cancel::main::load_cancelled::load_cancelled;
+use crate::load_cancel::main::with_cancel::with_cancel;
+use crate::load_cancel::models::LoadCancel;
 use crate::load_events::main::emit::emit;
 use crate::load_events::models::EventKind;
 use crate::loader::_helpers::publish::publish_table;
+use crate::loader::_helpers::run_log::reconcile_before_read;
 use crate::loader::_helpers::run_log::record_numbered;
 use crate::loader::_helpers::sources::open_source;
+use crate::loader::_helpers::table_plan::skip_up_to_date;
 use crate::loader::constants::DEFAULT_THREADS;
 use crate::loader::constants::{FILES_MISSING_COLUMN, NO_PYTHON_HOST};
 use crate::loader::errors::LoaderError;
-use crate::loader::main::_load_python::load_python;
+use crate::loader::models::PythonFeed;
 use crate::loader::models::{LoadRun, ProjectPlan, SharedRun, TableOutcome, TablePlan};
 use crate::loader::models::{PythonLoad, SourceReader, TableLoaded};
 use crate::memory_budget::main::memory_shape::memory_shape;
@@ -57,7 +64,7 @@ pub(crate) fn thread_count(run: &LoadRun<'_>) -> usize {
     }
 }
 
-/// For a run of `plan` given a shared memory budget whose project reserved none yet (a load not from the command line): its project with its memory reserved from the budget for as many tables as the plan loads at once, its DuckDB targets counted at their shares (those SQLLoad can't give a share, at the more of their shares and what they opened with), waiting until it fits (see [`reserve_memory`]); a wait ends, without the load resuming, once the returned future is dropped. `None` without a shared budget or with one reserved. Fails when the run can never reserve.
+/// For a run of `plan` given a shared memory budget whose project reserved none yet (a load not from the command line): its project with its memory reserved from the budget for as many tables as the plan loads at once, its DuckDB targets counted at their shares (those SQLLoad can't give a share, at the more of their shares and what they opened with), waiting until it fits (see [`reserve_memory`]); a wait ends, without the load resuming, once the returned future is dropped or the load is cancelled. `None` without a shared budget or with one reserved. Fails when the run can never reserve.
 pub(crate) async fn shared_project(
     run: &LoadRun<'_>,
     plan: &ProjectPlan,
@@ -74,6 +81,12 @@ pub(crate) async fn shared_project(
     let on_wait = run.options.on_memory_wait.clone();
     let cancel = CancellationToken::new();
     let _cancel_on_drop = cancel.clone().drop_guard();
+    let _cancel_on_load_cancel = run.options.cancel.as_ref().map(|load| {
+        let part = load.table();
+        let waiting = cancel.clone();
+        part.on_cancel(Box::new(move || waiting.cancel()), false, load);
+        part
+    });
     let reserved = tokio::task::spawn_blocking(move || {
         reserve_memory(
             &shared,
@@ -116,18 +129,26 @@ pub(crate) fn shared_destinations(
     Ok((shared, held))
 }
 
-/// Every unblocked table of `plan` failed, none started, as its run can't reserve memory from its shared budget (`problem`).
-pub(crate) fn unreserved(plan: &ProjectPlan, problem: &str) -> Vec<TableOutcome> {
+/// Every unblocked table of `plan` failed, none started, as its run can't reserve memory from its shared budget (`problem`), or, when its load was cancelled as it waited, as cancelled (see [`TableOutcome::cancelled`]).
+pub(crate) fn unreserved(
+    run: &LoadRun<'_>,
+    plan: &ProjectPlan,
+    problem: &str,
+) -> Vec<TableOutcome> {
+    let cancelled = (run.options.cancel.as_ref()).is_some_and(LoadCancel::is_cancelled);
     (plan.tables.iter())
         .filter(|table| table.schema.blocked.is_none())
-        .map(|table| TableOutcome {
-            table: table.outcome_name(),
-            origin: Some(table.origin()),
-            loaded: Err(problem.to_owned()),
-            retryable: false,
-            elapsed: std::time::Duration::ZERO,
-            skipped: true,
-            peak_memory_bytes: None,
+        .map(|table| match cancelled {
+            true => TableOutcome::cancelled(table),
+            false => TableOutcome {
+                table: table.outcome_name(),
+                origin: Some(table.origin()),
+                loaded: Err(problem.to_owned()),
+                retryable: false,
+                elapsed: std::time::Duration::ZERO,
+                skipped: true,
+                peak_memory_bytes: None,
+            },
         })
         .inspect(emit_outcome)
         .collect()
@@ -160,12 +181,17 @@ pub(crate) async fn load_task(
     let started = std::time::Instant::now();
     let guard = shared.project.memory.guard.as_ref();
     let name = table.outcome_name();
-    let counted = with_committed(total, load_one(&run, &table));
+    let cancel = shared.options.cancel.clone();
+    let counted = with_committed(total, cancellable(cancel, load_one(&run, &table)));
     let watched = watch_table(guard, &name, counted);
     let ((loaded, tripped), peak_memory_bytes) =
         with_table_peak(shared.options.memory_per_table, Box::pin(watched)).await;
+    let cancelled = (shared.options.cancel.as_ref()).is_some_and(LoadCancel::is_cancelled);
     let loaded = match (loaded, tripped) {
         (Err(_), Some(tripped)) => Err(LoaderError::Invalid(tripped)),
+        (Err(error), None) if cancelled && error.to_string().contains(LOAD_CANCELLED) => {
+            Err(LoaderError::Invalid(LOAD_CANCELLED.to_owned()))
+        }
         (loaded, _) => loaded,
     };
     match loaded {
@@ -188,6 +214,50 @@ pub(crate) async fn load_task(
             peak_memory_bytes,
         },
     }
+}
+
+/// `work` run in `cancel`'s scope, so a cancel interrupts the statements its connections run, its failure reported as the load's cancel when it is that interrupt (see [`as_load_cancel`]). `work` is boxed as it is passed, so its state is never copied through the wrappers around it.
+pub(crate) fn cancellable<'a, T: 'a>(
+    cancel: Option<LoadCancel>,
+    work: impl Future<Output = Result<T, LoaderError>> + 'a,
+) -> impl Future<Output = Result<T, LoaderError>> + 'a {
+    let work = Box::pin(work);
+    with_cancel(cancel, async move { work.await.map_err(as_load_cancel) })
+}
+
+/// `error` reported as the load's cancel when it is the interrupt a cancel sent the statement a connection of the load ran, as the interrupt's own error says only that the statement stopped; any other error stays as it is.
+pub(crate) fn as_load_cancel(error: LoaderError) -> LoaderError {
+    match load_cancelled() && interrupt_error(&error.to_string()) {
+        true => LoaderError::Invalid(LOAD_CANCELLED.to_owned()),
+        false => error,
+    }
+}
+
+/// `work`, a step of a plan, run as [`cancellable`] runs it; a step that failed once `cancel` is cancelled fails as the load's cancel, whatever failed it, so a cancel stopping a plan surfaces one way.
+pub(crate) async fn cancellable_plan<T>(
+    cancel: &Option<LoadCancel>,
+    work: impl Future<Output = Result<T, LoaderError>>,
+) -> Result<T, LoaderError> {
+    let planned = cancellable(cancel.clone(), work).await;
+    planned.map_err(|error| stopped_plan(cancel).unwrap_or(error))
+}
+
+/// `plan` with its files tables that have nothing new to read skipped (see [`skip_up_to_date`]); the load's cancel instead when `cancel` is cancelled and the plan has problems, such as a source read the cancel stopped, whatever caused them, so a cancel is never one source's problem. A plan without problems is kept: its tables then load as cancelled.
+pub(crate) fn finished_plan(
+    cancel: &Option<LoadCancel>,
+    plan: ProjectPlan,
+    ranged: bool,
+) -> Result<ProjectPlan, LoaderError> {
+    match (plan.problems.is_empty(), stopped_plan(cancel)) {
+        (false, Some(cancelled)) => Err(cancelled),
+        _ => Ok(skip_up_to_date(plan, ranged)),
+    }
+}
+
+/// The load's cancel, when `cancel` is cancelled.
+fn stopped_plan(cancel: &Option<LoadCancel>) -> Option<LoaderError> {
+    (cancel.as_ref().is_some_and(LoadCancel::is_cancelled))
+        .then(|| LoaderError::Invalid(LOAD_CANCELLED.to_owned()))
 }
 
 /// Follow the plan's one `postgres_cdc` source until `stop` is cancelled (see [`follow_cdc`]), its unblocked tables reported started at once and their outcomes at the end.
@@ -358,7 +428,17 @@ impl<'a> TableQueue<'a> {
         if self.stopped.is_none() {
             record_cdc_names(run, plan).await;
         }
-        let outcomes = load_cdc(run, plan, self.stopped.clone()).await;
+        let mut outcomes = load_cdc(run, plan, self.stopped.clone()).await;
+        let cancelled = load_cancelled();
+        for outcome in outcomes.iter_mut() {
+            if let Err(error) = &outcome.loaded
+                && cancelled
+                && (error.contains(LOAD_CANCELLED) || interrupt_error(error))
+            {
+                outcome.loaded = Err(LOAD_CANCELLED.to_owned());
+                outcome.retryable = false;
+            }
+        }
         outcomes.iter().for_each(emit_outcome);
         outcomes
     }
@@ -447,6 +527,14 @@ impl<'a> TableQueue<'a> {
                 self.stop_run(guard.as_ref(), &mut running);
                 return;
             }
+            if shared
+                .options
+                .cancel
+                .as_ref()
+                .is_some_and(LoadCancel::is_cancelled)
+            {
+                self.cancel_waiting();
+            }
             while running.len() < threads {
                 if holding(guard.as_ref()) && !running.is_empty() {
                     break;
@@ -470,6 +558,15 @@ impl<'a> TableQueue<'a> {
                 break;
             };
             self.finish(joined);
+        }
+    }
+
+    /// The load was cancelled: none of the waiting tables starts, each failing as [`TableOutcome::cancelled`]; the ones running stop at their next write or commit.
+    fn cancel_waiting(&mut self) {
+        for index in std::mem::take(&mut self.waiting) {
+            let outcome = TableOutcome::cancelled(self.tables[index]);
+            emit_outcome(&outcome);
+            self.outcomes.push((index, outcome));
         }
     }
 
@@ -636,5 +733,37 @@ fn with_files_missing(planned: &TablePlan, mut loaded: TableLoaded) -> TableLoad
     );
     loaded.warnings.extend(warnings.unwrap_or_default());
     loaded.missing_columns = spec.missing_columns.clone();
+    loaded
+}
+
+/// Load the table; a failure stops it at the batch that failed, keeping what committed before. A first load without rows or declared columns creates nothing.
+async fn load_python(load: &PythonLoad<'_>) -> Result<TableLoaded, LoaderError> {
+    let reconciled = reconcile_before_read(load.table, load.destination).await?;
+    let state = load
+        .table
+        .logged
+        .as_ref()
+        .and_then(|logged| logged.current.as_ref())
+        .and_then(|record| record.state.clone())
+        .filter(|_| !load.options.reload);
+    let mut feed = PythonFeed {
+        table: load.table.clone(),
+        merged: arrow_schema::Schema::empty(),
+        rows: 0,
+        outside: Default::default(),
+        warnings: Vec::new(),
+        unshown: (0, 0),
+        null_cursors: 0,
+        publisher: None,
+        changes: Vec::new(),
+        state,
+        reconciled,
+        flattened: std::collections::BTreeMap::new(),
+        names: crate::load_naming::models::NameMemo::default(),
+    };
+    let loaded = feed.load(load).await;
+    if let Some(publisher) = &mut feed.publisher {
+        publisher.close().await;
+    }
     loaded
 }

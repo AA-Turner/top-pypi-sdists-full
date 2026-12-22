@@ -1171,8 +1171,14 @@ async def prepare_mistral_connectors(
                 continue
             if connector.mcp_source is None:
                 raise AssertionError("connector validation requires an authenticated MCP source")
+            # Connector tools are programmatic; only the tools the configuration names change.
             mcp_sources.append(
-                connector.mcp_source.model_copy(update={"model_access": "programmatic"})
+                connector.mcp_source.model_copy(
+                    update={
+                        "model_access": "programmatic",
+                        "tool_model_access": configuration.tool_model_access.get(connector.id, {}),
+                    }
+                )
             )
             continue
         if connector.status == "unauthenticated":
@@ -1302,6 +1308,12 @@ def _listing_inputs_key(configuration: MistralConnectorConfiguration) -> object:
         frozenset(
             (connector_id, frozenset(tools))
             for connector_id, tools in configuration.plugin_connector_tools.items()
+        ),
+        # The names, not the accesses: a fresh listing checks each name against the connector's
+        # tools, and a name it lacks adds a notice that a saved listing would not.
+        frozenset(
+            (connector_id, frozenset(tools))
+            for connector_id, tools in configuration.tool_model_access.items()
         ),
     )
 

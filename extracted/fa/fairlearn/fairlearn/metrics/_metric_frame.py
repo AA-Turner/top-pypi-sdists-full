@@ -33,6 +33,7 @@ _FEATURE_LIST_NONSCALAR = "Feature lists must be of scalar types"
 _FEATURE_DF_COLUMN_BAD_NAME = "DataFrame column names must be strings. Name '{0}' is of type {1}"
 _DUPLICATE_FEATURE_NAME = "Detected duplicate feature name: '{0}'"
 _TOO_MANY_FEATURE_DIMS = "Feature array has too many dimensions"
+_EMPTY_INPUT_MESSAGE = "MetricFrame requires at least one sample"
 _SAMPLE_PARAMS_NOT_DICT = "Sample parameters must be a dictionary"
 _SAMPLE_PARAM_KEYS_NOT_IN_FUNC_DICT = "Keys in 'sample_params' do not match those in 'metric'"
 
@@ -116,6 +117,7 @@ class MetricFrame:
         The sensitive features which should be used to create the subgroups.
         At least one sensitive feature must be provided.
         All names (whether on pandas objects or dictionary keys) must be strings.
+        All entries in these structures must be scalar non-float values (e.g., strings, integers).
         We also forbid DataFrames with column names of ``None``.
         For cases where no names are provided we generate names ``sensitive_feature_[n]``.
 
@@ -127,6 +129,7 @@ class MetricFrame:
         will have one value for each subgroup in the control feature(s),
         rather than a single value for the entire data set.
         Control features can be specified similarly to the sensitive features.
+        The same scalar non-float entry requirement applies.
         However, their default names (if none can be identified in the
         input values) are of the format ``control_feature_[n]``.
         See the :ref:`section on intersecting groups <assessment_intersecting_groups>`
@@ -271,6 +274,9 @@ class MetricFrame:
 
         y_t = _convert_to_ndarray_and_squeeze(y_true)
         y_p = _convert_to_ndarray_and_squeeze(y_pred)
+
+        if len(y_t) == 0:
+            raise ValueError(_EMPTY_INPUT_MESSAGE)
 
         all_data = pd.DataFrame.from_dict({"y_true": list(y_t), "y_pred": list(y_p)})
 
@@ -690,6 +696,13 @@ class MetricFrame:
         typing.Any or pandas.Series or pandas.DataFrame
             The maximum value over sensitive features. The exact type
             follows the table in :attr:`.MetricFrame.overall`.
+
+        Raises
+        ------
+        ValueError
+            If `errors` is not one of ``"raise"`` or ``"coerce"``, or if
+            `errors` is ``"raise"`` and any of the metric functions returned
+            a non-scalar value.
         """
         if errors not in _VALID_ERROR_STRING:
             raise ValueError(_INVALID_ERRORS_VALUE_ERROR_MESSAGE)
@@ -741,6 +754,13 @@ class MetricFrame:
         typing.Any or pandas.Series or pandas.DataFrame
             The minimum value over sensitive features. The exact type
             follows the table in :attr:`.MetricFrame.overall`.
+
+        Raises
+        ------
+        ValueError
+            If `errors` is not one of ``"raise"`` or ``"coerce"``, or if
+            `errors` is ``"raise"`` and any of the metric functions returned
+            a non-scalar value.
         """
         if errors not in _VALID_ERROR_STRING:
             raise ValueError(_INVALID_ERRORS_VALUE_ERROR_MESSAGE)
@@ -805,6 +825,13 @@ class MetricFrame:
         -------
         typing.Any or pandas.Series or pandas.DataFrame
             The exact type follows the table in :attr:`.MetricFrame.overall`.
+
+        Raises
+        ------
+        ValueError
+            If ``method`` is not one of ``'between_groups'`` or ``'to_overall'``,
+            if ``errors`` is not one of ``'raise'`` or ``'coerce'``, or if
+            ``errors='raise'`` and a metric result is not a scalar.
         """
         if errors not in _VALID_ERROR_STRING:
             raise ValueError(_INVALID_ERRORS_VALUE_ERROR_MESSAGE)
@@ -837,6 +864,12 @@ class MetricFrame:
         ----------
         method : string {'between_groups', 'to_overall'}, default :code:`between_groups`
             How to compute the aggregate.
+
+        Raises
+        ------
+        ValueError
+            If ``method`` is not one of ``'between_groups'`` or ``'to_overall'``, or
+            if ``n_boot`` and ``ci_quantiles`` were not specified in the constructor.
         """
         if method not in _COMPARE_METHODS:
             raise ValueError(_INVALID_COMPARE_METHOD.format(method))
@@ -885,6 +918,13 @@ class MetricFrame:
         -------
         typing.Any or pandas.Series or pandas.DataFrame
             The exact type follows the table in :attr:`.MetricFrame.overall`.
+
+        Raises
+        ------
+        ValueError
+            If ``method`` is not one of ``'between_groups'`` or ``'to_overall'``,
+            if ``errors`` is not one of ``'raise'`` or ``'coerce'``, or if
+            ``errors='raise'`` and a metric result is not a scalar.
         """
         if errors not in _VALID_ERROR_STRING:
             raise ValueError(_INVALID_ERRORS_VALUE_ERROR_MESSAGE)
@@ -917,6 +957,12 @@ class MetricFrame:
         ----------
         method : string {'between_groups', 'to_overall'}, default :code:`between_groups`
             How to compute the aggregate.
+
+        Raises
+        ------
+        ValueError
+            If ``method`` is not one of ``'between_groups'`` or ``'to_overall'``, or
+            if ``n_boot`` and ``ci_quantiles`` were not specified in the constructor.
         """
         if method not in _COMPARE_METHODS:
             raise ValueError(_INVALID_COMPARE_METHOD.format(method))

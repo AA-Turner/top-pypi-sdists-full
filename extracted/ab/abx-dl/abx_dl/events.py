@@ -201,6 +201,9 @@ class SnapshotEvent(BaseEvent):
     # The signal lives with this attempt and in-flight hook commands, even if
     # the task that waited for the attempt has already returned.
     _force_stop_signal: asyncio.Event = PrivateAttr(default_factory=asyncio.Event)
+    # A flush belongs to this attempt. A later background launch invalidates it.
+    _background_cleaned: bool = PrivateAttr(default=False)
+    _cleanup_errors: list[Exception] = PrivateAttr(default_factory=list)
 
 
 class SnapshotDiscoveredEvent(BaseEvent):
@@ -282,6 +285,7 @@ class ProcessEvent(BaseEvent):
     worker_type: str = ""
     event_timeout: float | None = 360.0
     _snapshot_force_stop_signal: asyncio.Event | None = PrivateAttr(default=None)
+    _wait_for_background_cleanup: bool = PrivateAttr(default=False)
 
     @property
     def force_stop_requested(self) -> bool:

@@ -19,16 +19,25 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Iterable
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Self
 
 from ..common import instantiate_util
 from ..common.node import Node
 from ..common.utils import Buffer
+from ..ua.node_ids import NodeIds
 from ..ua.object_ids import ObjectIds
 from ..ua.ua_binary import unpack_uatype
 from ..ua.uaerrors import UaError
 from ..ua.uaprotocol_auto import (
+    BrokerDataSetReaderTransportDataType,
+    BrokerTransportQualityOfService,
+    DataSetFieldContentMask,
+    DataSetFieldFlags,
     DataSetReaderDataType,
+    FieldMetaData,
+    JsonDataSetMessageContentMask,
+    JsonDataSetReaderMessageDataType,
+    JsonNetworkMessageContentMask,
     PubSubState,
     ReaderGroupDataType,
     SubscribedDataSetMirrorDataType,
@@ -40,6 +49,7 @@ from ..ua.uatypes import (
     Int32,
     LocalizedText,
     NodeId,
+    QualifiedName,
     StatusCode,
     String,
     UInt16,
@@ -47,8 +57,9 @@ from ..ua.uatypes import (
     Variant,
     VariantType,
 )
-from .dataset import DataSetMeta, DataSetValue
+from .dataset import DataSetField, DataSetMeta, DataSetValue
 from .information_model import PubSubInformationModel
+from .json_message import JsonDataSetMsg, JsonMetaDataMsg, JsonNetworkMsg, decode_payload, decode_promoted_field
 from .protocols import SubscribedDataSet
 from .subscribed_dataset import (
     SubscribedDataSetMirror,
@@ -64,6 +75,7 @@ from .uadp import (
     UadpDataSetVariant,
     UadpNetworkMessage,
 )
+from .utils import browse_name
 
 if TYPE_CHECKING:
     from ..server.server import Server
@@ -106,13 +118,62 @@ class DataSetReader(PubSubInformationModel):
         else:
             self._cfg = cfg
         self._meta = DataSetMeta(self._cfg.DataSetMetaData)
-        self._subscribed = None
+        self._subscribed: SubscribedDataSet | None = None
         if subscribed is not None:
             self._subscribed = subscribed
             get_subscribed_dataset = getattr(self._subscribed, "get_subscribed_dataset", None)
             if callable(get_subscribed_dataset):
-                self._cfg.SubscribedDataSet = self._subscribed.get_subscribed_dataset()
-        self._task = None
+                self._cfg.SubscribedDataSet = get_subscribed_dataset()
+        self._task: asyncio.Task[None] | None = None
+        self.timeout_ev: asyncio.Event | None = None
+
+    @classmethod
+    def new_json(
+        cls,
+        publisher_id: Variant,
+        dataset_writer_id: UInt16,
+        meta: DataSetMeta | None = None,
+        name: str | None = None,
+        enabled: bool | None = True,
+        subscribed: SubscribedDataSet | None = None,
+        *,
+        writer_group_id: UInt16 = UInt16(0),
+        network_mask: JsonNetworkMessageContentMask | None = None,
+        message_mask: JsonDataSetMessageContentMask | None = None,
+        field_mask: DataSetFieldContentMask | None = None,
+        queue_name: String | None = None,
+        metadata_queue_name: String | None = None,
+        qos: BrokerTransportQualityOfService = BrokerTransportQualityOfService.AtLeastOnce,
+    ) -> Self:
+        """
+        Create a DataSetReader for JSON
+        publisher_id: PublisherId of the publisher as Variant, the publisher id of JSON messages is a string
+        dataset_writer_id: DataSetWriterId to read, 0 is a wildcard
+        field_mask: DataSetFieldContentMask of the published fields, e.g. to decode DataValue wrappers
+        queue_name: MQTT topic filter of the data messages, default is all data topics of the publisher
+        metadata_queue_name: MQTT topic filter of the metadata messages
+        """
+        o = cls.new(publisher_id, writer_group_id, dataset_writer_id, meta, name, enabled, subscribed)
+        if field_mask is not None:
+            o._cfg.DataSetFieldContentMask = field_mask
+        if network_mask is None:
+            network_mask = (
+                JsonNetworkMessageContentMask.NetworkMessageHeader
+                | JsonNetworkMessageContentMask.DataSetMessageHeader
+                | JsonNetworkMessageContentMask.PublisherId
+                | JsonNetworkMessageContentMask.WriterGroupName
+            )
+        o._cfg.MessageSettings = JsonDataSetReaderMessageDataType(
+            NetworkMessageContentMask=network_mask,
+            DataSetMessageContentMask=message_mask if message_mask is not None else JsonDataSetMessageContentMask(0),
+        )
+        # §7.3.4.5: NotSpecified inherits the connection default QoS
+        o._cfg.TransportSettings = BrokerDataSetReaderTransportDataType(
+            QueueName=queue_name,
+            MetaDataQueueName=metadata_queue_name,
+            RequestedDeliveryGuarantee=qos,
+        )
+        return o
 
     @classmethod
     def new(
@@ -124,7 +185,7 @@ class DataSetReader(PubSubInformationModel):
         name: str | None = None,
         enabled: bool | None = False,
         subscribed: SubscribedDataSet | None = None,
-    ):
+    ) -> Self:
         if name is None:
             name = f"Reader{cls.__reader_cnt}"
             cls.__reader_cnt += 1
@@ -149,6 +210,8 @@ class DataSetReader(PubSubInformationModel):
         self._cfg.DataSetMetaData = meta._meta
 
     async def handle_dataset(self, ds: UadpDataSetMessage) -> None:
+        if self.timeout_ev is not None:
+            self.timeout_ev.set()
         if isinstance(ds, UadpDataSetDataValue):
             fields = [DataSetValue(m.Name, d, m) for d, m in zip(ds.Data, self._meta._fields)]
         elif isinstance(ds, UadpDataSetDeltaDataValue):
@@ -177,6 +240,77 @@ class DataSetReader(PubSubInformationModel):
         else:
             logger.warning("DataSet %s: got Message without a SubscribedDataSet Handler", self._cfg.Name)
 
+    def _publisher_matches(self, publisher_id: str | None) -> bool:
+        wanted = self._cfg.PublisherId
+        if publisher_id is None or wanted is None or wanted.Value is None:
+            return True
+        return str(wanted.Value) == publisher_id
+
+    def _writer_matches(self, writer_id: int | None) -> bool:
+        return writer_id is None or self._cfg.DataSetWriterId in (0, writer_id)
+
+    async def handle_json_message(self, msg: JsonNetworkMsg) -> bool:
+        """Handles a JSON NetworkMessage, returns True if a DataSetMessage was delivered to this reader"""
+        if not self._cfg.Enabled or not self._publisher_matches(msg.PublisherId):
+            return False
+        delivered = False
+        for ds in msg.Messages:
+            if not self._publisher_matches(ds.PublisherId) or not self._writer_matches(ds.DataSetWriterId):
+                continue
+            if self.timeout_ev is not None:
+                self.timeout_ev.set()
+            if ds.RawPayload is None:
+                continue
+            await self.handle_json_dataset(ds, msg.promoted_fields)
+            delivered = True
+        return delivered
+
+    async def handle_json_dataset(self, ds: JsonDataSetMsg, promoted_fields: dict[str, str] | None = None) -> None:
+        if ds.RawPayload is None:
+            return
+        namespaces = tuple(self._meta._meta.Namespaces)
+        values = decode_payload(
+            ds.RawPayload,
+            self._meta._meta.Fields,
+            self._json_mask,
+            namespaces,
+            self._cfg.DataSetFieldContentMask,
+        )
+        metadata_fields = {str(field.Name): field for field in self._meta._meta.Fields if field.Name is not None}
+        for name, encoded in (promoted_fields or {}).items():
+            metadata_field = metadata_fields.get(name)
+            if metadata_field is not None and DataSetFieldFlags.PromotedField in metadata_field.FieldFlags:
+                values[name] = decode_promoted_field(encoded, metadata_field, namespaces)
+        fields = []
+        for name, value in values.items():
+            meta_field = self._meta.get_field(name) or DataSetField(FieldMetaData(Name=name))
+            if value.ServerTimestamp is None and ds.Timestamp is not None:
+                value.ServerTimestamp = ds.Timestamp
+            fields.append(DataSetValue(name, value, meta_field))
+        if self._subscribed:
+            await self._subscribed.on_dataset_received(self._meta, fields)
+        else:
+            logger.warning("DataSet %s: got Message without a SubscribedDataSet Handler", self._cfg.Name)
+
+    async def handle_json_metadata(self, msg: JsonMetaDataMsg) -> None:
+        if not self._publisher_matches(msg.PublisherId) or not self._writer_matches(msg.DataSetWriterId):
+            return
+        await self.set_meta_data(DataSetMeta(msg.MetaData))
+
+    @property
+    def _json_mask(self) -> JsonDataSetMessageContentMask | None:
+        settings = self._cfg.MessageSettings
+        if isinstance(settings, JsonDataSetReaderMessageDataType):
+            return settings.DataSetMessageContentMask
+        return None
+
+    @property
+    def _json_network_mask(self) -> JsonNetworkMessageContentMask | None:
+        settings = self._cfg.MessageSettings
+        if isinstance(settings, JsonDataSetReaderMessageDataType):
+            return settings.NetworkMessageContentMask
+        return None
+
     def _datavalues_from_raw(self, data: UadpDataSetRaw, header: UadpDataSetMessageHeader) -> list[DataValue]:
         """Converts Raw dataset to DataValue"""
         buf = Buffer(data.Data)
@@ -189,7 +323,7 @@ class DataSetReader(PubSubInformationModel):
                 v = unpack_uatype(VariantType(vt), buf)
                 values.append(
                     DataValue(
-                        v,
+                        Variant(v, VariantType(vt)),
                         status_to_status_code(header.Status),
                         SourceTimestamp=None,
                         ServerTimestamp=header.Timestamp,
@@ -205,18 +339,29 @@ class DataSetReader(PubSubInformationModel):
         await self._set_state(PubSubState.Operational)
         # Check if timeouted
         if self._subscribed:
-            await self._subscribed.on_state_change(self._cfg, PubSubState.Operational)
+            await self._subscribed.on_state_change(self._meta, PubSubState.Operational)
+        timed_out = False
         while 1:
-            if self._cfg.MessageReceiveTimeout == 0:
+            if self._cfg.MessageReceiveTimeout == 0 or self.timeout_ev is None:
                 await asyncio.sleep(0.1)
             else:
                 try:
-                    await asyncio.wait_for(self.timeout_ev.wait(), self._cfg.MessageReceiveTimeout * 1000)
+                    await asyncio.wait_for(self.timeout_ev.wait(), self._cfg.MessageReceiveTimeout / 1000)
+                    self.timeout_ev.clear()
                 except TimeoutError:
-                    logger.warning("%s: Timed out", self._cfg.Name)
-                    await self._set_state(PubSubState.Error)
-                    if self._subscribed:
-                        await self._subscribed.on_state_change(self._cfg, PubSubState.Error)
+                    if not timed_out:
+                        timed_out = True
+                        logger.warning("%s: Timed out", self._cfg.Name)
+                        await self._set_state(PubSubState.Error)
+                        if self._subscribed:
+                            await self._subscribed.on_state_change(self._meta, PubSubState.Error)
+                else:
+                    if timed_out:
+                        timed_out = False
+                        logger.info("%s: recovered from message timeout", self._cfg.Name)
+                        await self._set_state(PubSubState.Operational)
+                        if self._subscribed:
+                            await self._subscribed.on_state_change(self._meta, PubSubState.Operational)
 
     async def start(self) -> None:
         self.timeout_ev = asyncio.Event()
@@ -227,28 +372,28 @@ class DataSetReader(PubSubInformationModel):
             self._task.cancel()
             await self._set_state(PubSubState.Disabled)
             if self._subscribed:
-                await self._subscribed.on_state_change(self._cfg, PubSubState.Disabled)
-            await self._task
+                await self._subscribed.on_state_change(self._meta, PubSubState.Disabled)
+            await asyncio.wait([self._task])
 
     async def _init_information_model(self, parent: Node, server: Server) -> None:
         """
         Inits the information model
         """
-        reader_grp_type = server.get_node(NodeId(Int32(ObjectIds.DataSetReaderType)))
+        reader_grp_type = server.get_node(NodeIds.DataSetReaderType)
         nodes = await instantiate_util.instantiate(
             parent,
             reader_grp_type,
-            idx=1,
-            bname=self._cfg.Name,
+            ns=1,
+            bname=browse_name(self._cfg.Name),
             instantiate_optional=False,
             dname=LocalizedText(self._cfg.Name, ""),
         )
         reader_obj = nodes[0]
         await self._init_node(reader_obj, server)
-        await parent.add_reference(reader_obj, NodeId(Int32(ObjectIds.HasDataSetReader)))
-        await parent.delete_reference(reader_obj, ObjectIds.HasComponent)
+        await parent.add_reference(reader_obj.nodeid, NodeId(Int32(ObjectIds.HasDataSetReader)))
+        await parent.delete_reference(reader_obj.nodeid, NodeIds.HasComponent)
         # @FIXME currently the datatype is wrong in the AddressSpace! Need to change schema generator
-        await self.set_node_value("0:PublisherId", Variant(str(self._cfg.PublisherId)))
+        await self.set_node_value("0:PublisherId", Variant.from_python(str(self._cfg.PublisherId)))
         await self.set_node_value("0:WriterGroupId", self._cfg.WriterGroupId)
         await self.set_node_value("0:DataSetMetaData", self._cfg.DataSetMetaData)
         await self.set_node_value("0:DataSetFieldContentMask", self._cfg.DataSetFieldContentMask)
@@ -273,32 +418,33 @@ class DataSetReader(PubSubInformationModel):
         TransportSettings
         MessageSettings
         """
+        subscribed_cfg = self._cfg.SubscribedDataSet
         if self._subscribed is not None:
-            if self._cfg.SubscribedDataSet.data_type == SubscribedDataSetMirrorDataType.data_type:
-                self._subscribed = SubscribedDataSetMirror(self._cfg.SubscribedDataSet, self._node)
-            elif self._cfg.SubscribedDataSet.data_type == TargetVariablesDataType.data_type:
-                self._subscribed = SubScribedTargetVariables(self._server, self._cfg.SubscribedDataSet)
+            if isinstance(subscribed_cfg, SubscribedDataSetMirrorDataType):
+                self._subscribed = SubscribedDataSetMirror(subscribed_cfg, reader_obj)
+            elif isinstance(subscribed_cfg, TargetVariablesDataType):
+                self._subscribed = SubScribedTargetVariables(server, subscribed_cfg)
         if self._subscribed is not None:
             if isinstance(self._subscribed, SubScribedTargetVariables):
                 nodes = await instantiate_util.instantiate(
-                    self._node,
-                    server.get_node(NodeId(ObjectIds.TargetVariablesType)),
-                    bname="0:SubscribedDataSet",
+                    reader_obj,
+                    server.get_node(NodeIds.TargetVariablesType),
+                    bname=QualifiedName("SubscribedDataSet", 0),
                     dname=LocalizedText("SubscribedDataSet"),
-                    idx=1,
+                    ns=1,
                     instantiate_optional=False,
                 )
                 await self.set_node_value(
-                    ["0:SubscribedDataSet", "0:TargetVariables"],
+                    "0:SubscribedDataSet/0:TargetVariables",
                     self._subscribed._cfg.TargetVariables,
                 )
             elif isinstance(self._subscribed, SubscribedDataSetMirror):
                 nodes = await instantiate_util.instantiate(
-                    self._node,
-                    server.get_node(NodeId(ObjectIds.SubscribedDataSetMirrorType)),
-                    bname="0:SubscribedDataSet",
+                    reader_obj,
+                    server.get_node(NodeIds.SubscribedDataSetMirrorType),
+                    bname=QualifiedName("SubscribedDataSet", 0),
                     dname=LocalizedText("SubscribedDataSet"),
-                    idx=1,
+                    ns=1,
                     instantiate_optional=False,
                 )
         # @TODO fill methods
@@ -315,7 +461,7 @@ class ReaderGroup(PubSubInformationModel):
 
     def __init__(self, cfg: ReaderGroupDataType) -> None:
         super().__init__()
-        self._cfg = ReaderGroupDataType()
+        self._cfg = cfg
         self._reader = [DataSetReader(r) for r in cfg.DataSetReaders]
         self._tasks = None
 
@@ -324,8 +470,8 @@ class ReaderGroup(PubSubInformationModel):
         cls,
         name: str | None = None,
         reader: list[DataSetReader] | None = None,
-        enable=False,
-    ):
+        enable: bool = False,
+    ) -> Self:
         obj = cls(ReaderGroupDataType())
         obj._reader = reader if reader is not None else []
         if name is not None:
@@ -336,20 +482,20 @@ class ReaderGroup(PubSubInformationModel):
         obj._cfg.Enabled = enable
         return obj
 
-    def get_name(self) -> String:
+    def get_name(self) -> String | None:
         return self._cfg.Name
 
-    async def set_name(self) -> String:
+    async def set_name(self) -> String | None:
         return self._cfg.Name
 
     async def add_dataset_reader(self, reader: DataSetReader) -> None:
         self._reader.append(reader)
         self._cfg.DataSetReaders.append(reader._cfg)
-        if self.model_is_init():
+        if self._node is not None and self._server is not None:
             await reader._init_information_model(self._node, self._server)
 
     async def handle_msg(self, msg: UadpNetworkMessage) -> None:
-        pubid = Variant(msg.Header.PublisherId)
+        pubid = Variant.from_python(msg.Header.PublisherId)
         if msg.GroupHeader is not None:
             writer_group_id = msg.GroupHeader.WriterGroupId
         else:
@@ -383,7 +529,7 @@ class ReaderGroup(PubSubInformationModel):
         if not found_reader:
             logger.info("Got Message with no matching reader: %s %s!", msg.Header.PublisherId, msg)
 
-    async def start(self):
+    async def start(self) -> None:
         await self._set_state(PubSubState.Operational)
         try:
             for reader in self._reader:
@@ -392,7 +538,7 @@ class ReaderGroup(PubSubInformationModel):
             await self._set_state(PubSubState.Error)
             raise
 
-    async def stop(self):
+    async def stop(self) -> None:
         await self._set_state(PubSubState.Disabled)
         for reader in self._reader:
             await reader.stop()
@@ -401,27 +547,29 @@ class ReaderGroup(PubSubInformationModel):
         """
         Inits the information model
         """
-        reader_grp_type = server.get_node(NodeId(Int32(ObjectIds.ReaderGroupType)))
+        reader_grp_type = server.get_node(NodeIds.ReaderGroupType)
         nodes = await instantiate_util.instantiate(
             parent,
             reader_grp_type,
-            idx=1,
-            bname=self._cfg.Name,
+            ns=1,
+            bname=browse_name(self._cfg.Name),
             instantiate_optional=False,
             dname=LocalizedText(self._cfg.Name, ""),
         )
         reader_gp_obj = nodes[0]
         await self._init_node(reader_gp_obj, server)
-        await parent.add_reference(reader_gp_obj, NodeId(Int32(ObjectIds.HasReaderGroup)))
-        await parent.delete_reference(reader_gp_obj, ObjectIds.HasComponent)
+        await parent.add_reference(reader_gp_obj.nodeid, NodeId(Int32(ObjectIds.HasReaderGroup)))
+        await parent.delete_reference(reader_gp_obj.nodeid, NodeIds.HasComponent)
         await self.set_node_value("0:SecurityMode", self._cfg.SecurityMode)
         await self.set_node_value(
             "0:MaxNetworkMessageSize",
             Variant(self._cfg.MaxNetworkMessageSize, VariantType.UInt32),
         )
         if self._node is not None:
-            await self._node.add_variable(
-                NodeId(NamespaceIndex=Int16(1)), "0:SecurityGroupId", self._cfg.SecurityGroupId
+            await self._node.add_variable_with_id(
+                NodeId(NamespaceIndex=Int16(1)),
+                QualifiedName("SecurityGroupId", 0),
+                Variant.from_python(self._cfg.SecurityGroupId),
             )
         else:
             logger.warning("self._node is None, cannot add variable")
@@ -435,4 +583,4 @@ class ReaderGroup(PubSubInformationModel):
         # remove_r = await self._node.get_child("0:RemoveDataSetReader")
 
         for reader in self._reader:
-            await reader._init_information_model(self._node, self._server)
+            await reader._init_information_model(reader_gp_obj, server)

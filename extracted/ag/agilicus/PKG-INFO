@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: agilicus
-Version: 1.466.3
+Version: 1.466.5
 Summary: Agilicus SDK
 License: MIT
 License-File: LICENSE.txt
@@ -16,7 +16,7 @@ Classifier: Programming Language :: Python :: 3.15
 Provides-Extra: billing
 Requires-Dist: PyJWT (>=2.15.1)
 Requires-Dist: appdirs (>=1.4.4)
-Requires-Dist: authlib (>=1.9.12)
+Requires-Dist: authlib (>=1.10.0)
 Requires-Dist: babel (>=2.19.0)
 Requires-Dist: certifi (>=2026.11.20)
 Requires-Dist: click (>=8.5.1)

@@ -1,11 +1,28 @@
 [build-system]
-requires = ["setuptools>=64.0"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name="apswutils"
-requires-python=">=3.9"
-dynamic = [ "keywords", "description", "version", "dependencies", "optional-dependencies", "readme", "license", "authors", "classifiers", "entry-points", "scripts", "urls"]
+name = "apswutils"
+description = "A fork of sqlite-minutils for apsw"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "Apache-2.0"
+authors = [{name = "Daniel and Audrey Roy Greenfeld, and Jeremy Howard", email = "info@fast.ai"}]
+keywords = ['python', 'sqlite', 'apsw']
+classifiers = ["Natural Language :: English", "Intended Audience :: Developers", "Development Status :: 3 - Alpha", "Programming Language :: Python :: 3", "Programming Language :: Python :: 3 :: Only"]
+dependencies = ['fastcore', 'apsw']
+version = "0.1.3"
 
-[tool.uv]
-cache-keys = [{ file = "pyproject.toml" }, { file = "settings.ini" }, { file = "setup.py" }]
+[project.urls]
+Repository = "https://github.com/AnswerDotAI/apswutils"
+Documentation = "https://AnswerDotAI.github.io/apswutils/"
+
+[project.entry-points.fastship]
+apswutils = "apswutils._modidx:d"
+
+[tool.setuptools.packages.find]
+include = ["apswutils"]
+
+[tool.chkstyle]
+disabled = true

@@ -2,4 +2,4 @@
 
 import typing
 
-CreateIssueRequestType = typing.Union[typing.Literal["ticket"], typing.Any]
+CreateIssueRequestType = typing.Literal["ticket"]

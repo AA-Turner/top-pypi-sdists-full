@@ -412,18 +412,25 @@ def _after(at, since) -> bool: return not since or _local(at) >= since
 
 
 def _claude_usage(path: Path, since: str) -> dict:
-    msgs, cost = {}, 0.0
+    msgs, models, cost = {}, set(), 0.0
     for line in path.read_text(encoding='utf-8', errors='replace').splitlines():
         try: j = json.loads(line)
         except ValueError: continue
         if j.get('type') != 'assistant' or j.get('isSidechain') or not _after(j.get('timestamp'), since): continue
         m = j.get('message') or {}
-        if isinstance(m.get('usage'), dict): msgs[m.get('id') or len(msgs)] = m['usage']    # one message spans lines, each with its usage
+        if isinstance(m.get('usage'), dict):
+            msgs[m.get('id') or len(msgs)] = m['usage']    # one message spans lines, each with its usage
+            models.add(m.get('model') or '')
         if isinstance(j.get('costUSD'), (int, float)): cost += j['costUSD']
     if not msgs: return {}
+    model = models.pop() if len(models) == 1 else ''
     n = lambda k: sum(int(u.get(k) or 0) for u in msgs.values())
     cached = n('cache_read_input_tokens')
-    return {'in': n('input_tokens') + n('cache_creation_input_tokens') + cached, 'cached': cached, 'out': n('output_tokens'),
+    writes = n('cache_creation_input_tokens')
+    long = sum(int((u.get('cache_creation') or {}).get('ephemeral_1h_input_tokens') or 0) for u in msgs.values())
+    return {'in': n('input_tokens') + writes + cached, 'cached': cached, 'out': n('output_tokens'),
+            **({'model': model} if isinstance(model, str) and model.startswith('claude-') else {}),
+            **({'write': writes} if writes else {}), **({'write1h': long} if long else {}),
             **({'cost': round(cost, 4)} if cost else {})}
 
 
@@ -459,7 +466,14 @@ def cli_usage(cli: str, ext: str, since: str = '') -> dict:
     name = str(cli or '').split('/')[-1].removesuffix('.exe')
     if not (ext and name in USAGE): return {}
     try:
-        f = READERS[name][0](str(ext))
+        if not re.fullmatch(r'[a-zA-Z0-9_.-]+', str(ext)): return {}
+        # ACP adapters run with their own config roots. Look up only this session.
+        from .sandbox import agent_home
+        root = agent_home()
+        f = None
+        if name == 'claude': f = _newest(root / 'claude/projects', f'*/{ext}.jsonl')
+        if name == 'codex': f = _newest(root / 'codex/sessions', f'**/rollout-*{ext}.jsonl')
+        if not f: f = READERS[name][0](str(ext))
         return USAGE[name](f, since) if f else {}
     except Exception as e:
         logger.debug(f'session record: {cli} usage for {ext} unreadable - {e}'); return {}

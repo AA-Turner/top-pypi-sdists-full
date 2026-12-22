@@ -11,11 +11,11 @@ comment on column address.city is 'x';
 comment on column address.street is 'x';
 comment on column mood.happy is 'x';
 "), @"
-    error: column `street` does not exist
+    error: cannot find column `street`
       ╭▸ 
     5 │ comment on column address.street is 'x';
       ╰╴                          ━━━━━━
-    error: relation `mood` does not exist
+    error: cannot find relation `mood`
       ╭▸ 
     6 │ comment on column mood.happy is 'x';
       ╰╴                  ━━━━
@@ -43,27 +43,39 @@ select a, b from x;
       ╭▸ 
     4 │ alter type t add attribute c int;
       │            ━
-      │
-      ╰ hint: use `alter ... cascade` to alter the typed tables too
+      ╰╴
+    help: use `cascade` to alter the typed tables too
+      ╭╴
+    4 │ alter type t add attribute c int cascade;
+      ╰╴                                 +++++++
     error: cannot alter type `t` because it is the type of a typed table
       ╭▸ 
     5 │ alter type t drop attribute b;
       │            ━
-      │
-      ╰ hint: use `alter ... cascade` to alter the typed tables too
+      ╰╴
+    help: use `cascade` to alter the typed tables too
+      ╭╴
+    5 │ alter type t drop attribute b cascade;
+      ╰╴                              +++++++
     error: cannot alter type `t` because it is the type of a typed table
       ╭▸ 
     6 │ alter type t rename attribute a to a2;
       │            ━
-      │
-      ╰ hint: use `alter ... cascade` to alter the typed tables too
+      ╰╴
+    help: use `cascade` to alter the typed tables too
+      ╭╴
+    6 │ alter type t rename attribute a to a2 cascade;
+      ╰╴                                      +++++++
     error: cannot alter type `t` because it is the type of a typed table
       ╭▸ 
     7 │ alter type t alter attribute a type bigint;
       │            ━
-      │
-      ╰ hint: use `alter ... cascade` to alter the typed tables too
-    error: column `c` does not exist
+      ╰╴
+    help: use `cascade` to alter the typed tables too
+      ╭╴
+    7 │ alter type t alter attribute a type bigint cascade;
+      ╰╴                                           +++++++
+    error: cannot find column `c`
       ╭▸ 
     9 │ select c from x;
       │        ━
@@ -73,7 +85,7 @@ select a, b from x;
     9 - select c from x;
     9 + select a from x;
       ╰╴
-    error: column `a` does not exist
+    error: cannot find column `a`
        ╭▸ 
     14 │ select a, b from x;
        │        ━
@@ -82,7 +94,7 @@ select a, b from x;
        ╭╴
     14 │ select a2, b from x;
        ╰╴        +
-    error: column `b` does not exist
+    error: cannot find column `b`
        ╭▸ 
     14 │ select a, b from x;
        │           ━
@@ -92,6 +104,46 @@ select a, b from x;
     14 - select a, b from x;
     14 + select a, c from x;
        ╰╴
+    ");
+}
+
+#[test]
+fn alter_type_attribute_typed_table_restrict() {
+    assert_snapshot!(check("
+create type t as (a int, b text);
+create table x of t;
+
+alter type t drop attribute b restrict;
+alter type t add attribute c int, drop attribute b;
+"), @"
+    error: cannot alter type `t` because it is the type of a typed table
+      ╭▸ 
+    5 │ alter type t drop attribute b restrict;
+      │            ━
+      ╰╴
+    help: use `cascade` to alter the typed tables too
+      ╭╴
+    5 - alter type t drop attribute b restrict;
+    5 + alter type t drop attribute b cascade;
+      ╰╴
+    error: cannot alter type `t` because it is the type of a typed table
+      ╭▸ 
+    6 │ alter type t add attribute c int, drop attribute b;
+      │            ━
+      ╰╴
+    help: use `cascade` to alter the typed tables too
+      ╭╴
+    6 │ alter type t add attribute c int cascade, drop attribute b;
+      ╰╴                                 +++++++
+    error: cannot alter type `t` because it is the type of a typed table
+      ╭▸ 
+    6 │ alter type t add attribute c int, drop attribute b;
+      │            ━
+      ╰╴
+    help: use `cascade` to alter the typed tables too
+      ╭╴
+    6 │ alter type t add attribute c int, drop attribute b cascade;
+      ╰╴                                                   +++++++
     ");
 }
 
@@ -114,9 +166,12 @@ alter type t add attribute c int;
       ╭▸ 
     5 │ alter type t add attribute b int;
       │            ━
-      │
-      ╰ hint: use `alter ... cascade` to alter the typed tables too
-    error: column `b` does not exist
+      ╰╴
+    help: use `cascade` to alter the typed tables too
+      ╭╴
+    5 │ alter type t add attribute b int cascade;
+      ╰╴                                 +++++++
+    error: cannot find column `b`
       ╭▸ 
     8 │ select b from y;
       │        ━
@@ -139,12 +194,13 @@ select g(a) from x;
 alter type t alter attribute a type text cascade;
 select g(a) from x;
 "), @"
-    error: argument 1 of `g` has type `text`, expected `int4`
+    error: mismatched types for argument `$1` of `g`
       ╭▸ 
     7 │ select g(a) from x;
       │          ━
       │
-      ╰ hint: consider adding explicit type casts
+      ├ note: expected `int4`, found `text`
+      ╰ help: consider adding explicit type casts
     ");
 }
 
@@ -161,11 +217,11 @@ alter type t add attribute a int;
 alter type t alter attribute a type text, alter attribute nope type int;
 alter type t add attribute d nope_type;
 "), @"
-    error: column `b` does not exist
+    error: cannot find column `b`
       ╭▸ 
     5 │ select (null::t).b;
       ╰╴                 ━
-    error: column `b` does not exist
+    error: cannot find column `b`
       ╭▸ 
     6 │ alter type t drop attribute b;
       ╰╴                            ━
@@ -173,11 +229,11 @@ alter type t add attribute d nope_type;
       ╭▸ 
     8 │ alter type t add attribute a int;
       ╰╴                           ━
-    error: column `nope` does not exist
+    error: cannot find column `nope`
       ╭▸ 
     9 │ alter type t alter attribute a type text, alter attribute nope type int;
       ╰╴                                                          ━━━━
-    error: type `nope_type` does not exist
+    error: cannot find type `nope_type`
        ╭▸ 
     10 │ alter type t add attribute d nope_type;
        ╰╴                             ━━━━━━━━━
@@ -193,12 +249,13 @@ select g((null::t).a);
 alter type t alter attribute a set data type text;
 select g((null::t).a);
 "), @"
-    error: argument 1 of `g` has type `int4`, expected `text`
+    error: mismatched types for argument `$1` of `g`
       ╭▸ 
     4 │ select g((null::t).a);
       │          ━━━━━━━━━━━
       │
-      ╰ hint: consider adding explicit type casts
+      ├ note: expected `text`, found `int4`
+      ╰ help: consider adding explicit type casts
     ");
 }
 
@@ -212,7 +269,7 @@ select (null::t).a;
 alter type t rename attribute x to b;
 alter type t rename attribute nope to y;
 "), @"
-    error: column `a` does not exist
+    error: cannot find column `a`
       ╭▸ 
     5 │ select (null::t).a;
       ╰╴                 ━
@@ -220,7 +277,7 @@ alter type t rename attribute nope to y;
       ╭▸ 
     6 │ alter type t rename attribute x to b;
       ╰╴                                   ━
-    error: column `nope` does not exist
+    error: cannot find column `nope`
       ╭▸ 
     7 │ alter type t rename attribute nope to y;
       ╰╴                              ━━━━
@@ -237,7 +294,7 @@ rollback;
 select (null::t).a;
 select (null::t).b;
 "), @"
-    error: column `b` does not exist
+    error: cannot find column `b`
       ╭▸ 
     7 │ select (null::t).b;
       ╰╴                 ━
@@ -255,11 +312,11 @@ select x, y from u;
 create table v of nope_type;
 select z from v;
 "), @"
-    error: column `nope` does not exist
+    error: cannot find column `nope`
       ╭▸ 
     4 │ select x, y, nope from t;
       ╰╴             ━━━━
-    error: type `nope_type` does not exist
+    error: cannot find type `nope_type`
       ╭▸ 
     7 │ create table v of nope_type;
       ╰╴                  ━━━━━━━━━
@@ -370,7 +427,7 @@ alter type t rename attribute a to b;
     10 │ alter type t add attribute b int;
        │            ━
        │
-       ╰ hint: use `alter table` instead
+       ╰ help: use `alter table` instead
     ");
 }
 
@@ -413,26 +470,26 @@ alter table e owner to current_user;
     6 │ alter table if exists c set schema public;
       │                       ━
       │
-      ╰ hint: use `alter type` instead
+      ╰ help: use `alter type` instead
     error: `c` is a composite type
       ╭▸ 
     7 │ alter table only c owner to current_user;
       │                  ━
       │
-      ╰ hint: use `alter type` instead
+      ╰ help: use `alter type` instead
     error: `c` is a composite type
       ╭▸ 
     8 │ alter table c add column b int;
       │             ━
       │
-      ╰ hint: use `alter type` instead
+      ╰ help: use `alter type` instead
     error: `c` is a composite type
       ╭▸ 
     9 │ alter table c owner to current_user, add column b int;
       │             ━
       │
-      ╰ hint: use `alter type` instead
-    error: relation `e` does not exist
+      ╰ help: use `alter type` instead
+    error: cannot find relation `e`
        ╭▸ 
     11 │ alter table e owner to current_user;
        ╰╴            ━
@@ -452,7 +509,7 @@ select z, b from t;
 select y from v;
 select a from t;
 "), @"
-    error: column `nope` does not exist
+    error: cannot find column `nope`
       ╭▸ 
     6 │ alter type t rename attribute nope to x;
       ╰╴                              ━━━━
@@ -460,7 +517,7 @@ select a from t;
       ╭▸ 
     7 │ alter type t rename attribute b to z;
       ╰╴                                   ━
-    error: column `a` does not exist
+    error: cannot find column `a`
        ╭▸ 
     10 │ select a from t;
        │        ━
@@ -487,7 +544,7 @@ alter table d rename column a to z;
 select (null::c).z, (null::c).y;
 select (null::c).a;
 "), @"
-    error: column `nope` does not exist
+    error: cannot find column `nope`
       ╭▸ 
     7 │ alter table c rename column nope to w;
       ╰╴                            ━━━━
@@ -500,8 +557,8 @@ select (null::c).a;
     9 │ alter table d rename column a to z;
       │             ━
       │
-      ╰ hint: use `alter ... cascade` to alter the typed tables too
-    error: column `a` does not exist
+      ╰ help: use `alter ... cascade` to alter the typed tables too
+    error: cannot find column `a`
        ╭▸ 
     11 │ select (null::c).a;
        ╰╴                 ━
@@ -563,11 +620,11 @@ select (null::t).b, (null::m1).c;"), @"
        ╭▸ 
     24 │ alter type typed add attribute b x cascade;
        ╰╴                                 ━
-    error: column `b` does not exist
+    error: cannot find column `b`
        ╭▸ 
     25 │ select (null::t).b, (null::m1).c;
        ╰╴                 ━
-    error: column `c` does not exist
+    error: cannot find column `c`
        ╭▸ 
     25 │ select (null::t).b, (null::m1).c;
        ╰╴                               ━
@@ -595,29 +652,139 @@ select row('1', 't', '9.96')::c;
       │                       ━━━━━━
       │
       ╰ note: a field with precision 3 and scale 0 must round to an absolute value less than `10^3`
-    error: invalid input value for type `bool`: `x`
+    error: invalid input value `x` for type `bool`
       ╭▸ 
     8 │ insert into t values ('1000', 'x');
       │                               ━━━
       │
-      ╰ hint: expected one of `true`, `false`, `yes`, `no`, `on`, `off`, `1`, or `0`
+      ╰ note: expected one of `true`, `false`, `yes`, `no`, `on`, `off`, `1`, or `0`
     error: value `1000` is out of range for type `numeric(3, 0)`
       ╭▸ 
     9 │ insert into u values (row('1000', 't'));
       │                           ━━━━━━
       │
       ╰ note: a field with precision 3 and scale 0 must round to an absolute value less than `10^3`
-    error: invalid input value for type `bool`: `x`
+    error: invalid input value `x` for type `bool`
        ╭▸ 
     10 │ select row('1', 'x')::c;
        │                 ━━━
        │
-       ╰ hint: expected one of `true`, `false`, `yes`, `no`, `on`, `off`, `1`, or `0`
+       ╰ note: expected one of `true`, `false`, `yes`, `no`, `on`, `off`, `1`, or `0`
     error: value `9.96` is out of range for type `numeric(2, 1)`
        ╭▸ 
     12 │ select row('1', 't', '9.96')::c;
        │                      ━━━━━━
        │
        ╰ note: a field with precision 2 and scale 1 must round to an absolute value less than `10^1`
+    ");
+}
+
+#[test]
+fn composite_compared_to_untyped_literal() {
+    assert_snapshot!(check("
+create type pair as (
+  a int,
+  b bool
+);
+create table t (
+  p pair,
+  i int
+);
+
+select * from t where p = '(1,t)';
+select * from t where '(1,t)' = p;
+select * from t where p <> '(1,t)';
+select * from t where p < '(1,t)';
+select * from t where p in ('(1,t)');
+select * from t where p is distinct from '(1,t)';
+select * from t where row(1, true) = '(1,t)';
+select * from t where t = '(,)';
+select * from t where p = '(1,x)';
+
+select * from t where p in ('(1,t)', '(2,f)');
+select * from t where p = '(1,t)'::pair;
+select * from t where p = null;
+select coalesce(p, '(1,t)') from t;
+"), @"
+    error: cannot use an untyped literal as an anonymous `record`
+       ╭▸ 
+    11 │ select * from t where p = '(1,t)';
+       │                           ━━━━━━━
+       │
+       ╰ help: cast the literal to the composite type
+    error: cannot use an untyped literal as an anonymous `record`
+       ╭▸ 
+    12 │ select * from t where '(1,t)' = p;
+       │                       ━━━━━━━
+       │
+       ╰ help: cast the literal to the composite type
+    error: cannot use an untyped literal as an anonymous `record`
+       ╭▸ 
+    13 │ select * from t where p <> '(1,t)';
+       │                            ━━━━━━━
+       │
+       ╰ help: cast the literal to the composite type
+    error: cannot use an untyped literal as an anonymous `record`
+       ╭▸ 
+    14 │ select * from t where p < '(1,t)';
+       │                           ━━━━━━━
+       │
+       ╰ help: cast the literal to the composite type
+    error: cannot use an untyped literal as an anonymous `record`
+       ╭▸ 
+    15 │ select * from t where p in ('(1,t)');
+       │                             ━━━━━━━
+       │
+       ╰ help: cast the literal to the composite type
+    error: cannot use an untyped literal as an anonymous `record`
+       ╭▸ 
+    16 │ select * from t where p is distinct from '(1,t)';
+       │                                          ━━━━━━━
+       │
+       ╰ help: cast the literal to the composite type
+    error: cannot use an untyped literal as an anonymous `record`
+       ╭▸ 
+    17 │ select * from t where row(1, true) = '(1,t)';
+       │                                      ━━━━━━━
+       │
+       ╰ help: cast the literal to the composite type
+    error: cannot use an untyped literal as an anonymous `record`
+       ╭▸ 
+    18 │ select * from t where t = '(,)';
+       │                           ━━━━━
+       │
+       ╰ help: cast the literal to the composite type
+    error: cannot use an untyped literal as an anonymous `record`
+       ╭▸ 
+    19 │ select * from t where p = '(1,x)';
+       │                           ━━━━━━━
+       │
+       ╰ help: cast the literal to the composite type
+    ");
+}
+
+#[test]
+fn composite_array_and_record_array_coercion() {
+    assert_snapshot!(check("
+create type comp as (
+  a int
+);
+create function takes_records(x record[]) returns int
+  language sql
+  return 1;
+create function takes_comps(x comp[]) returns int
+  language sql
+  return 1;
+
+select takes_records(array[row(1)::comp]);
+select takes_comps(array[row(1)]);
+"), @"
+    error: mismatched types for argument `$1` of `takes_comps`
+       ╭▸ 
+    13 │ select takes_comps(array[row(1)]);
+       │                    ━━━━━━━━━━━━━
+       │
+       ├ note: expected `comp[]`, found `record[]`
+       ╰ help: consider adding explicit type casts
     ");
 }

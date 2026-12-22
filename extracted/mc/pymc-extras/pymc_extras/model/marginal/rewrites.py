@@ -5,34 +5,18 @@ from pytensor.compile.mode import optdb
 from pytensor.graph import Apply, Op, node_rewriter
 from pytensor.graph.replace import graph_replace
 from pytensor.graph.rewriting.db import EquilibriumDB, SequenceDB
-from pytensor.graph.traversal import ancestors, graph_inputs
+from pytensor.graph.traversal import ancestors, graph_inputs, walk
+from pytensor.xtensor.basic import tensor_from_xtensor, xtensor_from_tensor
 
+from pymc_extras.model.marginal.dims import lower_marginal_subgraph
 from pymc_extras.model.marginal.distributions.core import MarginalRV, inline_ofg_outputs
 
 
-class MarginalSubgraphBase(Op):
-    """Base for flat IR markers representing marginalized subgraphs.
+class MarginalMarker(Op):
+    """Delimit the subgraph connecting a variable to its dependents for marginalization."""
 
-    Inputs: [*subgraph_outputs, *boundary_vars]
-    Outputs: [marginalized_rv, *dependent_rvs]
-
-    The marker delimits the Markov blanket of the marginalized RV: the
-    dependent RVs are its children, and the boundary contains its parents
-    and the children's other parents. Given the boundary, the marginalized
-    RV is conditionally independent of the rest of the model, so rewrites
-    can resolve the marker locally.
-
-    The actual subgraph lives in the fgraph between the boundary vars
-    and the subgraph outputs. At rewrite time, the subgraph is cloned
-    out of the fgraph to build the OpFromGraph (MarginalRV subclass).
-    RNG updates are discovered at clone time, not stored on the marker.
-    """
-
-    def __init__(self, n_dependent_rvs, marginalized_name, marginalized_dims, output_types):
+    def __init__(self, n_dependent_rvs):
         self.n_dependent_rvs = n_dependent_rvs
-        self.marginalized_name = marginalized_name
-        self.marginalized_dims = marginalized_dims
-        self.output_types = output_types
         super().__init__()
 
     def __eq__(self, other):
@@ -42,7 +26,7 @@ class MarginalSubgraphBase(Op):
         return id(self)
 
     def make_node(self, *inputs):
-        outputs = [t() for t in self.output_types]
+        outputs = [inp.type() for inp in inputs[: self.n_subgraph_outputs]]
         return Apply(self, list(inputs), outputs)
 
     @property
@@ -61,18 +45,24 @@ class MarginalSubgraphBase(Op):
 DEFAULT_MINIMIZER_KWARGS = {"method": "L-BFGS-B", "optimizer_kwargs": {"tol": 1e-8}}
 
 
-class MarginalSubgraph(MarginalSubgraphBase):
-    """Ready-to-resolve marginalized subgraph marker."""
+class MarginalStrategyMarker(MarginalMarker):
+    """Specify which marginalization to perform on a tensor subgraph."""
+
+    def __init__(
+        self, n_dependent_rvs, marginalized_name, marginalized_dims, marginalized_xtensor_dims=None
+    ):
+        self.marginalized_name = marginalized_name
+        self.marginalized_dims = marginalized_dims
+        self.marginalized_xtensor_dims = marginalized_xtensor_dims
+        super().__init__(n_dependent_rvs)
 
 
-class LaplaceMarginalSubgraph(MarginalSubgraphBase):
-    """Marginalized subgraph to be resolved via Laplace approximation.
+class MarginalSubgraph(MarginalStrategyMarker):
+    """Let a rewrite choose the strategy by matching the distributions in the subgraph."""
 
-    Created when the user calls ``marginalize(..., laplace_approx={rv: Q})``.
-    The precision matrix Q of the marginalized variable is appended as the
-    last boundary input; the minimizer options are stored on the marker and
-    forwarded to the MarginalLaplaceRV.
-    """
+
+class LaplaceMarginalSubgraph(MarginalStrategyMarker):
+    """Request a Laplace approximation with the supplied precision and minimizer options."""
 
     def __init__(
         self,
@@ -84,72 +74,43 @@ class LaplaceMarginalSubgraph(MarginalSubgraphBase):
         super().__init__(*args, **kwargs)
 
 
-class AbstractDeferredMarginalSubgraph(MarginalSubgraphBase):
-    """Base for markers whose dependent subgraphs still contain other markers.
+class MarginalMarkerWrapper(MarginalMarker):
+    """Specify what must happen before rewrites can see the wrapped marker."""
 
-    Marginalization is resolved inside-out, so a marker whose dependents come
-    from unresolved markers cannot be turned into an OpFromGraph yet.
-    Type-specific rewrites track only the ready marker classes and never see
-    deferred ones; once the inner markers are resolved by the EquilibriumDB,
-    resolve_deferred_marginal_subgraph promotes the node to its ``concrete_cls``.
-    """
-
-    concrete_cls: type[MarginalSubgraphBase]
-
-    def concrete_kwargs(self) -> dict:
-        return {
-            "n_dependent_rvs": self.n_dependent_rvs,
-            "marginalized_name": self.marginalized_name,
-            "marginalized_dims": self.marginalized_dims,
-            "output_types": self.output_types,
-        }
+    def __init__(self, wrapped_marker: MarginalMarker):
+        self.wrapped_marker = wrapped_marker
+        super().__init__(wrapped_marker.n_dependent_rvs)
 
 
-class DeferredMarginalSubgraph(AbstractDeferredMarginalSubgraph):
-    """Deferred counterpart of MarginalSubgraph."""
-
-    concrete_cls = MarginalSubgraph
+class OuterMarginalSubgraph(MarginalMarkerWrapper):
+    """Wait for all marginalizations inside this subgraph to resolve."""
 
 
-class DeferredLaplaceMarginalSubgraph(AbstractDeferredMarginalSubgraph):
-    """Deferred counterpart of LaplaceMarginalSubgraph."""
+class XTensorMarginalSubgraph(MarginalMarkerWrapper):
+    """Lower xtensor variables to ordinary tensors before matching a strategy."""
 
-    concrete_cls = LaplaceMarginalSubgraph
 
-    def __init__(
-        self,
-        *args,
-        minimizer_kwargs: dict = DEFAULT_MINIMIZER_KWARGS,
+@node_rewriter(tracks=[XTensorMarginalSubgraph])
+def local_lower_marginal_subgraph(fgraph, node):
+    """Lower the marker's subgraph before making it available to a strategy."""
+    return lower_marginal_subgraph(node)
+
+
+def build_marginal_rv(node, rv_type, *, ofg_inputs=None, **kwargs):
+    """Resolve a marker, carrying its metadata and RNG updates into the MarginalRV."""
+    op = node.op
+    outputs, inputs = op.split_node_inputs(node)
+    rng_updates = collect_default_updates(outputs, inputs=inputs, must_be_shared=False)
+    typed_op = rv_type(
+        inputs=inputs if ofg_inputs is None else ofg_inputs,
+        outputs=[*outputs, *rng_updates.values()],
+        marginalized_name=op.marginalized_name,
+        marginalized_dims=op.marginalized_dims,
+        n_dependent_rvs=op.n_dependent_rvs,
+        marginalized_xtensor_dims=op.marginalized_xtensor_dims,
         **kwargs,
-    ):
-        self.minimizer_kwargs = minimizer_kwargs
-        super().__init__(*args, **kwargs)
-
-    def concrete_kwargs(self) -> dict:
-        return {
-            **super().concrete_kwargs(),
-            "minimizer_kwargs": self.minimizer_kwargs,
-        }
-
-
-def extract_marginal_subgraph(node):
-    """Extract inputs/outputs from a MarginalSubgraph node for building an OpFromGraph.
-
-    ModelValuedVar nodes inside the subgraph were already unwrapped by
-    _unwrap_subgraph_model_vars during replace_marginal_subgraph. RNG
-    updates are discovered here. The OpFromGraph constructor handles cloning.
-
-    Returns (inputs, outputs) where outputs = [marginalized_rv, *deps, *rng_updates].
-    """
-    subgraph_outputs, boundary = node.op.split_node_inputs(node)
-
-    n_rvs = 1 + node.op.n_dependent_rvs
-    rng_updates = collect_default_updates(
-        subgraph_outputs[:n_rvs], inputs=boundary, must_be_shared=False
     )
-
-    outputs = subgraph_outputs + list(rng_updates.values())
-    return boundary, outputs
+    return typed_op(*inputs, return_list=True)[: len(node.outputs)]
 
 
 @node_rewriter(tracks=[MarginalRV])
@@ -160,13 +121,22 @@ def local_unmarginalize(fgraph, node):
     dependent_rvs = list(all_outputs[1 : 1 + n_dep])
     rngs = list(all_outputs[1 + n_dep :])
 
+    # For a dims model the inner graph was lowered to tensors, so the recovered variable comes
+    # out as one. Cast it back, or the model would silently get its variable back without dims.
+    xtensor_dims = node.op.marginalized_xtensor_dims
+    model_var = (
+        unmarginalized_rv
+        if xtensor_dims is None
+        else xtensor_from_tensor(unmarginalized_rv, dims=xtensor_dims)
+    )
+
     # Variable names are not preserved reliably through cloning/rewrites;
     # restore the model variable name from the op metadata.
-    unmarginalized_rv.name = node.op.marginalized_name
-    value = unmarginalized_rv.clone()
+    model_var.name = node.op.marginalized_name
+    value = model_var.clone()
     transform = None
     unmarginalized_free_rv = model_free_rv(
-        unmarginalized_rv, value, transform, node.op.marginalized_name, *node.op.marginalized_dims
+        model_var, value, transform, node.op.marginalized_name, *node.op.marginalized_dims
     )
 
     # Restore the model-variable output that was dropped when the variable was
@@ -174,23 +144,31 @@ def local_unmarginalize(fgraph, node):
     # import_missing imports the new value variable as an input.
     fgraph.add_output(unmarginalized_free_rv, reason="unmarginalize", import_missing=True)
 
-    # Pin already-built model-var wrappers (opaque ModelValuedVar) as boundaries so
-    # graph_replace does not clone their subgraphs, otherwise a shared upstream RV
-    # they wrap (e.g. a previously unmarginalized parent) gets duplicated.
+    # The dependents must be rewired onto the recovered *valued* variable, or they would keep
+    # drawing their own copy of it. For a dims model they are lowered tensors, so they take its
+    # tensor view -- replacing them with the xtensor model variable would match nothing.
+    recovered = (
+        unmarginalized_free_rv
+        if xtensor_dims is None
+        else tensor_from_xtensor(unmarginalized_free_rv)
+    )
+
+    # Pin existing model variables to avoid cloning shared upstream RVs.
     pinned = {
         a: a
         for a in ancestors(dependent_rvs)
         if a.owner is not None and isinstance(a.owner.op, ModelValuedVar)
     }
-    dependent_rvs = graph_replace(
-        dependent_rvs, {**pinned, unmarginalized_rv: unmarginalized_free_rv}
-    )
+    dependent_rvs = graph_replace(dependent_rvs, {**pinned, unmarginalized_rv: recovered})
 
-    return [unmarginalized_free_rv, *dependent_rvs, *rngs]
+    # The marginalized output has no clients (it was dropped when the variable was
+    # marginalized), but the replacement still has to match the node's output type.
+    return [recovered, *dependent_rvs, *rngs]
 
 
 marginal_ir_rewrites_db = EquilibriumDB()
 marginal_ir_rewrites_db.name = "marginal_ir_rewrites_db"
+marginal_ir_rewrites_db.register("lower_marginal_subgraph", local_lower_marginal_subgraph, "basic")
 # The strategy-specific rewrites (finite discrete, Laplace, Normal-Normal)
 # live next to their MarginalRV subclasses in ``distributions/`` and register
 # themselves here on import.
@@ -269,13 +247,9 @@ def remarginalize_absorbed_dependent(fgraph, node):
 
     # The current node's settings carry over to the inner marker. For Laplace,
     # Q is the last boundary input and belongs to this node's target.
-    inner_op_kwargs = {}
     inner_extra_boundary = []
     if isinstance(node.op, LaplaceMarginalSubgraph):
         inner_extra_boundary.append(boundary.pop())
-        inner_op_kwargs = {
-            "minimizer_kwargs": node.op.minimizer_kwargs,
-        }
 
     # Inner marker: marginalize the target variable (e.g. sub_idx), deps are outer deps
     # Compute boundary from scratch — only shared vars actually used by this subgraph.
@@ -283,31 +257,22 @@ def remarginalize_absorbed_dependent(fgraph, node):
     inner_subgraph = [target_inlined, *deps_inlined]
     inner_boundary = _shared_boundary(inner_subgraph, [inlined_marginalized])
     inner_boundary += inner_extra_boundary
-    inner_ms = type(node.op)(
-        n_dependent_rvs=len(deps_inlined),
-        marginalized_name=node.op.marginalized_name,
-        marginalized_dims=node.op.marginalized_dims,
-        output_types=[o.type for o in inner_subgraph],
-        **inner_op_kwargs,
-    )
-    inner_outs = inner_ms(*(inner_subgraph + inner_boundary))
-    if not isinstance(inner_outs, list):
-        inner_outs = list(inner_outs)
+    inner_outs = node.op(*inner_subgraph, *inner_boundary, return_list=True)
 
     # The earlier marginalization's settings carry over to the outer marker,
-    # which is deferred until the inner marker resolves. For Laplace, Q was
+    # which waits until the inner marker resolves. For Laplace, Q was
     # kept as the (dummy) last input of the MarginalRV node.
     # Local import: laplace.py imports this module to register its rewrite.
     from pymc_extras.model.marginal.distributions.laplace import MarginalLaplaceRV
 
     if isinstance(marg_rv_op, MarginalLaplaceRV):
-        outer_cls = DeferredLaplaceMarginalSubgraph
+        outer_cls = LaplaceMarginalSubgraph
         outer_op_kwargs = {
             "minimizer_kwargs": marg_rv_op.minimizer_kwargs,
         }
         outer_q = marg_rv_node.inputs[-1]
     else:
-        outer_cls = DeferredMarginalSubgraph
+        outer_cls = MarginalSubgraph
         outer_op_kwargs = {}
         outer_q = None
 
@@ -323,12 +288,10 @@ def remarginalize_absorbed_dependent(fgraph, node):
         n_dependent_rvs=len(deps_inlined),
         marginalized_name=marg_rv_op.marginalized_name,
         marginalized_dims=marg_rv_op.marginalized_dims,
-        output_types=[o.type for o in outer_subgraph],
+        marginalized_xtensor_dims=marg_rv_op.marginalized_xtensor_dims,
         **outer_op_kwargs,
     )
-    outer_outs = outer_ms(*(outer_subgraph + outer_boundary))
-    if not isinstance(outer_outs, list):
-        outer_outs = list(outer_outs)
+    outer_outs = OuterMarginalSubgraph(outer_ms)(*outer_subgraph, *outer_boundary, return_list=True)
 
     # The node's dependent draws map to the outer marker's dependent outputs.
     # The target draw output is client-less (the marginalized draw is dropped
@@ -342,28 +305,24 @@ marginal_ir_rewrites_db.register(
 )
 
 
-@node_rewriter(tracks=[AbstractDeferredMarginalSubgraph])
-def resolve_deferred_marginal_subgraph(fgraph, node):
-    """Promote a deferred marker to its concrete class once inner markers resolve.
+@node_rewriter(tracks=[OuterMarginalSubgraph])
+def unwrap_outer_marginal_subgraph(fgraph, node):
+    """Expose the outer marker once all markers inside its boundary have resolved."""
+    boundary = set(node.inputs[node.op.n_subgraph_outputs :])
 
-    The EquilibriumDB resolves inner markers first (they live in the same
-    fgraph). Once none of this node's inputs come from a marker, the node is
-    rebuilt as its ``concrete_cls`` so the type-specific rewrites can fire.
-    """
-    for inp in node.inputs:
-        if inp.owner is not None and isinstance(inp.owner.op, MarginalSubgraphBase):
-            return None
+    def parents(node):
+        return [v.owner for v in node.inputs if v.owner is not None and v not in boundary]
 
-    op = node.op
-    resolved_op = op.concrete_cls(**op.concrete_kwargs())
-    new_outputs = resolved_op(*node.inputs)
-    if not isinstance(new_outputs, list):
-        new_outputs = list(new_outputs)
-    return new_outputs
+    # Equilibrium rewrites retry outer markers. Search breadth-first so a nearby
+    # marker stops the walk before we traverse a long sibling branch on every retry.
+    if any(isinstance(n.op, MarginalMarker) for n in walk(parents(node), parents, bfs=True)):
+        return None
+
+    return node.op.wrapped_marker(*node.inputs, return_list=True)
 
 
 marginal_ir_rewrites_db.register(
-    "resolve_deferred_marginal_subgraph",
-    resolve_deferred_marginal_subgraph,
+    "unwrap_outer_marginal_subgraph",
+    unwrap_outer_marginal_subgraph,
     "basic",
 )

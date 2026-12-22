@@ -38,6 +38,63 @@ def filter_errors(
     level: float,
     slope: float | None = None,
 ) -> npt.NDArray[np.float64]: ...
+def ewma(y: npt.NDArray[np.float64], weight: float) -> npt.NDArray[np.float64]: ...
+def filter_errors_robust(
+    y: npt.NDArray[np.float64],
+    noise: npt.NDArray[np.float64],
+    level: float,
+    low: float,
+    high: float,
+    max_run: int,
+    slope: float | None = None,
+) -> tuple[npt.NDArray[np.float64], int]: ...
+def kalman_run(
+    y: npt.NDArray[np.float64],
+    noise: npt.NDArray[np.float64],
+    noise_next: float,
+    transition: npt.NDArray[np.float64],
+    observation: npt.NDArray[np.float64],
+    state_noise: npt.NDArray[np.float64],
+    mean: npt.NDArray[np.float64],
+    cov: npt.NDArray[np.float64],
+) -> tuple[
+    npt.NDArray[np.float64],
+    npt.NDArray[np.float64],
+    npt.NDArray[np.float64],
+    npt.NDArray[np.float64],
+    npt.NDArray[np.float64],
+    npt.NDArray[np.float64],
+    npt.NDArray[np.float64],
+]: ...
+def kalman_smooth(
+    y: npt.NDArray[np.float64],
+    noise: npt.NDArray[np.float64],
+    transition: npt.NDArray[np.float64],
+    observation: npt.NDArray[np.float64],
+    state_noise: npt.NDArray[np.float64],
+    mean: npt.NDArray[np.float64],
+    cov: npt.NDArray[np.float64],
+) -> tuple[
+    npt.NDArray[np.float64],
+    npt.NDArray[np.float64],
+    npt.NDArray[np.float64],
+    npt.NDArray[np.float64],
+]: ...
+def unit_totals(
+    codes: npt.NDArray[np.int64],
+    y: npt.NDArray[np.float64],
+    x: npt.NDArray[np.float64],
+    treated: npt.NDArray[np.float64],
+) -> tuple[
+    npt.NDArray[np.float64],
+    npt.NDArray[np.float64],
+    npt.NDArray[np.float64],
+    npt.NDArray[np.float64],
+    npt.NDArray[np.float64],
+]: ...
+def split_log_ratio(
+    counts: npt.NDArray[np.float64], shares: npt.NDArray[np.float64], strength: float
+) -> npt.NDArray[np.float64]: ...
 def fit_structural(
     y: npt.NDArray[np.float64],
     design: npt.NDArray[np.float64],

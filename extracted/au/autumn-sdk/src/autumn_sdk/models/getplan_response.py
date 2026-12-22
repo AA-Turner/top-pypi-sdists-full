@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 from .creditdimension_union import CreditDimensionUnion, CreditDimensionUnionTypedDict
-from .getplan_upsert_license_additional_currency import (
+from .getplan_variant_details_usage_alert import (
     GetPlanBillingControls,
     GetPlanBillingControlsTypedDict,
     GetPlanConfig,
@@ -18,19 +18,22 @@ from .getplan_upsert_license_additional_currency import (
     GetPlanItemTypedDict,
     GetPlanPrice,
     GetPlanPriceTypedDict,
-    GetPlanPriceUpsertLicenseInterval,
     GetPlanProcessors,
     GetPlanProcessorsTypedDict,
-    GetPlanUpsertLicenseAdditionalCurrency,
-    GetPlanUpsertLicenseAdditionalCurrencyTypedDict,
+    GetPlanVariantDetailsAutoTopup,
+    GetPlanVariantDetailsAutoTopupTypedDict,
     GetPlanVariantDetailsBasePrice,
     GetPlanVariantDetailsBasePriceTypedDict,
-    GetPlanVariantDetailsBillingControls,
-    GetPlanVariantDetailsBillingControlsTypedDict,
     GetPlanVariantDetailsPlanItem,
     GetPlanVariantDetailsPlanItemFilter,
     GetPlanVariantDetailsPlanItemFilterTypedDict,
     GetPlanVariantDetailsPlanItemTypedDict,
+    GetPlanVariantDetailsSpendLimit,
+    GetPlanVariantDetailsSpendLimitTypedDict,
+    GetPlanVariantDetailsUsageAlert,
+    GetPlanVariantDetailsUsageAlertTypedDict,
+    GetPlanVariantDetailsUsageLimit,
+    GetPlanVariantDetailsUsageLimitTypedDict,
 )
 from .plan import Plan, PlanTypedDict
 from autumn_sdk.types import (
@@ -47,6 +50,124 @@ from pydantic import model_serializer
 from pydantic.functional_validators import AfterValidator
 from typing import Any, Dict, List, Literal, Optional, Union
 from typing_extensions import Annotated, NotRequired, TypeAliasType, TypedDict
+
+
+class GetPlanVariantDetailsOverageAllowedTypedDict(TypedDict):
+    feature_id: str
+    r"""The feature ID this overage allowed control applies to."""
+    enabled: NotRequired[bool]
+    r"""Whether overage is allowed for this feature."""
+
+
+class GetPlanVariantDetailsOverageAllowed(BaseModel):
+    feature_id: str
+    r"""The feature ID this overage allowed control applies to."""
+
+    enabled: Optional[bool] = False
+    r"""Whether overage is allowed for this feature."""
+
+    @model_serializer(mode="wrap")
+    def serialize_model(self, handler):
+        optional_fields = set(["enabled"])
+        serialized = handler(self)
+        m = {}
+
+        for n, f in type(self).model_fields.items():
+            k = f.alias or n
+            val = serialized.get(k, serialized.get(n))
+
+            if val != UNSET_SENTINEL:
+                if val is not None or k not in optional_fields:
+                    m[k] = val
+
+        return m
+
+
+class GetPlanVariantDetailsBillingControlsTypedDict(TypedDict):
+    r"""Override the plan's billing controls (auto top-ups, spend limits, usage limits, usage alerts, overage allowed) for this customer."""
+
+    auto_topups: NotRequired[List[GetPlanVariantDetailsAutoTopupTypedDict]]
+    r"""List of auto top-up configurations per feature."""
+    spend_limits: NotRequired[List[GetPlanVariantDetailsSpendLimitTypedDict]]
+    r"""List of overage spend limits per feature (caps overage spend)."""
+    usage_limits: NotRequired[List[GetPlanVariantDetailsUsageLimitTypedDict]]
+    r"""List of hard usage caps per feature (max units per interval)."""
+    usage_alerts: NotRequired[List[GetPlanVariantDetailsUsageAlertTypedDict]]
+    r"""List of usage alert configurations per feature."""
+    overage_allowed: NotRequired[List[GetPlanVariantDetailsOverageAllowedTypedDict]]
+    r"""List of overage allowed controls per feature. When enabled, usage can exceed balance."""
+
+
+class GetPlanVariantDetailsBillingControls(BaseModel):
+    r"""Override the plan's billing controls (auto top-ups, spend limits, usage limits, usage alerts, overage allowed) for this customer."""
+
+    auto_topups: Optional[List[GetPlanVariantDetailsAutoTopup]] = None
+    r"""List of auto top-up configurations per feature."""
+
+    spend_limits: Optional[List[GetPlanVariantDetailsSpendLimit]] = None
+    r"""List of overage spend limits per feature (caps overage spend)."""
+
+    usage_limits: Optional[List[GetPlanVariantDetailsUsageLimit]] = None
+    r"""List of hard usage caps per feature (max units per interval)."""
+
+    usage_alerts: Optional[List[GetPlanVariantDetailsUsageAlert]] = None
+    r"""List of usage alert configurations per feature."""
+
+    overage_allowed: Optional[List[GetPlanVariantDetailsOverageAllowed]] = None
+    r"""List of overage allowed controls per feature. When enabled, usage can exceed balance."""
+
+    @model_serializer(mode="wrap")
+    def serialize_model(self, handler):
+        optional_fields = set(
+            [
+                "auto_topups",
+                "spend_limits",
+                "usage_limits",
+                "usage_alerts",
+                "overage_allowed",
+            ]
+        )
+        serialized = handler(self)
+        m = {}
+
+        for n, f in type(self).model_fields.items():
+            k = f.alias or n
+            val = serialized.get(k, serialized.get(n))
+
+            if val != UNSET_SENTINEL:
+                if val is not None or k not in optional_fields:
+                    m[k] = val
+
+        return m
+
+
+GetPlanPriceUpsertLicenseInterval = Union[
+    Literal[
+        "one_off",
+        "week",
+        "month",
+        "quarter",
+        "semi_annual",
+        "year",
+    ],
+    UnrecognizedStr,
+]
+r"""Billing interval (e.g. 'month', 'year')."""
+
+
+class GetPlanUpsertLicenseAdditionalCurrencyTypedDict(TypedDict):
+    currency: str
+    r"""Three-letter Stripe-supported currency code (e.g. 'eur', 'gbp')."""
+    amount: float
+    r"""Price amount in this currency. Set explicitly per currency, not converted from the base amount."""
+
+
+class GetPlanUpsertLicenseAdditionalCurrency(BaseModel):
+    currency: str
+    r"""Three-letter Stripe-supported currency code (e.g. 'eur', 'gbp')."""
+
+    amount: float
+    r"""Price amount in this currency. Set explicitly per currency, not converted from the base amount."""
 
 
 class GetPlanUpsertLicenseBasePriceTypedDict(TypedDict):

@@ -7,14 +7,20 @@ import astropy.units as u
 import numpy as np
 import pytest
 from astropy.tests.helper import assert_quantity_allclose
+from astropy.utils.exceptions import AstropyUserWarning
+from astropy.utils.masked import Masked
 from numpy.testing import assert_array_equal, assert_equal
 from scipy.spatial import cKDTree
 
 from photutils.centroids import centroid_com
-from photutils.datasets import make_gwcs, make_wcs
-from photutils.detection import find_peaks
+from photutils.detection import find_peaks, peakfinder
+from photutils.simulation import make_gwcs, make_wcs
 from photutils.utils._optional_deps import HAS_GWCS
-from photutils.utils.exceptions import NoDetectionsWarning
+from photutils.utils.exceptions import (NoDetectionsWarning,
+                                        PhotutilsDeprecationWarning)
+from photutils.utils.tests.wcs_test_helpers import INVALID_WCS_PARAMS
+
+NONFINITE_MATCH = 'Input data contains nonfinite values'
 
 
 class TestFindPeaks:
@@ -61,18 +67,15 @@ class TestFindPeaks:
         tbl1 = find_peaks(data, 0.1, box_size=3, mask=mask)
         assert len(tbl1) < len(tbl0)
 
-    def test_mask_int(self, data):
+    @pytest.mark.parametrize('dtype', [int, float])
+    def test_mask_non_bool(self, data, dtype):
         """
-        Test that an integer mask gives the same result as a boolean
-        mask.
+        Test that a nonboolean mask raises an error.
         """
-        bool_mask = np.zeros(data.shape, dtype=bool)
-        bool_mask[0:50, :] = True
-        int_mask = bool_mask.astype(int)
-
-        tbl_bool = find_peaks(data, 0.1, box_size=3, mask=bool_mask)
-        tbl_int = find_peaks(data, 0.1, box_size=3, mask=int_mask)
-        assert_array_equal(tbl_bool, tbl_int)
+        mask = np.zeros(data.shape, dtype=dtype)
+        match = 'mask must be a boolean array'
+        with pytest.raises(TypeError, match=match):
+            find_peaks(data, 0.1, box_size=3, mask=mask)
 
     def test_masked_pixels_do_not_suppress_peaks(self):
         """
@@ -122,22 +125,60 @@ class TestFindPeaks:
         data_nan[25, 25] = np.nan
 
         tbl_mask = find_peaks(data, 10.0, box_size=5, mask=mask)
-        tbl_nan = find_peaks(data_nan, 10.0, box_size=5)
+        with pytest.warns(AstropyUserWarning, match=NONFINITE_MATCH):
+            tbl_nan = find_peaks(data_nan, 10.0, box_size=5)
         assert_array_equal(tbl_mask, tbl_nan)
 
     def test_maskshape(self, data):
         """
         Test if mask shape doesn't match data shape.
         """
-        match = 'data and mask must have the same shape'
+        match = 'mask must have the same shape as data'
         with pytest.raises(ValueError, match=match):
-            find_peaks(data, 0.1, mask=np.ones((5, 5)))
+            find_peaks(data, 0.1, mask=np.ones((5, 5), dtype=bool))
+
+    def test_masked_array(self, data):
+        """
+        Test that the mask of a MaskedArray input is used.
+        """
+        mask = np.zeros(data.shape, dtype=bool)
+        mask[0:50, :] = True
+        tbl0 = find_peaks(data, 0.1, mask=mask)
+        tbl1 = find_peaks(np.ma.MaskedArray(data, mask=mask), 0.1)
+        assert len(tbl1) < len(find_peaks(data, 0.1))
+        assert_array_equal(tbl1, tbl0)
+
+    @pytest.mark.parametrize('masked_cls', [np.ma.MaskedArray, Masked])
+    def test_masked_array_combined_mask(self, data, masked_cls):
+        """
+        Test that the mask of a masked array input is combined with the
+        input mask.
+        """
+        mask1 = np.zeros(data.shape, dtype=bool)
+        mask1[0:30, :] = True
+        mask2 = np.zeros(data.shape, dtype=bool)
+        mask2[60:, :] = True
+        tbl0 = find_peaks(data, 0.1, mask=mask1 | mask2)
+        tbl1 = find_peaks(masked_cls(data, mask=mask1), 0.1, mask=mask2)
+        assert_array_equal(tbl1, tbl0)
+
+    def test_masked_array_maskshape(self, data):
+        """
+        Test that a mask shape that does not match a MaskedArray input
+        raises an error.
+        """
+        mask = np.zeros(data.shape, dtype=bool)
+        mask[0:50, :] = True
+        match = 'mask must have the same shape as data'
+        with pytest.raises(ValueError, match=match):
+            find_peaks(np.ma.MaskedArray(data, mask=mask), 0.1,
+                       mask=np.ones((5, 5), dtype=bool))
 
     def test_thresholdshape(self, data):
         """
         Test if threshold shape doesn't match data shape.
         """
-        match = 'threshold array must have the same shape as the input data'
+        match = 'threshold must have the same shape as data'
         with pytest.raises(ValueError, match=match):
             find_peaks(data, np.ones((2, 2)))
 
@@ -148,31 +189,23 @@ class TestFindPeaks:
         tbl = find_peaks(data, 0.1, box_size=3, n_peaks=1)
         assert len(tbl) == 1
 
-    def test_n_peaks_integral_float(self, data):
-        """
-        Test that an integral float n_peaks works like the integer.
-        """
-        tbl1 = find_peaks(data, 0.1, box_size=3, n_peaks=5)
-        tbl2 = find_peaks(data, 0.1, box_size=3, n_peaks=5.0)
-        assert_array_equal(tbl1, tbl2)
-
-    @pytest.mark.parametrize('n_peaks', [0, -1, 5.5])
+    @pytest.mark.parametrize('n_peaks', [0, -1])
     def test_n_peaks_invalid(self, data, n_peaks):
         """
-        Test that nonpositive or nonintegral n_peaks values raise a
-        ValueError.
+        Test that nonpositive n_peaks values raise a ValueError.
         """
-        match = 'n_peaks must be'
+        match = 'n_peaks must be a positive integer'
         with pytest.raises(ValueError, match=match):
             find_peaks(data, 0.1, box_size=3, n_peaks=n_peaks)
 
-    def test_n_peaks_bool(self, data):
+    @pytest.mark.parametrize('n_peaks', [5.0, 5.5, True, np.True_])
+    def test_n_peaks_type(self, data, n_peaks):
         """
-        Test that a boolean n_peaks raises a TypeError.
+        Test that a non-integer n_peaks raises a TypeError.
         """
         match = 'n_peaks must be an integer'
         with pytest.raises(TypeError, match=match):
-            find_peaks(data, 0.1, box_size=3, n_peaks=True)
+            find_peaks(data, 0.1, box_size=3, n_peaks=n_peaks)
 
     def test_empty_data(self):
         """
@@ -182,56 +215,103 @@ class TestFindPeaks:
         with pytest.raises(ValueError, match=match):
             find_peaks(np.empty((0, 0)), 0.0)
 
-    def test_border_width(self, data):
+    @pytest.mark.parametrize('shape', [(30,), (3, 30, 30)])
+    def test_data_not_2d(self, shape):
+        """
+        Test that data that is not 2D raises a ValueError, with or
+        without a mask or threshold array.
+        """
+        data = np.zeros(shape)
+        match = 'data must be a 2D array'
+        with pytest.raises(ValueError, match=match):
+            find_peaks(data, 1.0)
+        with pytest.raises(ValueError, match=match):
+            find_peaks(data, 1.0, mask=np.zeros(shape, dtype=bool))
+        with pytest.raises(ValueError, match=match):
+            find_peaks(data, np.zeros(shape))
+
+    def test_border(self, data):
         """
         Test border exclusion.
         """
         tbl0 = find_peaks(data, 0.1, box_size=3)
-        tbl1 = find_peaks(data, 0.1, box_size=3, border_width=0)
-        tbl2 = find_peaks(data, 0.1, box_size=3, border_width=(0, 0))
+        tbl1 = find_peaks(data, 0.1, box_size=3, border=0)
+        tbl2 = find_peaks(data, 0.1, box_size=3, border=(0, 0))
         assert len(tbl0) == len(tbl1)
         assert len(tbl1) == len(tbl2)
 
-        tbl3 = find_peaks(data, 0.1, box_size=3, border_width=25)
-        tbl4 = find_peaks(data, 0.1, box_size=3, border_width=(25, 25))
+        tbl3 = find_peaks(data, 0.1, box_size=3, border=25)
+        tbl4 = find_peaks(data, 0.1, box_size=3, border=(25, 25))
         assert len(tbl3) == len(tbl4)
         assert len(tbl3) < len(tbl0)
 
-        tbl0 = find_peaks(data, 0.1, box_size=3, border_width=(34, 0))
-        tbl1 = find_peaks(data, 0.1, box_size=3, border_width=(0, 36))
+        tbl0 = find_peaks(data, 0.1, box_size=3, border=(34, 0))
+        tbl1 = find_peaks(data, 0.1, box_size=3, border=(0, 36))
         assert np.min(tbl0['y_peak']) >= 34
         assert np.min(tbl1['x_peak']) >= 36
 
-        match = 'border_width must be >= 0'
+        match = 'border must be >= 0'
         with pytest.raises(ValueError, match=match):
-            find_peaks(data, 0.1, box_size=3, border_width=-1)
-        match = 'border_width must have integer values'
-        with pytest.raises(ValueError, match=match):
-            find_peaks(data, 0.1, box_size=3, border_width=3.1)
+            find_peaks(data, 0.1, box_size=3, border=-1)
+        match = 'border must be an integer or a pair of integers'
+        with pytest.raises(TypeError, match=match):
+            find_peaks(data, 0.1, box_size=3, border=3.1)
 
-    def test_border_width_excludes_all(self, data):
+    def test_border_excludes_all(self, data):
         """
-        Test that a border_width encompassing the entire image returns
+        Test that a border encompassing the entire image returns
         None with a NoDetectionsWarning.
         """
         match = 'No local peaks were found'
         with pytest.warns(NoDetectionsWarning, match=match):
-            tbl = find_peaks(data, 0.1, box_size=3, border_width=100)
+            tbl = find_peaks(data, 0.1, box_size=3, border=100)
         assert tbl is None
 
-    def test_box_size_int(self, data):
+    def test_border_width_deprecated(self, data):
         """
-        Test noninteger box_size.
+        Test that the deprecated ``border_width`` keyword raises a
+        deprecation warning.
         """
-        tbl1 = find_peaks(data, 0.1, box_size=5.0)
-        tbl2 = find_peaks(data, 0.1, box_size=5.5)
+        expected = find_peaks(data, 0.1, box_size=3, border=(34, 5))
+        match = "'border_width' was deprecated in version 3.2"
+        with pytest.warns(PhotutilsDeprecationWarning, match=match) as record:
+            tbl = find_peaks(data, 0.1, box_size=3, border_width=(34, 5))
+        assert len(record) == 1
+        assert record[0].filename == __file__
+        assert_equal(tbl['x_peak'], expected['x_peak'])
+        assert_equal(tbl['y_peak'], expected['y_peak'])
+
+    @pytest.mark.parametrize('box_size', [5.0, 5.5, True, np.True_])
+    def test_box_size_noninteger(self, data, box_size):
+        """
+        Test that a non-integer box_size raises a TypeError.
+        """
+        match = 'box_size must be an integer or a pair of integers'
+        with pytest.raises(TypeError, match=match):
+            find_peaks(data, 0.1, box_size=box_size)
+
+    @pytest.mark.parametrize('box_size', [0, -1, (3, 0)])
+    def test_box_size_not_positive(self, data, box_size):
+        """
+        Test that a nonpositive box_size raises a ValueError.
+        """
+        match = 'box_size must be >= 1'
+        with pytest.raises(ValueError, match=match):
+            find_peaks(data, 0.1, box_size=box_size)
+
+    def test_box_size_tuple(self, data):
+        """
+        Test that a scalar box_size matches the equivalent tuple.
+        """
+        tbl1 = find_peaks(data, 0.1, box_size=5)
+        tbl2 = find_peaks(data, 0.1, box_size=(5, 5))
         assert_array_equal(tbl1, tbl2)
 
     def test_centroid_func_callable(self, data):
         """
         Test that centroid_func is callable.
         """
-        match = 'centroid_func must be a callable object'
+        match = 'centroid_func must be a callable or None'
         with pytest.raises(TypeError, match=match):
             find_peaks(data, 0.1, box_size=2, centroid_func=True)
 
@@ -256,7 +336,7 @@ class TestFindPeaks:
         """
         received_errors = []
 
-        def my_centroid(data, mask=None, error=None):
+        def my_centroid(data, *, mask=None, error=None):
             received_errors.append(error)
             return centroid_com(data, mask=mask)
 
@@ -296,13 +376,19 @@ class TestFindPeaks:
         """
         columns = ['skycoord_peak', 'skycoord_centroid']
 
-        fits_wcs = make_wcs(data.shape)
+        fits_wcs = make_wcs(data.shape, position_angle=60 * u.deg)
         tbl = find_peaks(data, 1, wcs=fits_wcs, centroid_func=centroid_com)
         for column in columns:
             assert column in tbl.colnames
         assert tbl.colnames == ['id', 'x_peak', 'y_peak', 'skycoord_peak',
                                 'peak_value', 'x_centroid', 'y_centroid',
                                 'skycoord_centroid']
+
+    @pytest.mark.parametrize(('bad_wcs', 'error', 'match'),
+                             INVALID_WCS_PARAMS, indirect=['bad_wcs'])
+    def test_invalid_wcs(self, data, bad_wcs, error, match):
+        with pytest.raises(error, match=match):
+            find_peaks(data, 1, wcs=bad_wcs)
 
     @pytest.mark.skipif(not HAS_GWCS, reason='gwcs is required')
     def test_gwcs(self, data):
@@ -311,7 +397,7 @@ class TestFindPeaks:
         """
         columns = ['skycoord_peak', 'skycoord_centroid']
 
-        gwcs_obj = make_gwcs(data.shape)
+        gwcs_obj = make_gwcs(data.shape, position_angle=60 * u.deg)
         tbl = find_peaks(data, 1, wcs=gwcs_obj, centroid_func=centroid_com)
         for column in columns:
             assert column in tbl.colnames
@@ -321,8 +407,8 @@ class TestFindPeaks:
         """
         Test that WCS and GWCS give the same sky coordinates.
         """
-        fits_wcs = make_wcs(data.shape)
-        gwcs_obj = make_gwcs(data.shape)
+        fits_wcs = make_wcs(data.shape, position_angle=60 * u.deg)
+        gwcs_obj = make_gwcs(data.shape, position_angle=60 * u.deg)
         tbl1 = find_peaks(data, 1, wcs=fits_wcs, centroid_func=centroid_com)
         tbl2 = find_peaks(data, 1, wcs=gwcs_obj, centroid_func=centroid_com)
         columns = ['skycoord_peak', 'skycoord_centroid']
@@ -340,11 +426,37 @@ class TestFindPeaks:
             tbl = find_peaks(data, 0.0)
         assert tbl is None
 
+    @pytest.mark.parametrize('min_separation', [None, 2])
+    def test_constant_unmasked_data(self, min_separation):
+        """
+        Test that data that are constant except at masked or nonfinite
+        pixels are treated as constant.
+        """
+        data = np.ones((5, 5))
+        data[2, 2] = 10.0
+        mask = data > 1
+        match = 'Input data is constant'
+        with pytest.warns(NoDetectionsWarning, match=match):
+            tbl = find_peaks(data, 0.0, mask=mask,
+                             min_separation=min_separation)
+        assert tbl is None
+
+        with pytest.warns(NoDetectionsWarning, match=match):
+            tbl = find_peaks(np.ma.MaskedArray(data, mask=mask), 0.0,
+                             min_separation=min_separation)
+        assert tbl is None
+
+        data[2, 2] = np.nan
+        with (pytest.warns(AstropyUserWarning, match=NONFINITE_MATCH),
+              pytest.warns(NoDetectionsWarning, match=match)):
+            tbl = find_peaks(data, 0.0, min_separation=min_separation)
+        assert tbl is None
+
     def test_no_peaks(self, data):
         """
         Tests for when no peaks are found.
         """
-        fits_wcs = make_wcs(data.shape)
+        fits_wcs = make_wcs(data.shape, position_angle=60 * u.deg)
 
         match = 'No local peaks were found'
         with pytest.warns(NoDetectionsWarning, match=match):
@@ -370,7 +482,8 @@ class TestFindPeaks:
         """
         data = np.copy(data)
         data[50:, :] = np.nan
-        find_peaks(data, 0.1)
+        with pytest.warns(AstropyUserWarning, match=NONFINITE_MATCH):
+            find_peaks(data, 0.1)
 
     def test_data_not_mutated(self, data):
         """
@@ -522,8 +635,8 @@ class TestFindPeaks:
         data = np.zeros((20, 20))
         data[5:10, 8:11] = 10.0 * plateau
 
-        # the (2, 0) and (3, 1) plateau pixels are equally close to the
-        # centroid at (y, x) = (7/3, 2/3)
+        # The (2, 0) and (3, 1) plateau pixels are equally close to the
+        # centroid at (y, x) = (7/3, 2/3).
         tbl = find_peaks(data, 1.0, min_separation=3)
         assert len(tbl) == 1
         assert tbl['x_peak'][0] == 8
@@ -542,7 +655,7 @@ class TestFindPeaks:
         assert_array_equal(tbl['x_peak'], [12, 18])
         assert_array_equal(tbl['y_peak'], [12, 12])
 
-        # the two plateaus have the same size
+        # The two plateaus have the same size
         tbl = find_peaks(data, 1.0, min_separation=30, mask=mask)
         assert_array_equal(tbl['x_peak'], [12])
         assert_array_equal(tbl['y_peak'], [12])
@@ -569,7 +682,7 @@ class TestFindPeaks:
         data = np.zeros((30, 30))
         data[10:15, 10:21] = 9.0
 
-        tbl = find_peaks(data, 1.0, min_separation=3, border_width=12)
+        tbl = find_peaks(data, 1.0, min_separation=3, border=12)
         assert_array_equal(tbl['x_peak'], [14])
         assert_array_equal(tbl['y_peak'], [13])
 
@@ -682,7 +795,7 @@ class TestFindPeaks:
         """
         Test that negative min_separation raises ValueError.
         """
-        match = 'min_separation must be >= 0'
+        match = 'min_separation must be a finite nonnegative number'
         with pytest.raises(ValueError, match=match):
             find_peaks(data, 0.1, min_separation=-1)
 
@@ -875,8 +988,6 @@ class TestFindPeaks:
 
         A sparse image of ones has many pairs of equal-valued peaks.
         """
-        from photutils.detection import peakfinder
-
         rng = np.random.default_rng(0)
         data = (rng.random((150, 150)) < 0.1).astype(float)
 
@@ -905,7 +1016,7 @@ class TestFindPeaks:
         xypos = np.transpose((tbl['x_peak'], tbl['y_peak']))
         assert len(cKDTree(xypos).query_pairs(radius)) == 0
 
-        # the peaks stay in row-major order
+        # The peaks stay in row-major order
         idx = np.lexsort((tbl['x_peak'], tbl['y_peak']))
         assert_array_equal(idx, np.arange(len(tbl)))
 
@@ -919,7 +1030,8 @@ class TestFindPeaks:
         data[10, 10] = np.nan  # NaN pixel (fill value = 5.0 = background)
         data[10, 11] = np.nan
 
-        tbl = find_peaks(data, 6.0, box_size=3)
+        with pytest.warns(AstropyUserWarning, match=NONFINITE_MATCH):
+            tbl = find_peaks(data, 6.0, box_size=3)
         assert len(tbl) == 1
         assert tbl['x_peak'][0] == 25
         assert tbl['y_peak'][0] == 25
@@ -934,10 +1046,84 @@ class TestFindPeaks:
         data[25, 26] = np.nan
         data[24, 25] = np.nan
 
-        tbl = find_peaks(data, 1.0, box_size=3)
+        with pytest.warns(AstropyUserWarning, match=NONFINITE_MATCH):
+            tbl = find_peaks(data, 1.0, box_size=3)
         assert len(tbl) == 1
         assert tbl['x_peak'][0] == 25
         assert tbl['y_peak'][0] == 25
+
+    @pytest.mark.parametrize('value', [np.nan, np.inf, -np.inf])
+    @pytest.mark.parametrize('use_mask', [False, True])
+    @pytest.mark.parametrize('min_separation', [None, 5])
+    def test_nonfinite_equivalent_to_mask(self, value, use_mask,
+                                          min_separation):
+        """
+        Test that nonfinite pixels are masked with a warning, give the
+        same peaks and centroids as masking those pixels, and are never
+        detected as peaks.
+        """
+        rng = np.random.default_rng(0)
+        data = rng.normal(0.0, 1.0, (50, 50))
+        data[25, 25] = 100.0
+        data[10, 40] = 50.0
+
+        # An unrelated user-masked pixel
+        mask = None
+        if use_mask:
+            mask = np.zeros(data.shape, dtype=bool)
+            mask[40, 10] = True
+            data[40, 10] = 1000.0
+
+        # One bad pixel is next to a peak and one is isolated
+        bad = np.zeros(data.shape, dtype=bool)
+        bad[25, 26] = True
+        bad[5, 5] = True
+        data_bad = data.copy()
+        data_bad[bad] = value
+        mask_bad = bad if mask is None else mask | bad
+
+        kwargs = {'box_size': 5, 'min_separation': min_separation,
+                  'centroid_func': centroid_com}
+        tbl_mask = find_peaks(data, 10.0, mask=mask_bad, **kwargs)
+        with pytest.warns(AstropyUserWarning, match=NONFINITE_MATCH):
+            tbl = find_peaks(data_bad, 10.0, mask=mask, **kwargs)
+
+        assert_array_equal(tbl, tbl_mask)
+        assert_equal(tbl['x_peak'], [40, 25])
+        assert_equal(tbl['y_peak'], [10, 25])
+        assert np.all(np.isfinite(tbl['x_centroid']))
+        assert np.all(np.isfinite(tbl['y_centroid']))
+
+    def test_nonfinite_already_masked(self):
+        """
+        Test that nonfinite pixels that are already masked do not emit
+        a warning.
+        """
+        data = np.zeros((25, 25))
+        data[12, 12] = 10.0
+        data[12, 13] = np.nan
+        data[5, 5] = np.inf
+        data[20, 20] = -np.inf
+        mask = ~np.isfinite(data)
+
+        tbl = find_peaks(data, 1.0, mask=mask)
+        assert_equal(tbl['x_peak'], [12])
+        assert_equal(tbl['y_peak'], [12])
+
+        tbl = find_peaks(np.ma.MaskedArray(data, mask=mask), 1.0)
+        assert_equal(tbl['x_peak'], [12])
+        assert_equal(tbl['y_peak'], [12])
+
+    def test_all_nonfinite(self):
+        """
+        Test that data with only nonfinite values give no peaks.
+        """
+        data = np.full((5, 5), np.inf)
+        data[2, 2] = np.nan
+        match = 'No local peaks were found'
+        with (pytest.warns(AstropyUserWarning, match=NONFINITE_MATCH),
+              pytest.warns(NoDetectionsWarning, match=match)):
+            assert find_peaks(data, 1.0) is None
 
     def test_all_negative_data(self):
         """

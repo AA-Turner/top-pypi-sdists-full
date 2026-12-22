@@ -1,24 +1,23 @@
 Metadata-Version: 2.4
 Name: fairlearn
-Version: 0.15.0
+Version: 0.16.0
 Summary: A Python package to assess and improve fairness of machine learning models.
 Author: Miroslav Dudik, Richard Edgar, Adrin Jalali, Roman Lutz, Michael Madaio, Hilde Weerts, Allie Saizan, Tamara Atanasoska, Tahar Allouche
 License-Expression: MIT
 Project-URL: Homepage, https://github.com/fairlearn/fairlearn
-Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
 Classifier: Programming Language :: Python :: 3.14
 Classifier: Operating System :: OS Independent
 Classifier: Development Status :: 3 - Alpha
-Requires-Python: >=3.11
+Requires-Python: >=3.12
 Description-Content-Type: text/x-rst
 License-File: LICENSE
 Requires-Dist: narwhals>=1.14.0
-Requires-Dist: numpy>=1.24.4
-Requires-Dist: pandas>=2.0.3
+Requires-Dist: numpy>=1.26.0
+Requires-Dist: pandas>=2.1.1
 Requires-Dist: scikit-learn>=1.6.0
-Requires-Dist: scipy>=1.9.3
+Requires-Dist: scipy>=1.11.2
 Dynamic: license-file
 
 |MIT license| |PyPI| |Discord| |StackOverflow|

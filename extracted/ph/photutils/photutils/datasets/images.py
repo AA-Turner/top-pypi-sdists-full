@@ -10,13 +10,18 @@ from astropy.modeling import Model
 from astropy.nddata import NoOverlapError
 from astropy.table import Table
 
+from photutils.utils._deprecation import deprecated
 from photutils.utils._overlap import overlap_slices
-from photutils.utils._parameters import as_pair
 from photutils.utils._progress_bars import add_progress_bar
+from photutils.utils._validation import as_pair, validate_choice
 
 __all__ = ['make_model_image']
 
+__doctest_skip__ = ['*']
 
+
+@deprecated('3.2', alternative='photutils.simulation.make_image',
+            until='4.0')
 def make_model_image(shape, model, params_table, *, model_shape=None,
                      bbox_factor=None, x_name='x_0', y_name='y_0',
                      params_map=None, discretize_method='center',
@@ -57,8 +62,7 @@ def make_model_image(shape, model, params_table, *, model_shape=None,
         or ``params_map`` keep the values of the input ``model``. To
         attach units to model parameters, ``params_table`` must be input
         as a `~astropy.table.QTable`. Rows that contain any nonfinite
-        model parameters or a nonfinite ``'local_bkg'`` value will be
-        skipped.
+        model parameters will be skipped.
 
         If the table contains a column named ``'model_shape'``, then
         the values in that column will be used to override the
@@ -69,7 +73,11 @@ def make_model_image(shape, model, params_table, *, model_shape=None,
         If the table contains a column named ``'local_bkg'``, then the
         per-pixel local background values in that column will be
         added to each model source over the region defined by its
-        ``model_shape``. The ``'local_bkg'`` column must have the same
+        ``model_shape``. Where the ``model_shape`` regions of sources
+        overlap, the mean of their local backgrounds is added (see
+        Notes below). A source with a nonfinite ``'local_bkg'`` value
+        is rendered without a local background, and that value is left
+        out of the mean. The ``'local_bkg'`` column must have the same
         flux units as the output image (e.g., if the input ``model``
         has 'amplitude' or 'flux' parameters with units). Including
         ``'local_bkg'`` should be used with care, especially in crowded
@@ -189,7 +197,8 @@ def make_model_image(shape, model, params_table, *, model_shape=None,
         ``params_table`` is not an `~astropy.table.Table`.
 
     ValueError
-        If ``model`` does not have 2 inputs and 1 output, if
+        If ``shape`` or ``model_shape`` does not have one or two
+        elements, if ``model`` does not have 2 inputs and 1 output, if
         ``discretize_method`` is invalid, if a ``params_map`` key is
         not a model parameter name, if a required column is not in
         ``params_table``, if the model has no ``bounding_box``
@@ -204,14 +213,16 @@ def make_model_image(shape, model, params_table, *, model_shape=None,
     using the ``'local_bkg'`` column in the input ``params_table``. This
     local background is added to each source over its ``model_shape``
     region. In regions where the ``model_shape`` of sources overlap,
-    the local background will be added multiple times. This is not an
-    issue if the sources are well-separated, but for crowded fields,
+    the mean of the local backgrounds of the overlapping sources is
+    added. The output image has no background outside of the
+    ``model_shape`` regions, and the background is discontinuous where
+    the local backgrounds of neighboring sources differ. This is not
+    an issue if the sources are well-separated, but for crowded fields,
     this option should be used with care.
 
     Examples
     --------
-    .. plot::
-        :include-source:
+    .. code-block:: python
 
         import matplotlib.pyplot as plt
         from astropy.modeling.models import Moffat2D
@@ -235,8 +246,7 @@ def make_model_image(shape, model, params_table, *, model_shape=None,
         ax.imshow(data, origin='lower')
         fig.tight_layout()
 
-    .. plot::
-        :include-source:
+    .. code-block:: python
 
         import matplotlib.pyplot as plt
         import numpy as np
@@ -258,7 +268,7 @@ def make_model_image(shape, model, params_table, *, model_shape=None,
         ax.imshow(data, origin='lower')
         fig.tight_layout()
     """
-    shape = as_pair('shape', shape, lower_bound=(0, 0))
+    shape = as_pair('shape', shape, minimum=1)
 
     if not isinstance(model, Model):
         msg = 'model must be a Model instance'
@@ -270,11 +280,8 @@ def make_model_image(shape, model, params_table, *, model_shape=None,
         msg = 'params_table must be an astropy Table'
         raise TypeError(msg)
 
-    valid_methods = ('center', 'interp', 'oversample', 'integrate')
-    if discretize_method not in valid_methods:
-        msg = (f'Invalid discretize_method: {discretize_method!r}. '
-               f'discretize_method must be one of {valid_methods}')
-        raise ValueError(msg)
+    validate_choice(discretize_method, 'discretize_method',
+                    ('center', 'interp', 'oversample', 'integrate'))
     if discretize_method == 'interp':
         discretize_method = 'linear_interp'
 
@@ -300,12 +307,12 @@ def make_model_image(shape, model, params_table, *, model_shape=None,
             raise ValueError(msg)
 
     if model_shape is not None:
-        model_shape = as_pair('model_shape', model_shape, lower_bound=(0, 0))
+        model_shape = as_pair('model_shape', model_shape, minimum=1)
 
     variable_shape = False
     if 'model_shape' in params_table.colnames:
         model_shape = np.array([as_pair('model_shape', mshape,
-                                        lower_bound=(0, 0))
+                                        minimum=1)
                                 for mshape in params_table['model_shape']])
         variable_shape = True
 
@@ -317,10 +324,10 @@ def make_model_image(shape, model, params_table, *, model_shape=None,
                    'have a bounding_box attribute')
             raise ValueError(msg) from exc
 
-    if 'local_bkg' in params_table.colnames:
+    has_local_bkg = 'local_bkg' in params_table.colnames
+    if has_local_bkg:
         local_bkg = params_table['local_bkg']
-    else:
-        local_bkg = np.zeros(len(params_table))
+        bkg_finite = np.isfinite(local_bkg)
 
     # Copy the input model to leave it unchanged
     model = model.copy()
@@ -340,6 +347,13 @@ def make_model_image(shape, model, params_table, *, model_shape=None,
     if isinstance(result, u.Quantity):
         image <<= result.unit
 
+    if has_local_bkg:
+        # The sum of the local backgrounds of the sources whose
+        # model_shape regions contain each pixel, and the number of
+        # those sources
+        bkg_sum = np.zeros_like(image)
+        n_bkg_sources = np.zeros(shape, dtype=np.int32)
+
     if progress_bar:
         desc = 'Add model sources'
         params_table = add_progress_bar(params_table, desc=desc)
@@ -347,10 +361,8 @@ def make_model_image(shape, model, params_table, *, model_shape=None,
     for i, source in enumerate(params_table):
         params = {key: source[param] for key, param in params_map.items()}
 
-        # Skip sources that have any nonfinite parameter or local
-        # background value
-        if (not all(np.isfinite(value) for value in params.values())
-                or not np.isfinite(local_bkg[i])):
+        # Skip sources that have any nonfinite parameter
+        if not all(np.isfinite(value) for value in params.values()):
             continue
 
         try:
@@ -393,12 +405,26 @@ def make_model_image(shape, model, params_table, *, model_shape=None,
                                       mode=discretize_method,
                                       factor=discretize_oversample)
 
-        try:
-            image[slc_lg] += subimg + local_bkg[i]
-        except u.UnitConversionError as exc:
-            msg = ('The local_bkg column must have the same flux units as '
-                   'the output image')
-            raise ValueError(msg) from exc
+        image[slc_lg] += subimg
+
+        # A nonfinite local background is not added and is left out of
+        # the mean
+        if has_local_bkg and bkg_finite[i]:
+            try:
+                bkg_sum[slc_lg] += local_bkg[i]
+            except u.UnitsError as exc:
+                msg = ('The local_bkg column must have the same flux units '
+                       'as the output image')
+                raise ValueError(msg) from exc
+            n_bkg_sources[slc_lg] += 1
+
+    if has_local_bkg:
+        # Add the mean local background of the sources at each pixel.
+        # The operations are in place to avoid image-sized temporary
+        # arrays.
+        np.maximum(n_bkg_sources, 1, out=n_bkg_sources)
+        bkg_sum /= n_bkg_sources
+        image += bkg_sum
 
     return image
 

@@ -141,48 +141,48 @@ select count(*) over (partition by generate_series(1, 2)) from t;
 select nullif(generate_series(1, 2), 0) from t;
 select greatest(generate_series(1, 2), 0) from t;
 "), @"
-    error: aggregate calls cannot contain set-returning function calls
+    error: aggregates cannot contain set-returning functions
       ╭▸ 
     7 │ select sum(generate_series(1, 2)) from t;
       │            ━━━━━━━━━━━━━━━━━━━━━
       │
-      ╰ hint: you might be able to move the set-returning function into a `lateral` `from` item
-    error: aggregate calls cannot contain set-returning function calls
+      ╰ help: move the set-returning function into a `lateral` `from` item
+    error: aggregates cannot contain set-returning functions
       ╭▸ 
     8 │ select sum(a order by generate_series(1, 2)) from t;
       │                       ━━━━━━━━━━━━━━━━━━━━━
       │
-      ╰ hint: you might be able to move the set-returning function into a `lateral` `from` item
-    error: window function calls cannot contain set-returning function calls
+      ╰ help: move the set-returning function into a `lateral` `from` item
+    error: window functions cannot contain set-returning functions
       ╭▸ 
     9 │ select sum(generate_series(1, 2)) over () from t;
       │            ━━━━━━━━━━━━━━━━━━━━━
       │
-      ╰ hint: you might be able to move the set-returning function into a `lateral` `from` item
+      ╰ help: move the set-returning function into a `lateral` `from` item
     error: set-returning functions are not allowed in `case`
        ╭▸ 
     10 │ select case when a > 0 then generate_series(1, 2) end from t;
        │                             ━━━━━━━━━━━━━━━━━━━━━
        │
-       ╰ hint: you might be able to move the set-returning function into a `lateral` `from` item
+       ╰ help: move the set-returning function into a `lateral` `from` item
     error: set-returning functions are not allowed in `case`
        ╭▸ 
     11 │ select case generate_series(1, 2) when 1 then a end from t;
        │             ━━━━━━━━━━━━━━━━━━━━━
        │
-       ╰ hint: you might be able to move the set-returning function into a `lateral` `from` item
+       ╰ help: move the set-returning function into a `lateral` `from` item
     error: set-returning functions are not allowed in `coalesce`
        ╭▸ 
     12 │ select coalesce(generate_series(1, 2), 0) from t;
        │                 ━━━━━━━━━━━━━━━━━━━━━
        │
-       ╰ hint: you might be able to move the set-returning function into a `lateral` `from` item
+       ╰ help: move the set-returning function into a `lateral` `from` item
     error: set-returning functions are not allowed in `case`
        ╭▸ 
     13 │ select coalesce(case when a > 0 then generate_series(1, 2) end, 0) from t;
        │                                      ━━━━━━━━━━━━━━━━━━━━━
        │
-       ╰ hint: you might be able to move the set-returning function into a `lateral` `from` item
+       ╰ help: move the set-returning function into a `lateral` `from` item
     ");
 }
 
@@ -209,23 +209,23 @@ select * from t, lateral generate_series(1, t.a);
 select * from rows from (generate_series(1, 2), generate_series(1, 3));
 select * from generate_series(1, (select max(x) from generate_series(1, 2) x));
 "), @"
-    error: set-returning functions must appear at top level of `from`
+    error: set-returning functions must appear at the top level of `from`
       ╭▸ 
     7 │ select * from generate_series(generate_series(1, 2), 3);
       ╰╴                              ━━━━━━━━━━━━━━━━━━━━━
-    error: set-returning functions must appear at top level of `from`
+    error: set-returning functions must appear at the top level of `from`
       ╭▸ 
     8 │ select * from abs(generate_series(1, 2));
       ╰╴                  ━━━━━━━━━━━━━━━━━━━━━
-    error: set-returning functions must appear at top level of `from`
+    error: set-returning functions must appear at the top level of `from`
        ╭▸ 
     12 │   generate_series(generate_series(1, 2), 3)
        ╰╴                  ━━━━━━━━━━━━━━━━━━━━━
-    error: set-returning functions must appear at top level of `from`
+    error: set-returning functions must appear at the top level of `from`
        ╭▸ 
     14 │ select * from unnest(array[1], array[generate_series(1, 2)]);
        ╰╴                                     ━━━━━━━━━━━━━━━━━━━━━
-    error: argument of `tablesample` must not return a set
+    error: set-returning functions are not allowed in `tablesample`
        ╭▸ 
     15 │ select * from t tablesample bernoulli (generate_series(1, 2));
        ╰╴                                       ━━━━━━━━━━━━━━━━━━━━━

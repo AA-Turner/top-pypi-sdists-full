@@ -101,7 +101,7 @@ def ensure_cli_binary(*, verbose: bool = False, force_download: bool = False) ->
     # no version in its name, so the only way to notice a TAILWIND_CLI_VERSION bump is to ask the
     # binary. A managed download does carry it, and asking would mean a subprocess on every build
     # plus a false alarm for forks whose release tags differ from the Tailwind version they bundle.
-    if not force_download and not c.manages_cli_binary:
+    if not c.manages_cli_binary:
         maybe_warn_version_mismatch(c.cli_path, c.version_str)
 
     # System-binary mode: the CLI lives on PATH, never download it.
@@ -111,6 +111,14 @@ def ensure_cli_binary(*, verbose: bool = False, force_download: bool = False) ->
         click.secho(
             f"Using system Tailwind CSS CLI at '{c.cli_path}'.",
             fg="green",
+        )
+        return
+
+    if force_download and not c.manages_cli_binary:
+        click.secho(
+            f"Keeping '{c.cli_path}', which was not downloaded by django-tailwind-cli.\n"
+            "   Point TAILWIND_CLI_PATH at a directory to download the Tailwind CSS CLI.",
+            fg="yellow",
         )
         return
 
@@ -137,20 +145,7 @@ def ensure_cli_binary(*, verbose: bool = False, force_download: bool = False) ->
     if verbose:
         click.secho("📥 Starting CLI download...", fg="cyan")
 
-    if not c.manages_cli_binary and c.cli_path.exists():
-        click.secho(
-            f"⚠️  Replacing '{c.cli_path}', which was not downloaded by django-tailwind-cli.",
-            fg="yellow",
-            bold=True,
-        )
-        click.secho(
-            "   TAILWIND_CLI_PATH points straight at this file, so the download overwrites it.\n"
-            "   Point TAILWIND_CLI_PATH at a directory to keep your own build alongside.",
-            fg="yellow",
-        )
-    else:
-        click.secho("Tailwind CSS CLI not found.", fg="red")
-
+    click.secho("Tailwind CSS CLI not found.", fg="red")
     click.secho(f"Downloading Tailwind CSS CLI from '{c.download_url}'.", fg="yellow")
 
     _download_cli_with_progress(c.download_url, c.cli_path)

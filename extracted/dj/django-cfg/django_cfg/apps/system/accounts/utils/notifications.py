@@ -84,6 +84,13 @@ def _subject(
     return subject
 
 
+def _welcome_text_only() -> bool:
+    from django_cfg.core.state import get_current_config
+
+    email = getattr(get_current_config(), "email", None)
+    return bool(getattr(email, "welcome_text_only", False))
+
+
 class AccountNotifications:
     """Centralized account notification system"""
 
@@ -177,7 +184,7 @@ class AccountNotifications:
 
     @staticmethod
     def send_welcome_email(
-        user, locale=None, send_email=True, send_telegram=True, text_only=True, site=None, *, to_email=None
+        user, locale=None, send_email=True, send_telegram=True, text_only=None, site=None, *, to_email=None
     ):
         """Send welcome email and telegram notification for new user.
 
@@ -207,10 +214,8 @@ class AccountNotifications:
                 template_name="emails/welcome",
                 fallback_template_name="emails/welcome_email",
                 locale=locale,
-                # Plain text by default: this letter is written in the first
-                # person and asks for a reply, and an HTML page imitating a typed
-                # message reads as marketing however carefully it is styled.
-                text_only=text_only,
+                # None: the project's `email.welcome_text_only`, designed by default.
+                text_only=_welcome_text_only() if text_only is None else text_only,
             )
             logger.info("Welcome email sent to %s", to_email or user.email)
 
@@ -393,7 +398,6 @@ class AccountNotifications:
             notification_data = {
                 "email": user.email,
                 "user_type": "New User" if is_new_user else "Existing User",
-                "otp_code": otp_code,
                 "source_url": source_url or "Direct",
                 "timestamp": timezone.now().strftime("%Y-%m-%d %H:%M:%S UTC")
             }
@@ -451,6 +455,21 @@ class AccountNotifications:
 
             DjangoTelegram.send_warning(f"🚨 Security Alert: {alert_type}", alert_data)
             logger.info(f"Security alert telegram notification sent for {user.email}")
+
+    @staticmethod
+    def send_codes_paused(user, site=None):
+        """Tell the owner that too many wrong codes were tried. Sent at most once a day (``CodeGuessLimit``)."""
+        AccountNotifications._send_email(
+            user=user,
+            site=site,
+            subject=_("Sign-in codes for your %(project_name)s account are paused"),
+            copy_key="codes_paused",
+            main_text="Someone entered too many wrong sign-in codes for your account. Nobody got in with them.",
+            main_html_content="<p>To be safe we accept no sign-in codes for this address for up to 24 hours. "
+                              "Other ways to sign in still work.</p>",
+            secondary_text="If it was you, just wait. If not, you do not need to do anything. "
+                           "Never give a sign-in code to anybody.",
+        )
 
     @staticmethod
     def send_failed_otp_attempt(identifier, ip_address=None, reason="Invalid OTP", send_telegram=True):

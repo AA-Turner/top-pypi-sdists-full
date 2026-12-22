@@ -3,16 +3,14 @@
 use serde_json::json;
 use uuid::Uuid;
 
-use crate::authorization::models::DefaultRole;
 use crate::authorization::tests::role_helpers::{credentials, role_fixture};
 use crate::control_store::tests::schema::helpers::RELEASED_COMPONENTS;
 use crate::control_store::tests::store_helpers::{close_test_store, open_test_store, run};
 use crate::control_store::tests::store_test_types::Backend;
 use crate::declarations::main::definitions::frozen_definitions::frozen_definitions;
 use crate::declarations::main::jobs::read_person_job::read_person_job;
-use crate::declarations::models::ServerPoolCaps;
 use crate::runs::main::requests::request_job_run::request_job_run;
-use crate::runs::models::{JobRunRequest, NodeOutcome, RunOutcome};
+use crate::runs::models::{JobRunRequest, NodeOutcome};
 use crate::scheduler::tests::contracts::helpers::acquire_lease;
 use crate::sensors::tests::helpers::{add_old_form_sensor, finish_run, triggers_document};
 use crate::sensors::tests::test_types::SensorUpgradeTestCase;
@@ -20,6 +18,9 @@ use crate::snapshots::main::publication::publish_snapshot::publish_snapshot;
 use crate::store_migrations::_helpers::migration::MIGRATIONS;
 use crate::store_migrations::_helpers::migration::sqlbuild_schema;
 use crate::store_migrations::_helpers::old_form_sensors::drop_old_form_sensors;
+use dagnet_server::api::models::DefaultRole;
+use dagnet_server::declarations::models::ServerPoolCaps;
+use dagnet_server::runs::models::RunOutcome;
 use dagnet_store::migrations::main::migrate::migrate;
 use dagnet_store::store::main::begin::begin;
 use dagnet_store::store::main::commit::commit;

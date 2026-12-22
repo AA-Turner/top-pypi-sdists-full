@@ -14,6 +14,7 @@ import sys
 import threading
 import time
 from _thread import LockType
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 
 from ..shell import COMMAND_MARKER_ENV, resolve_command_shell
@@ -328,6 +329,7 @@ class PosixProcessBackend(ProcessBackend):
         command_environment: ProcessCommandEnvironment,
         cwd: str,
         env: dict[str, str],
+        base_env: Mapping[str, str] | None = None,
         env_base: ProcessEnvBase = "inherit",
         stdio: ProcessStdio = "terminal",
     ) -> PosixProcessHandle:
@@ -336,17 +338,18 @@ class PosixProcessBackend(ProcessBackend):
                 "unsupported_command_environment",
                 f"POSIX does not support the {command_environment} command environment",
             )
-        child_env = (
-            clean_environment() if env_base == "clean" else {**PROCESS_ENV_DEFAULTS, **os.environ}
-        )
+        if env_base == "clean":
+            child_env = clean_environment()
+        else:
+            child_env = {**PROCESS_ENV_DEFAULTS, **(os.environ if base_env is None else base_env)}
         child_env.update(env)
         child_env[COMMAND_MARKER_ENV] = "1"
+        shell = resolve_command_shell(env=None if env_base == "clean" else base_env)
         if stdio == "pipes":
-            return self._start_with_pipes(command, cwd=cwd, env=child_env)
+            return self._start_with_pipes(command, cwd=cwd, env=child_env, shell=shell)
         master_fd, slave_fd = pty.openpty()
         process: subprocess.Popen[bytes] | None = None
         try:
-            shell = resolve_command_shell()
             with self._registry_lock:
                 self._starting += 1
             try:
@@ -396,7 +399,7 @@ class PosixProcessBackend(ProcessBackend):
                 self._started[process.pid] = process
 
     def _start_with_pipes(
-        self, command: str, *, cwd: str, env: dict[str, str]
+        self, command: str, *, cwd: str, env: dict[str, str], shell: str
     ) -> PosixProcessHandle:
         input_read, input_write = os.pipe()
         output_read, output_write = os.pipe()
@@ -404,7 +407,6 @@ class PosixProcessBackend(ProcessBackend):
         child_descriptors = [input_read, output_write, stderr_write]
         process: subprocess.Popen[bytes] | None = None
         try:
-            shell = resolve_command_shell()
             with self._registry_lock:
                 self._starting += 1
             try:

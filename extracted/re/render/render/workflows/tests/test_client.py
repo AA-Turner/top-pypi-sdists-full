@@ -22,6 +22,7 @@ from render.workflows.client import (
     TaskResultResponse,
     UDSClient,
 )
+from render.workflows.tests.test_flow import encode_zstd
 
 
 def _new_client(monkeypatch, tmp_path) -> tuple[UDSClient, list[RunSubtaskRequest]]:
@@ -179,7 +180,16 @@ def b64_json(value):
     return base64.b64encode(json.dumps(value).encode()).decode()
 
 
-def test_wait_sends_step_keys_and_decodes_results_by_step_key(mocker, tmp_path):
+@pytest.mark.parametrize("compressed", [False, True])
+def test_wait_sends_step_keys_and_decodes_results_by_step_key(
+    mocker, tmp_path, compressed
+):
+    output = {"output": b64_json(["ok"])}
+    if compressed:
+        output = {
+            "output": encode_zstd(b'["ok"]'),
+            "output_serializer": 2,
+        }
     request = mocker.patch(
         "render.workflows.client.request_json_sync",
         return_value={
@@ -195,14 +205,14 @@ def test_wait_sends_step_keys_and_decodes_results_by_step_key(mocker, tmp_path):
                 {
                     "step_key": {"seq": 2},
                     "resolved": True,
-                    "result": {"output": b64_json(["ok"])},
+                    "result": output,
                 },
             ],
         },
     )
     client = UDSClient(str(tmp_path / "test.sock"))
 
-    result = client.wait([StepKey(seq=1), StepKey(seq=2), StepKey(seq=4)])
+    result = client.wait([StepKey(seq=1), StepKey(seq=2), StepKey(seq=4)], batch=3)
 
     assert request.call_args.kwargs["path"] == "/wait"
     assert request.call_args.kwargs["body"] == {
@@ -210,7 +220,8 @@ def test_wait_sends_step_keys_and_decodes_results_by_step_key(mocker, tmp_path):
             {"step_key": {"seq": 1, "sub_key": ""}},
             {"step_key": {"seq": 2, "sub_key": ""}},
             {"step_key": {"seq": 4, "sub_key": ""}},
-        ]
+        ],
+        "completion_batch": 3,
     }
     assert request.call_args.kwargs["timeout"] == 60.0
     assert result == WaitResult(
@@ -225,6 +236,33 @@ def test_wait_sends_step_keys_and_decodes_results_by_step_key(mocker, tmp_path):
     )
 
 
+@pytest.mark.parametrize(
+    ("serializer", "message"),
+    [(2, "invalid json_zstd step payload"), (3, "unsupported step payload serializer")],
+)
+def test_wait_rejects_invalid_payloads(mocker, tmp_path, serializer, message):
+    mocker.patch(
+        "render.workflows.client.request_json_sync",
+        return_value={
+            "action": "proceed",
+            "results": [
+                {
+                    "step_key": {"seq": 0},
+                    "resolved": True,
+                    "result": {
+                        "output": b64_json(["ok"]),
+                        "output_serializer": serializer,
+                    },
+                },
+            ],
+        },
+    )
+
+    client = UDSClient(str(tmp_path / "test.sock"))
+    with pytest.raises(ResponseParseError, match=message):
+        client.wait([StepKey(seq=0)], batch=1)
+
+
 def test_a_suspending_wait_carries_no_results(mocker, tmp_path):
     mocker.patch(
         "render.workflows.client.request_json_sync",
@@ -235,7 +273,7 @@ def test_a_suspending_wait_carries_no_results(mocker, tmp_path):
     )
     client = UDSClient(str(tmp_path / "test.sock"))
 
-    assert client.wait([StepKey(seq=0)]) == WaitResult(action="suspending")
+    assert client.wait([StepKey(seq=0)], batch=1) == WaitResult(action="suspending")
 
 
 @pytest.mark.parametrize(
@@ -265,7 +303,7 @@ def test_wait_rejects_an_answer_that_breaks_the_contract(mocker, tmp_path, body)
     client = UDSClient(str(tmp_path / "test.sock"))
 
     with pytest.raises(ResponseParseError, match="wait failed to parse response"):
-        client.wait([StepKey(seq=0)])
+        client.wait([StepKey(seq=0)], batch=1)
     assert request.call_count == 1
 
 
@@ -293,7 +331,7 @@ def test_wait_rejects_results_that_dont_match_the_targets(mocker, tmp_path, resu
     client = UDSClient(str(tmp_path / "test.sock"))
 
     with pytest.raises(ResponseParseError, match="wait failed to parse response"):
-        client.wait([StepKey(seq=0), StepKey(seq=1)])
+        client.wait([StepKey(seq=0), StepKey(seq=1)], batch=1)
 
 
 def test_wait_rejects_an_answer_that_is_not_json(mocker, tmp_path):
@@ -306,7 +344,7 @@ def test_wait_rejects_an_answer_that_is_not_json(mocker, tmp_path):
     with pytest.raises(
         ResponseParseError, match="wait failed to parse response: not JSON"
     ):
-        client.wait([StepKey(seq=0)])
+        client.wait([StepKey(seq=0)], batch=1)
     assert request.call_count == 1
 
 

@@ -23,13 +23,13 @@ class DatabaseLineConfig:
     still fix it, and before any money moves.
 
     `label` and `size` are required for a new database.: a line with `read_copy_of` buys a READ COPY of that existing
-    PostgreSQL database instead; it is priced at the copied database's own plan, takes its label and size from it, and
-    is refused with a `422` for MySQL (read copies need a 3-member cluster), a database that is not available yet, or
-    one already at the read-copy limit.
+    PostgreSQL or highly available MySQL database instead; it is priced at the copied database's own plan, takes its
+    label and size from it, and is refused with a `422` for a single-node MySQL, Valkey, a database that is not
+    available yet, or one already at the read-copy limit.
 
         Attributes:
-            read_copy_of (UUID | Unset): The id of an existing PostgreSQL database to buy a read copy of. When set, `label`,
-                `size`, `engine` and `engine_version` are ignored.
+            read_copy_of (UUID | Unset): The id of an existing PostgreSQL or highly available MySQL database to buy a read
+                copy of. When set, `label`, `size`, `engine` and `engine_version` are ignored.
             label (str | Unset): What the customer calls the database. Theirs, shown back verbatim, and never sent to the
                 infrastructure — the cluster is named from the row's own id.
             size (str | Unset): A size code from `GET /v1/databases/catalogue` (`db_pg_s`, `db_my_m`). It is also the

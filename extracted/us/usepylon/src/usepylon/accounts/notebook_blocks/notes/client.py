@@ -41,7 +41,7 @@ class NotesClient:
         """
         Returns notes from a specific Notes block in an account notebook.
 
-        **Rate limit:** 300 requests per minute
+        **Rate limit:** 600 requests per minute
 
         Parameters
         ----------
@@ -96,7 +96,7 @@ class NotesClient:
         """
         Creates a note in a specific Notes block in an account notebook.
 
-        **Rate limit:** 120 requests per minute
+        **Rate limit:** 180 requests per minute
 
         Parameters
         ----------
@@ -166,7 +166,7 @@ class AsyncNotesClient:
         """
         Returns notes from a specific Notes block in an account notebook.
 
-        **Rate limit:** 300 requests per minute
+        **Rate limit:** 600 requests per minute
 
         Parameters
         ----------
@@ -232,7 +232,7 @@ class AsyncNotesClient:
         """
         Creates a note in a specific Notes block in an account notebook.
 
-        **Rate limit:** 120 requests per minute
+        **Rate limit:** 180 requests per minute
 
         Parameters
         ----------

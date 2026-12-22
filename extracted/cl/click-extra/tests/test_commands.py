@@ -44,6 +44,7 @@ from click_extra import (
     LazySubcommand,
     VersionOption,
     argument,
+    color_option,
     command,
     echo,
     group,
@@ -53,10 +54,13 @@ from click_extra import (
     render_command_tree,
     render_help,
     render_manpages,
+    table_format_option,
+    verbosity_option,
     version_option,
 )
 from click_extra.cli import LAZY_SUBCOMMANDS, demo
 from click_extra.commands import (
+    _DEFAULT_PARAMS,
     DEFAULT_OPTION_GROUPS,
     DEFAULT_PRIORITY,
     default_params,
@@ -115,11 +119,17 @@ def test_deprecated_click_exports_are_forwarded(name):
     A binding would bypass Click's deprecation shim, and fetching it at import
     time would warn in every program importing click-extra. Whether Click warns
     on access depends on its version, so only the forwarding is checked.
+
+    Click 9 removes the five names, and click-extra then serves none of them.
     """
     assert name not in vars(click_extra)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", DeprecationWarning)
-        assert getattr(click_extra, name) is getattr(click, name)
+        if hasattr(click, name):
+            assert getattr(click_extra, name) is getattr(click, name)
+        else:
+            with pytest.raises(AttributeError):
+                getattr(click_extra, name)
 
 
 @pytest.mark.parametrize(
@@ -462,10 +472,10 @@ def test_reimplemented_exports_are_typed():
     """Each Click or Cloup name that click-extra re-implements is typed as its own.
 
     The star imports of `click` and `cloup` bind their names before the package
-    root imports its own, and mypy keeps the first binding of a name. So a
-    re-implemented name needs a `TYPE_CHECKING` import ahead of the star imports.
-    Without it, a type checker reads `from click_extra import group` as Click's
-    `group`, and the group it decorates as a `click.Group`.
+    root imports its own, and a type checker like mypy keeps the first binding of
+    a name. So a re-implemented name needs a `TYPE_CHECKING` import ahead of the
+    star imports. Without it, such a checker reads `from click_extra import group`
+    as Click's `group`, and the group it decorates as a `click.Group`.
     """
     star_bound = {name for name in vars(click) if not name.startswith("_")}
     star_bound.update(cloup.__all__)
@@ -652,7 +662,7 @@ def test_short_option_error_enhancement(
     for spec, is_flag in cli_options.items():
         opts = spec.split("/")
         # Derive the Python parameter name from the longest option.
-        name = max(opts, key=len).lstrip("-").replace("-", "_")
+        name = max(opts, key=len).lstrip("-").replace("-", "_")  # ty: ignore[missing-attribute]
         param_names.append(name)
         params.append(click_extra.option(*opts, is_flag=is_flag))
 
@@ -891,8 +901,8 @@ def test_duplicate_option(invoke):
 
     result = invoke(cli, "--help", color=False)
     version_line = "  --version                    Show the version and exit.\n"
-    # The CLI's own --version opens its section, ungrouped alongside --help. The
-    # injected duplicate closes the introspection section at the far end.
+    # The CLI's own --version opens its section, ungrouped alongside --help, and
+    # replaces the default one of the introspection section.
     assert result.stdout.startswith(
         "Usage: cli [OPTIONS]\n"
         "\n"
@@ -900,10 +910,39 @@ def test_duplicate_option(invoke):
         f"{version_line}"
         "  -h, --help                   Show this message and exit.\n"
     )
-    assert result.stdout.endswith(version_line)
-    assert result.stdout.count(version_line) == 2
+    assert result.stdout.count(version_line) == 1
     assert not result.stderr
     assert result.exit_code == 0
+
+
+@pytest.mark.parametrize(
+    ("option_decorator", "spelling"),
+    [
+        pytest.param(color_option, "--color", id="color"),
+        pytest.param(table_format_option, "--table-format", id="table-format"),
+        pytest.param(verbosity_option, "--verbosity", id="verbosity"),
+        pytest.param(version_option, "--version", id="version"),
+    ],
+)
+def test_declared_option_replaces_default_option(option_decorator, spelling):
+    """An option declared with the name of a default option replaces it.
+
+    Two options with one name make Click 8 warn, and the parser rewrite of Click 9
+    raise a `TypeError`.
+    """
+
+    @command
+    @option_decorator
+    def cli():
+        pass
+
+    holders = [param for param in cli.params if spelling in param.opts]
+    assert len(holders) == 1
+    assert holders[0] not in _DEFAULT_PARAMS
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", UserWarning)
+        cli.get_params(click.Context(cli))
 
 
 def test_no_option_leaks_between_subcommands(invoke, assert_output_regex):
@@ -1799,7 +1838,7 @@ def test_decorator_overrides():
 def test_decorator_cls_parameter(klass, should_raise):
     """Decorators accept custom cls parameters."""
 
-    class Custom(klass):  # type: ignore[valid-type, misc]
+    class Custom(klass):
         pass
 
     context = pytest.raises(TypeError) if should_raise else nullcontext()

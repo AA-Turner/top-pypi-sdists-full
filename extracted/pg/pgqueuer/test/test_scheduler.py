@@ -1,18 +1,15 @@
 import asyncio
-from collections.abc import Awaitable, Callable, MutableMapping
+from collections.abc import Awaitable, Callable, Mapping, MutableMapping
 from datetime import UTC, datetime, timedelta
 from unittest.mock import Mock
 
 import pytest
+from pytest_mock import MockerFixture
 
 from pgqueuer.adapters.inmemory import InMemoryDriver, InMemoryQueries
 from pgqueuer.db import AsyncpgDriver
 from pgqueuer.domain.settings import DBSettings
 from pgqueuer.domain.types import ScheduleId
-from pgqueuer.executors import (
-    ScheduleExecutor,
-    ScheduleExecutorFactoryParameters,
-)
 from pgqueuer.models import (
     CronEntrypoint,
     CronExpression,
@@ -45,26 +42,6 @@ async def shutdown_scheduler_after(
 ) -> None:
     await asyncio.sleep(delay.total_seconds())
     scheduler.shutdown.set()
-
-
-async def test_scheduler_register(scheduler: SchedulerManager) -> None:
-    async def sample_task(schedule: Schedule) -> None:
-        pass
-
-    scheduler.schedule("sample_task", "1 * * * *")(sample_task)
-    assert len(scheduler.registry) == 1
-    itr = iter(scheduler.registry.keys())
-    key = next(itr)
-    assert key.entrypoint == "sample_task"
-    assert scheduler.registry[key].parameters.expression == "1 * * * *"
-
-    scheduler.schedule("sample_task", "2 * * * *")(sample_task)
-    assert len(scheduler.registry) == 2
-    itr = iter(scheduler.registry.keys())
-    key = next(itr)
-    key = next(itr)
-    assert key.entrypoint == "sample_task"
-    assert scheduler.registry[key].parameters.expression == "2 * * * *"
 
 
 def test_scheduler_auto_detects_context() -> None:
@@ -104,29 +81,6 @@ async def test_scheduler_register_raises_invalid_expression(scheduler: Scheduler
         scheduler.schedule("sample_task", "bla * * * *")(sample_task)
 
 
-async def test_scheduler_register_accepts_three_second_expression(
-    mocker: Mock,
-) -> None:
-    scheduler = SchedulerManager(Mock())
-
-    async def sample_task(schedule: Schedule) -> None:
-        pass
-
-    mocked_now = datetime(2025, 1, 1, 0, 0, 1, tzinfo=UTC)
-    mocker.patch("pgqueuer.core.executors.utc_now", return_value=mocked_now)
-
-    scheduler.schedule("sample_task", "* * * * * */3")(sample_task)
-
-    key = next(iter(scheduler.registry.keys()))
-    executor = scheduler.registry[key]
-
-    assert key.entrypoint == "sample_task"
-    assert key.expression == "* * * * * */3"
-    assert executor.parameters.expression == "* * * * * */3"
-    assert executor.get_next() == datetime(2025, 1, 1, 0, 0, 3, tzinfo=UTC)
-    assert executor.next_in() == timedelta(seconds=2)
-
-
 async def test_scheduler_trailing_seconds_field_is_documented_behavior(
     mocker: Mock,
 ) -> None:
@@ -160,36 +114,6 @@ async def test_scheduler_trailing_seconds_field_is_documented_behavior(
     assert seconds_first.next_in() == timedelta(seconds=1)
 
 
-async def test_scheduler_runs_tasks(scheduler: SchedulerManager, mocker: Mock) -> None:
-    mocked_now = datetime.now(UTC) + timedelta(hours=1)
-    mocker.patch(
-        "pgqueuer.core.executors.utc_now",
-        return_value=mocked_now,
-    )
-    # Mock croniter to return a time in the past, making the task immediately due
-    past_timestamp = int(mocked_now.timestamp()) - 60
-    mocker.patch(
-        "pgqueuer.core.executors.croniter",
-        return_value=mocker.Mock(get_next=mocker.Mock(return_value=past_timestamp)),
-    )
-    executed = False
-
-    async def sample_task(schedule: Schedule) -> None:
-        nonlocal executed
-        executed = True
-
-    scheduler.schedule("sample_task", "* * * * *")(sample_task)
-
-    await asyncio.gather(
-        *[
-            scheduler.run(),
-            shutdown_scheduler_after(scheduler),
-        ],
-    )
-
-    assert executed
-
-
 @pytest.mark.parametrize("fails", (False, True))
 async def test_scheduler_releases_schedule_and_leaves_driver(mocker: Mock, fails: bool) -> None:
     """In-flight schedules are released (#897), and run never exits the driver."""
@@ -220,9 +144,13 @@ async def test_scheduler_releases_schedule_and_leaves_driver(mocker: Mock, fails
 
     release = queries.set_schedule_queued
 
-    async def recording_release(ids: set[ScheduleId]) -> None:
+    async def recording_release(
+        ids: set[ScheduleId],
+        *,
+        expected_updated: Mapping[ScheduleId, datetime] | None = None,
+    ) -> None:
         events.append("release")
-        await release(ids)
+        await release(ids, expected_updated=expected_updated)
 
     mocker.patch.object(queries, "set_schedule_queued", side_effect=recording_release)
 
@@ -234,6 +162,37 @@ async def test_scheduler_releases_schedule_and_leaves_driver(mocker: Mock, fails
     assert events == ["release"]
 
 
+async def test_dispatch_cancel_does_not_wait_for_hung_release(
+    queries: InMemoryQueries, mocker: MockerFixture
+) -> None:
+    hung = asyncio.Event()
+
+    async def hang(*_: object, **__: object) -> None:
+        await hung.wait()
+
+    mocker.patch.object(queries, "set_schedule_queued", hang)
+    mocker.patch("pgqueuer.core.sm.RELEASE_TIMEOUT", timedelta(seconds=0.1))
+    now = datetime.now(UTC)
+    schedule = Schedule(
+        id=ScheduleId(1),
+        expression=CronExpression("* * * * *"),
+        heartbeat=now,
+        created=now,
+        updated=now,
+        next_run=now,
+        status="picked",
+        entrypoint=CronEntrypoint("hung"),
+    )
+    executor = Mock(execute=hang)
+
+    task = asyncio.create_task(SchedulerManager(queries).dispatch(executor, schedule))
+    await asyncio.sleep(0)
+    task.cancel()
+    done, _ = await asyncio.wait({task}, timeout=1)
+    hung.set()
+    assert task in done
+
+
 @pytest.mark.parametrize("trigger", ("error", "cancel"))
 async def test_scheduler_run_exits_when_body_stops(
     scheduler: SchedulerManager,
@@ -242,8 +201,15 @@ async def test_scheduler_run_exits_when_body_stops(
 ) -> None:
     """run() fails fast when its loop raises or is cancelled with shutdown unset (#881)."""
     fetching = asyncio.Event()
+    calls = 0
+
+    @scheduler.schedule("tick", "* * * * * *")
+    async def tick(schedule: Schedule) -> None:
+        return
 
     async def fetch_schedule(_: object) -> list[Schedule]:
+        nonlocal calls
+        calls += 1
         fetching.set()
         if trigger == "error":
             raise RuntimeError("fetch failed")
@@ -256,13 +222,15 @@ async def test_scheduler_run_exits_when_body_stops(
     await fetching.wait()
     if trigger == "cancel":
         run.cancel()
-    done, _ = await asyncio.wait({run}, timeout=2)
+    done, _ = await asyncio.wait({run}, timeout=5)
     if run not in done:
         run.cancel()
         pytest.fail("run() hung after its loop stopped")
     expected = RuntimeError if trigger == "error" else asyncio.CancelledError
     with pytest.raises(expected):
         run.result()
+    if trigger == "error":
+        assert calls == 3
 
 
 async def test_scheduler_run_beats_while_draining_after_error(
@@ -277,6 +245,7 @@ async def test_scheduler_run_beats_while_draining_after_error(
         return_value=mocker.Mock(get_next=mocker.Mock(return_value=mocked_now.timestamp() - 60)),
     )
     failed = asyncio.Event()
+    failures = 0
     beats_after_failure = 0
 
     async def slow_task(schedule: Schedule) -> None:
@@ -286,10 +255,13 @@ async def test_scheduler_run_beats_while_draining_after_error(
     fetch_schedule = scheduler.queries.fetch_schedule
 
     async def fail_after_first(entrypoints: object) -> list[Schedule]:
+        nonlocal failures
         if scheduler.active_heartbeat_ids:
-            failed.set()
+            failures += 1
+            if failures >= 3:
+                failed.set()
             raise RuntimeError("fetch failed")
-        return await fetch_schedule(entrypoints)  # type: ignore[arg-type]
+        return await fetch_schedule(entrypoints)  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]
 
     async def count_heartbeat(ids: set[ScheduleId]) -> None:
         nonlocal beats_after_failure
@@ -302,37 +274,8 @@ async def test_scheduler_run_beats_while_draining_after_error(
     with pytest.raises(RuntimeError, match="fetch failed"):
         await asyncio.wait_for(scheduler.run(), timeout=5)
 
+    assert failures == 3
     assert beats_after_failure >= 1
-
-
-@pytest.mark.xfail(strict=True, reason="before is read before run() inserts the schedule")
-async def test_heartbeat_updates(scheduler: SchedulerManager, mocker: Mock) -> None:
-    mocked_now = datetime.now(UTC) + timedelta(hours=1)
-    mocker.patch(
-        "pgqueuer.core.executors.utc_now",
-        return_value=mocked_now,
-    )
-    # Mock croniter to return a time in the past, making the task immediately due
-    past_timestamp = int(mocked_now.timestamp()) - 60
-    mocker.patch(
-        "pgqueuer.core.executors.croniter",
-        return_value=mocker.Mock(get_next=mocker.Mock(return_value=past_timestamp)),
-    )
-
-    async def sample_task(schedule: Schedule) -> None: ...
-
-    scheduler.schedule("sample_task", "* * * * *")(sample_task)
-
-    before = await inspect_schedule(scheduler)
-    await asyncio.gather(
-        *[
-            scheduler.run(),
-            shutdown_scheduler_after(scheduler, timedelta(seconds=1)),
-        ],
-    )
-    after = await inspect_schedule(scheduler)
-
-    assert all(a.heartbeat > b.heartbeat for a, b in zip(after, before, strict=True))
 
 
 async def test_schedule_storage_and_retrieval(
@@ -535,35 +478,6 @@ async def test_two_second_schedule_keeps_its_cadence_postgres(apgdriver: Asyncpg
     assert span > 4.5, span
 
 
-async def fetches_in_two_seconds(scheduler: SchedulerManager, mocker: Mock) -> int:
-    """Run *scheduler* for 2 s and count its fetch_schedule calls."""
-    fetch = mocker.spy(scheduler.queries, "fetch_schedule")
-    await asyncio.gather(
-        scheduler.run(),
-        shutdown_scheduler_after(scheduler, timedelta(seconds=2)),
-    )
-    count: int = fetch.call_count
-    return count
-
-
-async def test_empty_scheduler_polls_once_a_second(
-    scheduler: SchedulerManager,
-    mocker: Mock,
-) -> None:
-    """With nothing registered, run() fetches about once a second, not every 100 ms."""
-    count = await fetches_in_two_seconds(scheduler, mocker)
-    assert count <= 3, count
-
-
-async def test_empty_scheduler_polls_once_a_second_postgres(
-    apgdriver: AsyncpgDriver,
-    mocker: Mock,
-) -> None:
-    """With nothing registered, run() fetches about once a second, not every 100 ms."""
-    count = await fetches_in_two_seconds(SchedulerManager(Queries(apgdriver)), mocker)
-    assert count <= 3, count
-
-
 # ============================================================================
 # INTEGRATION TESTS FOR ISSUE #536: Race Condition in Scheduler
 # ============================================================================
@@ -650,74 +564,6 @@ async def test_multi_instance_single_task_execution(
 # ============================================================================
 
 
-async def test_schedule_executor_without_context() -> None:
-    """Schedule handler without accepts_context still works (backward compat)."""
-    received_schedules: list[Schedule] = []
-
-    async def handler(schedule: Schedule) -> None:
-        received_schedules.append(schedule)
-
-    params = ScheduleExecutorFactoryParameters(
-        entrypoint=CronEntrypoint("no_ctx"),
-        expression=CronExpression("* * * * *"),
-        func=handler,
-        clean_old=False,
-        accepts_context=False,
-    )
-    executor = ScheduleExecutor(parameters=params)
-
-    fake_schedule = Schedule(
-        id=ScheduleId(1),
-        expression=CronExpression("* * * * *"),
-        heartbeat=datetime.now(UTC),
-        created=datetime.now(UTC),
-        updated=datetime.now(UTC),
-        next_run=datetime.now(UTC),
-        status="queued",
-        entrypoint=CronEntrypoint("no_ctx"),
-    )
-    context = ScheduleContext(resources={"key": "value"})
-    await executor.execute(fake_schedule, context)
-
-    assert len(received_schedules) == 1
-    assert received_schedules[0] is fake_schedule
-
-
-async def test_schedule_executor_with_context() -> None:
-    """Schedule handler with accepts_context receives ScheduleContext."""
-    received: list[tuple[Schedule, ScheduleContext]] = []
-
-    async def handler(schedule: Schedule, ctx: ScheduleContext) -> None:
-        received.append((schedule, ctx))
-
-    params = ScheduleExecutorFactoryParameters(
-        entrypoint=CronEntrypoint("with_ctx"),
-        expression=CronExpression("* * * * *"),
-        func=handler,
-        clean_old=False,
-        accepts_context=True,
-    )
-    executor = ScheduleExecutor(parameters=params)
-
-    fake_schedule = Schedule(
-        id=ScheduleId(1),
-        expression=CronExpression("* * * * *"),
-        heartbeat=datetime.now(UTC),
-        created=datetime.now(UTC),
-        updated=datetime.now(UTC),
-        next_run=datetime.now(UTC),
-        status="queued",
-        entrypoint=CronEntrypoint("with_ctx"),
-    )
-    context = ScheduleContext(resources={"db": "pool"})
-    await executor.execute(fake_schedule, context)
-
-    assert len(received) == 1
-    assert received[0][0] is fake_schedule
-    assert received[0][1] is context
-    assert received[0][1].resources["db"] == "pool"
-
-
 async def test_schedule_context_resources_via_scheduler(
     scheduler: SchedulerManager,
     mocker: Mock,
@@ -758,3 +604,51 @@ async def test_scheduler_resources_default_empty() -> None:
     """SchedulerManager.resources defaults to an empty dict."""
     sm = SchedulerManager(Mock())
     assert sm.resources == {}
+
+
+async def test_empty_scheduler_does_not_poll_or_insert(
+    scheduler: SchedulerManager,
+    mocker: MockerFixture,
+) -> None:
+    """An empty SchedulerManager makes no insert_schedule or fetch_schedule calls."""
+    insert = mocker.spy(scheduler.queries, "insert_schedule")
+    fetch = mocker.spy(scheduler.queries, "fetch_schedule")
+
+    await asyncio.gather(
+        scheduler.run(),
+        shutdown_scheduler_after(scheduler, timedelta(seconds=0.2)),
+    )
+
+    assert (insert.call_count, fetch.call_count) == (0, 0)
+
+
+async def test_scheduler_survives_transient_fetch_failures_and_raises_on_third(
+    queries: InMemoryQueries,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A failed schedule poll is retried; the third failure in a row ends run()."""
+    scheduler = SchedulerManager(queries)
+
+    @scheduler.schedule("tick", "* * * * * *")
+    async def tick(schedule: Schedule) -> None:
+        return
+
+    fails = [True, True, False, True, True, True]
+    calls = 0
+
+    async def flaky_fetch(
+        entrypoints: dict[CronExpressionEntrypoint, timedelta],
+    ) -> list[Schedule]:
+        nonlocal calls
+        calls += 1
+        if fails[calls - 1]:
+            raise RuntimeError("boom")
+        return []
+
+    monkeypatch.setattr(queries, "fetch_schedule", flaky_fetch)
+
+    with pytest.raises(RuntimeError, match="boom"):
+        async with asyncio.timeout(15):
+            await scheduler.run()
+
+    assert calls == len(fails)

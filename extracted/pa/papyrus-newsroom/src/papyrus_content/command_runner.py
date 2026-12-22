@@ -254,15 +254,22 @@ def _dispatch(principal: Principal, command: Any, arguments: dict, *, staff: Any
     _identity(principal)
     if command.audience != STAFF or principal.kind != "staff":
         raise ToolForbidden("Command is unavailable to this identity.")
-    _validate(command.schema_for(principal.is_operator), arguments)
+    schema = command.schema_for(principal.is_operator)
+    _validate(schema, arguments)
     operation = getattr(staff, command.handler, None)
     if words not in getattr(staff, "available_commands", ()) or not callable(operation):
         raise RuntimeError("Site operation is unavailable.")
+    # The one place a command's Story arguments are read: a public id, a public or console address or a pre-switch slug address becomes the lineage id the handlers take (PPY-1db4fe9c).
+    from .story_reference import resolve_story_arguments
+
+    arguments, resolved = resolve_story_arguments(staff, words, schema["properties"], arguments)
     # a command that runs a row of the operation table is handed the row's name and the arguments
-    return operation(principal, command.operation, arguments) if command.operation else operation(principal, **arguments)
+    result = operation(principal, command.operation, arguments) if command.operation else operation(principal, **arguments)
+    return {**result, "resolvedFrom": resolved} if resolved and isinstance(result, dict) else result
 
 
 from .story_reporting import working_rows
+from .story_public_mapping import PublicAddresses   # the public id and address beside the lineage id (PPY-1db4fe9c)
 from .mcp_story_writes import StaffStoryWrites
 from .navigation_commands import StaffNavigation   # CLI front end (PPY-6326a5 slice): sites list and today
 from .mcp_reference_curation import StaffReferenceCuration, reference_progress   # references and knowledge (PPY-617c64, PPY-08bb30)
@@ -518,13 +525,13 @@ class StaffReads(
             rows = [row for row in self._story_versions(lineageId) if int(row.get("versionNumber") or 0) == version]
             if not rows:
                 raise NotFound(f"Version {version} of Story {_shown(lineageId)} was not found.")
-            return {"story": _story_fields(rows[0])}
+            return {"story": {**_story_fields(rows[0]), **PublicAddresses().fields(rows[0])}}
         current = working_rows(self._story_versions(lineageId))
         if not current:
             raise NotFound(f"Story {_shown(lineageId)} was not found.")
         if len(current) != 1:
             raise ValueError("Story has no unambiguous current version.")
-        card = {**_story_fields(current[0]), **self._story_links(lineageId)}
+        card = {**_story_fields(current[0]), **PublicAddresses().fields(current[0]), **self._story_links(lineageId)}   # the lineage id, the public id and the address a reader sees
         result = {"story": card, "signals": self._story_signals(current[0], bucket), **self._story_schedule(lineageId)}
         if principal.is_operator:   # the newsroom's own notes, messages and claims, which an editorial principal never carries
             from .story_commands import operator_story_show
@@ -725,6 +732,17 @@ class StaffReads(
     #: include it. Any other step is done by a person or on the Papyrus command line.
     _STEP_COMMANDS = {"coverage": "stories coverage", "draft": "stories save-revision", "rated": "stories set-rating", "publish": "stories publish"}
 
+    def _illustration_inputs(self, current: dict) -> dict:
+        """What the Illustration step reads, as the command line reads it (``newsroom_process.story_facts``): the type, the site's policy and, for a type that
+        needs a cover, the Story's media. Whatever cannot be read leaves the pictures unread (``unknown``); a type needing no cover still reads ``not_applicable``."""
+        from .newsroom_process import _metadata_of
+        from .story_illustration import inputs_for_item, type_only_inputs
+
+        try:
+            return inputs_for_item(self.client, current, _metadata_of(current))
+        except Exception:   # noqa: BLE001 - never guess: the type alone is judged
+            return type_only_inputs(current)
+
     def story_procedure_show(self, principal: Principal, *, lineageId: str, verbose: bool = False) -> dict:
         from .item_stars import item_stars
         from .newsroom_process import _metadata_of, assess
@@ -740,7 +758,8 @@ class StaffReads(
         facts = {"lineage": lineageId, "stage": current.get("stage") or "idea", "versionId": current["id"],
                  "versionNumber": int(current.get("versionNumber") or 1), "body": current.get("bodyMarkus") or "",
                  "metadata": _metadata_of(current), "assignments": [], "assignmentsUnknown": True,
-                 "checkRun": None, "checkRunError": True, "rating": rating}
+                 "checkRun": None, "checkRunError": True, "rating": rating,
+                 "illustration": self._illustration_inputs(current)}   # without it the step reads unknown, and a Story type needing no cover would block publishing
         from .newsroom_process import procedure_of
 
         try:   # the site's own procedure decides which steps exist; a document that cannot be read is never guessed

@@ -7,6 +7,11 @@ from ..core.pydantic_utilities import IS_PYDANTIC_V2, UniversalBaseModel
 
 
 class DeleteAccountResponseBody(UniversalBaseModel):
+    job_id: typing.Optional[str] = pydantic.Field(default=None)
+    """
+    The ID of the background job erasing and deleting the account. Only set when `erase` is true.
+    """
+
     request_id: str = pydantic.Field()
     """
     The request ID for tracking.

@@ -301,6 +301,12 @@ fn stage_plugin_inner(
 
     let aliases = crate::models::merged_model_aliases(&graph, &effective, diag);
     let terms = tree::TermSet::new(package.requires_meridian.is_some());
+    let tree_harnesses: Vec<_> = profiles.iter().map(|profile| profile.harness).collect();
+    let kept_loadable = crate::compiler::skills::kept_loadable::KeptLoadable::for_plugin(
+        &prepared_target.target,
+        &tree_harnesses,
+    );
+    kept_loadable.report(diag);
     let tree_input = tree::TreeInput {
         metadata: &metadata,
         root_source: &root_source,
@@ -309,6 +315,7 @@ fn stage_plugin_inner(
         aliases: &aliases,
         graph: &graph,
         target: &prepared_target.target,
+        kept_loadable: &kept_loadable,
         rename_index: &prepared_target.rename_index,
         collision_renames: &prepared_target.collision_renames,
         dep_precedence: &prepared_target.dep_precedence,
@@ -434,12 +441,12 @@ fn implicit_consumer_config(
             filter: FilterMode::All,
             rename: RenameMap::new(),
             dialect: None,
+            items_only: false,
         },
     )]);
-    // The resolver intentionally does not seed filtered manifest dependencies
-    // from a transitive package. An implicit consumer does request those filters
-    // directly, so mirror the building package's exported dependency entries at
-    // the consumer edge while retaining the package itself as the unfiltered root.
+    // A plugin is built as its author's own project syncs, so the package's entries are also the
+    // consumer's own: their `exclude` blocks an item an Agent's skill ref would pull in, their
+    // `rename` applies, and their packages are direct, which ships their `local` MCP servers.
     for (source_name, dependency) in &lens.effective.dependencies {
         // Keep the building package as the root if a malformed manifest reuses
         // its package name; the resolver can then report the self-dependency.

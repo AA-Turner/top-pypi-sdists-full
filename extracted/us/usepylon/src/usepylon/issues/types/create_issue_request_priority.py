@@ -2,4 +2,4 @@
 
 import typing
 
-CreateIssueRequestPriority = typing.Union[typing.Literal["urgent", "high", "medium", "low"], typing.Any]
+CreateIssueRequestPriority = typing.Literal["urgent", "high", "medium", "low"]

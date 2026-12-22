@@ -24,9 +24,13 @@
 #include "XrdCl/XrdClRedirectorRegistry.hh"
 #include "XrdCl/XrdClMessage.hh"
 #include "XrdCl/XrdClOptimizers.hh"
+#include "XrdCl/XrdClPostMaster.hh"
 #include "XrdNet/XrdNetAddr.hh"
 
 #include <algorithm>
+#include <cerrno>
+#include <climits>
+#include <cstdlib>
 #include <iomanip>
 #include <sstream>
 #include <fstream>
@@ -49,9 +53,49 @@
 
 namespace
 {
-  bool isNotSpace( char c )
+  //----------------------------------------------------------------------------
+  // All white space, also tabs and the carriage return of a CRLF line end.
+  // isspace of a negative char other than EOF is undefined.
+  //----------------------------------------------------------------------------
+  bool isNotSpace( unsigned char c )
   {
-    return c != ' ';
+    return !std::isspace( c );
+  }
+
+  //----------------------------------------------------------------------------
+  // The answer of a server to the query "tpc" starts with the version of its
+  // third-party copy, 0 without it. A "+" before the version tells that the
+  // server requires an encrypted request for a copy.
+  //----------------------------------------------------------------------------
+  bool HasTPC( const std::string &answer )
+  {
+    const char *version = answer.c_str();
+    if( *version == '+' )
+      ++version;
+    return std::isdigit( static_cast<unsigned char>( *version ) ) &&
+           atoi( version ) != 0;
+  }
+
+  //----------------------------------------------------------------------------
+  // A server with a "+" before the version refuses a copy over a connection
+  // without TLS. Treat the copy as not supported then, thus a copy with
+  // "--tpc first" falls back to a normal copy.
+  //----------------------------------------------------------------------------
+  bool LacksTLSForTPC( const std::string &answer, const std::string &server )
+  {
+    if( answer.empty() || answer[0] != '+' )
+      return false;
+
+    XrdCl::AnyObject result;
+    const XrdCl::XRootDStatus st = XrdCl::DefaultEnv::GetPostMaster()->
+      QueryTransport( XrdCl::URL( server ), XrdCl::XRootDQuery::IsEncrypted,
+                      result );
+    bool *encrypted = nullptr;
+    if( st.IsOK() )
+      result.Get( encrypted );
+    const bool usesTLS = encrypted && *encrypted;
+    delete encrypted;
+    return !usesTLS;
   }
 
   //----------------------------------------------------------------------------
@@ -408,9 +452,16 @@ namespace XrdCl
 
     std::string answer = queryResponse->ToString();
     delete queryResponse;
-    if( answer.length() == 1 || !isdigit( answer[0] ) || atoi(answer.c_str()) == 0)
+    if( answer.length() == 1 || !HasTPC( answer ) )
     {
       log->Debug( UtilityMsg, "Third party copy not supported at: %s",
+                  server.c_str() );
+      return XRootDStatus( stError, errNotSupported );
+    }
+
+    if( LacksTLSForTPC( answer, server ) )
+    {
+      log->Debug( UtilityMsg, "Third party copy at %s requires TLS",
                   server.c_str() );
       return XRootDStatus( stError, errNotSupported );
     }
@@ -463,10 +514,16 @@ namespace XrdCl
     std::vector<std::string> resp;
     Utils::splitString( resp, answer, "\n" );
 
-    if( resp.empty() || resp[0].empty() ||
-        !isdigit( resp[0][0]) || atoi( resp[0].c_str() ) == 0 )
+    if( resp.empty() || !HasTPC( resp[0] ) )
     {
       log->Debug( UtilityMsg, "Third party copy not supported at: %s",
+                  server.c_str() );
+      return XRootDStatus( stError, errNotSupported );
+    }
+
+    if( LacksTLSForTPC( resp[0], server ) )
+    {
+      log->Debug( UtilityMsg, "Third party copy at %s requires TLS",
                   server.c_str() );
       return XRootDStatus( stError, errNotSupported );
     }
@@ -529,12 +586,17 @@ namespace XrdCl
   }
 
   //----------------------------------------------------------------------------
-  // Process a config file and return key-value pairs
+  // Process a config file and add its key-value pairs to the config
   //----------------------------------------------------------------------------
   Status Utils::ProcessConfig( std::map<std::string, std::string> &config,
                                const std::string                  &file )
   {
-    config.clear();
+    //--------------------------------------------------------------------------
+    // The callers read several files into one map, for example
+    // XRD_CLCONFFILE after ~/.xrootd/client.conf, thus do not clear it. Read
+    // into a map of this file, to leave the config as it was on an error.
+    //--------------------------------------------------------------------------
+    std::map<std::string, std::string> fileConfig;
     std::ifstream inFile( file.c_str() );
     if( !inFile.good() )
       return Status( stError, errOSError, errno );
@@ -543,26 +605,35 @@ namespace XrdCl
     std::string line;
     while( std::getline( inFile, line ) )
     {
+      Trim( line );
       if( line.empty() || line[0] == '#' )
         continue;
 
-      std::vector<std::string> elems;
-      splitString( elems, line, "=" );
-      if( elems.size() != 2 )
+      //------------------------------------------------------------------------
+      // The first '=' ends the key, thus a value can contain '=', for
+      // example a URL with a query, and can be empty
+      //------------------------------------------------------------------------
+      const size_t pos = line.find( '=' );
+      if( pos == std::string::npos )
         return Status( stError, errConfig );
-      std::string key   = elems[0]; Trim( key );
-      std::string value = elems[1]; Trim( value );
-      config[key] = value;
+      std::string key   = line.substr( 0, pos ); Trim( key );
+      std::string value = line.substr( pos + 1 ); Trim( value );
+      if( key.empty() )
+        return Status( stError, errConfig );
+      fileConfig[key] = value;
     }
 
     if( errno )
       return Status( stError, errOSError, errno );
+
+    for( auto &entry : fileConfig )
+      config[entry.first] = std::move( entry.second );
     return Status();
   }
 
-  //------------------------------------------------------------------------
-  //! Process a config directory and return key-value pairs
-  //------------------------------------------------------------------------
+  //----------------------------------------------------------------------------
+  // Process the config files of a directory in alphabetic order
+  //----------------------------------------------------------------------------
   Status Utils::ProcessConfigDir( std::map<std::string, std::string> &config,
                                   const std::string                  &dir )
   {
@@ -578,6 +649,9 @@ namespace XrdCl
                   dir.c_str(), st.ToString().c_str() );
       return st;
     }
+
+    // A later file supersedes an earlier one, thus fix the order
+    std::sort( entries.begin(), entries.end() );
 
     static const std::string suffix   = ".conf";
     for( auto &entry : entries )
@@ -598,6 +672,25 @@ namespace XrdCl
     }
 
     return Status();
+  }
+
+  //----------------------------------------------------------------------------
+  // Convert a string to an int
+  //----------------------------------------------------------------------------
+  bool Utils::ToInt( const std::string &str, int &value )
+  {
+    if( str.empty() )
+      return false;
+
+    errno = 0;
+    char *endPtr = nullptr;
+    const long number = strtol( str.c_str(), &endPtr, 0 );
+    if( errno == ERANGE || *endPtr != '\0' ||
+        number < INT_MIN || number > INT_MAX )
+      return false;
+
+    value = static_cast<int>( number );
+    return true;
   }
 
   //----------------------------------------------------------------------------

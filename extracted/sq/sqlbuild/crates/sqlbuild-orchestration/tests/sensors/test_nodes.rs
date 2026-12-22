@@ -15,14 +15,11 @@ use crate::control_store::tests::store_helpers::{
 };
 use crate::control_store::tests::store_test_types::Backend;
 use crate::declarations::main::triggers::list_triggers::list_triggers;
-use crate::declarations::models::TriggerChange;
 use crate::runs::main::{
     execution::change_run::change_run, execution::claim_next_run::claim_next_run,
     listings::list_runs::list_runs, requests::request_job_run::request_job_run,
 };
-use crate::runs::models::{
-    JobRunRequest, NodeOutcome, RunAuthority, RunChange, RunChangeRequest, RunOutcome,
-};
+use crate::runs::models::{JobRunRequest, NodeOutcome, RunChange, RunChangeRequest};
 use crate::scheduler::tests::contracts::helpers::{acquire_lease, hold_lease};
 use crate::sensors::main::begin_sensor_evaluation::begin_sensor_evaluation;
 use crate::sensors::tests::helpers::{change, finish_run, snapshot};
@@ -31,6 +28,9 @@ use crate::sensors::tests::test_types::SensorTestCase;
 use crate::snapshots::main::publication::publish_snapshot::publish_snapshot;
 use crate::store_migrations::main::migrate_store::migrate_store;
 use dagnet_auth::credentials::models::AuditContext;
+use dagnet_server::runs::models::RunAuthority;
+use dagnet_server::runs::models::RunOutcome;
+use dagnet_server::scheduler::models::TriggerChange;
 
 #[test]
 fn given_any_run_rebuilds_when_consuming_then_only_genuine_scoped_successes_queue_once_per_finish()
@@ -351,7 +351,7 @@ fn given_any_run_rebuilds_when_consuming_then_only_genuine_scoped_successes_queu
                     .find(|run| run.run_id == run_id)
                     .expect("source retained")
                     .status,
-                crate::runs::models::RunStatus::Running
+                dagnet_server::groups::models::RunStatus::Running
             );
             change(store, trigger.trigger_id, TriggerChange::ResetCursor).await;
             tokio::time::sleep(Duration::from_secs(1)).await;

@@ -1,6 +1,6 @@
 """Views of recorded antigen evidence, without inferring biological confidence."""
 
-from .coding_context import coding_contexts, initiation_efficiency_label, isovar_candidates
+from .coding_context import coding_contexts, initiation_evidence, isovar_candidates
 
 
 UNRECORDED = 'Not recorded'
@@ -278,6 +278,202 @@ def normal_observation_sections(antigen):
     return [_section("Matched-normal and blood observations", rows, note)]
 
 
+def sv_junctions_for_candidate(result, candidate, source_identifier):
+    """Select the recorded orientation and path, even when reciprocal paths share an ID."""
+    from topiary import sv_junction_evidence
+
+    event, path = candidate.get('event_id'), candidate.get('path_id')
+    if not event or not path:
+        return []
+    junctions = sv_junction_evidence(result)
+    for fragment in result.get('fragments', ()):
+        annotations = fragment.get('annotations') or {}
+        if (annotations.get('isovar_candidate_id') or fragment.get('fragment_id')) == source_identifier:
+            junctions = annotations.get('sv_junctions', ())
+            break
+    return [j for j in junctions if j['event_id'] == event and j['path_id'] == path]
+
+
+def junction_window_rows(junction, label):
+    """Keep exact RNA windows, missing assessments and two-read overlaps distinct."""
+    rows = []
+    for key, subject in (('support_scope', 'window scope'), ('anchor_bases', 'anchor bases')):
+        if junction.get(key) is not None:
+            rows.append((label + subject, junction[key]))
+    for name, subject in (('junction', 'junction'), ('upstream', 'upstream splice'),
+                          ('downstream', 'downstream splice'), ('both', 'both splices')):
+        window = label + 'exact window (' + subject + ')'
+        reason = junction.get(name + '_unassessed')
+        count = junction.get(name + '_fragments')
+        if reason:
+            rows.append((window + ' — unassessed', reason))
+        elif count is not None:
+            rows.append((window + ' — fragments', count))
+    for side in ('upstream', 'downstream'):
+        for key, subject in (('overlap_bases', 'splice overlap (bases)'),
+                             ('splice_transcripts', 'compatible splice transcripts'),
+                             ('splice_read', 'splice read'), ('junction_read', 'junction read')):
+            value = junction.get(side + '_' + key)
+            if value is not None:
+                rows.append((label + side + ' ' + subject, value))
+    return rows
+
+
+def initiation_section(record, subject, coding_start=None):
+    """Show the upstream selection, frame and output without selecting a new antigen."""
+    rows = [('Assessment scope', record['status'])]
+    for field, label in (('path_id', 'RNA path'), ('path_index', 'DNA path index'),
+                         ('reason', 'Assessment unavailable'), ('support_unavailable', 'RNA support unavailable')):
+        if field in record:
+            rows.append((label, record[field]))
+    if record.get('phase'):
+        rows.append(('Product phase', [' '.join(pair) for pair in record['phase']]))
+    if 'leading_initiation' in record:
+        lead = record['leading_initiation']
+        frame = record['frame_preserving']
+        output = record['canonical_output']
+        sites = record['sites']
+        rows += [('Initiation models', record['model_versions']),
+                 ('Leading start status', lead['status']),
+                 ('Leading start', lead['primary_offset'] if lead['primary_offset'] is not None else 'none selected'),
+                 ('Competing starts', lead['alternative_offsets']),
+                 ('Access uncertain', lead['uncertain_access']),
+                 ('Model conflicts', lead['model_conflicts']),
+                 ('Selection reasons', lead['reasons']),
+                 ('Frame preservation', frame['status']),
+                 ('Frame-preserving start', frame['best_offset'] if frame['best_offset'] is not None else 'none selected'),
+                 ('Alternative frame-preserving starts', frame['alternative_offsets']),
+                 ('Frame assessment reasons', frame['reasons']),
+                 ('Predicted canonical output', output['direction']),
+                 ('Output confidence', output['confidence']),
+                 ('Output mechanisms', output['mechanisms']),
+                 ('Output assessment reasons', output['reasons']),
+                 ('Candidate start sites', record['candidate_count'])]
+        if coding_start is not None:
+            rows.append(('Candidate coding offset', coding_start))
+            site = next((s for s in sites if s['start_offset'] == coding_start), None)
+            if site:
+                rows += [('Start rank on this RNA path', site['rank']), ('Start tier', site['tier']),
+                         ('Start-specific conflicts', site['conflicts'])]
+    return _section(subject + ' initiation assessment', rows,
+        'Offsets are zero-based on this sequence. These predictions do not establish translation '
+        'or change antigen admission or ranking.')
+
+
+def modeled_product_rows(evidence, fragment_id):
+    """Show the selected Topiary outcome and its own ordered reference boundaries."""
+    fragment = evidence['fragments'][fragment_id]
+    transcript = fragment['transcript_id']
+    info = fragment['annotations']
+    rows = [('Modeled transcript', transcript), ('Predicted protein window', fragment['sequence']),
+            ('Reference protein window', fragment['reference_sequence'])]
+    for number, locus in enumerate(evidence['exon_boundaries'].get(transcript, ()), 1):
+        for side, boundaries in locus.items():
+            rows.append(('Locus %d %s exon boundaries (nearest first)' % (number, side),
+                         ['exon {exon_number}, position {position}, keep {keeps}'.format(**b) for b in boundaries]))
+    if 'orf_model_index' in info:
+        index = info['orf_outcome_index']
+        outcome = evidence['orf_models'][info['orf_model_index']]['outcomes'][index]
+        rows += [('ORF outcome (0-based)', index),
+                 ('Germline phase', [' '.join(pair) for pair in info['orf_phase']]),
+                 ('Baseline initiation context', outcome['baseline']['initiation_context']),
+                 ('Mutant initiation context', outcome['mutant']['initiation_context']),
+                 ('Predicted initiation efficiency change', outcome['initiation_efficiency_delta'])]
+    return rows
+
+
+def observed_path_rows(audit, candidate):
+    """Keep RNA placement, protein models and candidate-specific differences separate."""
+    reconciliation = audit['reconciliation']
+    path_id = candidate.get('path_id')
+    path = next((p for p in reconciliation['observed_paths'] if p['path_id'] == path_id), None)
+    if path is None or candidate.get('event_id') != audit['event_id']:
+        return []
+    rows = [('Observed RNA source', audit['source_id']), ('RNA view', audit['view_id']),
+            ('RNA event linkage', (path.get('event_linkage') or {}).get('status')),
+            ('Translation observed', reconciliation['translation_observed']),
+            ('Somatic causation proven', reconciliation['somatic_causation_proven']),
+            ('RNA assessment limitations', reconciliation.get('limitations'))]
+    support = path.get('full_sequence_support')
+    if support is not None:
+        rows.append(('Exact full-path fragments', len(support['complete_fragments'])))
+    comparison = reconciliation.get('product_comparison')
+    if not comparison:
+        return rows
+    rows += [('Product comparison', comparison['status']), ('Comparison scope', comparison['scope'])]
+    for key, label in (('incomplete_normal_proteins', 'Incomplete normal protein indices'),
+                       ('unresolved_normal_cdna', 'Unresolved normal cDNA indices')):
+        if key in comparison:
+            rows.append((label, comparison[key]))
+    placed = next(p for p in comparison['paths'] if p['path_id'] == path_id)
+    for match in placed['matches']:
+        predicted = match['kind'] == 'prediction'
+        models = comparison['predictions' if predicted else 'normal_products']
+        model = models[match['index']]
+        label = ('Prediction' if predicted else 'Normal product') + ' [%d]' % match['index']
+        rows += [(label + ' transcript', model['transcript_id']), (label + ' RNA placement', match['status'])]
+        for key in ('paired_normal_index', 'sample', 'germline_completeness'):
+            if key in model:
+                rows.append((label + ' ' + key.replace('_', ' '), model[key]))
+
+    # Several different starts can share this RNA path. A prediction's
+    # difference is never evidence for one of the path's local readings.
+    readings = [r for r in placed['readings'] if r['coding_start'] == candidate.get('coding_start')
+                and r['amino_acids'] == candidate.get('protein_sequence')]
+    if len(readings) != 1 or 'difference' not in readings[0]:
+        return rows + [('Reading comparison', 'unassessed')]
+    difference = readings[0]['difference']
+    rows.append(('Compared reading start (0-based)', readings[0]['coding_start']))
+    for key in ('novel_junctions', 'ambiguous_junctions', 'novel_residues', 'ambiguous_residues'):
+        rows.append(('Reading ' + key.replace('_', ' '), difference[key]))
+    peptides = difference['peptides']
+    rows.append(('Peptide windows returned', len(peptides)))
+    for status in sorted({p['status'] for p in peptides}):
+        rows.append(('Peptide windows ' + status, sum(p['status'] == status for p in peptides)))
+    return rows
+
+
+def rna_path_rows(result, candidate, source_identifier, family):
+    """Render one path with native annotations and portable junction measurements."""
+    paths = result.get('paths', ())
+    if family == 'sv' and result.get('event_id') and candidate.get('event_id') != result['event_id']:
+        return []
+    path_id = candidate.get('path_id')
+    if family == 'fusion' and len(paths) == 1:
+        path = paths[0]
+    else:
+        path = next((p for p in paths if path_id and p.get('path_id') == path_id), {})
+    junctions = sv_junctions_for_candidate(result, candidate, source_identifier)
+    if not path and not junctions:
+        return []
+
+    frame = path.get('frame_status') if path else junctions[0].get('frame_status')
+    rows = [('RNA path', path.get('path_id', path_id)), ('Path frame status', frame)]
+    for partner, transcripts in path.get('compatible_transcripts', {}).items():
+        rows.append((partner.title() + ' compatible transcripts', transcripts))
+    # A native path has richer endpoint and read details. Index exact-window
+    # measurements by interval so that one junction cannot borrow another's.
+    by_interval = {(j['query_start'], j['query_end']): j for j in junctions}
+    for number, junction in enumerate(path.get('junctions', junctions), 1):
+        label = 'Junction %d ' % number
+        rows.append((label + 'relation', junction.get('relation')))
+        if path:
+            interval = junction.get('query_interval', ())
+            rows.append((label + 'annotated', junction.get('annotated')))
+            for name in ('query_interval', 'left', 'right'):
+                if name in junction:
+                    rows.append((label + name.replace('_', ' '), junction[name]))
+            rows += _support(junction.get('direct_support'), label + 'direct support')
+            measurement = by_interval.get(tuple(interval), {})
+        else:
+            interval = [junction['query_start'], junction['query_end']]
+            rows.append((label + 'query interval', interval))
+            rows.append((label + 'direct support — fragments', junction.get('direct_fragments')))
+            measurement = junction
+        rows += junction_window_rows(measurement, label)
+    return rows
+
+
 def antigen_evidence_sections(antigen, source_evidence=None):
     """Render every recorded attestation and source context without merging counts.
 
@@ -301,6 +497,17 @@ def antigen_evidence_sections(antigen, source_evidence=None):
             'Scope and decisions are supplied by the evidence source; they are not independent validation.'))
 
     metadata = metadata_values(antigen)
+    model_ids = metadata.get('topiary_evidence_id', [])
+    fragments = metadata.get('topiary_fragment_id', [])
+    if source_evidence and len(model_ids) == len(fragments) == 1 and model_ids[0] in source_evidence:
+        evidence = source_evidence[model_ids[0]]
+        sections.append(_section('Modeled DNA products',
+            modeled_product_rows(evidence, fragments[0]),
+            'Exon boundaries describe possible retained reference sequence. '
+            'They do not establish an RNA junction or expression.'))
+        annotations = evidence['fragments'][fragments[0]]['annotations']
+        for record in annotations.get('initiation_assessments', ()):
+            sections.append(initiation_section(record, 'DNA product'))
     identities = metadata.get('isovar_evidence_id', [])
     sources = [(identity, (source_evidence or {}).get(identity, {})) for identity in identities]
     candidates = isovar_candidates(antigen)
@@ -322,11 +529,7 @@ def antigen_evidence_sections(antigen, source_evidence=None):
         rows = [('Coding extent', candidate.get('sequence_extent')),
                 ('Partial coding candidate', partial),
                 ('Ambiguous coding interpretation', candidate.get('ambiguous_coding_candidate'))]
-        initiation = initiation_efficiency_label(candidate)
-        if initiation is not None:
-            rows += [('RNA path identity', candidate.get('path_id')),
-                     ('ORF occurrence index (0-based)', candidate.get('occurrence_index')),
-                     ('Predicted initiation efficiency', initiation)]
+        rows += initiation_evidence(candidate, details=True)
         if 'occurrence_rna_support' in candidate:
             rows += _support(candidate.get('rna_support'), 'ORF candidate union support')
             rows += _support(candidate.get('occurrence_rna_support'), 'ORF occurrence support')
@@ -369,9 +572,12 @@ def antigen_evidence_sections(antigen, source_evidence=None):
                 'Reference attribution is separate from RNA evidence in this sample.'))
 
     for index, (identity, evidence) in enumerate(sources, 1):
-        result = evidence.get('isovar_result', {})
+        from .isovar_antigens import SV_AUDIT_SCHEMA
+        document = evidence.get('isovar_result', {})
+        audit = document if document.get('schema') == SV_AUDIT_SCHEMA else None
+        result = audit['reconstruction'] if audit else document
         controls = evidence.get('options', {}).get('admission', {})
-        rows = [('Evidence identity', identity), ('Producer schema', result.get('schema')),
+        rows = [('Evidence identity', identity), ('Producer schema', document.get('schema')),
                 ('Producer family', evidence.get('family')),
                 ('Sample', result.get('sample_id') or result.get('provenance', {}).get('sample_id')),
                 ('Input source', result.get('source') or result.get('provenance', {}).get('source')),
@@ -403,19 +609,16 @@ def antigen_evidence_sections(antigen, source_evidence=None):
                 rows += _evidence_rows(value, 'Catalog ' + name.replace('_', ' '))
             sections.append(_section('Reference ORF evidence', rows,
                 'Reference/catalog evidence is not evidence observed in this sample.'))
-        for path in result.get('paths', ()):
-            single_fusion_path = evidence.get('family') == 'fusion' and len(result['paths']) == 1
-            if not single_fusion_path and (not candidate.get('path_id')
-                    or path.get('path_id') != candidate['path_id']):
-                continue
-            rows = [('RNA path', path.get('path_id')), ('Path frame status', path.get('frame_status'))]
-            for partner, transcripts in path.get('compatible_transcripts', {}).items():
-                rows.append((partner.title() + ' compatible transcripts', transcripts))
-            for junction_index, junction in enumerate(path.get('junctions', ()), 1):
-                rows.append(('Junction %d annotated' % junction_index, junction.get('annotated')))
-                for name in ('relation', 'query_interval', 'left', 'right'):
-                    if name in junction:
-                        rows.append(('Junction %d %s' % (junction_index, name.replace('_', ' ')), junction[name]))
-                rows += _support(junction.get('direct_support'), 'Junction %d direct support' % junction_index)
+        rows = rna_path_rows(result, candidate, antigen.source_identifier, evidence.get('family'))
+        if rows:
             sections.append(_section('Recorded RNA path evidence', rows, SUPPORT_NOTE))
+        if audit:
+            rows = observed_path_rows(audit, candidate)
+            if rows:
+                sections.append(_section('Observed RNA and modeled products', rows,
+                    'Sequence differences are relative to the supplied normal products. '
+                    'RNA compatibility alone cannot establish translation or tumor specificity.'))
+                for record in evidence.get('initiation_assessments', ()):
+                    if record['path_id'] == candidate['path_id']:
+                        sections.append(initiation_section(record, 'Observed RNA path', candidate.get('coding_start')))
     return sections

@@ -65,8 +65,8 @@ class Asset:
         :param code: The asset code.
         :raises: :exc:`AssetCodeInvalidError <stellar_sdk.exceptions.AssetCodeInvalidError>`: if ``code`` is invalid.
         """
-        asset_code_re = re.compile(r"^[a-zA-Z0-9]{1,12}$")
-        if not asset_code_re.match(code):
+        # `fullmatch`, since `$` also matches before a newline that ends the text.
+        if not re.fullmatch(r"[a-zA-Z0-9]{1,12}", code):
             raise AssetCodeInvalidError(
                 "Asset code is invalid (maximum alphanumeric, 12 characters at max)."
             )
@@ -237,6 +237,12 @@ class Asset:
             code = xdr_object.alpha_num12.asset_code.asset_code12.decode().rstrip(
                 "\x00"
             )
+            # The network takes 5 to 12 characters in an ALPHANUM12 code. A shorter one
+            # would be written back as ALPHANUM4, which is another asset.
+            if len(code) < 5:
+                raise AssetCodeInvalidError(
+                    f"ALPHANUM12 asset code {code!r} is shorter than 5 characters."
+                )
         else:
             raise ValueError(f"Invalid asset type: {xdr_object.type}")
         return cls(code, issuer)

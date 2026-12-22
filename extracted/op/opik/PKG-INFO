@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: opik
-Version: 2.5.10
+Version: 2.5.11
 Summary: Comet tool for logging and evaluating LLM traces
 Home-page: https://www.comet.com
 Author: Comet ML Inc.
@@ -31,7 +31,7 @@ Requires-Dist: httpx<=0.29.0
 Requires-Dist: rapidfuzz<4.0.0,>=3.0.0
 Requires-Dist: rapidfuzz<=4.0.1
 Requires-Dist: openai
-Requires-Dist: openai<=3.73.0
+Requires-Dist: openai<=3.74.0
 Requires-Dist: pydantic-settings!=2.9.0,<3.0.0,>=2.0.0
 Requires-Dist: pydantic-settings<=2.16.4
 Requires-Dist: pydantic<3.0.0,>=2.0.0

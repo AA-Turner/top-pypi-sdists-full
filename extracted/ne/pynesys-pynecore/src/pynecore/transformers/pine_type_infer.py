@@ -45,7 +45,7 @@ import ast
 from bisect import bisect_right
 from collections import deque
 from collections.abc import Callable, Container, Iterator, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Final
 
@@ -57,8 +57,9 @@ from ..errorcodes import (
     CONSTRUCTOR_MISSING_FIELD, LOOP_ENTER_ARITY, LOOP_STEP_ARITY, METHOD_CALL_SHAPE,
     OVERLOAD_ARGUMENT_UNKNOWN, OVERLOAD_NOT_DECIDED,
     TYPE_CALLEE_NOT_NAME, TYPE_CONFLICT, TYPE_CONTEXT_LIMIT, TYPE_DECLARED_MISMATCH,
-    TYPE_FIELD_ASSIGN_MISMATCH, TYPE_IMPORT_CYCLE, TYPE_IMPORTED_TWICE, TYPE_INDEX_NOT_PINE,
-    TYPE_LIB_NAMESPACE_CALL, TYPE_LIB_VALUE_CALL, TYPE_LOOP_BOUNDS_UNKNOWN,
+    TYPE_FIELD_ASSIGN_MISMATCH, TYPE_IMPORT_CYCLE, TYPE_IMPORT_NOT_FOUND, TYPE_IMPORT_REJECTED,
+    TYPE_IMPORTED_TWICE,
+    TYPE_INDEX_NOT_PINE, TYPE_LIB_NAMESPACE_CALL, TYPE_LIB_VALUE_CALL, TYPE_LOOP_BOUNDS_UNKNOWN,
     TYPE_LOOP_COUNTER_FIELD, TYPE_METHOD_NOT_EXPORTED, TYPE_METHOD_NOT_FOUND, TYPE_NO_FIELD,
     TYPE_NO_FIELD_TO_ASSIGN, TYPE_NOT_ITERABLE, TYPE_NOT_LIB_NAME, TYPE_NOT_SERIES,
     TYPE_OPERAND_MISMATCH, TYPE_OPERAND_UNKNOWN, TYPE_PIN_PER_CONTEXT, TYPE_REBOUND_DEFINED,
@@ -73,11 +74,11 @@ from .factory_fields import FactoryFields, dotted_name
 from .lib_registry import (
     lib_dispatchers, lib_registry, lib_routes, lib_star_exports, lib_types,
 )
-from .module_paths import module_spec_origin, package_member
+from .module_paths import module_found, module_spec_origin, package_member
 from .node_ids import ID_ATTR, assign_node_ids, node_id
 from .pine_type_report import unknown_diags
 from .pine_type_rules import (
-    INT, FLOAT, BOOL, STR, TYPELESS, UNKNOWN, VOID, OBJECT, NUMERIC,
+    INT, FLOAT, BOOL, STR, COLOR, TYPELESS, UNKNOWN, UNCHECKED, VOID, OBJECT, NUMERIC,
     join, binop_type, unaryop_type, compare_type, annotation_type, bare_wrapper,
     LIB_TYPE_OVERRIDES, OVERRIDE_PARAM_NAMES, BUILTIN_CALL_TYPES, BUILTIN_NAME_TYPES,
     TY_ATTR, get_ty, set_ty, inherit_ty,
@@ -131,13 +132,17 @@ _MAX_CONTEXTS = 5000
 
 #: The receivers ``core.pine_method.method_call`` never asks for a Python attribute
 #: of their own: a Pine scalar has no methods, so a library method of the name of a
-#: ``str`` / number attribute (``replace``, ``format``) still reaches the library
-_SCALAR_RECEIVERS: Final = frozenset({INT, FLOAT, BOOL, STR})
+#: ``str`` / number attribute (``replace``, ``format``) still reaches the library,
+#: and an na of no type is looked up by its declared type, which is none
+_SCALAR_RECEIVERS: Final = frozenset({INT, FLOAT, BOOL, STR, TYPELESS})
 
 #: The Python attributes of the objects an array and a map are, which answer a
 #: method called by name before any library does
 _LIST_ATTRS: Final = frozenset(dir(list))
 _DICT_ATTRS: Final = frozenset(dir(dict))
+#: The public attributes of ``types.color.Color``, the object a color is: every
+#: other name called on a color reaches the libraries
+_COLOR_ATTRS: Final = frozenset({'a', 'b', 'g', 'r', 'rgb', 't', 'value'})
 
 #: What ``core.pine_udt.udt`` gives every user class besides its fields, which
 #: answers a method called by name before any library does
@@ -305,7 +310,8 @@ def lib_namespaces() -> set[str]:
 def infer_module(tree: ast.Module, module_path: str = '', *,
                  analyse: Analyser | None = None,
                  pipeline_hash: str = '',
-                 qualify_windows: bool = False) -> PineTypeTable:
+                 qualify_windows: bool = False,
+                 source: str = '') -> PineTypeTable:
     """
     Infer and stamp the Pine types of a whole module.
 
@@ -325,11 +331,14 @@ def infer_module(tree: ast.Module, module_path: str = '', *,
     :param qualify_windows: Whether to decide the machine of every window call
                             (``pine_qualifier.WINDOW_CALLS``) from the qualifier
                             of its length -- a script's, never a lib module's
+    :param source: The module's source text, for the range of a diagnostic that
+                   covers the module name of an import; without it the
+                   diagnostic is a point
     :return: The derived type table
     """
     assign_node_ids(tree)
     engine = _Inference(module_path, analyse=analyse, pipeline_hash=pipeline_hash,
-                        qualify_windows=qualify_windows)
+                        qualify_windows=qualify_windows, source=source)
     # The module answers None for itself while it is being walked, which is
     # what terminates an import cycle -- and marking it HERE rather than only
     # in ``lookup`` is what makes the cycle visible to the module that has it,
@@ -430,8 +439,10 @@ class _Inference:
     """The walker. One instance per module."""
 
     def __init__(self, module_path: str, *, analyse: Analyser | None = None,
-                 pipeline_hash: str = '', qualify_windows: bool = False):
+                 pipeline_hash: str = '', qualify_windows: bool = False, source: str = ''):
         self.table = PineTypeTable(module_path=module_path)
+        #: The module's source text, empty when it was not handed over
+        self._source = source
         #: How an imported module's interface is produced when the registry
         #: has none. Not ``_analyse`` -- that name is the walker's own body
         #: analysis
@@ -622,6 +633,26 @@ class _Inference:
         #: Lib class name -> the name a ``pynecore.types`` import binds it to,
         #: the one spelling of a builtin class (``Line``) this module has
         self._type_imports: dict[str, str] = {}
+        #: Dotted module name -> whether an import of it finds a module
+        self._module_found: dict[str, bool] = {}
+        #: Module-level name -> the dotted module that cannot be found behind
+        #: it, for every name an import of a missing library binds and every
+        #: alias merged over one. A read of such a name is UNCHECKED. A module
+        #: that is found but cannot be used is one too (``_check_usable``)
+        self._unchecked: dict[str, str] = {}
+        #: The reports that stand for the UNCHECKED names, in report order: one
+        #: per module that is missing or cannot be used
+        self._unchecked_reports: list[Diag] = []
+        #: Source path -> what the lookup at the import answered for it
+        self._probes: dict[str, ModuleInterface | None] = {}
+        #: Source paths of the imported modules that cannot be used: no lookup
+        #: asks about them again, and nothing is reported for them past the import
+        self._refused: set[str] = set()
+        #: The module being walked
+        self._module_tree = ast.Module(body=[], type_ignores=[])
+        #: Names the module reads somewhere, filled in on the first import that
+        #: is reported only where what it binds is used
+        self._loaded_names: frozenset[str] | None = None
         #: Class id -> what that class declares. Its own classes are here, and
         #: so is every class of every interface this module consulted: a value
         #: reaching this module from another one carries its class id, and a
@@ -1021,7 +1052,7 @@ class _Inference:
             return joined
         conflict = shape_conflict(left, right)
         if conflict is None and joined == UNKNOWN \
-                and left not in _UNCHECKED and right not in _UNCHECKED:
+                and left not in _NO_FIT_CHECK and right not in _NO_FIT_CHECK:
             conflict = (left, right)
         if conflict is None:
             return joined
@@ -1136,10 +1167,10 @@ class _Inference:
         :return: The new stamp
         """
         joined = join(existing, ty)
-        if joined == UNKNOWN:
-            if ty == UNKNOWN:
+        if joined in (UNKNOWN, UNCHECKED):
+            if ty in (UNKNOWN, UNCHECKED):
                 self._varying.discard(id(node))
-            elif existing != UNKNOWN:
+            elif existing not in (UNKNOWN, UNCHECKED):
                 self._varying.add(id(node))
         return joined
 
@@ -1173,6 +1204,7 @@ class _Inference:
             and name not in self._module_def_positions)
         annotations, self._sec_writes = _scan_tree(tree)
         self._requested = requested_functions(tree)
+        self._module_tree = tree
         self._collect_imports(tree)
         self._collect_classes(tree, annotations)
         self._collect(tree.body, '')
@@ -1204,6 +1236,55 @@ class _Inference:
         self._publish_methods()
         # Last, so it records and nothing reads it: no type here rests on it
         self._record_imports(tree)
+        if self._unchecked:
+            self._demote_unchecked(tree)
+
+    def _demote_unchecked(self, tree: ast.Module) -> None:
+        """
+        Turn every UNCHECKED the walk left behind into UNKNOWN.
+
+        UNCHECKED exists so that a missing library is reported once instead of at
+        every use, which the diagnostics are done with by now. The passes that read
+        the stamps and the table, and the modules that read the interface built
+        from it, treat a value nothing is known about one way, and this is it.
+
+        :param tree: The walked module
+        """
+        for node in ast_walk.walk(tree):
+            ty = getattr(node, TY_ATTR, None)
+            if ty is not None and UNCHECKED in ty:
+                setattr(node, TY_ATTR, _demoted(ty))
+        table = self.table
+        for names in table.bindings.values():
+            for binding in names.values():
+                if binding.ty == UNCHECKED and binding.unknown is None:
+                    binding.unknown = Unknown(reason='missing-library', line=binding.line, col=0,
+                                              detail=binding.name)
+                binding.ty = _demoted(binding.ty)
+        for func in table.funcs.values():
+            func.params = [_demoted(param) for param in func.params]
+            func.ret = _demoted(func.ret)
+        contexts: dict[ContextKey, ContextResult] = {}
+        for (scope, params, caller, definition, env, quals), result in table.contexts.items():
+            result.params = tuple(_demoted(param) for param in result.params)
+            result.ret = _demoted(result.ret)
+            key = (scope, tuple(_demoted(param) for param in params), caller, definition,
+                   tuple((name, _demoted(ty), qual) for name, ty, qual in env), quals)
+            contexts.setdefault(key, result)
+        table.contexts = contexts
+        for call in table.calls:
+            call.ty = _demoted(call.ty)
+        for sig in table.class_sigs.values():
+            for name, ty in sig.fields.items():
+                sig.fields[name] = _demoted(ty)
+            for methods in (sig.methods, sig.members):
+                for name, export in methods.items():
+                    methods[name] = _demoted_export(export)
+        for methods in table.extensions.values():
+            for name, export in methods.items():
+                methods[name] = _demoted_export(export)
+        table.groups = {key: tuple(_demoted_impl(impl) for impl in impls)
+                        for key, impls in table.groups.items()}
 
     def _publish_methods(self) -> None:
         """
@@ -1255,13 +1336,15 @@ class _Inference:
         func = self.table.funcs.get(key)
         if func is None:
             return None
-        shape = impl_sig(node, func.ret, self._ty_of, self._classes, self._enums)
+        # The table's classes, which a dependent reads the signature with: a
+        # class of a missing library is no type it knows
+        shape = impl_sig(node, func.ret, self._ty_of, self.table.classes, self._enums)
         positional = list(node.args.posonlyargs) + list(node.args.args)
         return ExportSig(
             name=name, kind='function', params=shape.params,
             required=shape.required, open_ended=shape.open_ended, ret=shape.ret,
-            annotated=all(annotation_type(arg.annotation, self._classes, self._enums) != UNKNOWN
-                          for arg in positional),
+            annotated=all(annotation_type(arg.annotation, self.table.classes, self._enums)
+                          != UNKNOWN for arg in positional),
             line=_line(node), names=shape.names)
 
     def _collect_imports(self, tree: ast.Module) -> None:
@@ -1283,6 +1366,10 @@ class _Inference:
         never reach -- two spellings in exclusive branches have no answer at
         all, and a later import simply replaces the earlier one.
 
+        An import whose module cannot be found, or cannot be used, is reported
+        here, once per module (``_check_found``, ``_check_usable``), and the names
+        it binds are UNCHECKED.
+
         :param tree: The module being walked
         """
         statements = list(_module_statements(tree.body))
@@ -1296,14 +1383,160 @@ class _Inference:
                         # path is spelled out again at every use
                         head = alias.name.split('.')[0]
                         self._add_import(head, _Import(head, ()), alias)
+                    self._check_found(alias.name, alias.asname or alias.name.split('.')[0],
+                                      alias, alias, ())
             elif isinstance(stmt, ast.ImportFrom) and stmt.module and not stmt.level:
                 for alias in stmt.names:
                     self._add_import(alias.asname or alias.name,
                                      _Import(stmt.module, (alias.name,)), alias)
                     if stmt.module == 'pynecore.types' or stmt.module.startswith('pynecore.types.'):
                         self._type_imports[alias.name] = alias.asname or alias.name
+                    self._check_found(stmt.module, alias.asname or alias.name, stmt, alias,
+                                      [item.name for item in stmt.names])
         for stmt in statements:
             self._add_shadowed(stmt)
+
+    def _check_found(self, dotted: str, bound: str, spelled: ast.AST, alias: ast.alias,
+                     members: Sequence[str]) -> None:
+        """
+        Mark a name an import binds UNCHECKED when its module cannot be found.
+
+        Not found means what the import itself would raise ``ModuleNotFoundError``
+        for (``module_paths.module_found``): the module the statement names --
+        ``a.b`` of ``import a.b`` and of ``from a.b import x`` -- is nowhere the
+        import looks for it. A module that is found and still publishes no
+        interface (it fails to parse, it is no Pyne code, it closes an import
+        cycle) is reported by ``_check_usable`` instead, and a name a found module
+        does not export is reported where it is used, as before. A module PyneCore or
+        the standard library provides is never asked about. A ``from`` import
+        that takes a submodule with a source out of the package is found too,
+        whatever the host knows of the package itself (a directory without an
+        ``__init__.py`` has no source of its own).
+
+        The missing module is reported once, at the first import that names it.
+        A name the lib registry answers (``lib`` itself, which ``import lib.x.y``
+        binds) is not marked: the lib references a script spells through it are
+        not the library's.
+
+        :param dotted: The dotted module the statement names
+        :param bound: The name the import binds
+        :param spelled: Where the module name is written: the ``import`` alias, or
+                        the ``from`` statement whose module name follows ``from``
+        :param alias: The alias that binds ``bound``
+        :param members: The names a ``from`` import takes out of the module, empty
+                        for an ``import``
+        """
+        if _publishes_nothing(dotted):
+            return
+        found = self._module_found.get(dotted)
+        if found is None:
+            found = self._module_found[dotted] = module_found(dotted)
+        if found or any(member != '*' and self._module_source(f'{dotted}.{member}') is not None
+                        for member in members):
+            self._check_usable(dotted, bound, spelled, alias, members)
+            return
+        if alias.name != '*' and bound not in self._lib_aliases:
+            self._unchecked[bound] = dotted
+        if any(diag.code == TYPE_IMPORT_NOT_FOUND.code and diag.args == (dotted,)
+               for diag in self.table.diags):
+            return
+        keyword = b'from' if isinstance(spelled, ast.ImportFrom) else b''
+        span = _dotted_span(self._source, _line(spelled), _col(spelled), dotted, keyword)
+        line, col, end_line, end_col = span if span is not None \
+            else (_line(spelled), _col(spelled), 0, 0)
+        self.table.diags.append(Diag(
+            message=TYPE_IMPORT_NOT_FOUND.render(dotted), line=line, col=col,
+            origin=Unknown(reason='missing-library', line=line, col=col, detail=dotted),
+            fix='put the library where the import looks for it, or correct the module path',
+            end_line=end_line, end_col=end_col, code=TYPE_IMPORT_NOT_FOUND.code,
+            args=(dotted,)))
+        self._unchecked_reports.append(self.table.diags[-1])
+
+    def _check_usable(self, dotted: str, bound: str, spelled: ast.AST, alias: ast.alias,
+                      members: Sequence[str]) -> None:
+        """
+        Mark a name an import binds UNCHECKED when the module it reaches cannot be used.
+
+        The module is found, but the lookup at the import gets no interface for a
+        reason of the module's own (``module_interface.rejection``): its transform
+        raised an error, it is no Pyne code, it cannot be read -- or it closes an
+        import cycle. Its names are then UNCHECKED, as a missing library's are, and
+        the module is reported once, at the first import that names it:
+
+        * one that raises an error is reported whatever the module uses, since
+          importing it fails (``TYPE_IMPORT_REJECTED``, with the error's first line);
+        * one that is no Pyne code or cannot be read, and one that closes a cycle
+          (``TYPE_IMPORT_CYCLE``), only where the module reads a name the import
+          binds: importing it works, and only what it gives is not known.
+
+        The module a ``from`` import takes a submodule out of is not what the name
+        reaches: the submodule is. A module without a source (a namespace
+        directory, an extension module) is not asked about. The lookup makes no
+        dependency and installs nothing: what it found is handed to the dependency
+        record later (``_record_imports``), as a lookup there would find it.
+
+        :param dotted: The dotted module the statement names
+        :param bound: The name the import binds
+        :param spelled: Where the module name is written (see ``_check_found``)
+        :param alias: The alias that binds ``bound``
+        :param members: The names a ``from`` import takes out of the module, empty
+                        for an ``import``
+        """
+        target, path = dotted, None
+        if members and alias.name != '*':
+            path = self._module_source(f'{dotted}.{alias.name}')
+            if path is not None:
+                target = f'{dotted}.{alias.name}'
+        if path is None:
+            path = self._module_source(dotted)
+        if path is None:
+            return
+        if path not in self._probes:
+            self._probes[path] = module_interface.lookup(path, self._analyser,
+                                                         self._pipeline_hash)
+        if self._probes[path] is not None:
+            return
+        cycle = module_interface.closes_cycle(path)
+        rejection = None if cycle else module_interface.rejection(path)
+        if not cycle and rejection is None:
+            return
+        self._refused.add(path)
+        named = alias.name != '*' and bound not in self._lib_aliases
+        if rejection is None or not rejection.raises:
+            if self._loaded_names is None:
+                self._loaded_names = frozenset(
+                    node.id for node in ast_walk.walk(self._module_tree)
+                    if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load))
+            if not named or bound not in self._loaded_names:
+                return
+        if named:
+            self._unchecked[bound] = target
+        code = TYPE_IMPORT_CYCLE if rejection is None else TYPE_IMPORT_REJECTED
+        if any(diag.code == code.code and diag.args[0] == target
+               for diag in self._unchecked_reports):
+            return
+        keyword = b'from' if isinstance(spelled, ast.ImportFrom) else b''
+        span = _dotted_span(self._source, _line(spelled), _col(spelled), dotted, keyword)
+        line, col, end_line, end_col = span if span is not None \
+            else (_line(spelled), _col(spelled), 0, 0)
+        if rejection is None:
+            diag = Diag(
+                message=TYPE_IMPORT_CYCLE.render(target), line=line, col=col,
+                origin=Unknown(reason='import-cycle', line=line, col=col, detail=target),
+                fix=f'break the import cycle between {self.table.module_path} and {path}',
+                end_line=end_line, end_col=end_col, code=TYPE_IMPORT_CYCLE.code,
+                args=(target,))
+        else:
+            diag = Diag(
+                message=TYPE_IMPORT_REJECTED.render(target, rejection.reason), line=line,
+                col=col,
+                origin=Unknown(reason='rejected-library', line=line, col=col, detail=target),
+                fix=f"fix '{target}' first" if rejection.raises
+                else 'make the module Pyne code to have what it gives checked',
+                end_line=end_line, end_col=end_col, code=TYPE_IMPORT_REJECTED.code,
+                args=(target, rejection.reason))
+        self.table.diags.append(diag)
+        self._unchecked_reports.append(diag)
 
     def _collect_classes(self, tree: ast.Module, annotations: dict[str, ast.expr]) -> None:
         """
@@ -1354,6 +1587,7 @@ class _Inference:
         module_key = self.table.module_path or ''
         names = {name: class_id(module_key, name) for name in own}
         imported: dict[str, ClassSig] = {}
+        unchecked: dict[str, str] = {}
         for spelled, node in annotations.items():
             parts = spelled.split('.')
             if spelled in names or spelled in imported:
@@ -1362,6 +1596,11 @@ class _Inference:
                 continue
             binding = self._imports.get(parts[0])
             if binding is None:
+                continue
+            if parts[0] in self._unchecked:
+                # A class of a library that cannot be found: what the
+                # annotation declares is UNCHECKED (``object_ty``)
+                unchecked[spelled] = UNCHECKED
                 continue
             if len(parts) == 1:
                 # ``from m import C``: the spelling consumed the name already
@@ -1374,14 +1613,18 @@ class _Inference:
             found = None if interface is None else interface.classes.get(wanted)
             if found is not None:
                 imported[spelled] = found
-        self._classes = {**{name: sig.id for name, sig in imported.items()}, **names}
-        self.table.classes = self._classes
+        self._classes = {**{name: sig.id for name, sig in imported.items()}, **unchecked, **names}
+        # The table is what the later passes read annotations with, and no
+        # other pass knows UNCHECKED
+        self.table.classes = {name: cid for name, cid in self._classes.items()
+                              if cid != UNCHECKED} if unchecked else self._classes
         enum_bases = _imported_as(tree, 'enum', 'StrEnum')
         self._enums = frozenset(
             [sig.id for sig in imported.values() if sig.enum]
             + [names[name] for name, node in own.items() if _is_enum_class(node, enum_bases)])
         self.table.enums = self._enums
-        self._class_spellings = {cid: spelled for spelled, cid in self._classes.items()}
+        self._class_spellings = {cid: spelled for spelled, cid in self._classes.items()
+                                 if cid != UNCHECKED}
         for sig in imported.values():
             self._class_sigs.setdefault(sig.id, sig)
         self._declare_classes(tree, own, names)
@@ -1538,6 +1781,10 @@ class _Inference:
                 if target.id in self._imports or target.id in self._shadowed:
                     self._multi_imports.add(target.id)
                 self._shadowed[target.id] = _Shadowed(source=source, namespace=namespace)
+                if library.id in self._unchecked:
+                    # Which members the library takes over is not known, so
+                    # none of them is the builtin's for sure
+                    self._unchecked[target.id] = self._unchecked[library.id]
                 self._import_positions.setdefault(target.id, set()).add(
                     (_line(target), _col(target)))
 
@@ -1677,7 +1924,7 @@ class _Inference:
                     # is no type, and an overloaded export has one per signature
                     declared = value_ty
                 elif declared != UNKNOWN and value_ty is not None \
-                        and value_ty not in _UNCHECKED and not _fits(declared, value_ty):
+                        and value_ty not in _NO_FIT_CHECK and not _fits(declared, value_ty):
                     # An explicit annotation is a DECLARATION, the way Pine's
                     # ``int x = ...`` is -- and Pine rejects a value that does
                     # not fit it. Trusting the annotation over the value would
@@ -1695,7 +1942,8 @@ class _Inference:
                                 stmt.value if stmt.value is not None else stmt,
                                 _spells_series(stmt.annotation), unknown,
                                 SERIES if stmt.value is None else self._qual(stmt.value),
-                                _spells_persistent(stmt.annotation))
+                                _spells_persistent(stmt.annotation),
+                                declared=not bare_wrapper(stmt.annotation) and unknown is None)
                 elif isinstance(stmt.target, ast.Name) and _spells_series(stmt.annotation):
                     # ``x: Series`` with no value declares how the name lives
                     # before the assignment that gives it its type
@@ -1703,7 +1951,10 @@ class _Inference:
             case ast.AugAssign():
                 value_ty = self._expr(stmt.value)
                 current = self._target_type(stmt.target)
-                self._store(stmt.target, _binop_type(stmt.op, current, value_ty), stmt,
+                result = _binop_type(stmt.op, current, value_ty)
+                if result == UNKNOWN and UNCHECKED in (current, value_ty):
+                    result = UNCHECKED
+                self._store(stmt.target, result, stmt,
                             qual=max(self._target_qual(stmt.target), self._qual(stmt.value)))
             case ast.Return():
                 qual = CONST
@@ -2459,7 +2710,7 @@ class _Inference:
 
     def _store(self, target: ast.expr, ty: str, source: ast.AST, series: bool = False,
                unknown: Unknown | None = None, qual: int = SERIES,
-               persistent: bool = False) -> None:
+               persistent: bool = False, declared: bool = False) -> None:
         """
         Bind an assignment target, recursing into tuple/list targets.
 
@@ -2471,12 +2722,32 @@ class _Inference:
                         the caller has a more precise one than "the value"
         :param qual: The qualifier stored
         :param persistent: Whether the declaration spells a ``Persistent``
+        :param declared: Whether an explicit type annotation declares the name
         """
         if isinstance(target, ast.Name):
+            if ty in (UNKNOWN, UNCHECKED) and not declared:
+                # ``float x = 0.0`` then ``x := f()`` with f's type unknown here:
+                # a declared type holds through every reassignment, so the name
+                # keeps it. An unknown would spread into every array the name is
+                # pushed into and suppress the module's overload pins.
+                # A reassignment inside a function opens a new segment: look the
+                # declaration up under the segment it continues
+                key = self._continued_key(self._key(target))
+                home = self._declared_home(key)
+                found = (home if home is not None else self._bindings()).get(key)
+                if found is not None and found.declared and found.ty != UNKNOWN:
+                    ty = found.ty
             self._stamp(target, ty)
             if ty == UNKNOWN and unknown is None:
                 unknown = self._unknown('unknown-value', source)
-            self._bind(self._key(target), ty, source, unknown, series, qual, persistent)
+            key = self._key(target)
+            self._bind(key, ty, source, unknown, series, qual, persistent)
+            if declared and ty != UNKNOWN:
+                key = self._canonical(key)   # the binding _bind continued, if any
+                home = self._declared_home(key)
+                found = (home if home is not None else self._bindings()).get(key)
+                if found is not None:
+                    found.declared = True
         elif isinstance(target, (ast.Tuple, ast.List)):
             self._stamp(target, ty if is_tuple(ty) else OBJECT)
             self._distribute(target, ty, source, qual)
@@ -2516,7 +2787,7 @@ class _Inference:
                     TYPE_NO_FIELD, (sig.name, node.attr), node,
                     'unknown-field', f'{sig.name}.{node.attr}',
                     fix=f"declare '{node.attr}' on '{sig.name}', or assign a field it has")
-            elif ty not in _UNCHECKED and not _fits(found, ty):
+            elif ty not in _NO_FIT_CHECK and not _fits(found, ty):
                 self._node_diag(
                     TYPE_FIELD_ASSIGN_MISMATCH,
                     (f'{sig.name}.{node.attr}', render_ty(found), render_ty(ty)),
@@ -2568,8 +2839,10 @@ class _Inference:
                               f'{len(elements)} vs {len(names)}'),
                 fix=f'unpack {len(elements)} names, as many as the tuple has')
             elements = ()
+        # A value of a missing library unpacks into as many unchecked ones
+        rest = UNCHECKED if ty == UNCHECKED else UNKNOWN
         for index, name in enumerate(names):
-            self._store(name, elements[index] if elements else UNKNOWN, source, qual=qual)
+            self._store(name, elements[index] if elements else rest, source, qual=qual)
 
     def _leading(self, target: ast.Tuple | ast.List, ty: str, value: ast.expr) -> str:
         """
@@ -2636,7 +2909,9 @@ class _Inference:
                 bounds = [self._ty_of(a) for a in iter_node.args]
                 if bounds and all(b in NUMERIC for b in bounds):
                     return INT if len(bounds) == 1 or bounds[0] == INT else FLOAT
-                return UNKNOWN
+                return UNCHECKED if UNCHECKED in bounds else UNKNOWN
+        if iter_ty == UNCHECKED:
+            return UNCHECKED
         if is_matrix(iter_ty):
             return array_of(element_of(iter_ty))
         return element_of(iter_ty)
@@ -2693,6 +2968,12 @@ class _Inference:
             ty = UNKNOWN
         else:
             ty = rule(self, node)
+        if (ty == UNKNOWN or ty == OBJECT and isinstance(node, ast.Call)) and self._unchecked \
+                and self._reads_unchecked_value(node):
+            # What the expression could not be typed from -- or the call could
+            # not tell the class of -- is a value of a missing library, which
+            # is reported at its import already
+            ty = UNCHECKED
         # ``_stamp`` inlined, the qualifier recorded under the same id read:
         # every expression of every walk passes through here
         nid = getattr(node, ID_ATTR, None)
@@ -2702,6 +2983,22 @@ class _Inference:
         existing = getattr(node, TY_ATTR, None)
         setattr(node, TY_ATTR, ty if existing is None else self._restamped(node, existing, ty))
         return ty
+
+    def _reads_unchecked_value(self, node: ast.expr) -> bool:
+        """
+        Whether this walk found an UNCHECKED value among an expression's operands.
+
+        :param node: An expression whose children this walk has just typed
+        :return: True when a child expression, a call's callee, argument or
+                 keyword value included, is UNCHECKED
+        """
+        children = [node.func, *node.args, *(keyword.value for keyword in node.keywords)] \
+            if isinstance(node, ast.Call) else ast_walk.iter_child_nodes(node)
+        for child in children:
+            nid = getattr(child, ID_ATTR, None)
+            if nid is not None and self._ty.get(nid) == UNCHECKED:
+                return True
+        return False
 
     # --- qualifiers --------------------------------------------------------
 
@@ -2896,6 +3193,10 @@ class _Inference:
             # parameter holds nothing yet, and the prologue that tests for it
             # assigns the real default -- typeless, so that assignment decides
             return TYPELESS
+        if self._reads_unchecked(node.id):
+            # Before the bindings: an alias merged over a builtin namespace is
+            # bound by an assignment, and what it holds is the missing library
+            return UNCHECKED
         found = self._lookup(self._key(node))
         if found is not None:
             return found.ty
@@ -2955,6 +3256,10 @@ class _Inference:
         if name is None:
             name = self._shadowed_member(node)
         if name is None:
+            if base == UNCHECKED:
+                # Whatever the missing library's value holds, and whatever a
+                # module of it publishes
+                return UNCHECKED
             if self._names_class(node) is not None:
                 # A class named through its module, ``zigzag.Pivot`` in a
                 # ``na(zigzag.Pivot)``: the class object, as a bare class name
@@ -3150,8 +3455,9 @@ class _Inference:
             ty = self._ty_of(bound)
             if ty in NUMERIC:
                 result = join(result, ty)
-            elif ty in _UNCHECKED:
-                result = UNKNOWN
+            elif ty in _NO_FIT_CHECK:
+                # A bound of a missing library leaves the counter unchecked
+                result = join(result, UNKNOWN if ty != UNCHECKED else ty)
             else:
                 self._node_diag(
                     CALL_BOUND_NOT_NUMBER, (what, render_ty(ty)), node,
@@ -3705,7 +4011,7 @@ class _Inference:
                 self._record_widen(arg, WIDEN_BOOL if passed in NUMERIC else _WIDEN_HARMLESS)
                 if passed in NUMERIC:
                     continue
-            if passed in _UNCHECKED or _fits(declared, passed):
+            if passed in _NO_FIT_CHECK or _fits(declared, passed):
                 continue
             self._bad_call(node, callee, CALL_ARGUMENT_TYPE,
                            (callee, render_ty(declared), pname, render_ty(passed)))
@@ -3794,7 +4100,10 @@ class _Inference:
         nid = node_id(node)
         if nid is not None:
             verdict: int | str | None = None
-            if chosen is None:
+            if chosen is None and UNCHECKED not in shapes \
+                    and UNCHECKED not in (kw_shapes or {}).values():
+                # An argument of a missing library leaves it undecided
+                # without a report: the library is reported at its import
                 verdict = next((position + 1 for position, shape in enumerate(shapes)
                                 if is_unsettled(shape)), None)
                 if verdict is None:
@@ -4508,7 +4817,7 @@ class _Inference:
             # them, while an UNKNOWN stays a report; a row or column goes in
             # as an array of fitting elements; a map's key has to fit its key
             # type as well
-            unchecked = other != UNKNOWN and other in _UNCHECKED
+            unchecked = other != UNKNOWN and other in _NO_FIT_CHECK
             if put_kind == 'matrix_array':
                 fits = unchecked or (is_array(other) and element_of(other) != UNKNOWN
                                      and _fits(element, element_of(other)))
@@ -4516,7 +4825,7 @@ class _Inference:
                 fits = unchecked or (other != UNKNOWN and _fits(element, other))
             if fits and put_kind == 'map':
                 key = self._arg_ty(args, keywords, 1, param_names)
-                fits = (key != UNKNOWN and key in _UNCHECKED) \
+                fits = (key != UNKNOWN and key in _NO_FIT_CHECK) \
                     or (key != UNKNOWN and _fits(key_of(base), key))
                 if fits:
                     self._record_key_widen(args, keywords, param_names)
@@ -4540,6 +4849,20 @@ class _Inference:
                 return value_of(base) if put_kind == 'map' else VOID
             return base
         receiver = _bound_arg(args, keywords, 0, param_names)
+        if other == UNCHECKED:
+            # What a missing library's value put in is not known, and the
+            # library is reported at its import: the receiver holds an
+            # UNCHECKED value from here on, and nothing is reported. The
+            # container may hold what its type does not, as after a failed
+            # merge, so the module's pins go the same way, on the library's
+            # report
+            if self._pins_suppressed is None and self._unchecked_reports:
+                self._pins_suppressed = self._unchecked_reports[0]
+            if isinstance(receiver, ast.Name):
+                found = self._lookup(self._key(receiver))
+                if found is not None:
+                    found.ty = UNCHECKED
+            return UNCHECKED
         where = operand if operand is not None else receiver
         assert where is not None
         nid = node_id(where)
@@ -4871,7 +5194,7 @@ class _Inference:
                 continue
             declared = sig.fields[field_name]
             given = self._ty_of(passed)
-            if declared != UNKNOWN and given not in _UNCHECKED and not _fits(declared, given):
+            if declared != UNKNOWN and given not in _NO_FIT_CHECK and not _fits(declared, given):
                 self._bad_call(node, name, CONSTRUCTOR_FIELD_TYPE,
                                (f'{sig.name}.{field_name}', render_ty(declared), render_ty(given)))
                 return False
@@ -4920,6 +5243,9 @@ class _Inference:
         leaf = parts[-1]
         if len(parts) == 1:
             own = self._classes.get(leaf)
+            if own == UNCHECKED:
+                # The class of a missing library is no class this pass knows
+                return None
             if own is not None:
                 return own
             # ``from lib.m import Settings`` binds the class itself
@@ -5027,12 +5353,19 @@ class _Inference:
             return None
         selector, receiver = node.args[0], node.args[1]
         args = node.args[1:]
+        if self._ty_of(selector) == UNCHECKED:
+            # A method a missing library provides: what it returns is the
+            # library's business
+            return UNCHECKED
         if isinstance(selector, (ast.Name, ast.Attribute)):
             return self._named_method(selector, node, args)
         if not isinstance(selector, ast.Constant) or not isinstance(selector.value, str):
             return None
         name = selector.value
         receiver_ty = self._ty_of(receiver)
+        if receiver_ty == UNCHECKED:
+            # Whatever a value of a missing library answers the name with
+            return UNCHECKED
         namespace = namespace_of(receiver_ty)
         if namespace is not None and f'{namespace}.{name}' in lib_types():
             # The builtin the receiver's shape reaches, which the runtime
@@ -5057,6 +5390,9 @@ class _Inference:
             published = self._library_method(name, node)
             if published is not None:
                 return self._published_result(published, name, node, args, by_name=True)
+            if self._missing_method(name):
+                # A missing library the search reaches may be the one that answers
+                return UNCHECKED
         returns: list[str] = []
         for candidate in METHOD_NAMESPACES:
             entry = lib_types().get(f'{candidate}.{name}')
@@ -5233,6 +5569,8 @@ class _Inference:
         receiver_ty = self._ty_of(receiver)
         if receiver_ty == UNKNOWN:
             return UNKNOWN
+        if receiver_ty == UNCHECKED:
+            return UNCHECKED
         if receiver_ty == OBJECT:
             self._node_diag(
                 TYPE_UNKNOWN_CLASS_METHOD,
@@ -5336,12 +5674,35 @@ class _Inference:
         if not isinstance(func, ast.Attribute):
             return None
         receiver = self._ty_of(func.value)
+        if receiver == UNCHECKED:
+            return UNCHECKED
         if receiver == PINE_LOOP:
             return self._loop_step(node, func)
         cid = class_of(receiver)
         if cid is None:
             return None
         return self._method_result(cid, func.attr, node, [func.value] + list(node.args))
+
+    def _missing_method(self, name: str) -> bool:
+        """
+        Whether a library that cannot be found may hold the method a name calls.
+
+        The runtime searches the libraries among the caller's globals, the ones
+        named ``lib.*``, and the global of the method's own name
+        (``_library_method``), so a missing library any of those is could be the
+        one that answers.
+
+        :param name: The method name
+        :return: True when no answer can be ruled out
+        """
+        if not self._unchecked:
+            return False
+        for bound, binding in self._import_sources():
+            if bound in self._unchecked and (
+                    bound in (name, name + '__ren__')
+                    or '.'.join((binding.module,) + binding.attrs).startswith('lib.')):
+                return True
+        return False
 
     def _class_sig(self, cid: str, node: ast.AST) -> ClassSig | None:
         """
@@ -5419,13 +5780,15 @@ class _Inference:
             home = self._interface_at(source, source, node)
             if home is None:
                 return None
-        elif not builtin:
+        if home is None or name not in home.proxies:
+            # A library exports methods on the classes of another module too
             own = self._own_export(name, node)
             if own is not None:
                 return self._own_export_result(own[0], own[1], name, node, args)
         published = self._library_method(name, node, home)
         if published is None:
-            return None
+            # A missing library the search reaches may be the one that answers
+            return UNCHECKED if self._missing_method(name) else None
         return self._published_result(published, name, node, args, by_name=True)
 
     def _own_export(self, name: str, node: ast.Call) -> tuple[str, int] | None:
@@ -5437,7 +5800,9 @@ class _Inference:
         the runtime asks, and what it holds under the name is the proxy, bound
         to the ``@export`` definition of that name. A receiver of no class --
         an array, a map, a matrix, a scalar -- reaches the same proxy, as the
-        caller's global of the name, before any library the caller imports.
+        caller's global of the name, before any library the caller imports,
+        and so does an object of another module's class that exports no such
+        method itself.
         The answer is claimed only where nothing but a proxy is stored under
         the name at module scope (an overloaded export has one per signature)
         and the name resolves, from the call, to definitions that are all
@@ -6144,7 +6509,9 @@ class _Inference:
                 continue
             slot = self._group_slot.get(node_id(impl) or -1)
             ret = returns[slot] if slot is not None and slot < len(returns) else UNKNOWN
-            sig = impl_sig(impl, ret, self._ty_of, self._classes, self._enums,
+            # The table's classes: a parameter typed by a class of a missing
+            # library takes what an unknown one takes, as the selector does
+            sig = impl_sig(impl, ret, self._ty_of, self.table.classes, self._enums,
                            -1 if slot is None else slot)
             out.append((impl, sig._replace(size=len(returns))))
         return out
@@ -6286,7 +6653,7 @@ class _Inference:
             if annotated != UNKNOWN:
                 given_node = passed if passed is not None else default
                 given = self._ty_of(given_node)
-                if passed is not None and given not in _UNCHECKED \
+                if passed is not None and given not in _NO_FIT_CHECK \
                         and not _fits(annotated, given):
                     reject(CALL_ARGUMENT_TYPE,
                            (name, render_ty(annotated), arg.arg, render_ty(given)))
@@ -6388,6 +6755,8 @@ class _Inference:
                 TYPE_REBOUND_IMPORTED, (head,), node, self._unknown('rebound-name', node, head),
                 fix=f"call '{head}' under a name nothing assigns to")
             return UNKNOWN
+        if head in self._unchecked:
+            return UNCHECKED
         if shadow is not None:
             return self._shadowed_call(node, name, shadow, parts)
 
@@ -6557,7 +6926,7 @@ class _Inference:
                 given.append((pname, sig.params[sig.names.index(pname)], keyword.value))
         for pname, declared, arg in given:
             passed = self._ty_of(arg)
-            if declared == UNKNOWN or passed in _UNCHECKED or _fits(declared, passed):
+            if declared == UNKNOWN or passed in _NO_FIT_CHECK or _fits(declared, passed):
                 continue
             self._bad_call(node, name, CALL_ARGUMENT_TYPE,
                            (name, render_ty(declared), pname, render_ty(passed)))
@@ -6604,6 +6973,9 @@ class _Inference:
         :param node: The node the interface is wanted for
         :return: The interface, or None when there is none to be had
         """
+        if path in self._refused:
+            # Reported at its import, where it is reported at all
+            return None
         if module_interface.closes_cycle(path):
             self._node_diag(
                 TYPE_IMPORT_CYCLE, (dotted,), node, 'import-cycle', dotted,
@@ -6719,7 +7091,9 @@ class _Inference:
                 # Consulted by a call already, and recorded then if it had an
                 # interface to give
                 continue
-            interface = module_interface.lookup(path, self._analyser, self._pipeline_hash)
+            # The import's own lookup answered already (``_check_usable``)
+            interface = self._probes[path] if path in self._probes else \
+                module_interface.lookup(path, self._analyser, self._pipeline_hash)
             if interface is not None:
                 self._record_dep(interface)
 
@@ -6770,6 +7144,20 @@ class _Inference:
         own = self._import_positions.get(name, frozenset())
         return any(position not in own
                    for position, _ in self._module_rebinds.get(name, ()))
+
+    def _reads_unchecked(self, name: str) -> bool:
+        """
+        Whether a read of a name reaches an import of a library that cannot be found.
+
+        The name has to reach the import and nothing else: a scope in between or
+        the module itself binding it, or a second import of it, holds what that
+        binding stores, which is told where it is used, as for any import.
+
+        :param name: The name read, or the head of a dotted callee
+        :return: True when what it reads is UNCHECKED
+        """
+        return name in self._unchecked and name not in self._multi_imports \
+            and not self._nearer_binding(name) and not self._import_rebound(name)
 
     # --- the per-instance pin channel ------------------------------------
 
@@ -7233,10 +7621,13 @@ def _reaches_library_methods(receiver: str, name: str) -> bool:
     receiver of this type, once the receiver's builtin namespace has answered no.
 
     ``core/pine_method.method_call`` asks the receiver object for a Python
-    attribute of that name first -- every receiver but a Pine scalar. An array is a
-    ``list`` and a map a ``dict``, whose attributes answer before any library; a
-    matrix has no public attribute outside its builtin namespace. A receiver of no
-    known type could be any of them, and an object's class decides on its own.
+    attribute of that name first -- every receiver but a Pine scalar and an na; an
+    na of no type has no class to search either, so every name reaches the
+    libraries. An array is a
+    ``list``, a map a ``dict`` and a color a ``Color``, whose attributes answer
+    before any library; a matrix has no public attribute outside its builtin
+    namespace. A receiver of no known type could be any of them, and an object's
+    class decides on its own.
 
     :param receiver: The receiver's type
     :param name: The method name
@@ -7250,6 +7641,8 @@ def _reaches_library_methods(receiver: str, name: str) -> bool:
         return name not in _LIST_ATTRS
     if is_map(receiver):
         return name not in _DICT_ATTRS
+    if receiver == COLOR:
+        return name not in _COLOR_ATTRS
     return is_matrix(receiver)
 
 
@@ -7995,7 +8388,7 @@ def _conflicting(left: str, right: str) -> bool:
                    for item, other in zip(elements_of(left), elements_of(right)))
     if shape_conflict(left, right) is not None:
         return True
-    return join(left, right) == UNKNOWN and left not in _UNCHECKED and right not in _UNCHECKED
+    return join(left, right) == UNKNOWN and left not in _NO_FIT_CHECK and right not in _NO_FIT_CHECK
 
 
 def _scope_header(node: _Scope) -> list[ast.expr]:
@@ -8340,6 +8733,111 @@ def _col(node: ast.AST) -> int:
     return getattr(node, 'col_offset', 0)
 
 
+def _demoted(ty: str) -> str:
+    """
+    A type with every UNCHECKED in it read as UNKNOWN (``_demote_unchecked``).
+
+    Only a tuple holds one inside: every other shape over an UNCHECKED is
+    UNCHECKED as a whole.
+
+    :param ty: Any type
+    :return: The type the passes after the inference read
+    """
+    if ty == UNCHECKED:
+        return UNKNOWN
+    if UNCHECKED in ty and is_tuple(ty):
+        return tuple_of([_demoted(element) for element in elements_of(ty)])
+    return ty
+
+
+def _demoted_impl(impl: ImplSig) -> ImplSig:
+    """An implementation's shape with its types demoted (``_demoted``)."""
+    return impl._replace(params=tuple(_demoted(param) for param in impl.params),
+                         ret=_demoted(impl.ret))
+
+
+def _demoted_export(export: ExportSig) -> ExportSig:
+    """A published signature with its types demoted (``_demoted``)."""
+    return replace(export, params=tuple(_demoted(param) for param in export.params),
+                   ret=_demoted(export.ret),
+                   impls=tuple(_demoted_impl(impl) for impl in export.impls))
+
+
+def _dotted_span(source: str, line: int, col: int, dotted: str,
+                 keyword: bytes) -> tuple[int, int, int, int] | None:
+    """
+    Where a dotted module name is written in the source.
+
+    The name is read the way the tokenizer reads it: names joined by dots, with
+    blanks and backslash continuations allowed around each dot. What is read
+    has to spell ``dotted`` exactly, or there is no answer.
+
+    :param source: The module's source text
+    :param line: 1-based line the name, or the keyword before it, starts on
+    :param col: Its column, in UTF-8 bytes like the parser's
+    :param dotted: The dotted name the parser read there
+    :param keyword: The keyword the name follows (``b'from'``), or empty when
+                    the name itself starts at the position
+    :return: (line, column, end line, end column), or None when the source does
+             not spell the name there
+    """
+    data = source.encode('utf-8', 'surrogatepass')
+    starts = [0]
+    index = 0
+    while index < len(data):
+        byte = data[index]
+        index += 1
+        if byte == 0x0D and index < len(data) and data[index] == 0x0A:
+            index += 1
+        if byte in (0x0A, 0x0D):
+            starts.append(index)
+    if not 0 < line <= len(starts):
+        return None
+    at = starts[line - 1] + col
+    if keyword:
+        if data[at:at + len(keyword)] != keyword:
+            return None
+        at = _skip_blank(data, at + len(keyword))
+    begin = at
+    parts: list[bytes] = []
+    while True:
+        stop = at
+        while stop < len(data) and (data[stop] >= 0x80 or data[stop] == 0x5F
+                                    or chr(data[stop]).isalnum()):
+            stop += 1
+        if stop == at:
+            return None
+        parts.append(data[at:stop])
+        after = _skip_blank(data, stop)
+        if data[after:after + 1] != b'.':
+            break
+        at = _skip_blank(data, after + 1)
+    if b'.'.join(parts) != dotted.encode('utf-8', 'surrogatepass'):
+        return None
+    first, last = bisect_right(starts, begin), bisect_right(starts, stop)
+    return first, begin - starts[first - 1], last, stop - starts[last - 1]
+
+
+def _skip_blank(data: bytes, at: int) -> int:
+    """
+    The first position at or after ``at`` that is no blank between two tokens.
+
+    :param data: The source, UTF-8 encoded
+    :param at: Where to start
+    :return: The position of the next token's first byte
+    """
+    while at < len(data):
+        if data[at] in b' \t\f':
+            at += 1
+        elif data[at] == 0x5C and data[at + 1:at + 3] == b'\r\n':
+            at += 3
+        elif data[at] == 0x5C and data[at + 1:at + 2] in (b'\n', b'\r'):
+            at += 2
+        else:
+            break
+    return at
+
+
 def _span(node: ast.AST) -> tuple[tuple[int, int], tuple[int, int]]:
     """
     The source range one statement covers, as comparable positions.
@@ -8356,9 +8854,10 @@ def _span(node: ast.AST) -> tuple[tuple[int, int], tuple[int, int]]:
     return start, end
 
 
-#: Values no fit check has a say about: a lost type, a typeless na, a bare
-#: object, and ``None`` -- the na of every object and reference type
-_UNCHECKED = frozenset({UNKNOWN, TYPELESS, OBJECT, VOID})
+#: Values no fit check has a say about: a lost type, a value of a library that
+#: cannot be found, a typeless na, a bare object, and ``None`` -- the na of every
+#: object and reference type
+_NO_FIT_CHECK = frozenset({UNKNOWN, UNCHECKED, TYPELESS, OBJECT, VOID})
 
 #: The type of an ``hline`` object, the first argument of the hline form of ``fill``
 _HLINE: Final = 'o:lib#HLine'
@@ -8368,9 +8867,11 @@ def _fits(declared: str, passed: str) -> bool:
     """
     Whether a value of one type may stand where another is declared.
 
-    An int fits a float slot, a float does not fit an int slot, and two
-    shapes fit only when they are the same: the declared type has to be what
-    the join comes back as.
+    An int fits a float slot, a float does not fit an int slot, and so does
+    a container of ints a container of floats: an int array, an int matrix,
+    and a map of ints under the same key. Any other two shapes fit only when
+    they are the same: the declared type has to be what the join comes back
+    as.
 
     :param declared: The declared type
     :param passed: The value's type
@@ -8379,7 +8880,27 @@ def _fits(declared: str, passed: str) -> bool:
     if declared in SCALARS and passed.startswith('o:'):
         # A lib constant that IS a scalar (``format.percent`` is a string)
         passed = lib_scalar_classes().get(passed, passed)
+    if _holds_ints_for_floats(declared, passed):
+        return True
     return shape_conflict(declared, passed) is None and join(declared, passed) == declared
+
+
+def _holds_ints_for_floats(declared: str, passed: str) -> bool:
+    """
+    Whether a container of ints stands where the same container of floats is declared.
+
+    A Pine int is a float at run time, so the elements need no conversion.
+
+    :param declared: The declared type
+    :param passed: The value's type
+    :return: True for an int array, matrix or map value under a float declaration
+    """
+    if (is_array(declared) and is_array(passed)) or (is_matrix(declared) and is_matrix(passed)):
+        return element_of(declared) == FLOAT and element_of(passed) == INT
+    if is_map(declared) and is_map(passed):
+        return key_of(declared) == key_of(passed) \
+            and value_of(declared) == FLOAT and value_of(passed) == INT
+    return False
 
 
 #: Annotation heads that give a name a HISTORY: ``x[n]`` reads a series
@@ -8526,7 +9047,7 @@ def _lib_impl_sigs(entry: dict[str, Any]) -> list[ImplSig]:
 
 def _lib_param_takes(declared: str, passed: str) -> bool:
     """Whether a lib parameter may take an argument, as far as its type tells."""
-    if passed in _UNCHECKED:
+    if passed in _NO_FIT_CHECK:
         return True
     if declared in SCALARS:
         return _fits(declared, passed)
@@ -8555,14 +9076,14 @@ def _fill_arg_name(positional: Sequence[ast.expr], ty_of: Callable[[ast.expr], s
     third = ty_of(positional[2]) if len(positional) > 2 else VOID
     if third == TYPELESS and len(positional) > 4:
         fifth = ty_of(positional[4])
-        if fifth != TYPELESS and fifth in _UNCHECKED:
+        if fifth != TYPELESS and fifth in _NO_FIT_CHECK:
             return None
         gradient = fifth != BOOL
-    elif third in (UNKNOWN, OBJECT):
+    elif third in (UNKNOWN, UNCHECKED, OBJECT):
         return None
     else:
         gradient = third in NUMERIC
-    if gradient and first in _UNCHECKED:
+    if gradient and first in _NO_FIT_CHECK:
         return None
     return 'title' if index == (6 if gradient else 3) else None
 

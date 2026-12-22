@@ -16,6 +16,14 @@ struct ScopedGraph<'a, 'store> {
 }
 
 impl<'owner, 'data> Graph for ScopedGraph<'owner, 'data> {
+    fn withdraw(&mut self, quad: GeneralizedQuadRef<'_>) -> Result<()> {
+        self.transaction.remove_generalized(GeneralizedQuadRef {
+            graph_name: self.destination.as_ref(),
+            ..quad
+        });
+        Ok(())
+    }
+
     fn cleanup_blank_predicates(&mut self) -> Result<()> {
         super::cleanup::transaction(self.transaction, Some(&self.source), &self.destination)
     }
@@ -74,6 +82,15 @@ impl<'owner, 'data> Graph for ScopedGraph<'owner, 'data> {
             return Ok(true);
         }
         self.contains_destination(quad)
+    }
+
+    fn reads(&self, quad: GeneralizedQuadRef<'_>) -> Result<bool> {
+        self.transaction
+            .contains_generalized(GeneralizedQuadRef {
+                graph_name: self.source.as_ref(),
+                ..quad
+            })
+            .map_err(|error| Error::Runtime(error.to_string()))
     }
 
     fn projected_inference_heads(

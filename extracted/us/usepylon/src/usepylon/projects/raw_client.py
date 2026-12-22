@@ -240,7 +240,7 @@ class RawProjectsClient:
 
         Set `field` to the custom field's slug.
 
-        **Rate limit:** 120 requests per minute
+        **Rate limit:** 240 requests per minute
 
         Parameters
         ----------
@@ -366,7 +366,7 @@ class RawProjectsClient:
         """
         Returns a single project by ID.
 
-        **Rate limit:** 300 requests per minute
+        **Rate limit:** 600 requests per minute
 
         Parameters
         ----------
@@ -956,7 +956,7 @@ class AsyncRawProjectsClient:
 
         Set `field` to the custom field's slug.
 
-        **Rate limit:** 120 requests per minute
+        **Rate limit:** 240 requests per minute
 
         Parameters
         ----------
@@ -1085,7 +1085,7 @@ class AsyncRawProjectsClient:
         """
         Returns a single project by ID.
 
-        **Rate limit:** 300 requests per minute
+        **Rate limit:** 600 requests per minute
 
         Parameters
         ----------

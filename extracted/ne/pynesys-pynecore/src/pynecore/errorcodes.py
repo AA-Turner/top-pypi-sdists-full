@@ -529,6 +529,21 @@ OVERLOAD_NOT_DECIDED = Code(
     'The argument types of `{function}` do not decide one overload for this call.',
     ('function',),
 )
+TYPE_IMPORT_NOT_FOUND = Code(
+    'E0073',
+    'error',
+    'Library not found',
+    'The library `{module}` was not found, so nothing imported from it can be checked.',
+    ('module',),
+)
+TYPE_IMPORT_REJECTED = Code(
+    'E0074',
+    'error',
+    'Library that cannot be used',
+    'The library `{module}` was found but cannot be used, so nothing imported from it can be '
+    'checked: {reason}.',
+    ('module', 'reason'),
+)
 INTERNAL_ERROR = Code(
     'I0004',
     'error',
@@ -693,6 +708,13 @@ TOO_MANY_FUNCTION_REQUESTS = Code(
     'The function `{function}` reaches {count} `request.security` calls through the functions it '
     'calls; a function can use at most {limit} request values.',
     ('function', 'count', 'limit'),
+)
+PYTHON_SYNTAX = Code(
+    'P0022',
+    'error',
+    'Python syntax error',
+    '{error}.',
+    ('error',),
 )
 DIVISION_BY_ZERO = Code(
     'R0001',
@@ -1700,6 +1722,23 @@ class OverloadNotDecidedError(PyneSyntaxError):
         super().__init__(function=function, location=location)
 
 
+class TypeImportNotFoundError(PyneSyntaxError):
+    """E0073: Library not found"""
+    code = TYPE_IMPORT_NOT_FOUND
+
+    def __init__(self, *, module: object, location: SyntaxLocation | None = None) -> None:
+        super().__init__(module=module, location=location)
+
+
+class TypeImportRejectedError(PyneSyntaxError):
+    """E0074: Library that cannot be used"""
+    code = TYPE_IMPORT_REJECTED
+
+    def __init__(self, *, module: object, reason: object,
+                 location: SyntaxLocation | None = None) -> None:
+        super().__init__(module=module, reason=reason, location=location)
+
+
 class InternalError(PyneError):
     """I0004: Internal error"""
     code = INTERNAL_ERROR
@@ -1880,6 +1919,14 @@ class TooManyFunctionRequestsError(PyneSyntaxError):
     def __init__(self, *, function: object, count: object, limit: object,
                  location: SyntaxLocation | None = None) -> None:
         super().__init__(function=function, count=count, limit=limit, location=location)
+
+
+class PythonSyntaxError(PyneSyntaxError):
+    """P0022: Python syntax error"""
+    code = PYTHON_SYNTAX
+
+    def __init__(self, *, error: object, location: SyntaxLocation | None = None) -> None:
+        super().__init__(error=error, location=location)
 
 
 class DivisionByZeroError(PyneError, ZeroDivisionError):
@@ -2352,16 +2399,16 @@ ALL: dict[str, Code] = {c.code: c for c in (
     METHOD_CALL_SHAPE, CALL_ARGUMENT_COUNT, CALL_TOO_FEW_ARGUMENTS, CALL_POSITIONAL_COUNT,
     CALL_UNKNOWN_PARAMETER, CALL_ARGUMENT_TYPE, CALL_NO_OVERLOAD, CALL_ARGUMENT_TWICE,
     CALL_MISSING_ARGUMENT, CONSTRUCTOR_FIELD_COUNT, CONSTRUCTOR_MISSING_FIELD,
-    CONSTRUCTOR_FIELD_TYPE, OVERLOAD_ARGUMENT_UNKNOWN, OVERLOAD_NOT_DECIDED, INTERNAL_ERROR,
-    RESERVED_NAME_CHAR, PIPELINE_NAME, SCRIPT_DECORATOR_NOT_ON_MAIN, DUPLICATE_SCRIPT_DECORATOR,
-    NA_BOOL_NOT_LITERAL, SERIES_OUTSIDE_FUNCTION, PERSISTENT_OUTSIDE_FUNCTION,
-    STATEFUL_CALL_AT_MODULE_LEVEL, INPUT_NOT_MAIN_DEFAULT, LIB_IMPORT_ALIAS,
-    WILDCARD_IMPORT_WITHOUT_ALL, UNKNOWN_LIB_ATTRIBUTE, MODULE_STATE_MODIFIED,
-    PLOT_CALL_CONDITIONAL, PLOT_AS_VALUE, STATEFUL_METHOD_KIND, UNPACKED_RECEIVER,
-    EXPORT_CAPTURES_GLOBAL, STRATEGY_STATE_IN_SECURITY, DRAWING_IN_SECURITY,
-    TOO_MANY_FUNCTION_REQUESTS, DIVISION_BY_ZERO, NA_TO_INTEGER, INFINITY_TO_INTEGER,
-    ASSERTION_FAILED, RUNTIME_ERROR, ARGUMENT_NOT_POSITIVE, ARGUMENT_NEGATIVE, ARGUMENT_ZERO,
-    PERCENTAGE_OUT_OF_RANGE, INDEX_OUT_OF_RANGE, EMPTY_COLLECTION, SIZE_MISMATCH,
+    CONSTRUCTOR_FIELD_TYPE, OVERLOAD_ARGUMENT_UNKNOWN, OVERLOAD_NOT_DECIDED, TYPE_IMPORT_NOT_FOUND,
+    TYPE_IMPORT_REJECTED, INTERNAL_ERROR, RESERVED_NAME_CHAR, PIPELINE_NAME,
+    SCRIPT_DECORATOR_NOT_ON_MAIN, DUPLICATE_SCRIPT_DECORATOR, NA_BOOL_NOT_LITERAL,
+    SERIES_OUTSIDE_FUNCTION, PERSISTENT_OUTSIDE_FUNCTION, STATEFUL_CALL_AT_MODULE_LEVEL,
+    INPUT_NOT_MAIN_DEFAULT, LIB_IMPORT_ALIAS, WILDCARD_IMPORT_WITHOUT_ALL, UNKNOWN_LIB_ATTRIBUTE,
+    MODULE_STATE_MODIFIED, PLOT_CALL_CONDITIONAL, PLOT_AS_VALUE, STATEFUL_METHOD_KIND,
+    UNPACKED_RECEIVER, EXPORT_CAPTURES_GLOBAL, STRATEGY_STATE_IN_SECURITY, DRAWING_IN_SECURITY,
+    TOO_MANY_FUNCTION_REQUESTS, PYTHON_SYNTAX, DIVISION_BY_ZERO, NA_TO_INTEGER,
+    INFINITY_TO_INTEGER, ASSERTION_FAILED, RUNTIME_ERROR, ARGUMENT_NOT_POSITIVE, ARGUMENT_NEGATIVE,
+    ARGUMENT_ZERO, PERCENTAGE_OUT_OF_RANGE, INDEX_OUT_OF_RANGE, EMPTY_COLLECTION, SIZE_MISMATCH,
     MATRIX_NOT_SQUARE, MATRIX_SINGULAR, NO_CONVERGENCE, NA_OBJECT, UNBOUND_VARIABLE,
     RESOURCE_LIMIT, INVALID_TIMEFRAME, TICK_TIMEFRAME, INVALID_SESSION, INVALID_DATE,
     INVALID_FORMAT, INVALID_REGEX, UNKNOWN_TIMEZONE, SECURITY_DATA_MISSING,
@@ -2397,14 +2444,15 @@ EXCEPTIONS: dict[str, type[PyneError]] = {c.code.code: c for c in (
     CallTooFewArgumentsError, CallPositionalCountError, CallUnknownParameterError,
     CallArgumentTypeError, CallNoOverloadError, CallArgumentTwiceError, CallMissingArgumentError,
     ConstructorFieldCountError, ConstructorMissingFieldError, ConstructorFieldTypeError,
-    OverloadArgumentUnknownError, OverloadNotDecidedError, InternalError, ReservedNameCharError,
-    PipelineNameError, ScriptDecoratorNotOnMainError, DuplicateScriptDecoratorError,
-    NaBoolNotLiteralError, SeriesOutsideFunctionError, PersistentOutsideFunctionError,
-    StatefulCallAtModuleLevelError, InputNotMainDefaultError, LibImportAliasError,
-    WildcardImportWithoutAllError, UnknownLibAttributeError, ModuleStateModifiedError,
-    PlotCallConditionalError, PlotAsValueError, StatefulMethodKindError, UnpackedReceiverError,
-    ExportCapturesGlobalError, StrategyStateInSecurityError, DrawingInSecurityError,
-    TooManyFunctionRequestsError, DivisionByZeroError, NaToIntegerError, InfinityToIntegerError,
+    OverloadArgumentUnknownError, OverloadNotDecidedError, TypeImportNotFoundError,
+    TypeImportRejectedError, InternalError, ReservedNameCharError, PipelineNameError,
+    ScriptDecoratorNotOnMainError, DuplicateScriptDecoratorError, NaBoolNotLiteralError,
+    SeriesOutsideFunctionError, PersistentOutsideFunctionError, StatefulCallAtModuleLevelError,
+    InputNotMainDefaultError, LibImportAliasError, WildcardImportWithoutAllError,
+    UnknownLibAttributeError, ModuleStateModifiedError, PlotCallConditionalError, PlotAsValueError,
+    StatefulMethodKindError, UnpackedReceiverError, ExportCapturesGlobalError,
+    StrategyStateInSecurityError, DrawingInSecurityError, TooManyFunctionRequestsError,
+    PythonSyntaxError, DivisionByZeroError, NaToIntegerError, InfinityToIntegerError,
     AssertionFailedError, ScriptRuntimeError, ArgumentNotPositiveError, ArgumentNegativeError,
     ArgumentZeroError, PercentageOutOfRangeError, IndexOutOfRangeError, EmptyCollectionError,
     SizeMismatchError, MatrixNotSquareError, MatrixSingularError, NoConvergenceError,

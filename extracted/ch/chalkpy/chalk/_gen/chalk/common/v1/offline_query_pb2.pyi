@@ -266,6 +266,7 @@ class OfflineQueryRequest(_message.Message):
         "unload_resolvers",
         "use_metaplanner",
         "write_to",
+        "max_retries",
     )
     class PlannerOptionsEntry(_message.Message):
         __slots__ = ("key", "value")
@@ -332,6 +333,7 @@ class OfflineQueryRequest(_message.Message):
     UNLOAD_RESOLVERS_FIELD_NUMBER: _ClassVar[int]
     USE_METAPLANNER_FIELD_NUMBER: _ClassVar[int]
     WRITE_TO_FIELD_NUMBER: _ClassVar[int]
+    MAX_RETRIES_FIELD_NUMBER: _ClassVar[int]
     inputs: OfflineQueryInputs
     outputs: _containers.RepeatedScalarFieldContainer[str]
     required_outputs: _containers.RepeatedScalarFieldContainer[str]
@@ -369,6 +371,7 @@ class OfflineQueryRequest(_message.Message):
     unload_resolvers: _containers.RepeatedCompositeFieldContainer[UnloadResolverSpec]
     use_metaplanner: bool
     write_to: OfflineQueryWriteTo
+    max_retries: int
     def __init__(
         self,
         inputs: _Optional[_Union[OfflineQueryInputs, _Mapping]] = ...,
@@ -408,6 +411,7 @@ class OfflineQueryRequest(_message.Message):
         unload_resolvers: _Optional[_Iterable[_Union[UnloadResolverSpec, _Mapping]]] = ...,
         use_metaplanner: bool = ...,
         write_to: _Optional[_Union[OfflineQueryWriteTo, _Mapping]] = ...,
+        max_retries: _Optional[int] = ...,
     ) -> None: ...
 
 class UnloadResolverSpec(_message.Message):

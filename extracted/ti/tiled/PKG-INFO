@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: tiled
-Version: 0.2.24
+Version: 0.2.25
 Summary: Structured Scientific Data Access Service
 Project-URL: Homepage, https://github.com/bluesky/tiled
 Project-URL: Documentation, https://blueskyproject.io/tiled
@@ -85,7 +85,7 @@ Requires-Dist: stamina; extra == 'all'
 Requires-Dist: starlette>=0.48.0; extra == 'all'
 Requires-Dist: strawberry-graphql[fastapi]>=0.315.3; extra == 'all'
 Requires-Dist: tifffile; extra == 'all'
-Requires-Dist: uvicorn[standard]; extra == 'all'
+Requires-Dist: uvicorn[standard]>=0.45; extra == 'all'
 Requires-Dist: watchfiles; extra == 'all'
 Requires-Dist: xarray; extra == 'all'
 Requires-Dist: zarr; extra == 'all'
@@ -155,7 +155,7 @@ Requires-Dist: python-multipart; extra == 'minimal-server'
 Requires-Dist: redis; extra == 'minimal-server'
 Requires-Dist: sqlalchemy[asyncio]>=2; extra == 'minimal-server'
 Requires-Dist: starlette>=0.48.0; extra == 'minimal-server'
-Requires-Dist: uvicorn[standard]; extra == 'minimal-server'
+Requires-Dist: uvicorn[standard]>=0.45; extra == 'minimal-server'
 Requires-Dist: zarr; extra == 'minimal-server'
 Provides-Extra: server
 Requires-Dist: adbc-driver-manager; extra == 'server'
@@ -213,7 +213,7 @@ Requires-Dist: stamina; extra == 'server'
 Requires-Dist: starlette>=0.48.0; extra == 'server'
 Requires-Dist: strawberry-graphql[fastapi]>=0.315.3; extra == 'server'
 Requires-Dist: tifffile; extra == 'server'
-Requires-Dist: uvicorn[standard]; extra == 'server'
+Requires-Dist: uvicorn[standard]>=0.45; extra == 'server'
 Requires-Dist: websockets; extra == 'server'
 Requires-Dist: xarray; extra == 'server'
 Requires-Dist: zarr; extra == 'server'

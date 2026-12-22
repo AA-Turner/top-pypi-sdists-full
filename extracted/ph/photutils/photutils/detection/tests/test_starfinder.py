@@ -29,7 +29,7 @@ class TestStarFinder:
         tbl2 = finder2(data)
         assert isinstance(tbl1, Table)
         assert len(tbl1) == 25
-        assert len(tbl2) == 9
+        assert len(tbl2) == 8
         assert tbl1['orientation'].unit == u.deg
 
         # Test with units
@@ -49,14 +49,14 @@ class TestStarFinder:
         """
         Test that invalid inputs raise appropriate errors.
         """
-        match = 'min_separation must be >= 0'
+        match = 'min_separation must be a finite nonnegative number'
         with pytest.raises(ValueError, match=match):
             StarFinder(1, kernel, min_separation=-1)
-        match = 'n_brightest must be > 0'
+        match = 'n_brightest must be a positive integer'
         with pytest.raises(ValueError, match=match):
             StarFinder(1, kernel, n_brightest=-1)
         match = 'n_brightest must be an integer'
-        with pytest.raises(ValueError, match=match):
+        with pytest.raises(TypeError, match=match):
             StarFinder(1, kernel, n_brightest=3.1)
 
     @pytest.mark.parametrize('ndim', [1, 3])
@@ -134,25 +134,24 @@ class TestStarFinder:
         tbl1 = starfinder(data)
         tbl2 = starfinder(data, mask=mask)
         assert len(tbl1) == 25
-        # The 14 sources include one whose unmasked peak pixel lies at
-        # the mask boundary (its centroid falls just below it). Masked
-        # pixels do not suppress nearby peaks.
+        # The 14 sources include one whose true center is masked (y =
+        # 48.8) but whose unmasked peak pixel lies at the mask boundary.
+        # Its centroid (y = 49.3) is the only one below the mask edge
+        # at y = 49.5. Masked pixels do not suppress nearby peaks.
         assert len(tbl2) == 14
-        assert min(tbl2['y_centroid']) > 49.5
+        assert np.count_nonzero(tbl2['y_centroid'] < 49.5) == 1
+        assert min(tbl2['y_centroid']) > 49
 
-    def test_mask_int(self, data, kernel):
+    @pytest.mark.parametrize('dtype', [int, float])
+    def test_mask_non_bool(self, data, kernel, dtype):
         """
-        Test that an integer mask gives the same result as a boolean
-        mask.
+        Test that a nonboolean mask raises an error.
         """
         starfinder = StarFinder(1, kernel)
-        bool_mask = np.zeros(data.shape, dtype=bool)
-        bool_mask[0:50] = True
-        int_mask = bool_mask.astype(int)
-
-        tbl_bool = starfinder(data, mask=bool_mask)
-        tbl_int = starfinder(data, mask=int_mask)
-        assert_array_equal(tbl_bool, tbl_int)
+        mask = np.zeros(data.shape, dtype=dtype)
+        match = 'mask must be a boolean array'
+        with pytest.raises(TypeError, match=match):
+            starfinder(data, mask=mask)
 
     def test_min_separation_equal_values(self):
         """
@@ -180,7 +179,7 @@ class TestStarFinder:
         tbl1 = finder1(data)
         tbl2 = finder2(data)
         assert len(tbl1) == 25
-        assert len(tbl2) == 20
+        assert len(tbl2) == 17
 
     def test_min_separation_default(self, kernel):
         """
@@ -218,7 +217,7 @@ class TestStarFinder:
         tbl1 = finder1(data)
         tbl2 = finder2(data)
         assert len(tbl1) == 25
-        assert len(tbl2) == 16
+        assert len(tbl2) == 17
 
         match = 'Sources were found, but none pass'
         starfinder = StarFinder(10, kernel, peak_max=5)

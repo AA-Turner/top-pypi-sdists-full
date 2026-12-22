@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: hotcoco
-Version: 1.6.2
+Version: 1.7.0
 Classifier: Development Status :: 5 - Production/Stable
 Classifier: Intended Audience :: Science/Research
 Classifier: License :: OSI Approved :: MIT License
@@ -41,7 +41,7 @@ Provides-Extra: dev
 Provides-Extra: plot
 Provides-Extra: torch
 License-File: LICENSE
-Summary: Perception evaluation in pure Rust — pycocotools-compatible detection metrics up to 133× faster, plus panoptic, semantic segmentation, and tracking metrics
+Summary: Perception evaluation in pure Rust — pycocotools-compatible detection metrics up to 160× faster, plus panoptic, semantic segmentation, and tracking metrics
 Keywords: coco,pycocotools,object-detection,evaluation,computer-vision,segmentation,keypoints,instance-segmentation,panoptic-segmentation,perception,model-evaluation
 Home-Page: https://derekallman.github.io/hotcoco/
 Author-email: Derek Allman <derek.allman@yahoo.com>
@@ -60,7 +60,7 @@ Project-URL: Repository, https://github.com/derekallman/hotcoco
 [![Crates.io](https://img.shields.io/crates/v/hotcoco)](https://crates.io/crates/hotcoco)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-**A drop-in replacement for [pycocotools](https://github.com/ppwwyyxx/cocoapi), written in Rust.** Same numbers, bit for bit. Up to 133× faster. No compiler to install.
+**A drop-in replacement for [pycocotools](https://github.com/ppwwyyxx/cocoapi), written in Rust.** Same numbers, bit for bit. Up to 160× faster. No compiler to install.
 
 ```bash
 pip install hotcoco

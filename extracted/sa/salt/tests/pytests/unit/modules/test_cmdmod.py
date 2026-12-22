@@ -16,6 +16,7 @@ import pytest
 
 import salt.grains.extra
 import salt.modules.cmdmod as cmdmod
+import salt.utils.beacons
 import salt.utils.files
 import salt.utils.path
 import salt.utils.platform
@@ -1509,3 +1510,114 @@ def test_prep_powershell_json(text, expected):
     """
     result = cmdmod._prep_powershell_json(text)
     assert result == expected
+
+
+def test_ps_single_quote():
+    assert cmdmod._ps_single_quote(r"C:\temp\file.ps1") == r"C:\temp\file.ps1"
+    assert cmdmod._ps_single_quote("O'Brien") == "O''Brien"
+
+
+@pytest.mark.parametrize(
+    "shell, expected",
+    [
+        ("powershell", True),
+        ("pwsh", True),
+        (r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe", True),
+        ("cmd", False),
+        (None, False),
+    ],
+)
+def test_is_powershell_shell(shell, expected):
+    assert cmdmod._is_powershell_shell(shell) is expected
+
+
+def test_prepare_bg_script_posix():
+    path = "/tmp/__salt.tmp.abc123.sh"
+    ret = cmdmod._prepare_bg_script(path, ["arg1", "arg two"], shell="/bin/sh")
+    assert ret[0] == "/bin/sh"
+    assert ret[1] == "-c"
+    assert "trap" in ret[2]
+    # exec would replace /bin/sh and skip the EXIT trap (tempfile leak).
+    assert "exec" not in ret[2]
+    assert ret[3] == "salt-cmd-script"
+    assert ret[4] == path
+    assert ret[5] == path
+    assert ret[6:] == ["arg1", "arg two"]
+
+
+@pytest.mark.skip_unless_on_windows
+def test_prepare_bg_script_powershell(tmp_path):
+    script = tmp_path / "__salt.tmp.real.ps1"
+    script.write_text("Write-Output hi\n", encoding="utf-8")
+    ret = cmdmod._prepare_bg_script(
+        str(script), ["-OutFile", "x"], shell="powershell", cwd=str(tmp_path)
+    )
+    assert len(ret) == 3
+    wrapper = ret[0]
+    assert wrapper.endswith(".ps1")
+    assert ret[1:] == ["-OutFile", "x"]
+    with salt.utils.files.fopen(wrapper) as fh_:
+        content = fh_.read()
+    assert str(script) in content
+    assert "& $script @args" in content
+    assert "Remove-Item -LiteralPath $script" in content
+    os.remove(wrapper)
+
+
+@pytest.mark.skip_unless_on_windows
+def test_prepare_bg_script_cmd(tmp_path):
+    script = tmp_path / "__salt.tmp.real.bat"
+    script.write_text("@echo off\necho hi\n", encoding="utf-8")
+    ret = cmdmod._prepare_bg_script(
+        str(script), ["a", "b"], shell="cmd", cwd=str(tmp_path)
+    )
+    assert ret[0].endswith(".cmd")
+    assert ret[1:] == ["a", "b"]
+    with salt.utils.files.fopen(ret[0]) as fh_:
+        content = fh_.read()
+    assert str(script) in content
+    assert "SALT_BG_SCRIPT" in content
+    os.remove(ret[0])
+
+
+def test_check_cb_returns_a_callable_unchanged():
+    def callback(line):
+        return line.upper()
+
+    assert cmdmod._check_cb(callback) is callback
+
+
+@pytest.mark.parametrize("not_callable", ["not a function", 42, {"a": 1}])
+def test_check_cb_ignores_a_value_that_is_not_callable(not_callable, caplog):
+    with caplog.at_level(logging.ERROR):
+        callback = cmdmod._check_cb(not_callable)
+    assert callback("text") == "text"
+    assert "log_callback is not callable, ignoring" in caplog.text
+
+
+def test_check_cb_without_a_callback_returns_the_value_unchanged():
+    assert cmdmod._check_cb(None)("text") == "text"
+
+
+@pytest.mark.parametrize(
+    "in_beacon,level",
+    [(False, logging.INFO), (True, logging.DEBUG)],
+)
+def test_run_all_command_logged_at_debug_when_run_by_a_beacon(caplog, in_beacon, level):
+    """
+    Beacons run on a short interval, so the "Executing command" message of the
+    commands they run is logged at DEBUG instead of INFO (issue #68064).
+    """
+    proc = MagicMock(return_value=MockTimedProc(stdout=b"test"))
+
+    with patch("salt.utils.timed_subprocess.TimedProc", proc):
+        with caplog.at_level(logging.DEBUG, logger="salt.modules.cmdmod"):
+            if in_beacon:
+                with salt.utils.beacons.running_beacon():
+                    cmdmod.run_all("some command")
+            else:
+                cmdmod.run_all("some command")
+
+    records = [r for r in caplog.records if "Executing command" in r.getMessage()]
+    assert len(records) == 1
+    assert records[0].levelno == level

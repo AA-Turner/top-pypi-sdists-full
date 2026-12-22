@@ -102,6 +102,7 @@ class _Zypper:
     }
 
     LOCK_EXIT_CODE = 7
+    NOT_FOUND_EXIT_CODE = 104
     XML_DIRECTIVES = ["-x", "--xmlout"]
     # ZYPPER_LOCK is not affected by --root
     ZYPPER_LOCK = "/var/run/zypp.pid"
@@ -133,6 +134,7 @@ class _Zypper:
         self.__no_raise = False
         self.__refresh = False
         self.__ignore_repo_failure = False
+        self.__ignore_not_found = False
         self.__systemd_scope = False
         self.__root = None
 
@@ -152,6 +154,9 @@ class _Zypper:
         # Ignore exit code for 106 (repo is not available)
         if "no_repo_failure" in kwargs:
             self.__ignore_repo_failure = kwargs["no_repo_failure"]
+        # Ignore exit code for 104 (package not found)
+        if "ignore_not_found" in kwargs:
+            self.__ignore_not_found = kwargs["ignore_not_found"]
         if "systemd_scope" in kwargs:
             self.__systemd_scope = kwargs["systemd_scope"]
         if "root" in kwargs:
@@ -250,14 +255,20 @@ class _Zypper:
         """
         if salt.utils.files.is_fcntl_available():
             if self.exit_code > 0 and os.path.exists(self.RPM_LOCK):
-                with salt.utils.files.fopen(self.RPM_LOCK, mode="w+") as rfh:
-                    try:
-                        fcntl.lockf(rfh, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                    except OSError as err:
-                        if err.errno == errno.EAGAIN:
-                            return True
-                    else:
-                        fcntl.lockf(rfh, fcntl.LOCK_UN)
+                try:
+                    with salt.utils.files.fopen(self.RPM_LOCK, mode="w+") as rfh:
+                        try:
+                            fcntl.lockf(rfh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                        except OSError as err:
+                            if err.errno == errno.EAGAIN:
+                                return True
+                        else:
+                            fcntl.lockf(rfh, fcntl.LOCK_UN)
+                except OSError as err:
+                    # e.g. read-only root filesystem on transactional systems
+                    if err.errno not in (errno.EROFS, errno.EACCES, errno.EPERM):
+                        raise
+                    log.debug("Unable to open %s: %s", self.RPM_LOCK, err)
 
         return False
 
@@ -331,6 +342,10 @@ class _Zypper:
             self.__cmd.append("--no-refresh")
         if self.__root:
             self.__cmd.extend(["--root", self.__root])
+
+        # Do not consider 104 (nothing found) as a retcode error
+        if self.__ignore_not_found:
+            kwargs["success_retcodes"] = [_Zypper.NOT_FOUND_EXIT_CODE]
 
         self.__cmd.extend(args)
         kwargs["output_loglevel"] = "trace"
@@ -476,9 +491,11 @@ class Wildcard:
         Get available versions of the package.
         :return:
         """
-        solvables = self.zypper.nolock.xml.call(
-            "se", "-xv", self.name
-        ).getElementsByTagName("solvable")
+        solvables = (
+            self.zypper(ignore_not_found=True)
+            .nolock.xml.call("se", "-xv", self.name)
+            .getElementsByTagName("solvable")
+        )
         if not solvables:
             raise CommandExecutionError(f"No packages found matching '{self.name}'")
 
@@ -932,7 +949,9 @@ def list_pkgs(versions_as_list=False, root=None, includes=None, **kwargs):
             salt.utils.pkg.rpm.QUERYFORMAT.replace("%{REPOID}", "(none)") + "\n",
         ]
     )
-    output = __salt__["cmd.run"](cmd, python_shell=False, output_loglevel="trace")
+    output = __salt__["cmd.run_all"](cmd, python_shell=False, output_loglevel="trace")[
+        "stdout"
+    ]
     for line in output.splitlines():
         pkginfo = salt.utils.pkg.rpm.parse_pkginfo(line, osarch=__grains__["osarch"])
         if pkginfo:
@@ -2589,7 +2608,9 @@ def owner(*paths, **kwargs):
 def _get_visible_patterns(root=None):
     """Get all available patterns in the repo that are visible."""
     patterns = {}
-    search_patterns = __zypper__(root=root).nolock.xml.call("se", "-t", "pattern")
+    search_patterns = __zypper__(root=root, ignore_not_found=True).nolock.xml.call(
+        "se", "-t", "pattern"
+    )
     for element in search_patterns.getElementsByTagName("solvable"):
         installed = element.getAttribute("status") == "installed"
         patterns[element.getAttribute("name")] = {
@@ -2808,7 +2829,7 @@ def search(criteria, refresh=False, **kwargs):
 
     cmd.append(criteria)
     solvables = (
-        __zypper__(root=root)
+        __zypper__(root=root, ignore_not_found=True)
         .nolock.noraise.xml.call(*cmd)
         .getElementsByTagName("solvable")
     )
@@ -3060,7 +3081,7 @@ def _get_patches(installed_only=False, root=None):
     """
     patches = {}
     for element in (
-        __zypper__(root=root)
+        __zypper__(root=root, ignore_not_found=True)
         .nolock.xml.call("se", "-t", "patch")
         .getElementsByTagName("solvable")
     ):
@@ -3141,9 +3162,9 @@ def list_provides(root=None, **kwargs):
             cmd.extend(["--root", root])
         cmd.extend(["-qa", "--queryformat", "%{PROVIDES}_|-%{NAME}\n"])
         ret = dict()
-        for line in __salt__["cmd.run"](
+        for line in __salt__["cmd.run_all"](
             cmd, output_loglevel="trace", python_shell=False
-        ).splitlines():
+        )["stdout"].splitlines():
             provide, realname = line.split("_|-")
 
             if provide == realname:

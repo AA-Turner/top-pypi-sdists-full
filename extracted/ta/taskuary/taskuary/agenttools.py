@@ -54,10 +54,16 @@ SHOW_EXAMPLE = ('{"title":"Expense tools for 40 people","elements":{"top":{"type
              '"rows":[["Spendly Free",0,0],["Payworth Basic",200,5],["Payworth Pro",540,13.5]]}},"todo":{"type":"checklist","props":{"title":"Rollout",'
              '"items":[{"text":"Pick the plan","done":true},{"text":"Invite the team","done":false}]}}}}')
 TOOLS = {
-    'search_messages': ('read', "His saved mail and chats by words, sender, subject and dates (YYYY-MM-DD), best match first, with how far "
-                                "the saved copy reaches. Read-only.",
+    'search_messages': ('read', "Saved mail and chats by words, sender, subject and dates (YYYY-MM-DD); on a miss, a partial match or a date filter it also "
+                                "reads connected live chat history (more pages: read_chat_history; older email: read_mailbox). Read-only.",
                         _S({'query': _STR, 'sender': _STR, 'subject': _STR, 'since': _STR, 'until': _STR, 'limit': _INT}),
                         ('GET', '/api/agent/messages')),
+    'read_chat_history': ('read', "Search live Microsoft Teams work or school chats and watched Slack, Discord, Google Chat, Matrix, "
+                                  "Mattermost and Rocket.Chat rooms. Read-only. Filter by connector_id, sender (sometimes a user ID), "
+                                  "subject (room or chat title), query words and inclusive YYYY-MM-DD dates. To continue pass page alone, "
+                                  "even after an empty page. A narrow date range returns the conversation around a match.",
+                          _S({'connector_id': _INT, 'query': _STR, 'sender': _STR, 'subject': _STR, 'since': _STR, 'until': _STR,
+                              'page': _STR, 'limit': _INT}), ('GET', '/api/agent/messages')),
     # ...AND THE MAILBOX ITSELF (the owner, 2026-12-02, to "one mailbox read tool (any folder, any date range) for every agent": "Yes") - the
     # one read the Advisor and the Assistant take too (mailboxread)
     'read_mailbox': ('read', "Read the owner's connected mailboxes themselves (Outlook, Gmail, IMAP) - not Taskuary's saved copy: any folder, "
@@ -73,7 +79,9 @@ TOOLS = {
     'read_message': ('read', "One message in full - body, recipients, a saved one's thread and attachments' ids. `id`: m1073 or 1073, or "
                              "the id read_mailbox lists a mail of the mailbox by. Read-only.",
                      _S({'id': {'type': 'string', 'description': 'the message id - m1073 or 1073, or b3fa91c2b'},
-                         'start': {'type': 'integer', 'description': "where to go on reading a long body - the answer's body_goes_on says it"}},
+                         'start': {'type': 'integer', 'description': "where to go on reading a long body - the answer's body_goes_on says it"},
+                         'find': {'type': 'string', 'description': "words in the body: it is read from just before their first place at or after "
+                                                                   "`start`, the answer saying where they are and where the next one is"}},
                         ('id',)), ('GET', '/api/agent/messages/1')),
     'read_attachment': ('read', "The text of one file of a saved message (PDF, Word, Excel, PowerPoint, text) - one it carries (`id`), or a "
                                 "document its words link to (`document`), read through the card that reaches it. Read-only.",
@@ -482,6 +490,9 @@ def connected_now(store, tid=None) -> str:
     try:
         cards = [(c, by_type(c['Type']) or {}) for c in connected(store, failing=True) if may_use(store, tid, c['ConnectorId'])]
         ops = {c['ConnectorId']: names([(c, k)]) for c, k in tool_cards(store, tid)}
+        from . import chatread
+        for cid in {k[0] for k in chatread.sources(store, tid)}:
+            ops[cid] = [*ops.get(cid, ()), chatread.TOOL]
     except Exception as e: logger.debug(f'tools: the connected services were not read - {e}'); return ''
     # ...EACH WITH WHERE IT POINTS (docsync.reaches; the owner, 2026-12-14: "Microsoft SQL Server (mssql, connector_id 8)" read as SQL connected,
     # and a database on another server was reached by a script of the agent's own) - a server, database or account it does not name is not it
@@ -544,6 +555,8 @@ def other_cards(store, tid, named=None) -> list:
     from .docsync import tool_cards, way_in
     from .workstreams import may_use
     tooled, srcs, got = {c['ConnectorId'] for c, _ in tool_cards(store, tid)}, store.list_sources(), picks(store)
+    from . import chatread
+    tooled.update(k[0] for k in chatread.sources(store, tid))
     his = lambda c: c.get('Active') or c.get('HasSecret') or c.get('LastSyncAt') or c.get('LastError') or got.get(f"connector:{c['ConnectorId']}")
     return [f"- {c.get('Name') or c['Type']} ({card_now(c, srcs, got)})" + (f' - {w}' if (w := way_in(c['Type'])) else '') for c in store.list_connectors()
             if c['ConnectorId'] not in tooled and his(c) and (named is None or c['ConnectorId'] in named) and may_use(store, tid, c['ConnectorId'])]
@@ -599,9 +612,12 @@ def find(store, tid, query, skip=()) -> str:
                 his = lambda c: c.get('Active') or c.get('HasSecret') or c.get('LastSyncAt') or c.get('LastError') or got.get(f"connector:{c['ConnectorId']}")
                 cat = lambda c: (__import__('taskuary.connectorcatalog', fromlist=['by_type']).by_type(c['Type']) or {}).get('title') or c['Type']
                 named = systemtools.names([(c, k) for c, k in hit if k])
+                from . import chatread
+                history = {k[0] for k in chatread.sources(store, tid)} if chatread.TOOL in own else set()
                 heads = [f'{card_head(c)} - now: {stands(c, srcs, got)}' if k else f"- {c.get('Name') or c['Type']} ({card_now(c, srcs, got)})" if his(c)
                          else f"- {cat(c)}: not connected - the browser reaches its site, or its Connect card connects it" for c, k in hit]
-                heads = [h + (f' - {w}' if not k and (w := way_in(c['Type'])) else '') for h, (c, k) in zip(heads, hit)]
+                heads = [h + (f' - live chat history: {chatread.TOOL}' if c['ConnectorId'] in history else
+                              f' - {w}' if not k and (w := way_in(c['Type'])) else '') for h, (c, k) in zip(heads, hit)]
             own.update({n: f"{systemtools.spec(n)[0]} {systemtools.on(n, cards)}" for n in systemtools.names(cards)})
             # ...and what is connected under his other profile is found where it is said (workstreams.elsewhere: list_systems names it)
             if 'list_systems' in own: own['list_systems'] += ' ' + __import__('taskuary.workstreams', fromlist=['elsewhere']).elsewhere(store, tid)
@@ -677,6 +693,9 @@ def listing(skip=(), tid=None, store=None) -> list:
     from .debate import shared
     have = ({*CORE, *found_on(tid), *(BROWSING if browsing(store, tid) else ()), *(('agree',) if store is not None and shared(store, tid) else ())}
             - {'run_system'} if 'find_tools' not in skip else set(TOOLS))
+    if store is not None and 'find_tools' not in skip and 'search_messages' not in skip:
+        from . import chatread
+        if chatread.sources(store, tid): have.add(chatread.TOOL)
     # ...THE SAME find_tools FOR THE WHOLE SESSION (walk 32): a find_tools that changed mid-session was sent beside the old one on a
     # tools/list_changed, and Gemini refused every first turn, "Duplicate function declaration"
     q = lambda e: {**e['inputSchema'], 'properties': {**e['inputSchema']['properties'], 'query': {**e['inputSchema']['properties']['query'], 'description': roster(store, tid, skip)}}}
@@ -711,11 +730,25 @@ def _out(text, fence_it: bool = False) -> str:
 def _j(o) -> str: return json.dumps(o, indent=1, default=str, ensure_ascii=False)
 
 
-def _fitted(m: dict, start=0) -> str:
+def _found(body: str, start, find: str) -> tuple:
+    """(where to read from, what is said of `find`): its first place at or after `start`, words matched whatever space is between them."""
+    try: start = max(0, int(start or 0))
+    except (TypeError, ValueError): raise ValueError(f'start {echo(start, 20)!r} is not a number - the answer says where to go on') from None
+    if not (ws := str(find or '').split()): return start, {}
+    hit = (rx := re.compile(r'\s+'.join(map(re.escape, ws)), re.I)).search(body, start)
+    if not hit: return len(body), {'found': f'{" ".join(ws)!r} is not in the body after character {start:,} (of {len(body):,})'}
+    nxt = rx.search(body, hit.end())
+    return max(hit.start() - 300, 0), {'found': f'at character {hit.start():,}' + (f'; the next at {nxt.start():,} - read_message with find and start={hit.end()}'
+                                                                                 if nxt else '; no other place after it')}
+
+
+def _fitted(m: dict, start=0, find='') -> str:
     """One message as read_message answers it, inside CAP: everything but the body first - its attachments' ids above all - then as much
-    of the body as fits from `start`, saying where to go on. Cut whole at CAP, a long mail lost its attachments and the rest of its body
+    of the body as fits from `start` (or from just before `find`'s words, said where they are), saying where to go on. Cut whole at CAP, a long mail lost its attachments and the rest of its body
     behind "narrow the search" (a mail is kept to 20,000 characters, an answer to 12,000)."""
     body, head = str(m.get('body') or ''), {k: v for k, v in m.items() if k != 'body'}
+    start, said = _found(body, start, find)
+    head.update(said)
     while len(_j(head)) > CAP // 2 and len(head.get('messages') or []) > 1:        # ...a long thread gives way first, oldest first
         head['messages'] = head['messages'][1:]
         head['thread_cut'] = 'older messages on this thread are not shown - read_message opens each by its id (search_messages lists them)'
@@ -735,6 +768,7 @@ def _part(text: str, start, room: int, whole: int, tool: str) -> tuple:
     part = text[start:start + max(room, 0)]
     end = start + len(part)
     more = f'{len(text) - end:,} more characters - {tool} again with start={end}' if end < len(text) else ''
+    if start >= len(text) > 0: more = f'the text ends at {len(text):,} characters - nothing from start={start}'
     if whole > len(text) and end >= len(text):
         more = f'Taskuary keeps the first {len(text):,} of its {whole:,} characters - the rest is in the original, opened from the mail'
     elif whole > len(text): more += f' (Taskuary keeps the first {len(text):,} of its {whole:,} characters)'
@@ -1753,10 +1787,18 @@ def _call(store, tid: int, name: str, args: dict, doors: dict, skip=()) -> str:
     are the ones that hold. Raises ValueError for a call the model can correct; the answer is text the model reads."""
     from . import mailsearch
     a = fit(name, args)
+    if name in ('read_chat_history', 'search_messages'):
+        from . import chatread
+        filters = {k: a[k] for k in TOOLS[name][2]['properties'] if a.get(k) is not None}
+    if name == 'read_chat_history':
+        return _out(chatread.read(store, tid, **filters)
+                    or 'No enabled chat history source for this task. Search saved messages instead.', fence_it=True)
     if name == 'search_messages':
         hits = mailsearch.search(store, a.get('sender', ''), a.get('subject', ''), a.get('query', ''), a.get('since', ''), a.get('until', ''),
                                  a.get('limit') or 20, tid=tid)
-        return _out(mailsearch.says(hits, store, tid), fence_it=bool(hits))
+        live = chatread.supplement(store, tid, hits, **filters) if chatread.TOOL not in skip else ''
+        saved = mailsearch.says(hits, store, tid)
+        return _out(live + '\n\n' + saved if live else saved, fence_it=bool(hits or live))
     if name == 'read_mailbox':
         from . import mailboxread
         r = mailboxread.read(store, **{k: a.get(k) or '' for k in ('folder', 'since', 'until', 'who', 'page', 'box')}, words=a.get('query') or '',
@@ -1765,11 +1807,11 @@ def _call(store, tid: int, name: str, args: dict, doors: dict, skip=()) -> str:
     if name == 'read_message':
         from . import mailboxread
         # ...a mail the mailbox itself listed (read_mailbox), by the id its page gave: read whole from there, by this one read of a message
-        if mailboxread.listed(a.get('id')): return _out(_fitted(mailboxread.message(store, a['id'], tid), a.get('start')), fence_it=True)
+        if mailboxread.listed(a.get('id')): return _out(_fitted(mailboxread.message(store, a['id'], tid), a.get('start'), a.get('find')), fence_it=True)
         mid = mailsearch.message_id(a.get('id'))
         m = mailsearch.message(store, mid, tid)
         if not m: raise ValueError(no_message(mid))
-        return _out(_fitted(m, a.get('start')), fence_it=True)
+        return _out(_fitted(m, a.get('start'), a.get('find')), fence_it=True)
     if name == 'read_attachment':
         from pathlib import Path
         from . import attachtext
@@ -1891,7 +1933,7 @@ def _call(store, tid: int, name: str, args: dict, doors: dict, skip=()) -> str:
         return _out(lookout.figures(store, str(a.get('who') or ''), reader=tid), fence_it=True)
     if name == 'search_knowledge':
         from . import knowledge
-        hits, gap = knowledge.search(store, a.get('query', ''), hub=True, said=(lost := [])), knowledge.unread(store)
+        hits, gap = knowledge.search(store, a.get('query', ''), hub=True, tid=tid, said=(lost := [])), knowledge.unread(store)
         # ...A SOURCE WHOSE CONNECTION IS NOT CONNECTED WAS NOT SEARCHED, and says so with its Connect (the owner, 2026-12-13); WHAT COULD NOT BE
         # SEARCHED IS SAID too (kbstores.hybrid): a store whose key was turned away left keyword hits, and they read as all
         missed = '; '.join(lost + (gap and ['not searched, its connection not connected: ' + '; '.join(f"{g['label']} - Connect [{g['kind']}]({g['fix']})" for g in gap)]))

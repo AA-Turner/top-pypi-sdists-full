@@ -222,12 +222,12 @@ class TestRadialProfile:
         match = 'error must have the same shape as data'
         edge_radii = np.arange(10)
         with pytest.raises(ValueError, match=match):
-            RadialProfile(data, xycen, edge_radii, error=np.ones(3),
+            RadialProfile(data, xycen, edge_radii, error=np.ones((3, 3)),
                           mask=None)
 
         match = 'mask must have the same shape as data'
         edge_radii = np.arange(10)
-        mask = np.ones(3, dtype=bool)
+        mask = np.ones((3, 3), dtype=bool)
         with pytest.raises(ValueError, match=match):
             RadialProfile(data, xycen, edge_radii, error=None, mask=mask)
 
@@ -267,6 +267,20 @@ class TestRadialProfile:
         with pytest.raises(ValueError, match=match):
             RadialProfile(data << unit, xycen, edge_radii, error=error,
                           mask=None)
+
+    def test_masked_array_data_profile(self, profile_data):
+        """
+        Test that the mask of a MaskedArray input is used for the raw
+        data profile.
+        """
+        xycen, data, _, mask = profile_data
+        edge_radii = np.arange(36)
+        rp0 = RadialProfile(data, xycen, edge_radii, mask=mask)
+        rp1 = RadialProfile(np.ma.MaskedArray(data, mask=mask), xycen,
+                            edge_radii)
+        assert type(rp1.data_profile) is np.ndarray
+        assert_equal(rp1.data_radius, rp0.data_radius)
+        assert_equal(rp1.data_profile, rp0.data_profile)
 
     def test_no_mutation(self, profile_data):
         """
@@ -370,6 +384,7 @@ class TestRadialProfile:
 
         error2 = error.copy()
         error2[40, 40] = np.inf
+        match = 'Input error contains nonfinite values'
         with pytest.warns(AstropyUserWarning, match=match):
             rp4 = RadialProfile(data, xycen, edge_radii, error=error2,
                                 mask=None)
@@ -541,15 +556,18 @@ class TestRadialProfile:
 
         edge_radii = np.arange(36)
         rp = RadialProfile(data, xycen, edge_radii)
-        r = repr(rp)
-        assert 'RadialProfile' in r
-        assert f'xycen={xycen}' in r
-        assert f'n_radii={len(edge_radii)}' in r
-        assert 'normalized=False' in r
+        expected = ('<RadialProfile(xycen=(50.0, 39.5), n_radii=36, '
+                    'normalized=False)>')
+        assert repr(rp) == expected
+        assert str(rp) == repr(rp)
 
         rp.normalize()
-        r = repr(rp)
-        assert 'normalized=True' in r
+        assert 'normalized=True)>' in repr(rp)
+
+        # NumPy scalars are shown as Python numbers.
+        xycen = (np.float64(50.0), np.int64(40))
+        rp = RadialProfile(data, xycen, edge_radii)
+        assert '(xycen=(50.0, 40),' in repr(rp)
 
     def test_gaussian_fit_all_masked(self, profile_data):
         """

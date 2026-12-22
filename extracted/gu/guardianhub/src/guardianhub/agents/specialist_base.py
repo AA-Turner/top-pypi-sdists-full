@@ -13,6 +13,7 @@ from guardianhub.agents.services.worker_manager import TenantWorkerManager
 from guardianhub.clients.discord_client import DiscordClient
 from guardianhub.clients.langfuse.manager import LangfuseManager
 from guardianhub.clients.llm_client import LLMClient
+from guardianhub.clients.llm_worker import model_unavailable
 from guardianhub import DEFAULT_SYSTEM_TENANT_ID
 # Import your new centralized utility class
 from .utils.gatway_utils import GatewayUtility
@@ -741,7 +742,9 @@ class SovereignSpecialistBase:
                 risk_score=risk_score,
                 error_message=f"LLM_AUDIT_FAILURE: {str(e)}",
                 justification="Audit system failure. Defensive HALT triggered to protect infrastructure.",
-                telemetry={"duration_ms": (activity.datetime.now() - start_time).total_seconds() * 1000}
+                # model_unavailable: the workflow asks again later instead of holding for a person (runtime_gates)
+                telemetry={"duration_ms": (activity.datetime.now() - start_time).total_seconds() * 1000,
+                           "model_unavailable": model_unavailable(e)}
             )
 
 

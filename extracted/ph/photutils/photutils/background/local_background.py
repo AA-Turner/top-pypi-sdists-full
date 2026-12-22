@@ -14,7 +14,9 @@ from photutils.background.core import (BiweightLocationBackground,
                                        ModeEstimatorBackground,
                                        SExtractorBackground, StdBackgroundRMS)
 from photutils.utils._deprecation import deprecated_positional_kwargs
-from photutils.utils._repr import make_repr
+from photutils.utils._repr import make_repr, make_str
+from photutils.utils._validation import (validate_array, validate_int,
+                                         validate_number)
 
 __all__ = ['LocalBackground']
 
@@ -27,13 +29,15 @@ class LocalBackground:
     Parameters
     ----------
     inner_radius : float
-        The inner radius of the circular annulus in pixels.
+        The inner radius of the circular annulus in pixels. It must be
+        positive.
 
     outer_radius : float
-        The outer radius of the circular annulus in pixels.
+        The outer radius of the circular annulus in pixels. It must be
+        larger than ``inner_radius``.
 
     bkg_estimator : callable, optional
-        A callable object (a function or e.g., an instance of any
+        A callable object (a function or, e.g., an instance of any
         `~photutils.background.BackgroundBase` subclass) used to
         estimate the background in each aperture. The callable object
         must take in a 1D `~numpy.ndarray`. Nonfinite data values are
@@ -43,16 +47,16 @@ class LocalBackground:
 
     n_threads : int, optional
         The number of threads to use to measure the local backgrounds.
-        The default is 1 (no multithreading). The value is passed
-        through to the internal `~photutils.aperture.ApertureStats`
-        computation, which divides the annulus positions into chunks
-        that are processed concurrently, producing results identical
-        to the single-threaded computation. Multithreading is used
-        only when ``bkg_estimator`` is an instance of one of the
-        photutils background or background RMS estimator classes (not
-        a subclass), and for the biweight estimators only with their
-        default ``c`` and ``M``. Any other callable uses the serial
-        per-aperture loop.
+        It must be a positive integer. The default is 1 (no
+        multithreading). The value is passed through to the internal
+        `~photutils.aperture.ApertureStats` computation, which
+        divides the annulus positions into chunks that are processed
+        concurrently, producing results identical to the single-threaded
+        computation. Multithreading is used only when ``bkg_estimator``
+        is an instance of one of the photutils background or background
+        RMS estimator classes (not a subclass), and for the biweight
+        estimators only with their default ``c`` and ``M``. Any other
+        callable uses the serial per-aperture loop.
 
     Examples
     --------
@@ -72,15 +76,14 @@ class LocalBackground:
     [1. 1. 1.]
     """
 
+    _repr_params = ('inner_radius', 'outer_radius', 'bkg_estimator',
+                    'n_threads')
+
     @deprecated_positional_kwargs(since='3.0', until='4.0')
     def __init__(self, inner_radius, outer_radius, bkg_estimator=None, *,
                  n_threads=1):
-        if inner_radius <= 0:
-            msg = 'inner_radius must be positive.'
-            raise ValueError(msg)
-        if outer_radius <= 0:
-            msg = 'outer_radius must be positive.'
-            raise ValueError(msg)
+        validate_number(inner_radius, 'inner_radius')
+        validate_number(outer_radius, 'outer_radius')
         if outer_radius <= inner_radius:
             msg = 'outer_radius must be greater than inner_radius.'
             raise ValueError(msg)
@@ -91,17 +94,13 @@ class LocalBackground:
             bkg_estimator = MedianBackground()
         self.bkg_estimator = bkg_estimator
 
-        if (isinstance(n_threads, bool)
-                or not isinstance(n_threads, (int, np.integer))
-                or n_threads < 1):
-            msg = 'n_threads must be a positive integer'
-            raise ValueError(msg)
-        self.n_threads = int(n_threads)
+        self.n_threads = validate_int(n_threads, 'n_threads')
 
     def __repr__(self):
-        params = ('inner_radius', 'outer_radius', 'bkg_estimator',
-                  'n_threads')
-        return make_repr(self, params)
+        return make_repr(self, self._repr_params)
+
+    def __str__(self):
+        return make_str(self, self._repr_params)
 
     def _fast_estimator_spec(self):
         """
@@ -226,7 +225,8 @@ class LocalBackground:
         ----------
         x, y : float or 1D array_like of float
             The aperture center (x, y) position(s) at which to create
-            the annulus aperture.
+            the annulus aperture. ``x`` and ``y`` must have the same
+            shape.
 
         Returns
         -------
@@ -239,21 +239,19 @@ class LocalBackground:
         >>> local_bkg = LocalBackground(5, 10)
         >>> aperture = local_bkg.to_aperture(50, 50)
         >>> aperture
-        <CircularAnnulus([[50., 50.]], r_in=5.0, r_out=10.0)>
+        CircularAnnulus([[50., 50.]], r_in=5.0, r_out=10.0)
 
         >>> # Multiple positions
         >>> aperture = local_bkg.to_aperture([30, 70], [40, 80])
         >>> aperture
-        <CircularAnnulus([[30., 40.],
-                          [70., 80.]], r_in=5.0, r_out=10.0)>
+        CircularAnnulus([[30., 40.],
+                         [70., 80.]], r_in=5.0, r_out=10.0)
         >>> print(len(aperture.positions))
         2
         """
         x = np.atleast_1d(x)
         y = np.atleast_1d(y)
-        if x.shape != y.shape:
-            msg = 'x and y must have the same shape'
-            raise ValueError(msg)
+        validate_array(y, 'y', ndim=None, shape=x.shape, ref_name='x')
 
         positions = np.column_stack((x, y))
         return CircularAnnulus(positions, self.inner_radius,
@@ -271,7 +269,8 @@ class LocalBackground:
 
         x, y : float or 1D array_like of float
             The aperture center (x, y) position(s) at which to measure
-            the local background.
+            the local background. ``x`` and ``y`` must have the same
+            shape.
 
         mask : 2D bool `~numpy.ndarray`, optional
             A boolean mask with the same shape as ``data`` where a

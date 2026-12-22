@@ -60,7 +60,7 @@ class AsyncFakeTemplatesRPC(FakeTemplatesRPC):
 def _spec():
     return (
         TemplateSpec()
-        .from_image("sandbox-v2")
+        .from_base_image("v2")
         .with_git_context("https://github.com/acme/node-api", "main")
         .run("npm ci", name="Install dependencies")
         .runtime_env({"NODE_ENV": "production"})
@@ -78,7 +78,7 @@ def test_create_with_spec_sets_builder_spec_and_exposes_typed_fields():
     )
     _, req = rpc.requests[0]
     assert req.HasField("builder_spec")
-    assert req.builder_spec.base.image == "sandbox-v2"
+    assert req.builder_spec.base.base_image_version == "v2"
     assert req.base_image_id == "" and req.setup_script == ""
     assert created.spec == _spec()
     assert created.spec_hash == DIGEST

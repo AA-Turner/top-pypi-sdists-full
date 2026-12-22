@@ -31,6 +31,8 @@ from wcwidth import list_term_programs, wcswidth, width as cell_width
 from click_extra import (
     BadParameter,
     Color,
+    Command,
+    Context,
     MissingExtraError,
     Style,
     columns_option,
@@ -53,6 +55,7 @@ from click_extra.table import (
     SERIALIZATION_FORMATS,
     STYLED_FORMATS,
     WRAPPABLE_FORMATS,
+    CornerHeader,
     TableFormat,
     _apply_default,
     _setup_tabulate,
@@ -84,7 +87,7 @@ def test_table_formats_definition():
     # Formats from tabulate.
     tabulate_formats = [
         (f.upper(), f.replace("_", "-"))
-        for f in tabulate._table_formats  # type: ignore[attr-defined]
+        for f in tabulate._table_formats  # ty: ignore[missing-attribute]
     ]
 
     # Formats derived from CSV dialects.
@@ -168,7 +171,57 @@ def test_unrecognized_format(invoke, cmd_decorator, cmd_type):
 
 
 def test_corner_header():
-    assert corner_header("City", "Month") == "City ↴ \\ Month →"
+    assert corner_header("City", "Month") == "↓ City \\ Month →"
+
+
+@pytest.mark.parametrize(
+    ("table_format", "expected"),
+    (
+        # Most formats show the label of corner_header().
+        (TableFormat.ROUNDED_OUTLINE, "│ ↓ City \\ Month → │ Jan │"),
+        (TableFormat.HTML, "<th>↓ City \\ Month →</th>"),
+        # A backslash the format reads as markup is escaped.
+        (TableFormat.GITHUB, "| ↓ City \\\\ Month → | Jan |"),
+        (TableFormat.PIPE, "| ↓ City \\\\ Month → | Jan |"),
+        (TableFormat.RST, "↓ City \\\\ Month →  Jan"),
+        (TableFormat.LATEX_RAW, "↓ City \\textbackslash{} Month → & Jan"),
+        # A field name, or a label without columns to its right, keeps the rows.
+        (TableFormat.CSV, "City,Jan\r\n"),
+        (TableFormat.TSV, "City \tJan\n"),
+        (TableFormat.JSON, '"City": "Paris"'),
+        (TableFormat.YAML, "- City: Paris\n"),
+        (TableFormat.TOML, 'City = "Paris"\n'),
+        (TableFormat.XML, "<City>Paris</City>"),
+        (TableFormat.VERTICAL, "City | Paris\n"),
+    ),
+)
+def test_corner_header_label_per_format(table_format, expected):
+    output = render_table(
+        [["Paris", "7"]],
+        [CornerHeader("City", "Month"), "Jan"],
+        table_format=table_format,
+    )
+    assert expected in output
+
+
+def test_corner_header_keeps_its_backslash_in_rst():
+    """reST drops a backslash followed by a space, so the corner escapes its own."""
+    publish_doctree = pytest.importorskip("docutils.core").publish_doctree
+    source = render_table(
+        [["Paris", "7"]],
+        [CornerHeader("City", "Month"), "Jan"],
+        table_format=TableFormat.RST,
+    )
+    assert "↓ City \\ Month →" in publish_doctree(source).astext()
+
+
+def test_print_table_corner_header(capsys):
+    print_table(
+        [["Paris", "7"]],
+        [CornerHeader("City", "Month"), "Jan"],
+        table_format=TableFormat.CSV,
+    )
+    assert capsys.readouterr().out == "City,Jan\r\nParis,7\r\n"
 
 
 aligned_table = """\
@@ -1390,10 +1443,24 @@ def test_auto_width_fits_the_terminal(monkeypatch):
 
 
 def test_auto_width_shares_the_remainder(monkeypatch):
-    """Several `auto` columns split what is left evenly."""
+    """A narrow `auto` column leaves the rest of its share to a wide one."""
     monkeypatch.setenv("COLUMNS", "60")
     output = render_table(WRAP_DATA, WRAP_HEADERS, max_column_widths="auto")
     assert max(len(line) for line in output.splitlines()) <= 60
+    # An even split would wrap the note after "about the", at 26 columns.
+    assert "A very long note about the weather that will" in output
+
+
+def test_auto_width_spans_a_wide_terminal(monkeypatch):
+    """`auto` fills a terminal wider than the 80 columns of a help screen."""
+    monkeypatch.setenv("COLUMNS", "200")
+    long_note = f"{WRAP_LONG_CELL} {WRAP_LONG_CELL}"
+    with Context(Command("weather")):
+        output = render_table(
+            (("Paris", long_note),), WRAP_HEADERS, max_column_widths=[None, "auto"]
+        )
+    assert max(len(line) for line in output.splitlines()) > 80
+    assert long_note in output
 
 
 def test_auto_width_floors_at_min_column_width(monkeypatch):
@@ -1406,7 +1473,7 @@ def test_auto_width_floors_at_min_column_width(monkeypatch):
 
 
 def test_auto_width_honors_context_width(invoke):
-    """`auto` reads the width a help screen would use, not the raw terminal."""
+    """`auto` reads the `terminal_width` context setting over the terminal."""
 
     @command(context_settings={"terminal_width": 40})
     @pass_context
@@ -1585,7 +1652,7 @@ def test_sort_by_option_choices_and_default(
 ):
     """SortByOption choices and default are derived from column definitions."""
     opt = SortByOption(*header_defs)
-    assert list(opt.type.choices) == expected_choices  # type: ignore[attr-defined]
+    assert list(opt.type.choices) == expected_choices  # ty: ignore[missing-attribute]
     assert opt.default == expected_default
 
 
@@ -1737,7 +1804,7 @@ def test_sort_by_option_decorator_in_option_group(invoke):
         echo("ok")
 
     sort_opt = next(p for p in cli.params if isinstance(p, SortByOption))
-    group = sort_opt.group  # type: ignore[attr-defined, unused-ignore]
+    group = sort_opt.group
     assert group is not None
     assert group.title == "Sorting"
 
@@ -1752,7 +1819,7 @@ def test_sort_by_option_columns_registry(invoke):
     cols = (ColumnSpec("fruit", "Fruit"), ColumnSpec("count", "Count"))
     sort_opt = SortByOption(columns=cols)
     assert list(
-        sort_opt.type.choices  # type: ignore[attr-defined]
+        sort_opt.type.choices  # ty: ignore[missing-attribute]
     ) == ["fruit", "count"]
     assert sort_opt.header_defs == (("Fruit", "fruit"), ("Count", "count"))
 
@@ -1802,12 +1869,8 @@ def test_sort_by_and_columns_share_registry():
 
     sort_opt = next(p for p in cli.params if isinstance(p, SortByOption))
     cols_opt = next(p for p in cli.params if isinstance(p, ColumnsOption))
-    assert list(
-        sort_opt.type.choices  # type: ignore[attr-defined]
-    ) == ["fruit", "count"]
-    assert [c.id for c in cols_opt.columns] == list(
-        sort_opt.type.choices  # type: ignore[attr-defined]
-    )
+    assert list(sort_opt.type.choices) == ["fruit", "count"]
+    assert [c.id for c in cols_opt.columns] == list(sort_opt.type.choices)
 
 
 @pytest.mark.parametrize(
@@ -1874,7 +1937,7 @@ def test_unsortable_column_keeps_its_place():
     notes = ColumnSpec("notes", "Notes", sortable=False)
     opt = SortByOption(ColumnSpec("fruit", "Fruit"), notes)
     assert opt.header_defs == (("Fruit", "fruit"), ("Notes", None))
-    assert list(opt.type.choices) == ["fruit"]  # type: ignore[attr-defined]
+    assert list(opt.type.choices) == ["fruit"]  # ty: ignore[missing-attribute]
     # A header selection naming the unsortable column matches nothing.
     assert column_sort_key([notes, ColumnSpec("fruit", "Fruit")], ("notes",)) is None
 
@@ -1884,7 +1947,7 @@ def test_sort_by_option_field_vocabulary():
     opt = SortByOption("fruit", "count")
     assert opt.field_vocabulary is True
     assert opt.header_defs == ((None, "fruit"), (None, "count"))
-    assert list(opt.type.choices) == ["fruit", "count"]  # type: ignore[attr-defined]
+    assert list(opt.type.choices) == ["fruit", "count"]  # ty: ignore[missing-attribute]
     assert opt.default == ("fruit",)
 
     # An explicit empty default declares no default sort, unlike None which

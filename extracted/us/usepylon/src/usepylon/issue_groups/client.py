@@ -42,7 +42,7 @@ class IssueGroupsClient:
         """
         Creates an issue group and attaches its initial child issues atomically.
 
-        **Rate limit:** 30 requests per minute
+        **Rate limit:** 45 requests per minute
 
         Parameters
         ----------
@@ -113,7 +113,7 @@ class AsyncIssueGroupsClient:
         """
         Creates an issue group and attaches its initial child issues atomically.
 
-        **Rate limit:** 30 requests per minute
+        **Rate limit:** 45 requests per minute
 
         Parameters
         ----------

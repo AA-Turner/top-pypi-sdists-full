@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: Radicale
-Version: 3.9.3
+Version: 3.9.4
 Summary: CalDAV and CardDAV Server
 Author-email: Guillaume Ayoub <guillaume.ayoub@kozea.fr>, Unrud <unrud@outlook.com>, Peter Bieringer <pb@bieringer.de>
 License: GNU GPL v3
@@ -30,7 +30,7 @@ Description-Content-Type: text/markdown
 License-File: COPYING.md
 Requires-Dist: defusedxml
 Requires-Dist: passlib>=1.9.6
-Requires-Dist: vobject>=0.9.6
+Requires-Dist: vobject<1.0.0,>=0.9.8
 Provides-Extra: test
 Requires-Dist: pytest>=7; extra == "test"
 Requires-Dist: waitress; extra == "test"
@@ -101,6 +101,10 @@ For the complete documentation, please visit
 [Radicale master Documentation](https://radicale.org/master.html).
 
 How the source tree is put together is in [docs/README.md](docs/README.md).
+
+Don't want to run it yourself? [CoreHost](https://corehost.io/p/radicale?utm_source=github&utm_medium=readme) runs Radicale for you as a managed app, with automatic updates and nightly backups, in Australia, the US and Poland.
+
+<a href="https://corehost.io/p/radicale?utm_source=github&utm_medium=readme"><picture><source media="(prefers-color-scheme: dark)" srcset="https://api.corehost.io/public/v1/apps/radicale/badge/price?theme=dark"><img alt="Radicale on CoreHost: from US$1.50/mo" src="https://api.corehost.io/public/v1/apps/radicale/badge/price?theme=light"></picture></a>
 
 Additional hints can be found
 * [Radicale Wiki](https://github.com/Kozea/Radicale/wiki)

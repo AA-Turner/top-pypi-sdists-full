@@ -1,6 +1,6 @@
 [tool.poetry]
 name = "bitfab-py"
-version = "0.88.6"
+version = "0.89.0"
 description = "Bitfab client for provider-based API calls with local BAML execution"
 authors = ["Harvest Team"]
 readme = "README.md"
@@ -41,6 +41,7 @@ dev = "dev:main"
 bitfab-replay = "bitfab.replay_cli:main"
 bitfab-run-scenarios = "bitfab.replay_cli:main"
 bitfab-seed = "bitfab.seed_cli:main"
+bitfab-import-livekit = "bitfab.livekit_import_cli:main"
 bitfab-register = "bitfab.register_cli:main"
 
 [tool.poetry.group.dev.dependencies]

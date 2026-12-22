@@ -13,9 +13,9 @@ from astropy.utils.exceptions import AstropyUserWarning
 from numpy.testing import assert_allclose, assert_equal
 from scipy import ndimage as ndi
 
-from photutils.segmentation import SegmentationImage
+from photutils.segmentation import (SegmentationImage, deblend_sources,
+                                    detect_sources)
 from photutils.segmentation import deblend as deblend_module
-from photutils.segmentation import deblend_sources, detect_sources
 from photutils.segmentation._deblend_markers import (deblend_markers_chunk,
                                                      deblend_source_stats)
 from photutils.segmentation._deblend_reference import _SingleSourceDeblender
@@ -308,30 +308,50 @@ class TestDeblendSources:
         with pytest.raises(ValueError, match=match):
             deblend_sources(self.data, segm, self.n_pixels)
 
-    @pytest.mark.parametrize('n_pixels', [0, -5, 2.5])
-    def test_invalid_n_pixels(self, n_pixels):
+    @pytest.mark.parametrize(('n_pixels', 'error', 'match'), [
+        (0, ValueError, 'n_pixels must be a positive integer'),
+        (-5, ValueError, 'n_pixels must be a positive integer'),
+        (2.0, TypeError, 'n_pixels must be an integer'),
+        (2.5, TypeError, 'n_pixels must be an integer'),
+        (True, TypeError, 'n_pixels must be an integer'),
+    ])
+    def test_invalid_n_pixels(self, n_pixels, error, match):
         """
-        Test that invalid n_pixels values raise a ValueError.
+        Test that invalid n_pixels values raise an error.
         """
-        match = 'n_pixels must be a positive integer'
-        with pytest.raises(ValueError, match=match):
+        with pytest.raises(error, match=match):
             deblend_sources(self.data, self.segm, n_pixels)
 
-    @pytest.mark.parametrize('n_levels', [0, -3, 2.7])
-    def test_invalid_n_levels(self, n_levels):
+    @pytest.mark.parametrize(('n_levels', 'error', 'match'), [
+        (0, ValueError, 'n_levels must be a positive integer'),
+        (-3, ValueError, 'n_levels must be a positive integer'),
+        (2.0, TypeError, 'n_levels must be an integer'),
+        (2.7, TypeError, 'n_levels must be an integer'),
+        (True, TypeError, 'n_levels must be an integer'),
+    ])
+    def test_invalid_n_levels(self, n_levels, error, match):
         """
-        Test that invalid n_levels values raise a ValueError.
+        Test that invalid n_levels values raise an error.
         """
-        match = 'n_levels must be a positive integer'
-        with pytest.raises(ValueError, match=match):
+        with pytest.raises(error, match=match):
             deblend_sources(self.data, self.segm, self.n_pixels,
                             n_levels=n_levels)
+
+    @pytest.mark.parametrize('relabel', ['no', 0, None])
+    def test_invalid_relabel(self, relabel):
+        """
+        Test that a non-bool relabel value raises a TypeError.
+        """
+        match = 'relabel must be a boolean'
+        with pytest.raises(TypeError, match=match):
+            deblend_sources(self.data, self.segm, self.n_pixels,
+                            relabel=relabel)
 
     def test_invalid_contrast(self):
         """
         Test invalid contrast.
         """
-        match = 'contrast must be >= 0 and <= 1'
+        match = r'contrast must be a number in the range \[0, 1\]'
         with pytest.raises(ValueError, match=match):
             deblend_sources(self.data, self.segm, self.n_pixels, contrast=-1)
 
@@ -348,7 +368,7 @@ class TestDeblendSources:
         """
         Test invalid connectivity.
         """
-        match = 'Invalid connectivity'
+        match = 'connectivity must be 4 or 8'
         with pytest.raises(ValueError, match=match):
             deblend_sources(self.data, self.segm, self.n_pixels,
                             connectivity='invalid')
@@ -877,6 +897,7 @@ def python_deblend_chunk(data, segm_data, driver_data,  # noqa: ARG001
                         n_markers_fallback=n_markers_fallback)
 
 
+@pytest.mark.thread_unsafe(reason='unittest.mock.patch affects all threads')
 @pytest.mark.parametrize('contrast_method', ['basin', 'saddle'])
 @pytest.mark.parametrize('dtype', ['float64', 'float32', '>f4', 'int32'])
 @pytest.mark.parametrize('scene', ['blend', 'negmin', 'checkerboard',
@@ -1055,14 +1076,18 @@ def test_n_threads_worker_error():
                         n_threads=2)
 
 
-@pytest.mark.parametrize('n_threads', [0, -1, 1.5, True])
-def test_n_threads_invalid(n_threads):
+@pytest.mark.parametrize(('n_threads', 'error', 'match'), [
+    (0, ValueError, 'n_threads must be a positive integer'),
+    (-1, ValueError, 'n_threads must be a positive integer'),
+    (1.5, TypeError, 'n_threads must be an integer'),
+    (True, TypeError, 'n_threads must be an integer'),
+])
+def test_n_threads_invalid(n_threads, error, match):
     """
-    Test that invalid n_threads values raise a ValueError.
+    Test that invalid n_threads values raise an error.
     """
     data, segm = make_multipeak_source()
-    match = 'n_threads must be a positive integer'
-    with pytest.raises(ValueError, match=match):
+    with pytest.raises(error, match=match):
         deblend_sources(data, segm, 5, n_threads=n_threads)
 
 
@@ -1456,17 +1481,41 @@ def test_relabel_large_labels(n_threads, monkeypatch):
         msg = 'the compiled relabeling must not be used'
         raise AssertionError(msg)
 
-    monkeypatch.setattr(deblend_module, '_relabel_consecutive', fail)
-    result = deblend_sources(data, segm_large, 5, n_threads=n_threads)
-    assert_equal(result.data, expected.data)
-    assert result.data.dtype == segm_data.dtype
-    children = result.parent_to_deblended_labels[1 + offset]
-    assert_equal(children, result.labels)
-    assert children.dtype == segm_data.dtype
+    # The patch is undone at the end of each run so that the expected
+    # result above is always computed with the compiled relabeling.
+    with monkeypatch.context() as mp:
+        mp.setattr(deblend_module, '_relabel_consecutive', fail)
+        result = deblend_sources(data, segm_large, 5, n_threads=n_threads)
+        assert_equal(result.data, expected.data)
+        assert result.data.dtype == segm_data.dtype
+        children = result.parent_to_deblended_labels[1 + offset]
+        assert_equal(children, result.labels)
+        assert children.dtype == segm_data.dtype
 
-    raw = deblend_sources(data, segm_large, 5, relabel=False,
-                          n_threads=n_threads)
-    assert_equal(raw.labels, offset + 1 + np.arange(1, raw.n_labels + 1))
+        raw = deblend_sources(data, segm_large, 5, relabel=False,
+                              n_threads=n_threads)
+        assert_equal(raw.labels,
+                     offset + 1 + np.arange(1, raw.n_labels + 1))
+
+
+def test_relabel_large_labels_no_deblending(monkeypatch):
+    """
+    Test the sort-based relabeling of an image whose labels are already
+    consecutive because no source was deblended.
+
+    Consecutive labels too large for the compiled relabeling need an
+    image with millions of pixels, so the label limit is patched
+    instead.
+    """
+    data = Gaussian2D(10, 15, 15, 3, 3)(*np.mgrid[0:31, 0:31])
+    segm_data = np.zeros(data.shape, dtype=int)
+    segm_data[5:26, 5:26] = 1
+    segm = SegmentationImage(segm_data)
+
+    monkeypatch.setattr(deblend_module, '_max_dense_label', lambda _: 0)
+    result = deblend_sources(data, segm, 5, relabel=True)
+    assert_equal(result.data, segm_data)
+    assert result.parent_to_deblended_labels == {}
 
 
 def test_chunk_kernels_validate_inputs():
@@ -1678,6 +1727,7 @@ def test_contrast_method_default():
     assert_equal(result_default.data, result_basin.data)
 
 
+@pytest.mark.thread_unsafe(reason='unittest.mock.patch affects all threads')
 def test_saddle_deblend():
     """
     Test deblending with the saddle contrast criterion through the
@@ -1759,6 +1809,7 @@ def test_nonposmin_fallback_sinh():
     assert result_linear.n_labels == 1
 
 
+@pytest.mark.thread_unsafe(reason='unittest.mock.patch affects all threads')
 def test_python_path_connectivity_mismatch():
     """
     Test that the pure-Python reference path raises the same error
@@ -1950,6 +2001,7 @@ def test_nonposmin_astropy_user_warning():
                   & SEGMENTATION_FLAGS.DEBLEND_NON_POSITIVE_MIN)
 
 
+@pytest.mark.thread_unsafe(reason='unittest.mock.patch affects all threads')
 def test_n_markers_fallback_returns_none():
     """
     Test that deblend_source returns None when make_markers returns

@@ -6,7 +6,7 @@ import functools
 import random
 import uuid
 from collections.abc import AsyncGenerator, Callable, MutableMapping
-from contextlib import AsyncExitStack, nullcontext, suppress
+from contextlib import nullcontext, suppress
 from datetime import timedelta
 from typing import get_args
 
@@ -35,18 +35,15 @@ class QueueManager:
     """
 
     queries: RepositoryPort
-    # Empty: listen on ``queries.qbe.settings.channel``, where the queries notify.
+    # Empty: listen on the channel of ``queries``, where the queries notify.
     channel: types.Channel = types.Channel("")
 
     shutdown: asyncio.Event = dataclasses.field(
         init=False,
         default_factory=asyncio.Event,
     )
-    # Set once run() has its LISTEN in place; a probe sent before it would go unheard.
-    listening: asyncio.Event = dataclasses.field(
-        init=False,
-        default_factory=asyncio.Event,
-    )
+
+    listener: listeners.QueueListener = dataclasses.field(init=False)
 
     # Per entrypoint
     entrypoint_registry: dict[types.QueueEntrypoint, executors.AbstractEntrypointExecutor] = (
@@ -73,13 +70,6 @@ class QueueManager:
         default_factory=dict,
     )
 
-    pending_health_check: dict[types.HealthCheckId, asyncio.Future[models.HealthCheckEvent]] = (
-        dataclasses.field(
-            init=False,
-            default_factory=dict,
-        )
-    )
-
     # Incremented once per dispatched job; the periodic log-aggregation task
     # only calls the database when this is nonzero, so an idle worker never
     # round-trips an aggregation query for nothing.
@@ -99,70 +89,47 @@ class QueueManager:
     )
 
     def __post_init__(self) -> None:
-        self.channel = self.channel or types.Channel(self.queries.qbe.settings.channel)
+        self.channel = self.channel or listeners.channel_of(self.queries)
+        self.listener = listeners.QueueListener(
+            notifier=self.queries,
+            channel=self.channel,
+            on_cancellation=self.cancel_jobs,
+        )
+
+    @property
+    def listening(self) -> asyncio.Event:
+        """Return the event set when the NOTIFY listener is active."""
+        return self.listener.listening
+
+    @property
+    def pending_health_check(
+        self,
+    ) -> dict[types.HealthCheckId, asyncio.Future[models.HealthCheckEvent]]:
+        """Return pending health-check futures keyed by ``HealthCheckId``."""
+        return self.listener.pending_health_check
+
+    def cancel_jobs(self, job_ids: list[types.JobId]) -> None:
+        """Cancel the active context for each job in *job_ids*."""
+        for jid in job_ids:
+            if ctx := self.job_context.get(jid):
+                ctx.cancellation.cancel()
 
     async def listener_healthy(
         self,
         timeout: timedelta = timedelta(seconds=10),  # noqa: ASYNC109 - public API
     ) -> models.HealthCheckEvent:
         """Round-trip a NOTIFY/LISTEN probe. Raises ``FailingListenerError`` on timeout."""
-        health_check_event_id = types.HealthCheckId(uuid.uuid4())
-        fut = asyncio.Future[models.HealthCheckEvent]()
-        self.pending_health_check[health_check_event_id] = fut
-        try:
-            await self.queries.notify_health_check(health_check_event_id)
-            done, _ = await asyncio.wait({fut}, timeout=timeout.total_seconds())
-            if not done:
-                raise errors.FailingListenerError
-            return fut.result()
-        finally:
-            self.pending_health_check.pop(health_check_event_id, None)
-            if not fut.done():
-                fut.cancel()
-
-    async def _run_periodic_health_check(
-        self,
-        interval: timedelta = timedelta(seconds=10),
-        max_misses: int = 3,
-    ) -> None:
-        """Probe listener health every *interval*; raise after *max_misses* misses in a row."""
-        await self.listening.wait()
-        misses = 0
-        while not self.shutdown.is_set():
-            try:
-                await self.listener_healthy(timeout=interval)
-            except Exception:
-                misses += 1
-                if misses < max_misses:
-                    # One late or dropped NOTIFY is not a dead listener; the miss
-                    # already waited *interval*, so probe again right away.
-                    logconfig.logger.warning(
-                        "Listener health probe %d/%d failed; retrying.",
-                        misses,
-                        max_misses,
-                        exc_info=True,
-                    )
-                    continue
-                # Without shutdown_on_listener_failure nothing reads this task's exception.
-                logconfig.logger.exception(
-                    "Listener health check failed: NOTIFY wake-ups and job cancellations "
-                    "no longer reach this worker. Unless shutdown_on_listener_failure is set, "
-                    "it keeps running and only polls every dequeue timeout: restart it."
-                )
-                raise
-            misses = 0
-            with suppress(TimeoutError):
-                async with asyncio.timeout(interval.total_seconds()):
-                    await self.shutdown.wait()
+        return await self.listener.check_health(timeout)
 
     async def _run_periodic_log_aggregation(self, interval: timedelta) -> None:
         """Aggregate log->statistics every *interval* (jittered) until shutdown.
 
-        Non-cron: mirrors ``_run_periodic_health_check``. Skipped when this worker
-        hasn't logged a job since the last tick: an idle worker has nothing new to
-        fold in, and the advisory lock in ``aggregate_logs`` already serializes real
-        work across workers. A failed attempt leaves ``jobs_logged`` set so the next
-        tick retries instead of silently dropping the backlog; only success resets it.
+        Non-cron: mirrors ``QueueListener.run_periodic_health_check``. Skipped when
+        this worker hasn't logged a job since the last tick: an idle worker has
+        nothing new to fold in, and the advisory lock in ``aggregate_logs`` already
+        serializes real work across workers. A failed attempt leaves ``jobs_logged``
+        set so the next tick retries instead of silently dropping the backlog; only
+        success resets it.
         """
         while not self.shutdown.is_set():
             if self.jobs_logged:
@@ -396,22 +363,6 @@ class QueueManager:
         if await self.queries.queued_work(list(self.entrypoint_registry.keys())) == 0:
             self.shutdown.set()
 
-    async def _maybe_health_shutdown(
-        self,
-        periodic_health_check_task: asyncio.Task[None],
-        mode: types.QueueExecutionMode,
-        shutdown_on_listener_failure: bool,
-    ) -> None:
-        """Propagate a listener health-check failure as a shutdown signal."""
-        if (
-            periodic_health_check_task.done()
-            and periodic_health_check_task.exception()
-            and mode is not types.QueueExecutionMode.drain
-            and shutdown_on_listener_failure
-        ):
-            self.shutdown.set()
-            await periodic_health_check_task
-
     async def _effective_dequeue_timeout(
         self,
         dequeue_timeout: timedelta,
@@ -457,9 +408,10 @@ class QueueManager:
         batch_size: int = 10,
         mode: types.QueueExecutionMode = types.QueueExecutionMode.continuous,
         max_concurrent_tasks: int | None = None,
-        shutdown_on_listener_failure: bool = False,
+        shutdown_on_listener_failure: bool | None = None,
         heartbeat_timeout: timedelta = timedelta(seconds=30),
         log_aggregation_interval: timedelta = timedelta(seconds=30),
+        listener_mode: types.ListenerMode | None = None,
     ) -> None:
         """Process jobs until shutdown.
 
@@ -469,15 +421,28 @@ class QueueManager:
         pass ``0`` for unlimited. Per-entrypoint concurrency limits are
         likewise enforced in SQL, so batches keep their full size regardless
         of the tightest registered limit.
+        ``listener_mode`` controls LISTEN/NOTIFY usage: ``optional`` (default)
+        listens and falls back to polling on failure; ``required`` shuts down
+        on listener failure; ``disabled`` skips LISTEN and health checks
+        completely (polling only).
         ``heartbeat_timeout`` is the staleness threshold for re-picking a job;
-        heartbeats are emitted at half this interval.
+        heartbeats are emitted at half this interval. It must be positive.
         ``log_aggregation_interval`` drives a background task that folds
         ``pgqueuer_log`` into ``pgqueuer_statistics`` on a timer instead of only
         on stats reads; pass ``timedelta(0)`` to disable (pure on-demand).
         """
+        resolved_mode = listeners.resolve_listener_mode(listener_mode, shutdown_on_listener_failure)
+        listener_policy = listeners.listener_policy(resolved_mode)
+
         # Drop the previous run's ends before anything here can raise.
         self.unwritten_job_logs = []
         self.listening.clear()
+
+        # Zero or negative would make every running job stale at once, so other
+        # workers run it again.
+        if heartbeat_timeout <= timedelta(0):
+            raise ValueError(f"heartbeat_timeout must be positive. Got {heartbeat_timeout!r}")
+
         await self.verify_structure()
 
         # Unset gets a finite budget so one worker cannot claim a whole backlog (#1090).
@@ -489,6 +454,10 @@ class QueueManager:
 
         if max_concurrent_tasks is not None and max_concurrent_tasks < batch_size:
             raise RuntimeError("max_concurrent_tasks must be at least the batch size.")
+
+        notification_listener = (
+            listeners.listener_for(self.queries) if listener_policy.use_listener else None
+        )
 
         async with (
             buffers.JobStatusLogBuffer(
@@ -504,15 +473,19 @@ class QueueManager:
                 # flush; see docs/guides/heartbeat.md.
                 timeout=heartbeat_timeout / 8,
                 repository=self.queries,
+                queue_manager_id=self.queue_manager_id,
             ) as hbuff,
-            # This stack removes the listener after the jobs stop.
-            AsyncExitStack() as listener_cleanup,
-            # Inside the listener stack so draining jobs can still receive cancel NOTIFYs.
+            # Outside TaskManager so draining jobs can still receive cancel NOTIFYs.
+            self.listener.listen(notification_listener),
             tm.TaskManager() as task_manager,
             # Listed last, so they stop first. A failing loop body must not leak tasks.
-            tm.cancel_on_exit(
-                asyncio.create_task(self._run_periodic_health_check())
-            ) as periodic_health_check_task,
+            self.listener.health_monitor(
+                enabled=listener_policy.use_listener,
+                fail_on_error=(
+                    listener_policy.fail_on_error and mode is not types.QueueExecutionMode.drain
+                ),
+                shutdown=self.shutdown,
+            ) as health,
             (
                 tm.cancel_on_exit(
                     asyncio.create_task(
@@ -524,19 +497,6 @@ class QueueManager:
             ),
             tm.cancel_on_exit(asyncio.create_task(self.shutdown.wait())) as shutdown_task,
         ):
-            notice_event_listener = listeners.PGNoticeEventListener()
-            listener = listeners.listener_for(self.queries)
-            callback = await listeners.initialize_notice_event_listener(
-                listener,
-                self.channel,
-                listeners.default_event_router(
-                    notice_event_queue=notice_event_listener,
-                    canceled=self.job_context,
-                    pending_health_check=self.pending_health_check,
-                ),
-            )
-            listener_cleanup.push_async_callback(listener.remove_listener, self.channel, callback)
-            self.listening.set()
 
             async def poll() -> timedelta:
                 """Start the jobs that are ready. Return the wait before the next poll."""
@@ -559,8 +519,7 @@ class QueueManager:
                     task_manager.add(task)
 
                 # NOTIFY follows commit, so the checks below already see what drained events signal.
-                while not notice_event_listener.empty():
-                    notice_event_listener.get_nowait()
+                self.listener.drain_events()
                 await self._maybe_drain_shutdown(mode, task_manager)
                 return await self._effective_dequeue_timeout(
                     dequeue_timeout,
@@ -568,6 +527,10 @@ class QueueManager:
                     len(task_manager.tasks),
                     heartbeat_timeout,
                 )
+
+            base_wake_on: set[asyncio.Task[object]] = {shutdown_task}
+            if health.wake_task is not None:
+                base_wake_on.add(health.wake_task)
 
             poll_failures = 0
             while not self.shutdown.is_set():
@@ -582,23 +545,14 @@ class QueueManager:
                     timeout = min(dequeue_timeout, timedelta(seconds=poll_failures))
                 else:
                     poll_failures = 0
-                await self._maybe_health_shutdown(
-                    periodic_health_check_task, mode, shutdown_on_listener_failure
-                )
+                await health.raise_if_failed()
 
-                # A failed health check ends the wait at once, not at the next
-                # dequeue_timeout. Only when it shuts us down: a finished task
-                # would otherwise wake every wait and spin the loop.
-                wake_on_listener_failure = (
-                    shutdown_on_listener_failure and mode is not types.QueueExecutionMode.drain
+                wake_on = (
+                    base_wake_on | task_manager.tasks
+                    if not listener_policy.use_listener and mode is types.QueueExecutionMode.drain
+                    else base_wake_on
                 )
-                async with tm.cancel_on_exit(
-                    listeners.wait_for_notice_event(notice_event_listener, timeout)
-                ) as event_task:
-                    wake_on: set[asyncio.Task[object]] = {shutdown_task, event_task}
-                    if wake_on_listener_failure:
-                        wake_on.add(periodic_health_check_task)
-                    await asyncio.wait(wake_on, return_when=asyncio.FIRST_COMPLETED)
+                await self.listener.wait(timeout, wake_on=wake_on)
 
     async def write_job_ends(self, logs: list[buffers.JobLogEntry]) -> None:
         """Write *logs* through this manager's queries."""
@@ -612,7 +566,7 @@ class QueueManager:
         jbuff: buffers.JobStatusLogBuffer,
     ) -> None:
         """Log *exc* and record *job* as failed, honouring the entrypoint's on_failure."""
-        logconfig.logger.exception(
+        logconfig.logger.error(
             "Exception while processing entrypoint/job-id: %s/%s",
             job.entrypoint,
             job.id,

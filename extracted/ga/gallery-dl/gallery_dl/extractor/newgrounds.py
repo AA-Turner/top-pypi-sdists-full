@@ -60,9 +60,10 @@ class NewgroundsExtractor(Extractor):
             except Exception as exc:
                 self.log.traceback(exc)
                 url = None
+            else:
+                yield Message.Directory, "", post
 
             if url:
-                yield Message.Directory, "", post
                 post["num"] = 0
                 yield Message.Url, url, text.nameext_from_url(url, post)
 
@@ -85,7 +86,7 @@ class NewgroundsExtractor(Extractor):
                     url = text.ensure_http_scheme(url)
                     text.nameext_from_url(url, post)
                     yield Message.Url, url, post
-            else:
+            elif url is not False:
                 self.status |= 1
                 self.log.warning(
                     "Unable to get download URL for '%s'", post_url)
@@ -311,33 +312,38 @@ class NewgroundsExtractor(Extractor):
 
     def _extract_media_data(self, extr, url):
         index = url.split("/")[5]
-        title = extr('"og:title" content="', '"')
-        type = extr('og:type" content="', '"')
-        descr = extr('"og:description" content="', '"')
-        src = extr('{"url":"', '"')
-        if not src and self.flash:
-            src = extr('swf: "', '"')
 
-        if src:
+        title = extr('"og:title" content="', '"')
+        date = self.parse_datetime_iso(extr(
+            'itemprop="datePublished" content="', '"'))
+        descr = extr('itemprop="description" content="', '"')
+        type = extr('itemprop="applicationCategory" content="', '"')
+        rating = extr('class="rated-', '"')
+        formats = ()
+
+        if self.flash and (src := extr('swf: "', '"')):
             src = src.replace("\\/", "/")
-            formats = ()
-            type = extr(',"description":"', '"')
-            date = self.parse_datetime_iso(extr(
-                'itemprop="datePublished" content="', '"'))
-            if type:
-                type = type.rpartition(" ")[2].lower()
-            else:
-                type = "flash" if text.ext_from_url(url) == "swf" else "game"
+            type = type.lower() if type else "flash"
+        elif extr('"iframe-embed-box', '");'):
+            self.log.info("%s: HTML5 game, not downloadable", index)
+            src = False
+            type = "game (html5)"
         else:
-            url = self.root + "/portal/video/" + index
+            url = f"{self.root}/portal/video/{index}"
             headers = {
                 "Accept": "application/json, text/javascript, */*; q=0.01",
                 "X-Requested-With": "XMLHttpRequest",
             }
-            sources = self.request_json(url, headers=headers)["sources"]
-            formats = self._video_formats(sources)
-            src = next(formats, "")
-            date = self.parse_timestamp(src.rpartition("?")[2])
+            data = self.request_json(url, headers=headers)
+            try:
+                formats = self._video_formats(data["sources"])
+                src = next(formats, "")
+            except Exception:
+                if err := data.get("error"):
+                    self.log.warning("%s: %s", index, err.get("msg"))
+                formats = src = ""
+            if ts := src.rpartition("?")[2]:
+                date = self.parse_timestamp(ts)
             type = "movie"
 
         return {
@@ -346,9 +352,8 @@ class NewgroundsExtractor(Extractor):
             "date"       : date,
             "type"       : type,
             "_type"      : "",
-            "description": text.unescape(descr or extr(
-                'itemprop="description" content="', '"')),
-            "rating"     : extr('class="rated-', '"'),
+            "description": text.unescape(descr),
+            "rating"     : rating,
             "index"      : text.parse_int(index),
             "_index"     : index,
             "_fallback"  : formats,

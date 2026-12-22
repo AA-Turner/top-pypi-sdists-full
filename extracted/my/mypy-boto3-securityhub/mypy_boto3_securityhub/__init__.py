@@ -39,6 +39,8 @@ Usage::
         ListInvitationsPaginator,
         ListMembersPaginator,
         ListOrganizationAdminAccountsPaginator,
+        ListProviderDeploymentsPaginator,
+        ListProviderTenantsPaginator,
         ListSecurityControlDefinitionsPaginator,
         ListStandardsControlAssociationsPaginator,
         SecurityHubClient,
@@ -75,6 +77,8 @@ Usage::
     list_invitations_paginator: ListInvitationsPaginator = client.get_paginator("list_invitations")
     list_members_paginator: ListMembersPaginator = client.get_paginator("list_members")
     list_organization_admin_accounts_paginator: ListOrganizationAdminAccountsPaginator = client.get_paginator("list_organization_admin_accounts")
+    list_provider_deployments_paginator: ListProviderDeploymentsPaginator = client.get_paginator("list_provider_deployments")
+    list_provider_tenants_paginator: ListProviderTenantsPaginator = client.get_paginator("list_provider_tenants")
     list_security_control_definitions_paginator: ListSecurityControlDefinitionsPaginator = client.get_paginator("list_security_control_definitions")
     list_standards_control_associations_paginator: ListStandardsControlAssociationsPaginator = client.get_paginator("list_standards_control_associations")
     ```
@@ -110,6 +114,8 @@ from .paginator import (
     ListInvitationsPaginator,
     ListMembersPaginator,
     ListOrganizationAdminAccountsPaginator,
+    ListProviderDeploymentsPaginator,
+    ListProviderTenantsPaginator,
     ListSecurityControlDefinitionsPaginator,
     ListStandardsControlAssociationsPaginator,
 )
@@ -147,6 +153,8 @@ __all__ = (
     "ListInvitationsPaginator",
     "ListMembersPaginator",
     "ListOrganizationAdminAccountsPaginator",
+    "ListProviderDeploymentsPaginator",
+    "ListProviderTenantsPaginator",
     "ListSecurityControlDefinitionsPaginator",
     "ListStandardsControlAssociationsPaginator",
     "SecurityHubClient",

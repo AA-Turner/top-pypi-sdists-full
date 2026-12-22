@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2025 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""K6 families O, G, F, P, S, H and B (OMN-21537, plan task T4.1b)."""
+"""K6 families O, G, F, P, S, H, B, K and A (OMN-21537, plan task T4.1b; OMN-28034; OMN-28040)."""
 
 from __future__ import annotations
 
@@ -52,6 +52,8 @@ RULE_IDS = {
     "S": "literal_ruling_stamp",
     "H": "literal_host_list",
     "B": "literal_budget_constant",
+    "K": "literal_pod_resource",
+    "A": "literal_host_address",
 }
 
 
@@ -134,7 +136,8 @@ PLANTED = [
     ("S", 'RULING = "RULING 2026-10-28T13:32:09Z"'),
     ("H", 'HOSTS = ("h201", "h202")'),
     ("P", 'REPOS = ("omnibase_core", "omnimarket")'),
-    ("B", "GH_CALL_BUDGET = 12"),
+    ("B", "OUTPUT_ITEMS_BOUND = 12"),
+    ("A", 'BIND = "0.0.0.0"'),
 ]
 
 
@@ -175,7 +178,25 @@ def test_checker_is_pure_facts_in_issues_out(monkeypatch: pytest.MonkeyPatch) ->
 MUTATIONS: list[tuple[str, str, str, object]] = [
     ("O", "name_patterns", "violation_literal_operational_number_constant.py", []),
     ("O", "call_names", "violation_literal_operational_number_sleep.py", []),
-    ("O", "min_value", "violation_literal_operational_number.py", 10**9),
+    ("O", "value_floor", "violation_literal_operational_number.py", 10**9),
+    (
+        "O",
+        "field_calls",
+        "violation_literal_operational_number_field_default.py",
+        [],
+    ),
+    (
+        "O",
+        "constraint_keywords",
+        "mutation_literal_operational_number_constraint.py",
+        [],
+    ),
+    (
+        "O",
+        "slash_text_patterns",
+        "violation_literal_operational_number_default.ts",
+        [],
+    ),
     ("O", "text_patterns", "violation_literal_operational_number_workflow.yml", []),
     ("G", "hosts", "violation_literal_first_party_url_literal.py", ["other.invalid"]),
     ("G", "scheme_patterns", "violation_literal_first_party_url_literal.py", []),
@@ -217,8 +238,16 @@ MUTATIONS: list[tuple[str, str, str, object]] = [
     ("S", "text_pattern", "violation_literal_ruling_stamp.yml", "NEVER_X"),
     ("H", "min_members", "violation_literal_host_list.py", 3),
     ("B", "name_patterns", "violation_literal_budget_constant.py", ["^NEVER$"]),
-    ("B", "min_value", "violation_literal_budget_constant.py", 10**9),
+    ("B", "value_floor", "violation_literal_budget_constant.py", 10**9),
+    ("A", "address_patterns", "violation_literal_host_address.py", []),
     ("B", "text_pattern", "violation_literal_budget_constant_env.yml", "NEVER_X"),
+    ("K", "suffixes", "violation_literal_pod_resource.yaml", []),
+    ("K", "block_keys", "violation_literal_pod_resource.yaml", []),
+    ("K", "resource_keys", "violation_literal_pod_resource.yaml", []),
+    ("K", "key_line_pattern", "violation_literal_pod_resource.yaml", "^NEVER$"),
+    ("K", "quantity_pattern", "violation_literal_pod_resource.yaml", "^NEVER$"),
+    ("K", "patch_path_pattern", "violation_literal_pod_resource_patch.yaml", "NEVER_X"),
+    ("K", "arg_patterns", "violation_literal_pod_resource_arg.yaml", []),
 ]
 
 
@@ -234,8 +263,8 @@ def test_every_parameters_key_changes_the_verdict_on_its_fixture(
     rule_id = _row_of(family).rule_id
     clean_value = (_row_of(family).parameters or {})[key]
     assert mutated != clean_value
-    if fixture.startswith("mutation_literal_repository_list_extra"):
-        # the extra names are what makes this fixture a violation
+    if fixture.startswith("mutation_"):
+        # the mutated value is what makes this fixture a violation
         assert _issues(fixture) == []
         assert _issues(fixture, _with(rule_id, **{key: mutated})) == [rule_id]
         return
@@ -275,7 +304,7 @@ def test_mutation_table_covers_every_parameters_key() -> None:
     [
         {"name_patterns": "not-a-list"},
         {"name_patterns": ["("]},
-        {"min_value": "one"},
+        {"value_floor": "zero"},
         {"remediation": ""},
         {"family": ""},
     ],
@@ -397,3 +426,111 @@ def test_policy_and_checker_name_no_organisation() -> None:
         "validation/validator_hardcoded_model_literals.py",
     ):
         assert real_org not in (package / rel).read_text(encoding="utf-8"), rel
+
+
+# Family K (OMN-28034, operator ruling 2026-12-21): a pod resource quantity is configuration,
+# a default in the node contract that the settings store overrides and the renderer writes
+# into the manifest. The fill-tick line of omninode_infra#2585 at 33b3c14 is refused under
+# k8s/, and the same manifest with rendered values passes.
+_FILL_TICK = """\
+spec:
+  jobTemplate:
+    spec:
+      template:
+        spec:
+          containers:
+            - name: fill-tick
+              resources:
+                requests:
+                  cpu: "100m"
+                  memory: "1Gi"
+                limits:
+                  cpu: "1000m"
+                  memory: "4Gi"
+"""
+_FILL_TICK_RENDERED = (
+    _FILL_TICK.replace('"100m"', '"${requests_cpu}"')
+    .replace('"1Gi"', '"${requests_memory}"')
+    .replace('"1000m"', '"${limits_cpu}"')
+    .replace('"4Gi"', '"${limits_memory}"')
+)
+_FILL_TICK_PATH = "k8s/onex-lab/cronjobs/fill-tick/cronjob.yaml"
+
+
+@pytest.mark.unit
+def test_family_k_resource_literal_fill_tick_4gi_line_is_refused() -> None:
+    findings = scan(_FILL_TICK_PATH, _FILL_TICK, _policy(), _rule_set())
+    assert [(f.line, f.family, f.path_class) for f in findings] == [
+        (10, "K", "LAUNCH"),
+        (11, "K", "LAUNCH"),
+        (13, "K", "LAUNCH"),
+        (14, "K", "LAUNCH"),
+    ]
+    assert findings[-1].matched_text == 'memory: "4Gi"'
+
+
+@pytest.mark.unit
+def test_family_k_resource_rendered_form_passes() -> None:
+    # The pair: the guard refuses the literal manifest, and the same manifest with its four
+    # quantities rendered from placeholders (or with no resources block) passes it.
+    literal = scan(_FILL_TICK_PATH, _FILL_TICK, _policy(), _rule_set())
+    assert [f.family for f in literal] == ["K", "K", "K", "K"]
+    assert scan(_FILL_TICK_PATH, _FILL_TICK_RENDERED, _policy(), _rule_set()) == []
+    without_block = "\n".join(_FILL_TICK.splitlines()[:7]) + "\n"
+    assert scan(_FILL_TICK_PATH, without_block, _policy(), _rule_set()) == []
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "path",
+    [
+        "k8s/platform/nonproduction/onex-dev/apps/runtime/kustomization.yaml",
+        "docker/docker-compose.infra.yml",
+    ],
+)
+def test_family_k_resource_literal_applies_to_launch_and_source(path: str) -> None:
+    text = "resources:\n  limits:\n    memory: 6656Mi\n"
+    assert [f.family for f in scan(path, text, _policy(), _rule_set())] == ["K"]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "path", ["tests/k8s/fixture.yaml", "docs/limits.md", "src/pkg/contract.yaml"]
+)
+def test_family_k_resource_literal_skips_tests_docs_and_contracts(path: str) -> None:
+    text = "resources:\n  limits:\n    memory: 6656Mi\n"
+    assert scan(path, text, _policy(), _rule_set()) == []
+
+
+@pytest.mark.unit
+def test_family_k_resource_literal_block_ends_at_a_sibling_key() -> None:
+    text = (
+        "resources:\n"
+        "  limits:\n"
+        "    memory: 512Mi\n"
+        "  claims:\n"
+        "    memory: 3\n"
+        "memory: 2\n"
+    )
+    hits = scan_literals("k8s/app/deployment.yaml", text, _rule_set())
+    assert [(h[0], h[1]) for h in hits] == [(3, "K")]
+
+
+@pytest.mark.unit
+def test_family_k_resource_literal_patch_value_belongs_to_its_own_item() -> None:
+    text = (
+        "- op: replace\n"
+        "  path: /spec/template/spec/containers/0/resources/limits/memory\n"
+        "  value: 6656Mi\n"
+        "- op: replace\n"
+        "  path: /spec/replicas\n"
+        "  value: 2\n"
+    )
+    hits = scan_literals("k8s/app/patch.yaml", text, _rule_set())
+    assert [(h[0], h[1]) for h in hits] == [(3, "K")]
+
+
+@pytest.mark.unit
+def test_family_k_resource_literal_in_a_comment_passes() -> None:
+    text = "resources:\n  limits:\n    # memory: 4Gi was the literal\n"
+    assert scan_literals("k8s/app/deployment.yaml", text, _rule_set()) == []

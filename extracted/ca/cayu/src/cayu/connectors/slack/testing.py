@@ -4,10 +4,12 @@
 real ``SlackClient`` (and the Slack tools) against Slack-shaped answers: ``ok`` and the method's
 fields, or ``ok: false`` with Slack's ``error``. Channels and their messages are plain objects a
 test sets up and may change; every call is recorded in ``requests``, and every message posted in
-``posts``.
+``posts``. Its ``client()`` waits no real time: each wait the post helpers make is kept in
+``waits`` and moves the fake's time (``now()``) on instead.
 
-It answers ``auth.test``, ``chat.postMessage``, ``chat.update``, ``conversations.history`` and
-``conversations.replies``. Any
+It answers ``auth.test``, ``chat.postMessage``, ``chat.update``, ``conversations.history``,
+``conversations.list`` and ``conversations.replies``, and ``chat.delete`` for a message without
+replies. Any
 other method, or an argument of these it doesn't know, raises ``NotImplementedError`` rather
 than being guessed or ignored, and is kept in ``unanswered``, which a test asserts is empty in
 case the application caught the error.
@@ -23,6 +25,7 @@ import json
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
@@ -54,10 +57,14 @@ _POST_ARGUMENTS = frozenset(
         "metadata",
     }
 )
-_UPDATE_ARGUMENTS = frozenset({"channel", "ts", "text", "blocks", "metadata"})
+_UPDATE_ARGUMENTS = frozenset({"channel", "ts", "text", "blocks", "metadata", "attachments"})
+_DELETE_ARGUMENTS = frozenset({"channel", "ts"})
 _READ_ARGUMENTS = frozenset(
     {"channel", "limit", "cursor", "oldest", "latest", "inclusive", "include_all_metadata"}
 )
+_LIST_ARGUMENTS = frozenset({"types", "exclude_archived", "limit", "cursor"})
+#: The conversation types ``conversations.list`` answers here: the fake has no direct messages.
+_CHANNEL_TYPES = frozenset({"public_channel", "private_channel"})
 _CURSOR_PREFIX = "next_ts:"
 
 
@@ -124,12 +131,15 @@ class Post:
 
 @dataclass
 class Channel:
-    """A public channel and every message in it, replies included, in the order they were
-    added. A message is the object Slack answers for it."""
+    """A channel and every message in it, replies included, in the order they were added. A
+    message is the object Slack answers for it. ``private`` and ``archived`` say what
+    ``conversations.list`` answers for it."""
 
     id: str
     name: str
     messages: list[dict[str, Any]] = field(default_factory=list)
+    private: bool = False
+    archived: bool = False
 
     def message(self, ts: str) -> dict[str, Any] | None:
         return next((message for message in self.messages if message["ts"] == ts), None)
@@ -145,7 +155,7 @@ class _Fault:
 class FakeSlack:
     """Slack in memory, behind a connection slot: give it where a ``ConnectionClient`` goes, or
     take ``client()``. Posts are by the bot ``bot_id`` and its user ``user_id``; a message's
-    ``ts`` is ``clock``'s second and a sequence number, so each is later than the last."""
+    ``ts`` is ``now()``'s second and a sequence number, so each is later than the last."""
 
     def __init__(
         self,
@@ -169,26 +179,43 @@ class FakeSlack:
         #: ``NotImplementedError``. An application may catch that, so a test asserts this is
         #: empty.
         self.unanswered: list[Call] = []
+        #: The seconds of each wait ``client()``'s callers made, oldest first, none of it waited.
+        self.waits: list[float] = []
+        #: The seconds waited in all, kept apart from ``waits`` so clearing that keeps the time.
+        self._waited = 0.0
         self._sequence = itertools.count(1)
         self._channel_ids = itertools.count(1)
         self._last = Decimal(0)
         self._faults: list[_Fault] = []
 
     def client(self) -> SlackClient:
-        """A ``SlackClient`` on this fake; ``SlackClient(fake)`` is the same."""
+        """A ``SlackClient`` on this fake that waits no real time: a wait (a rate limit's
+        ``Retry-After``, the second between a thread's posts) is kept in ``waits`` and moves
+        ``now()`` on. ``SlackClient(fake)`` waits as against Slack."""
 
-        return SlackClient(self, self.slot)
+        return SlackClient(self, self.slot, clock=self.now, sleep=self._skip)
+
+    def now(self) -> datetime:
+        """The fake's time: ``clock``, moved on by every wait ``client()``'s callers made, also
+        those since cleared from ``waits``."""
+
+        return datetime.fromtimestamp(self._seconds(), UTC)
 
     # ---------------------------------------------------------------- state
 
-    def add_channel(self, name: str, id: str | None = None) -> Channel:
-        """A public channel named ``name`` (without its ``#``), with ``id`` or a made-up one."""
+    def add_channel(
+        self, name: str, id: str | None = None, *, private: bool = False, archived: bool = False
+    ) -> Channel:
+        """A channel named ``name`` (without its ``#``), with ``id`` or a made-up one: public
+        unless ``private``, open unless ``archived``."""
 
         name = name.removeprefix("#")
         channel_id = id if id is not None else f"C{next(self._channel_ids):08d}"
         if channel_id in self.channels or self._named(name) is not None:
             raise ValueError(f"A channel {channel_id} or #{name} is there already.")
-        channel = self.channels[channel_id] = Channel(channel_id, name)
+        channel = self.channels[channel_id] = Channel(
+            channel_id, name, private=private, archived=archived
+        )
         return channel
 
     def channel(self, ref: str) -> Channel:
@@ -337,8 +364,15 @@ class FakeSlack:
             found = self._named(ref.removeprefix("#"))
         return found
 
+    async def _skip(self, seconds: float) -> None:
+        self.waits.append(seconds)
+        self._waited += seconds
+
+    def _seconds(self) -> float:
+        return self.clock() + self._waited
+
     def _next_ts(self) -> str:
-        second = max(int(self.clock()), int(self._last))
+        second = max(int(self._seconds()), int(self._last))
         ts = f"{second}.{next(self._sequence):06d}"
         while _ts_key(ts) <= self._last:
             second += 1
@@ -421,7 +455,7 @@ def _auth_test(fake: FakeSlack, call: Call, arguments: Mapping[str, Any]) -> Con
 def _update(fake: FakeSlack, call: Call, arguments: Mapping[str, Any]) -> ConnectionResponse:
     """Edit a message the fake's bot posted, as Slack documents ``chat.update``: a ``text``
     without ``blocks`` removes the message's blocks, and ``metadata`` left out is kept (an empty
-    object removes it)."""
+    object removes it), as are ``attachments`` (an empty list removes them)."""
 
     channel = fake._resolve(arguments.get("channel"), names=False)
     if channel is None:
@@ -450,7 +484,46 @@ def _update(fake: FakeSlack, call: Call, arguments: Mapping[str, Any]) -> Connec
         message["metadata"] = copy.deepcopy(metadata)
     elif metadata is not None:
         message.pop("metadata", None)
+    attachments = arguments.get("attachments")
+    if attachments:
+        message["attachments"] = copy.deepcopy(attachments)
+    elif attachments is not None:
+        message.pop("attachments", None)
     return _ok(channel=channel.id, ts=ts, text=text, message=message)
+
+
+def _delete(fake: FakeSlack, call: Call, arguments: Mapping[str, Any]) -> ConnectionResponse:
+    """Delete a message the fake's bot posted, as Slack documents ``chat.delete``; a reply
+    leaves its thread's count one less, and the parent keeps its ``thread_ts`` when the last
+    goes, as Slack's does. A thread's parent with replies isn't answered: Slack doesn't document
+    what it leaves of the thread."""
+
+    channel = fake._resolve(arguments.get("channel"), names=False)
+    if channel is None:
+        return _refused("channel_not_found")
+    ts = arguments.get("ts")
+    message = channel.message(ts) if isinstance(ts, str) else None
+    if message is None:
+        return _refused("message_not_found")
+    if message.get("bot_id") != fake.bot_id:
+        return _refused("cant_delete_message")
+    if message.get("reply_count"):
+        raise fake.unanswerable(call, "FakeSlack doesn't delete a thread's parent with replies.")
+    channel.messages.remove(message)
+    parent_ts = message.get("thread_ts")
+    parent = channel.message(parent_ts) if parent_ts not in (None, ts) else None
+    if parent is not None:
+        parent["reply_count"] -= 1
+        later = [
+            found["ts"]
+            for found in channel.messages
+            if found.get("thread_ts") == parent_ts and found["ts"] != parent_ts
+        ]
+        if later:
+            parent["latest_reply"] = max(later, key=_ts_key)
+        else:
+            parent.pop("latest_reply", None)
+    return _ok(channel=channel.id, ts=ts)
 
 
 def _history(fake: FakeSlack, call: Call, arguments: Mapping[str, Any]) -> ConnectionResponse:
@@ -533,6 +606,46 @@ def _page(
     return _ok(messages=shown, has_more=bool(rest), response_metadata={"next_cursor": following})
 
 
+def _list(fake: FakeSlack, call: Call, arguments: Mapping[str, Any]) -> ConnectionResponse:
+    """The channels of ``types`` (``public_channel`` by default, as Slack's), in the order they
+    were added, ``limit`` at a time (100 by default); ``exclude_archived`` leaves archived ones
+    out. Each is answered with its ``id``, ``name``, ``is_channel``, ``is_private``,
+    ``is_archived`` and ``is_member`` (the fake's bot is in every channel)."""
+
+    types = set(str(arguments.get("types", "public_channel")).split(","))
+    if not types <= _CHANNEL_TYPES:
+        raise fake.unanswerable(
+            call, f"FakeSlack lists only {', '.join(sorted(_CHANNEL_TYPES))} conversations."
+        )
+    try:
+        limit = int(arguments.get("limit", DEFAULT_LIMIT))
+        cursor = arguments.get("cursor")
+        start = int(base64.b64decode(str(cursor), validate=True)) if cursor else 0
+    except ValueError:
+        return _refused("invalid_cursor" if "cursor" in arguments else "invalid_limit")
+    listed = [
+        channel
+        for channel in fake.channels.values()
+        if ("private_channel" if channel.private else "public_channel") in types
+        and not (channel.archived and _flag(arguments.get("exclude_archived")))
+    ]
+    page = listed[start : start + max(limit, 1)]
+    following = start + len(page)
+    answered = [
+        {
+            "id": channel.id,
+            "name": channel.name,
+            "is_channel": True,
+            "is_private": channel.private,
+            "is_archived": channel.archived,
+            "is_member": True,
+        }
+        for channel in page
+    ]
+    cursor = base64.b64encode(str(following).encode()).decode() if following < len(listed) else ""
+    return _ok(channels=answered, response_metadata={"next_cursor": cursor})
+
+
 def _cursor(ts: str) -> str:
     return base64.b64encode(f"{_CURSOR_PREFIX}{ts}".encode()).decode()
 
@@ -550,8 +663,10 @@ def _cursor_ts(cursor: Any) -> Decimal | None:
 _Handler = Callable[[FakeSlack, Call, Mapping[str, Any]], ConnectionResponse]
 _METHODS: dict[str, tuple[frozenset[str], _Handler]] = {
     "auth.test": (frozenset(), _auth_test),
+    "chat.delete": (_DELETE_ARGUMENTS, _delete),
     "chat.postMessage": (_POST_ARGUMENTS, _post_message),
     "chat.update": (_UPDATE_ARGUMENTS, _update),
     "conversations.history": (_READ_ARGUMENTS, _history),
+    "conversations.list": (_LIST_ARGUMENTS, _list),
     "conversations.replies": (_READ_ARGUMENTS | {"ts"}, _replies),
 }

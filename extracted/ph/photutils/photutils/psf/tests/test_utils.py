@@ -9,13 +9,17 @@ import pytest
 from astropy.modeling.models import Gaussian1D, Gaussian2D, Identity
 from astropy.table import QTable
 from astropy.utils.exceptions import AstropyUserWarning
+from astropy.utils.masked import Masked
 from numpy.testing import assert_allclose
 
-from photutils.psf import CircularGaussianPRF, make_psf_model_image
+from photutils.psf import (CircularGaussianPRF, IterativePSFPhotometry,
+                           PSFPhotometry, extract_stars)
 from photutils.psf.flags import decode_psf_flags
 from photutils.psf.utils import (_get_psf_model_main_params,
                                  _interpolate_missing_data,
+                                 _update_colname_docstring,
                                  _validate_psf_model, fit_2dgaussian, fit_fwhm)
+from photutils.simulation import Uniform, make_random_image
 
 
 @pytest.fixture(name='test_data')
@@ -24,10 +28,11 @@ def fixture_test_data():
     model_shape = (9, 9)
     n_sources = 10
     shape = (101, 101)
-    data, true_params = make_psf_model_image(shape, psf_model, n_sources,
-                                             model_shape=model_shape,
-                                             flux=(500, 700), fwhm=(2.7, 2.7),
-                                             min_separation=10, seed=0)
+    data, true_params = make_random_image(
+        shape, psf_model, n_sources,
+        params={'flux': Uniform(500, 700),
+                'fwhm': Uniform(2.7, 2.7)},
+        model_shape=model_shape, min_separation=10, rng=0)
     return data, true_params
 
 
@@ -76,6 +81,20 @@ def test_fit_2dgaussian_single(fix_fwhm):
     assert len(fit_tbl) == 1
 
 
+@pytest.mark.parametrize('dtype', [int, float])
+@pytest.mark.parametrize('func', [fit_2dgaussian, fit_fwhm])
+def test_fit_non_bool_mask(func, dtype):
+    """
+    Test that a nonboolean mask raises an error.
+    """
+    yy, xx = np.mgrid[0:31, 0:31]
+    data = Gaussian2D(100, 15, 15, 3, 3)(xx, yy)
+    mask = np.zeros(data.shape, dtype=dtype)
+    match = 'mask must be a boolean array'
+    with pytest.raises(TypeError, match=match):
+        func(data, xypos=(15, 15), fit_shape=7, mask=mask)
+
+
 def test_fit_2dgaussian_user_mask_with_nan():
     """
     Regression test that unmasked nonfinite values are merged into
@@ -95,7 +114,7 @@ def test_fit_2dgaussian_user_mask_with_nan():
     assert len(record) == 2
     warning_msgs = [str(w.message) for w in record]
     assert any('fit_shape is None' in msg for msg in warning_msgs)
-    assert any('unmasked nonfinite values' in msg
+    assert any('contains nonfinite values' in msg
                for msg in warning_msgs)
     assert_allclose(fit.results['x_fit'][0], 15.0, atol=0.1)
 
@@ -109,7 +128,7 @@ def test_fit_2dgaussian_multiple(test_data, fix_fwhm, with_units):
     if with_units:
         data = data * unit
 
-    xypos = list(zip(sources['x_0'], sources['y_0'], strict=True))
+    xypos = list(zip(sources['x'], sources['y'], strict=True))
     fit = fit_2dgaussian(data, xypos=xypos, fit_shape=(5, 5),
                          fix_fwhm=fix_fwhm)
     fit_tbl = fit.results
@@ -122,7 +141,7 @@ def test_fit_2dgaussian_multiple(test_data, fix_fwhm, with_units):
         assert_allclose(fit_tbl['fwhm_fit'], sources['fwhm'])
 
     # Test with zip instead of list
-    xypos = zip(sources['x_0'], sources['y_0'], strict=True)
+    xypos = zip(sources['x'], sources['y'], strict=True)
     fit2 = fit_2dgaussian(data, xypos=xypos, fit_shape=(5, 5),
                           fix_fwhm=fix_fwhm)
     fit_tbl2 = fit2.results
@@ -144,7 +163,7 @@ def test_fit_2dgaussian_no_overlap(test_data, with_units):
     data, sources = test_data
     if with_units:
         data = data * u.nJy
-    xypos = [(sources['x_0'][0], sources['y_0'][0]), (200.0, 50.0)]
+    xypos = [(sources['x'][0], sources['y'][0]), (200.0, 50.0)]
     fit = fit_2dgaussian(data, xypos=xypos, fit_shape=(5, 5),
                          fix_fwhm=False)
     fit_tbl = fit.results
@@ -164,7 +183,7 @@ def test_fit_2dgaussian_generator_xypos(test_data):
     """
     data, sources = test_data
 
-    xypos = ((x, y) for x, y in zip(sources['x_0'], sources['y_0'],
+    xypos = ((x, y) for x, y in zip(sources['x'], sources['y'],
                                     strict=True))
     fit = fit_2dgaussian(data, xypos=xypos, fit_shape=(5, 5))
     fit_tbl = fit.results
@@ -298,7 +317,7 @@ def test_fit_fwhm_multiple(test_data, with_units):
     if with_units:
         data = data * unit
 
-    xypos = list(zip(sources['x_0'], sources['y_0'], strict=True))
+    xypos = list(zip(sources['x'], sources['y'], strict=True))
     fwhms = fit_fwhm(data, xypos=xypos, fit_shape=(5, 5))
     assert isinstance(fwhms, np.ndarray)
     assert len(fwhms) == len(sources)
@@ -307,7 +326,7 @@ def test_fit_fwhm_multiple(test_data, with_units):
 
 def test_fit_fwhm_fit_shape_none(test_data):
     data, sources = test_data
-    xypos = (sources['x_0'][0], sources['y_0'][0])
+    xypos = (sources['x'][0], sources['y'][0])
 
     match = ('fit_shape is None, so the input data array is assumed to be '
              'a cutout image')
@@ -333,7 +352,7 @@ def test_interpolate_missing_data():
     with pytest.raises(ValueError, match=match):
         _interpolate_missing_data(np.arange(10), mask)
 
-    match = 'mask and data must have the same shape'
+    match = 'mask must have the same shape as data'
     with pytest.raises(ValueError, match=match):
         _interpolate_missing_data(data, mask[1:, :])
 
@@ -465,6 +484,36 @@ def test_fit_2dgaussian_flux_init_excludes_masked_pixels():
     assert_allclose(fit.results['fwhm_fit'][0], 3.1, atol=0.01)
 
 
+@pytest.mark.parametrize('masked_cls', [np.ma.MaskedArray, Masked])
+def test_fit_masked_array(masked_cls):
+    """
+    Test that the mask of a masked array input is combined with the
+    input mask in fit_2dgaussian and fit_fwhm.
+    """
+    yy, xx = np.mgrid[0:31, 0:31]
+    data = CircularGaussianPRF(flux=50, x_0=15, y_0=15, fwhm=3.1)(xx, yy)
+    data[15, 14] = 1e7
+    data[16, 16] = 1e7
+    mask1 = np.zeros(data.shape, dtype=bool)
+    mask1[15, 14] = True
+    mask2 = np.zeros(data.shape, dtype=bool)
+    mask2[16, 16] = True
+    data_ma = masked_cls(data, mask=mask1)
+    kwargs = {'xypos': (15, 15), 'fit_shape': 7}
+
+    fit0 = fit_2dgaussian(data, mask=mask1 | mask2, fix_fwhm=False,
+                          **kwargs)
+    fit1 = fit_2dgaussian(data_ma, mask=mask2, fix_fwhm=False, **kwargs)
+    for col in ('flux_init', 'flux_fit', 'fwhm_fit', 'n_pixels_fit'):
+        assert_allclose(fit1.results[col], fit0.results[col])
+    assert_allclose(fit1.results['flux_fit'][0], 50.0, rtol=0.01)
+
+    fwhm0 = fit_fwhm(data, mask=mask1 | mask2, **kwargs)
+    fwhm1 = fit_fwhm(data_ma, mask=mask2, **kwargs)
+    assert_allclose(fwhm1, fwhm0)
+    assert_allclose(fwhm1, 3.1, atol=0.01)
+
+
 def test_fit_fwhm_reemits_other_warnings():
     """
     Regression test that fit_fwhm passes on nonconvergence warnings
@@ -474,7 +523,7 @@ def test_fit_fwhm_reemits_other_warnings():
     yy, xx = np.mgrid[0:31, 0:31]
     data = CircularGaussianPRF(flux=50, x_0=15, y_0=15, fwhm=3.1)(xx, yy)
     data[0, 0] = np.nan
-    match = 'Input data contains unmasked nonfinite values'
+    match = 'Input data contains nonfinite values'
     with pytest.warns(AstropyUserWarning, match=match) as record:
         fwhm = fit_fwhm(data, xypos=(15, 15), fit_shape=7)
     assert_allclose(fwhm[0], 3.1, atol=0.01)
@@ -496,3 +545,34 @@ def test_interpolate_missing_data_degenerate_geometry(bad_geometry):
         mask[2, :] = False
     result = _interpolate_missing_data(data, mask, method='cubic')
     assert np.all(np.isfinite(result))
+
+
+@pytest.mark.parametrize(('obj', 'expected'), [
+    (PSFPhotometry, ("``'x_fit'``", "``'x_peak'``.")),
+    (IterativePSFPhotometry, ("``'x_fit'``", "``'x_peak'``.")),
+    (PSFPhotometry.__call__, ("* ``'x_fit'``", "* ``'y_fit'``",
+                              "* ``'flux_fit'``", "``'kron_flux'``.")),
+    (IterativePSFPhotometry.__call__, ("* ``'x_fit'``", "* ``'y_fit'``",
+                                       "* ``'flux_fit'``",
+                                       "``'kron_flux'``.")),
+    (extract_stars, ("``'x_fit'``", "``'x_peak'``.")),
+])
+def test_column_name_docstrings(obj, expected):
+    """
+    Test that the column name placeholders are filled in the docstrings.
+    """
+    assert '_colname' not in obj.__doc__
+    for text in expected:
+        assert text in obj.__doc__
+
+
+def test_column_name_docstrings_no_docstring():
+    """
+    Test that an object without a docstring (e.g., with ``python -OO``)
+    is not changed.
+    """
+    def func():
+        pass
+
+    assert _update_colname_docstring(func) is func
+    assert func.__doc__ is None

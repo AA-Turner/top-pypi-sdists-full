@@ -11,7 +11,8 @@ import logging
 import math
 import re
 import time
-from collections.abc import Callable, Mapping, Sequence
+import uuid
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any, Literal
@@ -20,7 +21,7 @@ from eth_abi.abi import decode
 from eth_abi.exceptions import DecodingError
 from pydantic import AliasPath, Field, ValidationError
 
-from mpp import Credential, Receipt
+from mpp import Credential, Receipt, _payment_stage
 from mpp._defaults import DEFAULT_CONFIRMATION_TIMEOUT, DEFAULT_PAID_RETRY_TIMEOUT, DEFAULT_TIMEOUT
 from mpp._did import parse_pkh_source
 from mpp._replay_store import check_fallback_allowed
@@ -57,7 +58,17 @@ from mpp.methods.tempo.schemas import (
     TransactionCredentialPayload,
     ZoneCredentialPayload,
 )
-from mpp.store import CompareAndSetStore, ExpiringStore, MemoryStore, Store
+from mpp.store import (
+    _NEVER_EXPIRES_MS,
+    AtomicStore,
+    Change,
+    MemoryStore,
+    Store,
+    _is_claimed,
+    _require_atomic,
+    release_claim,
+    try_claim,
+)
 
 if TYPE_CHECKING:
     import httpx
@@ -72,6 +83,17 @@ _warned_fallback_stores: set[str] = set()
 def _challenge_expired(expires: str) -> bool:
     """Return whether a challenge ``expires`` timestamp has been reached."""
     return datetime.fromisoformat(expires.replace("Z", "+00:00")) <= datetime.now(UTC)
+
+
+def _replay_expires_ms(expires: str | None, grace: float = 0.0) -> float:
+    """When a replay claim for a challenge expiring at ``expires`` lapses, in Unix milliseconds.
+
+    ``grace`` seconds after the expiry, as mppx's charge claims. A challenge without an
+    expiry keeps its claims for good, as earlier releases kept every claim.
+    """
+    if expires is None:
+        return float(_NEVER_EXPIRES_MS)
+    return (datetime.fromisoformat(expires.replace("Z", "+00:00")).timestamp() + grace) * 1000
 
 
 def _fallback_store(method: str) -> MemoryStore:
@@ -123,6 +145,56 @@ class _TransactionReverted(VerificationError):
 
     type = VerificationError.type
     title = VerificationError.title
+
+
+class _BroadcastReverted(_TransactionReverted):
+    """A confirmed receipt shows this attempt's own transaction reverted.
+
+    Its 402 offers a fresh Challenge: the transaction is final, so its Credential must not be
+    resent, and the submitted Challenge may have expired while the transaction confirmed.
+    """
+
+    type = VerificationError.type
+    title = VerificationError.title
+    _refresh_challenge: bool = True
+
+
+def _assert_not_reverted(receipt: Mapping[str, Any], tx_hash: str) -> None:
+    """Raise if ``receipt`` shows the broadcast transaction ``tx_hash`` reverted.
+
+    As mppx, the failure names the reverted hash in ``details["revertedTransaction"]``.
+    """
+    receipt_hash = receipt.get("transactionHash")
+    if (
+        receipt.get("status") == "0x0"
+        and isinstance(receipt_hash, str)
+        and receipt_hash.lower() == tx_hash.lower()
+    ):
+        raise _BroadcastReverted(
+            "Payment verification failed: transaction reverted.",
+            details={"revertedTransaction": tx_hash},
+        )
+
+
+async def _cancel_and_join(task: asyncio.Future[Any]) -> None:
+    """Cancel ``task`` and wait for it to settle, discarding its outcome.
+
+    The wait outlasts further cancellations of the caller, so nothing the caller releases
+    afterwards races the task; the caller re-raises its own cancellation.
+    """
+    task.cancel()
+    while not task.done():
+        with contextlib.suppress(asyncio.CancelledError):
+            await asyncio.wait({task})
+    if not task.cancelled():
+        task.exception()
+
+
+def _is_reverted_broadcast(error: BaseException) -> bool:
+    """Whether ``error`` reports a reverted receipt for the broadcast transaction."""
+    return isinstance(error, _TransactionReverted) and bool(
+        error.details and "revertedTransaction" in error.details
+    )
 
 
 class _TransactionNotIncluded(VerificationError):
@@ -521,6 +593,10 @@ class SenderValidation:
 # return ``True`` to accept.
 ValidateSender = Callable[[SenderValidation], bool]
 
+# Receives a transaction credential's exact final serialized bytes (``0x``-prefixed hex)
+# before they are broadcast; see ``ChargeIntent``'s ``prepare_broadcast``.
+PrepareBroadcast = Callable[[str], Awaitable[None]]
+
 
 def _rpc_error_msg(result: dict[str, Any]) -> str:
     """Extract error message from a JSON-RPC error response."""
@@ -684,6 +760,21 @@ def _match_transfer_calldata(  # pyright: ignore[reportUnusedFunction]
 
 def _strip_0x(hex_str: str) -> str:
     return hex_str[2:] if hex_str.startswith(("0x", "0X")) else hex_str
+
+
+def _is_true(word: bytes | None) -> bool:
+    """Whether an ABI ``bool`` return value is ``true``."""
+    return word is not None and len(word) == 32 and int.from_bytes(word, "big") == 1
+
+
+def _is_false(word: bytes) -> bool:
+    """Whether an ABI ``bool`` return value is ``false``."""
+    return len(word) == 32 and int.from_bytes(word, "big") == 0
+
+
+async def _false_word() -> bytes:
+    """An ABI ``false``, for a read that need not be made."""
+    return bytes(32)
 
 
 def _decode_static_call_args(
@@ -1041,6 +1132,7 @@ class ChargeIntent:
         sponsor_budget: _sponsor_budget.SponsorBudget | Literal[False] | None = None,
         zone_credential_grace: float | None = None,
         credential_grace: float | None = None,
+        prepare_broadcast: PrepareBroadcast | None = None,
     ) -> None:
         """Initialize the charge intent.
 
@@ -1052,7 +1144,9 @@ class ChargeIntent:
             http_client: Optional httpx client for making RPC calls.
                 If provided, the caller is responsible for closing it.
             timeout: Request timeout in seconds (default: 30).
-            store: Key-value store for tx hash replay protection. Defaults to
+            store: Key-value store for tx hash replay protection; zero-amount proof
+                credentials are also claimed in it, once per challenge, until the
+                challenge expires. Defaults to
                 an in-memory store capped at 10,000 entries on first settlement.
                 New payments fail at capacity without evicting used hashes. Use a shared persistent
                 store across server replicas and restarts. A warning is logged once per
@@ -1086,6 +1180,13 @@ class ChargeIntent:
                 transaction or withdrawal settled on Tempo before the expiry: a client whose
                 payment settled late can still redeem it instead of paying again. No other
                 credential gets a grace. Equivalent to mppx's ``credentialGraceMs``.
+            prepare_broadcast: Async callback that receives a ``transaction`` credential's
+                exact final bytes (``0x``-prefixed hex: the co-signed envelope when
+                sponsored, the client's signed transaction otherwise) before they are
+                broadcast, for example to persist a broadcast fence. It runs beside the final
+                pre-broadcast simulation and must not broadcast; the broadcast waits for it,
+                and if it raises, the payment fails and nothing is broadcast. Equivalent to
+                mppx's ``prepareBroadcast``.
 
         Raises:
             ValueError: If ``credential_grace`` is not a finite number of seconds
@@ -1131,6 +1232,7 @@ class ChargeIntent:
             None if sponsor_budget is False else sponsor_budget or _sponsor_budget.SponsorBudget()
         )
         self._sponsor_budget_shared = True
+        self._prepare_broadcast = prepare_broadcast
 
     def _credential_grace(self, credential: Credential) -> float:
         """Seconds past its challenge's expiry this intent accepts ``credential``.
@@ -1474,8 +1576,17 @@ class ChargeIntent:
             return replace(Receipt.success(credential.challenge.id), payer=payer)
 
         if isinstance(payload, ZoneCredentialPayload):
-            # As a hash: claim the withdrawal first so concurrent duplicates fail fast.
-            store_key = await self._reserve_zone_withdrawal(payload)
+            from mpp.methods.tempo._zone import REDEMPTION_GRACE
+
+            # As a hash: claim the withdrawal first so concurrent duplicates fail fast. It is
+            # held through the longest grace any server grants (mppx), so an instance with a
+            # longer grace on the same store can't redeem it again.
+            store_key = self._zone_withdrawal_store_key(payload)
+            owner = await self._claim_replay(
+                store_key,
+                _replay_expires_ms(credential.challenge.expires, REDEMPTION_GRACE),
+                replayed="Zone withdrawal has already been used",
+            )
             try:
                 tx_hash = await self._validate_zone(
                     payload,
@@ -1485,13 +1596,17 @@ class ChargeIntent:
                     expires=credential.challenge.expires,
                 )
             except (Exception, asyncio.CancelledError):
-                if store_key is not None and self._store is not None:
-                    await self._store.delete(store_key)
+                await self._release_replay(store_key, owner)
                 raise
             return Receipt.success(tx_hash)
 
         if isinstance(payload, HashCredentialPayload):
-            store_key = await self._reserve_hash(payload.hash)
+            store_key = self._hash_store_key(payload.hash)
+            owner = await self._claim_replay(
+                store_key,
+                self._hash_replay_expires_ms(credential),
+                replayed="Transaction hash already used",
+            )
             try:
                 receipt, sender = await self._validate_hash_and_sender(
                     payload,
@@ -1502,8 +1617,7 @@ class ChargeIntent:
                     expires=credential.challenge.expires,
                 )
             except (Exception, asyncio.CancelledError):
-                if store_key is not None and self._store is not None:
-                    await self._store.delete(store_key)
+                await self._release_replay(store_key, owner)
                 raise
             # Only final hash receipts need this lookup; validation stays receipt-only.
             if sender is None:
@@ -1520,6 +1634,7 @@ class ChargeIntent:
             source=credential.source,
             expires=credential.challenge.expires,
             digest=credential.challenge.digest,
+            replay_expires_ms=self._hash_replay_expires_ms(credential),
         )
         funding_currency = _funding_currency(payload.signature, req)
         if funding_currency is None:
@@ -1565,19 +1680,47 @@ class ChargeIntent:
             return None
         return _calls_funding_currency(calls, request)
 
-    async def _reserve_hash(self, tx_hash: str) -> str | None:
+    async def _claim_replay(self, key: str, expires_ms: float, *, replayed: str) -> str | None:
+        """Claim replay ``key`` until ``expires_ms`` (mppx ``Store.tryClaim``); return the
+        claim's owner, which :meth:`_release_replay` releases it with.
+
+        A value an earlier release stored at ``key`` still counts as claimed.
+
+        Raises:
+            CredentialReplayedError: With ``replayed``, when ``key`` is already claimed.
+        """
         if self._store is None:
             return None
-        store_key = self._hash_store_key(tx_hash)
-        if not await self._store.put_if_absent(store_key, tx_hash):
-            raise CredentialReplayedError("Transaction hash already used")
-        return store_key
+        owner = uuid.uuid4().hex
+        store = _require_atomic(self._store, "tempo.charge")
+        with _payment_stage.run("tryClaim"):
+            claimed = await try_claim(store, key, expires_ms, owner)
+        if not claimed:
+            raise CredentialReplayedError(replayed)
+        return owner
+
+    async def _release_replay(self, key: str, owner: str | None) -> None:
+        """Release a claim :meth:`_claim_replay` made, so a retry can claim ``key`` again."""
+        if owner is not None and self._store is not None:
+            await release_claim(_require_atomic(self._store, "tempo.charge"), key, owner)
+
+    async def _is_claimed(self, key: str) -> bool:
+        """Whether replay ``key`` holds a live claim, read without claiming it (mppx
+        ``isHashUsed``)."""
+        return self._store is not None and _is_claimed(await self._store.get(key))
+
+    def _hash_replay_expires_ms(self, credential: Credential) -> float:
+        """When a transaction's claim lapses: its challenge's expiry, plus the longest grace any
+        server grants when the challenge carries the hash expiry grace marker (mppx), so a server
+        with a longer grace on the same store can't redeem it again."""
+        from mpp._credential_expiry import has_hash_expiry_grace
+        from mpp.methods.tempo._zone import REDEMPTION_GRACE
+
+        grace = REDEMPTION_GRACE if has_hash_expiry_grace(credential.challenge) else 0.0
+        return _replay_expires_ms(credential.challenge.expires, grace)
 
     async def _ensure_hash_unused(self, tx_hash: str) -> None:
-        if (
-            self._store is not None
-            and await self._store.get(self._hash_store_key(tx_hash)) is not None
-        ):
+        if await self._is_claimed(self._hash_store_key(tx_hash)):
             raise CredentialReplayedError("Transaction hash already used")
 
     @staticmethod
@@ -1592,19 +1735,8 @@ class ChargeIntent:
         portal = portal_address(payload.zoneId).lower()
         return f"mpp:charge:zone:{portal}:{payload.senderTag.lower()}"
 
-    async def _reserve_zone_withdrawal(self, payload: ZoneCredentialPayload) -> str | None:
-        if self._store is None:
-            return None
-        store_key = self._zone_withdrawal_store_key(payload)
-        if not await self._store.put_if_absent(store_key, payload.hash.lower()):
-            raise CredentialReplayedError("Zone withdrawal has already been used")
-        return store_key
-
     async def _ensure_zone_withdrawal_unused(self, payload: ZoneCredentialPayload) -> None:
-        if (
-            self._store is not None
-            and await self._store.get(self._zone_withdrawal_store_key(payload)) is not None
-        ):
+        if await self._is_claimed(self._zone_withdrawal_store_key(payload)):
             raise CredentialReplayedError("Zone withdrawal has already been used")
 
     async def _validate_zone(
@@ -1716,11 +1848,12 @@ class ChargeIntent:
             raise PaymentExpiredError(expires)
 
     def _proof_store(self) -> Store | None:
-        """The store proofs are claimed in: only one configured explicitly (as mppx).
+        """The store proofs are claimed in: the configured store or the fallback one (as mppx).
 
-        Without one, a proof stays reusable until its challenge expires.
+        A proof is single use per challenge. Before the first settlement assigns the
+        fallback store there is nothing to check a proof against yet.
         """
-        return None if self._fallback_store_used else self._store
+        return self._store
 
     @staticmethod
     def _proof_store_key(challenge_id: str) -> str:
@@ -1730,7 +1863,7 @@ class ChargeIntent:
 
     async def _ensure_proof_unused(self, challenge_id: str) -> None:
         store = self._proof_store()
-        if store is not None and await store.get(self._proof_store_key(challenge_id)) is not None:
+        if store is not None and _is_claimed(await store.get(self._proof_store_key(challenge_id))):
             raise CredentialReplayedError("Proof credential has already been used")
 
     async def _claim_proof(self, challenge_id: str, expires: str | None) -> None:
@@ -1738,20 +1871,15 @@ class ChargeIntent:
         store = self._proof_store()
         if store is None:
             return
-        key = self._proof_store_key(challenge_id)
-        expires_at = (
-            None if expires is None else datetime.fromisoformat(expires.replace("Z", "+00:00"))
+        if expires is not None and _challenge_expired(expires):
+            raise VerificationError("Request has expired")
+        # Keep the claim past expiry so a verifier whose clock runs behind cannot accept the
+        # proof again after the claim lapses.
+        claimed = await try_claim(
+            _require_atomic(store, "tempo.charge"),
+            self._proof_store_key(challenge_id),
+            _replay_expires_ms(expires, _PROOF_CLAIM_GRACE),
         )
-        if expires_at is not None and isinstance(store, ExpiringStore):
-            if expires_at.timestamp() <= time.time():
-                raise VerificationError("Request has expired")
-            # Keep the claim past expiry so a verifier whose clock runs behind
-            # cannot accept the proof again after the claim lapses.
-            claimed = await store.put_if_absent_until(
-                key, challenge_id, expires_at.timestamp() + _PROOF_CLAIM_GRACE
-            )
-        else:
-            claimed = await store.put_if_absent(key, challenge_id)
         if not claimed:
             raise CredentialReplayedError("Proof credential has already been used")
 
@@ -1764,10 +1892,13 @@ class ChargeIntent:
         access key the source account has authorized, not revoked and not expired
         (bare or wrapped in a Keychain envelope naming the source). The source
         account's own key counts only while it has no config commitment: an account
-        that registered a TIP-1107 config has retired its root key.
+        that registered a TIP-1107 config has retired its root key. A TIP-1165
+        pre-authorized signature may also come from an access key the chain has not
+        registered yet (see :meth:`_verify_pre_authorized`).
         """
         from eth_utils.address import is_address
 
+        from mpp.methods.tempo._pre_authorized import is_pre_authorized
         from mpp.methods.tempo._proof import proof_hash, recover_proof_signer
 
         if credential.source is None:
@@ -1782,8 +1913,14 @@ class ChargeIntent:
             challenge_id=credential.challenge.id,
             realm=credential.challenge.realm,
         )
-        signer = recover_proof_signer(payload.signature, account=source.address, digest=digest)
         payer = source.address.lower()
+        if is_pre_authorized(payload.signature):
+            if not await self._verify_pre_authorized(
+                payload.signature, account=source.address, digest=digest, chain_id=chain_id
+            ):
+                raise VerificationError("Proof signature does not match source.")
+            return payer
+        signer = recover_proof_signer(payload.signature, account=source.address, digest=digest)
         if signer is not None and not signer.keychain and signer.address.lower() == payer:
             if not await self._has_no_config_commitment(source.address, chain_id):
                 raise VerificationError("Proof signature does not match source.")
@@ -1793,6 +1930,122 @@ class ChargeIntent:
         ):
             raise VerificationError("Proof signature does not match source.")
         return payer
+
+    async def _verify_pre_authorized(
+        self, signature: str, *, account: str, digest: bytes, chain_id: int
+    ) -> bool:
+        """Verify a TIP-1165 pre-authorized proof signature, as viem's ``allowAccessKey`` mode.
+
+        An active registered access key verifies through its Keychain signature alone.
+        Otherwise the bundled key authorization must still be able to register the key:
+        the account's active root key signed it for this chain, it is unexpired and
+        registrable, its witness is unburned, and the key was never registered or revoked.
+        A reverted read fails verification; a failed RPC request raises
+        :class:`~mpp.errors.InternalPaymentError`.
+        """
+        from mpp.methods.tempo import _pre_authorized as pre_authorized
+        from mpp.methods.tempo._proof import recover_proof_signer
+
+        auth = pre_authorized.unwrap(signature)
+        if auth is None or auth.user != account.lower():
+            return False
+
+        # Registered path: an active registered access key needs no authorization.
+        signer = recover_proof_signer("0x" + auth.keychain.hex(), account=account, digest=digest)
+        if (
+            signer is not None
+            and signer.keychain
+            and await self._is_active_access_key(account, signer.address, chain_id)
+        ):
+            return True
+
+        if not pre_authorized.is_signed_by_key(auth, account=account, digest=digest):
+            return False
+        if not pre_authorized.is_registrable(auth, account):
+            return False
+        # Root signatures are primitive (``unwrap`` declines others), so SignatureVerifier
+        # checks them; the key must also never have been registered or revoked.
+        await self._assert_rpc_chain_id(chain_id)
+        if auth.chain_id != chain_id:
+            return False
+        key_data = "0x" + GET_KEY_SELECTOR + _strip_0x(account).lower().zfill(64)
+        key_data += _strip_0x(auth.key_id).zfill(64)
+        block, root_valid, root_active, key_id_active, key, burned = await asyncio.gather(
+            self._latest_block_timestamp(),
+            self._read_contract(
+                pre_authorized.SIGNATURE_VERIFIER,
+                pre_authorized.encode_verify(account, auth.sign_payload, auth.root_signature),
+            ),
+            # A configuration commitment retires the account's root key.
+            self._read_contract(
+                ACCOUNT_KEYCHAIN, pre_authorized.encode_is_admin_key(account, account)
+            ),
+            # `authorizeKey` refuses a retired root key as an access key.
+            self._read_contract(
+                ACCOUNT_KEYCHAIN, pre_authorized.encode_is_admin_key(auth.key_id, auth.key_id)
+            ),
+            self._read_contract(ACCOUNT_KEYCHAIN, key_data),
+            self._read_contract(
+                ACCOUNT_KEYCHAIN,
+                pre_authorized.encode_is_witness_burned(account, auth.witness),
+            )
+            if auth.witness is not None
+            else _false_word(),
+        )
+        if auth.expiry is not None and auth.expiry <= block:
+            return False
+        if not (_is_true(root_valid) and _is_true(root_active) and _is_true(key_id_active)):
+            return False
+        if key is None or burned is None or not _is_false(burned):
+            return False
+        try:
+            _, key_id, _, _, revoked = decode(["uint8", "address", "uint64", "bool", "bool"], key)
+        except (DecodingError, ValueError, OverflowError):
+            return False
+        # The access key was never registered and never revoked.
+        return str(key_id).lower() == ZERO_ADDRESS and not revoked
+
+    async def _read_contract(self, to: str, data: str) -> bytes | None:
+        """``eth_call`` at the latest block: the return data, or ``None`` if it reverts.
+
+        A failed request, or a JSON-RPC error other than a revert (such as a rate limit),
+        raises :class:`~mpp.errors.InternalPaymentError`.
+        """
+        try:
+            result = await _rpc_call(
+                self._get_rpc_url(),
+                "eth_call",
+                [{"to": to, "data": data}, "latest"],
+                client=await self._get_client(),
+            )
+        except RpcError as error:
+            detail = error.response.get("error")
+            code = detail.get("code") if is_dict(detail) else None
+            message = detail.get("message") if is_dict(detail) else None
+            if code in _EXECUTION_ERROR_CODES or (
+                isinstance(message, str) and "revert" in message.lower()
+            ):
+                return None
+            raise InternalPaymentError() from error
+        except Exception as error:
+            raise InternalPaymentError() from error
+        try:
+            return bytes.fromhex(_strip_0x(str(result)))
+        except ValueError:
+            return None
+
+    async def _latest_block_timestamp(self) -> int:
+        """The latest block's timestamp; a failed read raises ``InternalPaymentError``."""
+        try:
+            block = await _rpc_call(
+                self._get_rpc_url(),
+                "eth_getBlockByNumber",
+                ["latest", False],
+                client=await self._get_client(),
+            )
+            return int(block["timestamp"], 16)
+        except Exception as error:
+            raise InternalPaymentError() from error
 
     async def _has_no_config_commitment(self, account: str, chain_id: int) -> bool:
         """Whether ``account`` has no TIP-1107 config commitment, so its root key is active.
@@ -2179,6 +2432,7 @@ class ChargeIntent:
         receipt_tx_hash = receipt_data.get("transactionHash")
         if not isinstance(receipt_tx_hash, str) or receipt_tx_hash.lower() != tx_hash.lower():
             raise VerificationError("Receipt transaction hash does not match submitted transaction")
+        _assert_not_reverted(receipt_data, tx_hash)
 
         self._verify_receipt_transfers(
             receipt_data,
@@ -2616,8 +2870,12 @@ class ChargeIntent:
         source: str | None = None,
         expires: str | None = None,
         digest: str | None = None,
+        replay_expires_ms: float | None = None,
     ) -> Receipt:
         """Verify and submit a signed transaction.
+
+        Its replay keys are claimed until ``replay_expires_ms`` (Unix milliseconds; default:
+        the challenge's expiry).
 
         Pre-validates the transaction contains the expected TIP-20 transfer call
         before broadcasting. For sponsored transactions (methodDetails.feePayer
@@ -2654,7 +2912,7 @@ class ChargeIntent:
         sponsored_fee: int | None = None
         sponsor: str | None = None
         reservation: _sponsor_budget.Reservation | None = None
-        budget_store: CompareAndSetStore | None = None
+        budget_store: AtomicStore | None = None
         client_store_key: str | None = None
         recovery_expires_at = (
             datetime.fromisoformat(expires.replace("Z", "+00:00")).timestamp()
@@ -2669,7 +2927,7 @@ class ChargeIntent:
                 from mpp.methods.tempo.fee_payer_envelope import decode_fee_payer_envelope
 
                 try:
-                    fields, _, _, _ = decode_fee_payer_envelope(
+                    fields, _, _, key_authorization = decode_fee_payer_envelope(
                         bytes.fromhex(raw_tx.removeprefix("0x"))
                     )
                 except ValueError as error:
@@ -2681,7 +2939,10 @@ class ChargeIntent:
                     _fee_payer.sponsored_preflight_gas(
                         int.from_bytes(fields[3], "big"),
                         int.from_bytes(fields[2], "big"),
-                        get_policy(int.from_bytes(fields[0], "big")),
+                        get_policy(
+                            int.from_bytes(fields[0], "big"),
+                            has_key_authorization=key_authorization is not None,
+                        ),
                     ),
                     int.from_bytes(fields[2], "big"),
                 )
@@ -2692,7 +2953,7 @@ class ChargeIntent:
                     client_hash = _raw_transaction_hash(raw_tx).lower()
                     broadcast_key = f"mpp:charge-broadcast:{client_hash}"
                     client_store_key = f"mpp:charge-client:{client_hash}"
-                    if await self._store.get(client_store_key) is not None:
+                    if await self._is_claimed(client_store_key):
                         raise CredentialReplayedError("Transaction hash already used")
                     prior_transaction = await self._store.get(broadcast_key)
                 if isinstance(prior_transaction, bytes):
@@ -2729,12 +2990,13 @@ class ChargeIntent:
                     # Apply the floor after reserving the hash so a settled
                     # replay receives the terminal replay error even near expiry.
                     try:
-                        raw_tx, simulate_payload = self._cosign_as_fee_payer(
-                            raw_tx,
-                            fee_token,
-                            request=request,
-                            require_remaining_validity=False,
-                        )
+                        with _payment_stage.run("prepareSponsoredTransaction"):
+                            raw_tx, simulate_payload = self._cosign_as_fee_payer(
+                                raw_tx,
+                                fee_token,
+                                request=request,
+                                require_remaining_validity=False,
+                            )
                     except VerificationError as error:
                         if (
                             self._store is not None
@@ -2756,7 +3018,7 @@ class ChargeIntent:
                     client_hash = _raw_transaction_hash(raw_tx).lower()
                     broadcast_key = f"mpp:charge-broadcast:{client_hash}"
                     client_store_key = f"mpp:charge-client:{client_hash}"
-                    if await self._store.get(client_store_key) is not None:
+                    if await self._is_claimed(client_store_key):
                         raise CredentialReplayedError("Transaction hash already used")
                     prior_hosted = await self._store.get(broadcast_key)
                 if isinstance(prior_hosted, bytes):
@@ -2775,12 +3037,13 @@ class ChargeIntent:
                     raw_tx = prior_hosted
                     reconciling = True
                 else:
-                    (
-                        raw_tx,
-                        simulate_payload,
-                        sponsor,
-                        sponsored_fee,
-                    ) = await self._fill_hosted_fee_payer(client, raw_tx, request)
+                    with _payment_stage.run("fillHostedFeePayerTransaction"):
+                        (
+                            raw_tx,
+                            simulate_payload,
+                            sponsor,
+                            sponsored_fee,
+                        ) = await self._fill_hosted_fee_payer(client, raw_tx, request)
             else:
                 raise InternalPaymentError() from RuntimeError(
                     "No fee payer configured: pass fee_payer to tempo.charge()"
@@ -2798,20 +3061,38 @@ class ChargeIntent:
 
         reserved_tx_hash: str | None = None
         store_keys: list[str] = []
+        # Owns this attempt's replay claims, so a failed attempt releases only its own.
+        replay_owner = uuid.uuid4().hex
+        replay_store: AtomicStore | None = None
         if self._store is not None:
+            replay_store = _require_atomic(self._store, "tempo.charge")
             reserved_tx_hash = _raw_transaction_hash(raw_tx)
             keys = [f"mpp:charge:{reserved_tx_hash.lower()}"]
             if client_store_key is not None:
                 keys.insert(0, client_store_key)
+            claim_until = (
+                _replay_expires_ms(expires) if replay_expires_ms is None else replay_expires_ms
+            )
+            # A co-signed transaction stays includable until its ``valid_before``, which can be
+            # later than the challenge expiry: keep its claims until then.
+            tx_valid_before = _transaction_valid_before(raw_tx)
+            if tx_valid_before is not None:
+                claim_until = max(claim_until, (tx_valid_before + VALID_BEFORE_GRACE) * 1000)
             try:
                 for key in keys:
-                    if not await self._store.put_if_absent(key, reserved_tx_hash):
+                    with _payment_stage.run("tryClaim"):
+                        claimed = await try_claim(replay_store, key, claim_until, replay_owner)
+                    if not claimed:
+                        if expires is not None and claim_until <= time.time() * 1000:
+                            raise PaymentExpiredError(expires)
                         raise CredentialReplayedError("Transaction hash already used")
                     store_keys.append(key)
             except (Exception, asyncio.CancelledError) as error:
                 for key in store_keys:
-                    await self._store.delete(key)
-                if isinstance(error, (CredentialReplayedError, asyncio.CancelledError)):
+                    await release_claim(replay_store, key, replay_owner)
+                if isinstance(
+                    error, (CredentialReplayedError, PaymentExpiredError, asyncio.CancelledError)
+                ):
                     raise
                 raise InternalPaymentError() from error
 
@@ -2826,7 +3107,7 @@ class ChargeIntent:
         # outcome removes it again.
         marker_created = False
         verified = False
-        admission_store: CompareAndSetStore | None = None
+        admission_store: AtomicStore | None = None
         challenge_claim: _sponsored_admission.Claim | None = None
         payer_claim: _sponsored_admission.Claim | None = None
         admitting = False
@@ -2861,9 +3142,9 @@ class ChargeIntent:
                 configured_admission_store = (
                     self._sponsor_budget.store if self._sponsor_budget is not None else None
                 ) or (_sponsor_budget.process_store() if self._fallback_store_used else self._store)
-                if not isinstance(configured_admission_store, CompareAndSetStore):
+                if not isinstance(configured_admission_store, AtomicStore):
                     raise InternalPaymentError() from TypeError(
-                        "Sponsored admission requires compare_and_set"
+                        "Sponsored admission requires an atomic store"
                     )
                 admission_store = configured_admission_store
                 valid_before = _transaction_valid_before(raw_tx)
@@ -2943,8 +3224,10 @@ class ChargeIntent:
                     return prior
                 # Simulate before reserving, like mppx, so a transaction that
                 # reverts (such as one from an unfunded key) never holds sponsor
-                # budget that honest charges wait on.
-                await self._simulate_before_broadcast(client, simulate_payload, rpc_url)
+                # budget that honest charges wait on. The final bytes are prepared
+                # beside the final simulation; nothing is broadcast before both pass.
+                with _payment_stage.run("preflightSponsorship"):
+                    await self._simulate_and_prepare(client, simulate_payload, rpc_url, raw_tx)
                 prior = await self._check_sponsored_validity(
                     client, raw_tx, broadcast_key, request, challenge_id, realm
                 )
@@ -2957,7 +3240,8 @@ class ChargeIntent:
                 # Chain state can change while waiting for budget: re-simulate so
                 # the sponsor doesn't pay gas for a transaction that now reverts.
                 if reservation is not None and reservation.waited:
-                    await self._simulate_before_broadcast(client, simulate_payload, rpc_url)
+                    with _payment_stage.run("preflightSponsorship"):
+                        await self._simulate_before_broadcast(client, simulate_payload, rpc_url)
                 # The store reservation and budget wait can take a while:
                 # recheck the sponsored window right before submission.
                 prior = await self._check_sponsored_validity(
@@ -2966,6 +3250,33 @@ class ChargeIntent:
                 if prior is not None:
                     verified = True
                     return prior
+            elif self._prepare_broadcast is not None:
+                # Nothing is simulated before this broadcast, so the bytes are prepared alone.
+                try:
+                    await self._prepare_broadcast(raw_tx)
+                except Exception as error:
+                    if reconciling:
+                        # The earlier submission may still land: never invite a new payment.
+                        raise InternalPaymentError() from error
+                    raise
+                if reconciling:
+                    # Preparing can take a while: reconcile again so the stored envelope is
+                    # resent only while it still clears the validity floor.
+                    prior = await self._check_sponsored_validity(
+                        client,
+                        raw_tx,
+                        broadcast_key,
+                        request,
+                        challenge_id,
+                        realm,
+                        reconcile=True,
+                        legacy_record=legacy_record,
+                        bound_memo_required=bound_memo_required,
+                    )
+                    if prior is not None:
+                        verified = True
+                        await self._clear_broadcast_marker(broadcast_key)
+                        return prior
 
             # The send and any receipt recovery share one confirmation deadline.
             # The send may use at most two thirds of it, leaving the rest for
@@ -2977,7 +3288,14 @@ class ChargeIntent:
                 # Persist the marker before sending, and fail closed: a submission
                 # whose outcome could be lost must not be broadcast at all.
                 try:
-                    if recovery_expires_at is not None and isinstance(self._store, ExpiringStore):
+                    marker = raw_tx
+                    marker_created = await _require_atomic(self._store, "tempo.charge").update(
+                        broadcast_key,
+                        lambda current: (
+                            Change.noop(False) if current is not None else Change.set(marker, True)
+                        ),
+                    )
+                    if marker_created and recovery_expires_at is not None:
                         valid_before = _transaction_valid_before(raw_tx)
                         marker_expires_at = max(
                             recovery_expires_at,
@@ -2985,11 +3303,11 @@ class ChargeIntent:
                             if valid_before is not None
                             else recovery_expires_at,
                         )
-                        marker_created = await self._store.put_if_absent_until(
-                            broadcast_key, raw_tx, marker_expires_at
-                        )
-                    else:
-                        marker_created = await self._store.put_if_absent(broadcast_key, raw_tx)
+                        # An update can't set an expiry, so give the marker its own now: no
+                        # other submission writes it while this one owns it.
+                        ttl_ms = (marker_expires_at - time.time()) * 1000
+                        if ttl_ms > 0:
+                            await self._store.put(broadcast_key, marker, ttl_ms=ttl_ms)
                 except Exception as err:
                     raise InternalPaymentError() from err
                 if not marker_created:
@@ -3015,27 +3333,29 @@ class ChargeIntent:
             broadcast_attempted = True
             outcome_unknown = True
             try:
-                response = await asyncio.wait_for(
-                    _post(
-                        rpc_url,
-                        {
-                            "jsonrpc": "2.0",
-                            "method": "eth_sendRawTransactionSync",
-                            "params": [raw_tx, send_timeout_ms],
-                            "id": 1,
-                        },
-                        client,
-                    ),
-                    send_timeout,
-                )
-                _raise_for_status(response)
-                result = response.json()
+                with _payment_stage.run("sendRawTransaction"):
+                    response = await asyncio.wait_for(
+                        _post(
+                            rpc_url,
+                            {
+                                "jsonrpc": "2.0",
+                                "method": "eth_sendRawTransactionSync",
+                                "params": [raw_tx, send_timeout_ms],
+                                "id": 1,
+                            },
+                            client,
+                        ),
+                        send_timeout,
+                    )
+                    _raise_for_status(response)
+                    result = response.json()
             except Exception as error:
                 send_error = error
                 if isinstance(error, TimeoutError):
                     # The local deadline cut the send off before it settled.
-                    send_error = TimeoutError(
-                        f"Transaction submission timed out after {send_timeout:g}s"
+                    send_error = _payment_stage.tag(
+                        TimeoutError(f"Transaction submission timed out after {send_timeout:g}s"),
+                        "sendRawTransaction",
                     )
                 if not _is_ambiguous_broadcast_error(send_error, resubmitted=reconciling):
                     outcome_unknown = False
@@ -3056,8 +3376,9 @@ class ChargeIntent:
                 return receipt
 
             if "error" in result:
-                rpc_error = VerificationError(
-                    f"Transaction submission failed: {_rpc_error_msg(result)}"
+                rpc_error = _payment_stage.tag(
+                    VerificationError(f"Transaction submission failed: {_rpc_error_msg(result)}"),
+                    "sendRawTransaction",
                 )
                 if not _is_ambiguous_broadcast_error(result, resubmitted=reconciling):
                     outcome_unknown = False
@@ -3098,6 +3419,7 @@ class ChargeIntent:
             outcome_unknown = False
             if not is_dict(receipt_data):
                 raise VerificationError("Invalid transaction receipt")
+            _assert_not_reverted(receipt_data, reserved_tx_hash or _raw_transaction_hash(raw_tx))
 
             self._verify_receipt_transfers(
                 receipt_data,
@@ -3126,7 +3448,9 @@ class ChargeIntent:
                 outcome_unknown = reconciling = False
                 # A reverted or excluded transaction moved no funds: release the
                 # challenge so the retry its 402 invites can bind a new transaction.
-                challenge_excluded = not broadcast_attempted
+                # A confirmed revert of this attempt's own broadcast is reported as a
+                # verification failure, so it releases the challenge too.
+                challenge_excluded = not broadcast_attempted or _is_reverted_broadcast(err)
             # Remove admission ownership before reopening transaction replay claims.
             # A same-envelope retry must not adopt a binding we later delete.
             await cleanup_admission()
@@ -3135,8 +3459,9 @@ class ChargeIntent:
             if not verified and self._store is not None:
                 if marker_created and not outcome_unknown:
                     await self._clear_broadcast_marker(broadcast_key)
-                for key in store_keys:
-                    await self._store.delete(key)
+                if replay_store is not None:
+                    for key in store_keys:
+                        await release_claim(replay_store, key, replay_owner)
             # Expiry may have removed an earlier attempt's recovery record
             # while this request was signing or simulating. Absence no longer
             # proves that asking for a new payment is safe.
@@ -3145,14 +3470,18 @@ class ChargeIntent:
                 and recovery_expires_at is not None
                 and recovery_expires_at <= time.time()
                 and isinstance(err, VerificationError)
+                and not _is_reverted_broadcast(err)
             ):
                 raise InternalPaymentError() from err
             # Once broadcast, the transaction may have landed: never report a
             # retryable verification failure that would invite a second payment.
+            # A reverted receipt for the signed hash is final: that transaction can never
+            # settle, so it is reported as such (mppx).
             if (
                 broadcast_attempted
                 and isinstance(err, Exception)
                 and not isinstance(err, (CredentialReplayedError, InternalPaymentError))
+                and not _is_reverted_broadcast(err)
             ):
                 raise InternalPaymentError() from err
             if (
@@ -3176,19 +3505,19 @@ class ChargeIntent:
                     # The reservation expires on its own; the settlement outcome wins.
                     logger.exception("Sponsor budget cleanup failed")
 
-    def _sponsor_budget_store(self) -> CompareAndSetStore | None:
+    def _sponsor_budget_store(self) -> AtomicStore | None:
         """Return the store holding the fee payer's in-flight budget, if enforced."""
         budget = self._sponsor_budget
         if budget is None or (self.fee_payer is None and self.remote_fee_payer is None):
             return None
         if budget.store is not None:
             return budget.store
-        if self._sponsor_budget_shared and isinstance(self._store, CompareAndSetStore):
+        if self._sponsor_budget_shared and isinstance(self._store, AtomicStore):
             return self._store
         if self._sponsor_budget_shared:
             self._sponsor_budget_shared = False
             logger.warning(
-                "tempo.charge's store has no compare_and_set, so the sponsor budget is "
+                "tempo.charge's store has no update, so the sponsor budget is "
                 "scoped to this process. Pass SponsorBudget(store=...) with a shared store."
             )
         return _sponsor_budget.process_store()
@@ -3201,7 +3530,7 @@ class ChargeIntent:
         request: ChargeRequest,
         challenge_expires_at: float | None,
         sponsor: str | None,
-    ) -> tuple[CompareAndSetStore | None, _sponsor_budget.Reservation | None]:
+    ) -> tuple[AtomicStore | None, _sponsor_budget.Reservation | None]:
         """Reserve a sponsored transaction's fee against ``sponsor`` before it is broadcast.
 
         A hosted fee payer's budget is keyed by the sponsor address recovered
@@ -3257,7 +3586,7 @@ class ChargeIntent:
                     raise
                 self._sponsor_budget_shared = False
                 logger.warning(
-                    "tempo.charge's store cannot compare_and_set, so the sponsor budget "
+                    "tempo.charge's store has no update, so the sponsor budget "
                     "is scoped to this process. Pass SponsorBudget(store=...) with a "
                     "shared store that supports it."
                 )
@@ -3329,6 +3658,7 @@ class ChargeIntent:
         receipt_tx_hash = receipt_data.get("transactionHash")
         if not isinstance(receipt_tx_hash, str) or receipt_tx_hash.lower() != tx_hash.lower():
             raise VerificationError("Receipt transaction hash does not match submitted transaction")
+        _assert_not_reverted(receipt_data, tx_hash)
         self._verify_receipt_transfers(
             receipt_data,
             request,
@@ -3457,7 +3787,9 @@ class ChargeIntent:
         if fee_payer is None:
             raise InternalPaymentError() from RuntimeError("No fee payer to simulate")
 
-        policy = get_policy(tx.chain_id)
+        policy = get_policy(
+            tx.chain_id, has_key_authorization=getattr(tx, "key_authorization", None) is not None
+        )
 
         def sponsored() -> dict[str, Any]:
             request = _fee_payer.local_sponsored_simulation_request(tx, sender, fee_payer, policy)
@@ -3499,12 +3831,16 @@ class ChargeIntent:
         sender = _transaction_sender(raw_tx)
         if sender is None:
             raise VerificationError("Invalid sender signature")
-        _fee_payer.assert_envelope_policy(decoded, policy=get_policy)
+        with _payment_stage.run("assertTransactionPolicy"):
+            _fee_payer.assert_envelope_policy(
+                decoded, policy=get_policy, has_key_authorization=key_authorization is not None
+            )
 
         rpc_url = self._get_rpc_url()
         transaction = _fee_payer.envelope_transaction(decoded, key_authorization=key_authorization)
         sender_request = self._sender_simulation_request(transaction, sender)
-        await self._simulate_before_broadcast(client, [sender_request], rpc_url)
+        with _payment_stage.run("preflightSponsorship"):
+            await self._simulate_before_broadcast(client, [sender_request], rpc_url)
 
         try:
             headers = await remote.resolve_headers()
@@ -3556,6 +3892,44 @@ class ChargeIntent:
         )
         max_fee = sponsored.gas_limit * sponsored.max_fee_per_gas
         return cosigned, [sender_request, simulation], sponsor, max_fee
+
+    async def _simulate_and_prepare(
+        self,
+        client: Any,
+        simulate_payload: list[_SimulationRequest],
+        rpc_url: str,
+        raw_tx: str,
+    ) -> None:
+        """Run the pre-broadcast simulations, preparing ``raw_tx`` beside the final one.
+
+        ``prepare_broadcast`` starts once every earlier simulation passed. Both must
+        succeed; when the final simulation fails, preparation settles before its error
+        is raised, so a caller cleaning up on failure never races it (mppx).
+        """
+        prepare = self._prepare_broadcast
+        if prepare is None or not simulate_payload:
+            await self._simulate_before_broadcast(client, simulate_payload, rpc_url)
+            return
+        await self._simulate_before_broadcast(client, simulate_payload[:-1], rpc_url)
+        preparing = asyncio.ensure_future(prepare(raw_tx))
+        try:
+            await self._simulate_before_broadcast(client, simulate_payload[-1:], rpc_url)
+        except asyncio.CancelledError:
+            # A cancelled request stops preparing too, and still waits for it to settle
+            # before its claims are released.
+            await _cancel_and_join(preparing)
+            raise
+        except BaseException:
+            try:
+                await asyncio.wait({preparing})
+            except asyncio.CancelledError:
+                await _cancel_and_join(preparing)
+                raise
+            if not preparing.cancelled():
+                preparing.exception()
+            raise
+        # Awaiting the task directly cancels it when this request is cancelled.
+        await preparing
 
     async def _simulate_before_broadcast(
         self, client: Any, simulate_payload: list[_SimulationRequest], rpc_url: str

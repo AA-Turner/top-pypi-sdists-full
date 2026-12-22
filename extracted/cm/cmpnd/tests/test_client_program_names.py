@@ -890,6 +890,7 @@ def test_help_shows_each_program_classs_arguments_and_name():
         ("name", "POSITIONAL_OR_KEYWORD", empty),
         ("module", "KEYWORD_ONLY", empty),
         ("routes", "KEYWORD_ONLY", ()),
+        ("tools", "KEYWORD_ONLY", ()),
         ("lm", "KEYWORD_ONLY", empty),
     ]
     assert described(CapitalProgram) == [("prefix", "POSITIONAL_OR_KEYWORD", "Q: "), ("lm", "KEYWORD_ONLY", empty)]

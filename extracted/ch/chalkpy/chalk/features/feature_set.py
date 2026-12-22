@@ -22,6 +22,7 @@ from typing import (
 )
 
 from chalk.features.feature_wrapper import FeatureWrapper, unwrap_feature
+from chalk.stores.bloom_filter_config import BloomFilterConfig
 from chalk.utils import notebook
 from chalk.utils.collections import ensure_tuple, get_unique_item
 
@@ -165,6 +166,7 @@ class FeaturesImpl(metaclass=FeaturesMeta):
     __chalk_group_by_materialized_windows__: ClassVar[List[Feature]]
     __chalk_expression_windows__: ClassVar[List[Feature]]
     __chalk_notebook_feature_expressions__: ClassVar[Dict[str, NamedUnderscoreExpr]]
+    __chalk_bloom_filter_configs__: ClassVar[List[BloomFilterConfig]]
 
     __is_exploded__: ClassVar[bool] = False
     __is_features__: ClassVar[bool] = True

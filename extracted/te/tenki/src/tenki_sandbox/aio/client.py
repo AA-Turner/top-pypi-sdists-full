@@ -9,7 +9,7 @@ from .._compatibility import cleanup_unacknowledged_session_async
 
 from .._compatibility import cleanup_unsupported_public_egress_async
 
-from .._convert import ci_runner_sizes, identity, sandbox_info, session_cost, session_costs, session_metrics, workspace_usage_limit, public_egress_acknowledged
+from .._convert import base_image_defaults, ci_runner_sizes, identity, sandbox_info, session_cost, session_costs, session_metrics, workspace_usage_limit, public_egress_acknowledged
 from .._pagination import advance_page_token
 from .._pb import pb
 from .._time import duration
@@ -46,6 +46,7 @@ from ..injection_credentials import (
     safe_injection_error,
 )
 from ..models import (
+    BaseImageDefaults,
     PublicEgressSpec,
     CIRunnerSizes,
     EgressHttpRule,
@@ -166,6 +167,7 @@ class AsyncClient:
         image: str | Image | None = None,
         container_image: str | CreateContainerImage | None = None,
         from_template_spec: str | Template | None = None,
+        from_base_image: str | None = None,
         setup_env: dict[str, str] | None = None,
         setup_secrets: dict[str, str] | None = None,
         direct_runtime: TemplateSpec | None = None,
@@ -250,6 +252,7 @@ class AsyncClient:
             image=image,
             container_image=container_image,
             from_template_spec=from_template_spec,
+            from_base_image=from_base_image,
             setup_env=setup_env,
             setup_secrets=setup_secrets,
             direct_runtime=direct_runtime,
@@ -303,6 +306,7 @@ class AsyncClient:
         image: str | Image | None = None,
         container_image: str | CreateContainerImage | None = None,
         from_template_spec: str | Template | None = None,
+        from_base_image: str | None = None,
         setup_env: dict[str, str] | None = None,
         setup_secrets: dict[str, str] | None = None,
         direct_runtime: TemplateSpec | None = None,
@@ -354,6 +358,7 @@ class AsyncClient:
             image=image,
             container_image=container_image,
             from_template_spec=from_template_spec,
+            from_base_image=from_base_image,
             setup_env=setup_env,
             setup_secrets=setup_secrets,
             direct_runtime=direct_runtime,
@@ -406,6 +411,7 @@ class AsyncClient:
         image: str | Image | None = None,
         container_image: str | CreateContainerImage | None = None,
         from_template_spec: str | Template | None = None,
+        from_base_image: str | None = None,
         setup_env: dict[str, str] | None = None,
         setup_secrets: dict[str, str] | None = None,
         direct_runtime: TemplateSpec | None = None,
@@ -452,6 +458,7 @@ class AsyncClient:
             image=image,
             container_image=container_image,
             from_template_spec=from_template_spec,
+            from_base_image=from_base_image,
             setup_env=setup_env,
             setup_secrets=setup_secrets,
             direct_runtime=direct_runtime,
@@ -677,6 +684,14 @@ class AsyncClient:
         """Luxor CI runner sizes for the API key's workspace, within its job-size limits."""
         try:
             return ci_runner_sizes(await self._rpc.list_ci_runner_sizes(pb.ListCIRunnerSizesRequest()))
+        except Exception as err:
+            raise map_rpc_error(err) from err
+
+    async def get_base_image_defaults(self, *, workspace_id: str = "") -> BaseImageDefaults:
+        """The workspace's default base; an empty ``workspace_id`` uses the API key's workspace."""
+        req = pb.GetBaseImageDefaultsRequest(workspace_id=workspace_id.strip())
+        try:
+            return base_image_defaults(await self._rpc.get_base_image_defaults(req))
         except Exception as err:
             raise map_rpc_error(err) from err
 

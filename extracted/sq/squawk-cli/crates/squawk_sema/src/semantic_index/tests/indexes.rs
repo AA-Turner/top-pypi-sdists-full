@@ -7,7 +7,7 @@ fn create_index_unknown_table() {
     assert_snapshot!(check("
 create index idx on t(x);
 "), @"
-    error: relation `t` does not exist
+    error: cannot find relation `t`
       ╭▸ 
     2 │ create index idx on t(x);
       ╰╴                    ━
@@ -20,7 +20,7 @@ fn create_index_unknown_column() {
 create table t(a int);
 create index idx on t(a, b) include (c) where d > 0;
 "), @"
-    error: column `b` does not exist
+    error: cannot find column `b`
       ╭▸ 
     3 │ create index idx on t(a, b) include (c) where d > 0;
       │                          ━
@@ -30,7 +30,7 @@ create index idx on t(a, b) include (c) where d > 0;
     3 - create index idx on t(a, b) include (c) where d > 0;
     3 + create index idx on t(a, a) include (c) where d > 0;
       ╰╴
-    error: column `c` does not exist
+    error: cannot find column `c`
       ╭▸ 
     3 │ create index idx on t(a, b) include (c) where d > 0;
       │                                      ━
@@ -40,7 +40,7 @@ create index idx on t(a, b) include (c) where d > 0;
     3 - create index idx on t(a, b) include (c) where d > 0;
     3 + create index idx on t(a, b) include (a) where d > 0;
       ╰╴
-    error: column `d` does not exist
+    error: cannot find column `d`
       ╭▸ 
     3 │ create index idx on t(a, b) include (c) where d > 0;
       │                                               ━
@@ -59,7 +59,7 @@ fn drop_index_unknown() {
 drop index idx;
 drop index if exists idx2;
 "), @"
-    error: index `idx` does not exist
+    error: cannot find index `idx`
       ╭▸ 
     2 │ drop index idx;
       ╰╴           ━━━
@@ -74,7 +74,7 @@ create index idx on t(a);
 drop index idx;
 drop index idx;
 "), @"
-    error: index `idx` does not exist
+    error: cannot find index `idx`
       ╭▸ 
     5 │ drop index idx;
       ╰╴           ━━━
@@ -100,7 +100,7 @@ create index i on t (a);
 rollback;
 drop index i;
 "), @"
-    error: index `i` does not exist
+    error: cannot find index `i`
       ╭▸ 
     6 │ drop index i;
       ╰╴           ━
@@ -136,11 +136,11 @@ create table t (b text);
 create index on t (b collate missing1);
 insert into t values ('x') on conflict (b collate missing2) do nothing;
 "), @"
-    error: collation `missing1` does not exist
+    error: cannot find collation `missing1`
       ╭▸ 
     3 │ create index on t (b collate missing1);
       ╰╴                             ━━━━━━━━
-    error: collation `missing2` does not exist
+    error: cannot find collation `missing2`
       ╭▸ 
     4 │ insert into t values ('x') on conflict (b collate missing2) do nothing;
       ╰╴                                                  ━━━━━━━━
@@ -158,7 +158,7 @@ repack t using index i;
 repack t using index nope;
 repack v;
 "), @"
-    error: index `nope` does not exist
+    error: cannot find index `nope`
       ╭▸ 
     7 │ repack t using index nope;
       ╰╴                     ━━━━
@@ -187,7 +187,7 @@ rollback;
 drop index i3;
 drop index i2;
 "), @"
-    error: index `i` does not exist
+    error: cannot find index `i`
       ╭▸ 
     6 │ drop index i;
       ╰╴           ━
@@ -199,11 +199,11 @@ drop index i2;
       ╭▸ 
     8 │ alter index i2 rename to t;
       ╰╴                         ━
-    error: index `nope` does not exist
+    error: cannot find index `nope`
       ╭▸ 
     9 │ alter index nope rename to x;
       ╰╴            ━━━━
-    error: index `i3` does not exist
+    error: cannot find index `i3`
        ╭▸ 
     14 │ drop index i3;
        ╰╴           ━━
@@ -218,7 +218,7 @@ reindex schema s;
 reindex schema concurrently s;
 reindex (verbose) schema nope;
 "), @"
-    error: schema `nope` does not exist
+    error: cannot find schema `nope`
       ╭▸ 
     5 │ reindex (verbose) schema nope;
       ╰╴                         ━━━━
@@ -247,7 +247,7 @@ drop index im;
       ╭▸ 
     7 │ create index is_ on s (last_value);
       ╰╴                    ━
-    error: index `iv` does not exist
+    error: cannot find index `iv`
        ╭▸ 
     10 │ drop index iv;
        ╰╴           ━━
@@ -268,7 +268,7 @@ drop index ti_lower_b_idx;
 create index on ti (a);
 create index ti_a_idx on ti (b);
 "), @"
-    error: index `ti_expr_b_idx` does not exist
+    error: cannot find index `ti_expr_b_idx`
       ╭▸ 
     8 │ drop index ti_expr_b_idx;
       ╰╴           ━━━━━━━━━━━━━
@@ -366,27 +366,27 @@ alter table r rename column b to x;
 alter table r drop column x;
 drop index r_expr;
 "), @"
-    error: index `t_inc` does not exist
+    error: cannot find index `t_inc`
        ╭▸ 
     12 │ drop index t_inc;
        ╰╴           ━━━━━
-    error: index `t_expr` does not exist
+    error: cannot find index `t_expr`
        ╭▸ 
     13 │ drop index t_expr;
        ╰╴           ━━━━━━
-    error: index `t_pred` does not exist
+    error: cannot find index `t_pred`
        ╭▸ 
     14 │ drop index t_pred;
        ╰╴           ━━━━━━
-    error: constraint `u_a_key` does not exist
+    error: cannot find constraint `u_a_key`
        ╭▸ 
     22 │ alter table u drop constraint u_a_key;
        ╰╴                              ━━━━━━━
-    error: constraint `e_expr_excl` does not exist
+    error: cannot find constraint `e_expr_excl`
        ╭▸ 
     30 │ alter table e drop constraint e_expr_excl;
        ╰╴                              ━━━━━━━━━━━
-    error: index `r_expr` does not exist
+    error: cannot find index `r_expr`
        ╭▸ 
     39 │ drop index r_expr;
        ╰╴           ━━━━━━
@@ -440,84 +440,153 @@ create table e2 (p point, exclude using gist (p with ~=));
 create table e3 (j json, exclude (j with =));
 alter table t add exclude using gist (j with =);
 "), @"
-    error: data type `json` has no default operator class for access method `btree`
+    error: type `json` has no default operator class for access method `btree`
        ╭▸ 
     22 │ create table k1 (j json primary key);
        │                         ━━━━━━━━━━━
        │
-       ╰ hint: specify an operator class for the index or define a default operator class for the data type
-    error: data type `xml` has no default operator class for access method `btree`
+       ╰ help: specify an operator class
+    error: type `xml` has no default operator class for access method `btree`
        ╭▸ 
     23 │ create table k2 (x xml unique);
        │                        ━━━━━━
        │
-       ╰ hint: specify an operator class for the index or define a default operator class for the data type
-    error: data type `dj` has no default operator class for access method `btree`
+       ╰ help: specify an operator class
+    error: type `dj` has no default operator class for access method `btree`
        ╭▸ 
     24 │ create table k3 (d dj primary key);
        │                       ━━━━━━━━━━━
        │
-       ╰ hint: specify an operator class for the index or define a default operator class for the data type
-    error: data type `point` has no default operator class for access method `btree`
+       ╰ help: specify an operator class
+    error: type `point` has no default operator class for access method `btree`
        ╭▸ 
     30 │ create index on t (p);
        │                    ━
        │
-       ╰ hint: specify an operator class for the index or define a default operator class for the data type
-    error: data type `text` has no default operator class for access method `gin`
+       ╰ help: specify an operator class
+    error: type `text` has no default operator class for access method `gin`
        ╭▸ 
     31 │ create index on t using gin (s);
        │                              ━
        │
-       ╰ hint: specify an operator class for the index or define a default operator class for the data type
-    error: data type `json` has no default operator class for access method `btree`
+       ╰ help: specify an operator class
+    error: type `json` has no default operator class for access method `btree`
        ╭▸ 
     34 │ create index on t ((j -> 'a'));
        │                    ━━━━━━━━━━
        │
-       ╰ hint: specify an operator class for the index or define a default operator class for the data type
-    error: data type `json` has no default operator class for access method `hash`
+       ╰ help: specify an operator class
+    error: type `json` has no default operator class for access method `hash`
        ╭▸ 
     35 │ create index on t using hash (j);
        │                               ━
        │
-       ╰ hint: specify an operator class for the index or define a default operator class for the data type
-    error: data type `xml` has no default operator class for access method `btree`
+       ╰ help: specify an operator class
+    error: type `xml` has no default operator class for access method `btree`
        ╭▸ 
     38 │ alter table t add primary key (x);
        │                   ━━━━━━━━━━━━━━━
        │
-       ╰ hint: specify an operator class for the index or define a default operator class for the data type
-    error: data type `json` has no default operator class for access method `gist`
+       ╰ help: specify an operator class
+    error: type `json` has no default operator class for access method `gist`
        ╭▸ 
     41 │ create table e1 (j json, exclude using gist (j with =));
        │                                              ━
        │
-       ╰ hint: specify an operator class for the index or define a default operator class for the data type
-    error: operator `=` does not exist
+       ╰ help: specify an operator class
+    error: cannot find operator `=`
        ╭▸ 
     41 │ create table e1 (j json, exclude using gist (j with =));
        ╰╴                                                    ━
-    error: data type `json` has no default operator class for access method `btree`
+    error: type `json` has no default operator class for access method `btree`
        ╭▸ 
     43 │ create table e3 (j json, exclude (j with =));
        │                                   ━
        │
-       ╰ hint: specify an operator class for the index or define a default operator class for the data type
-    error: operator `=` does not exist
+       ╰ help: specify an operator class
+    error: cannot find operator `=`
        ╭▸ 
     43 │ create table e3 (j json, exclude (j with =));
        ╰╴                                         ━
-    error: data type `json` has no default operator class for access method `gist`
+    error: type `json` has no default operator class for access method `gist`
        ╭▸ 
     44 │ alter table t add exclude using gist (j with =);
        │                                       ━
        │
-       ╰ hint: specify an operator class for the index or define a default operator class for the data type
-    error: operator `=` does not exist
+       ╰ help: specify an operator class
+    error: cannot find operator `=`
        ╭▸ 
     44 │ alter table t add exclude using gist (j with =);
        ╰╴                                             ━
+    ");
+}
+
+#[test]
+fn tied_default_operator_classes() {
+    assert_snapshot!(check("
+create access method myam type index handler bthandler;
+create operator class c1 default for type regclass using myam as
+  operator 1 = (oid, oid),
+  function 1 btoidcmp(oid, oid);
+create operator class c2 default for type regproc using myam as
+  operator 1 = (oid, oid),
+  function 1 btoidcmp(oid, oid);
+create table t (a int4);
+
+create index on t using myam (a);
+"), @"
+    error: type `int4` has no default operator class for access method `myam`
+       ╭▸ 
+    11 │ create index on t using myam (a);
+       │                               ━
+       │
+       ╰ help: specify an operator class
+    ");
+}
+
+#[test]
+fn alter_index_column_statistics() {
+    assert_snapshot!(check("
+create table t (a int, b int);
+create index i on t (a, b);
+create index j on t ((a + 1));
+alter table t add primary key (a);
+
+alter index i alter column 2 set statistics 100;
+alter index t_pkey alter column 1 set statistics 100;
+alter index j alter column 1 set statistics 100;
+
+create index k on t (a, (b + 1));
+alter index k alter column 1 set statistics 100;
+alter index k alter column 2 set statistics 100;
+
+alter table t rename column a to c;
+alter index k alter column 1 set statistics 100;
+"), @"
+    error: cannot alter statistics on non-expression column `b` of index `i`
+      ╭▸ 
+    7 │ alter index i alter column 2 set statistics 100;
+      │                            ━
+      │
+      ╰ help: alter statistics on the table column instead
+    error: cannot alter statistics on non-expression column `a` of index `t_pkey`
+      ╭▸ 
+    8 │ alter index t_pkey alter column 1 set statistics 100;
+      │                                 ━
+      │
+      ╰ help: alter statistics on the table column instead
+    error: cannot alter statistics on non-expression column `a` of index `k`
+       ╭▸ 
+    12 │ alter index k alter column 1 set statistics 100;
+       │                            ━
+       │
+       ╰ help: alter statistics on the table column instead
+    error: cannot alter statistics on non-expression column `c` of index `k`
+       ╭▸ 
+    16 │ alter index k alter column 1 set statistics 100;
+       │                            ━
+       │
+       ╰ help: alter statistics on the table column instead
     ");
 }
 
@@ -531,7 +600,7 @@ alter index j rename to k;
 drop index k;
 drop index i;
 "), @"
-    error: index `i` does not exist
+    error: cannot find index `i`
       ╭▸ 
     7 │ drop index i;
       ╰╴           ━
@@ -593,7 +662,7 @@ create view v as
 alter table v replica identity full;
 alter table v set tablespace pg_default;
 "), @"
-    error: role `nope` does not exist
+    error: cannot find role `nope`
        ╭▸ 
     15 │ alter table j owner to nope;
        ╰╴                       ━━━━
@@ -605,5 +674,75 @@ alter table v set tablespace pg_default;
        ╭▸ 
     20 │ alter table v set tablespace pg_default;
        ╰╴            ━
+    ");
+}
+
+#[test]
+fn drop_index_required_by() {
+    assert_snapshot!(check(r#"
+create table t (
+  a int primary key,
+  b int unique,
+  c int,
+  constraint ex exclude (c with =)
+);
+create table p (a int) partition by list (a);
+create table p1
+  partition of p
+  for values in (1);
+create index p_a_idx on p (a);
+create index plain on t (c);
+
+drop index t_pkey;
+drop index t_b_key;
+drop index ex;
+drop index if exists t_pkey cascade;
+drop index p1_a_idx;
+drop index plain, t_pkey;
+drop index p_a_idx;
+
+alter table t drop constraint t_pkey;
+drop index t_pkey;
+"#), @"
+    error: cannot drop index `t_pkey` because constraint `t_pkey` on table `t` requires it
+       ╭▸ 
+    15 │ drop index t_pkey;
+       │            ━━━━━━
+       │
+       ╰ help: drop the constraint instead
+    error: cannot drop index `t_b_key` because constraint `t_b_key` on table `t` requires it
+       ╭▸ 
+    16 │ drop index t_b_key;
+       │            ━━━━━━━
+       │
+       ╰ help: drop the constraint instead
+    error: cannot drop index `ex` because constraint `ex` on table `t` requires it
+       ╭▸ 
+    17 │ drop index ex;
+       │            ━━
+       │
+       ╰ help: drop the constraint instead
+    error: cannot drop index `t_pkey` because constraint `t_pkey` on table `t` requires it
+       ╭▸ 
+    18 │ drop index if exists t_pkey cascade;
+       │                      ━━━━━━
+       │
+       ╰ help: drop the constraint instead
+    error: cannot drop index `p1_a_idx` because partitioned index `p_a_idx` requires it
+       ╭▸ 
+    19 │ drop index p1_a_idx;
+       │            ━━━━━━━━
+       │
+       ╰ help: drop the partitioned index instead
+    error: cannot drop index `t_pkey` because constraint `t_pkey` on table `t` requires it
+       ╭▸ 
+    20 │ drop index plain, t_pkey;
+       │                   ━━━━━━
+       │
+       ╰ help: drop the constraint instead
+    error: cannot find index `t_pkey`
+       ╭▸ 
+    24 │ drop index t_pkey;
+       ╰╴           ━━━━━━
     ");
 }

@@ -1,22 +1,13 @@
 import asyncio
 import logging
 import re
-import time
 from typing import Optional, Any, Dict, List
 import httpx
 
+from guardianhub.clients.log_reader import get_log_reader, recent_errors
 from guardianhub.config.settings import settings
 from guardianhub import get_logger
 logger = get_logger(__name__)
-
-
-# LogQL line filter: drops lines that only quote an error. INFO/DEBUG lines (guardianhub "[ts] INFO:", uvicorn
-# "INFO:", logfmt "level=info") and the continuation lines of multi-line INFO messages (markdown tables and bullets,
-# step-summary boxes, callback payloads). Agents log incident text, LLM debriefs and Loki logs its own queries; read
-# as errors they raised incidents about themselves (aiops: 51 missions on an "ASGI exception" that was its own
-# narration). ERROR/FATAL/WARNING lines, tracebacks and bare "XError: ..." lines still match.
-QUOTED_LINE_FILTER = (r'!~ `^(\[[^\]]*\] )?(INFO|DEBUG)\b|level=(info|debug)\b'
-                      r'|^\s*([|•>#*┏┃┗╔║╚]|- |Callback payload|PROPOSED PLAN)`')
 
 
 class SovereignTelemetryProbe:
@@ -36,6 +27,7 @@ class SovereignTelemetryProbe:
         raw_prom = prometheus_url or settings.endpoints.get("PROMETHEUS_URL") or default_prom
 
         self.loki_url = str(raw_loki).rstrip("/")
+        self._log_url = loki_url  # only when the caller gave one; else the reader's own setting
         self.prometheus_url = str(raw_prom).rstrip("/")
         self.timeout = timeout
 
@@ -83,44 +75,17 @@ class SovereignTelemetryProbe:
         lookback_minutes: int = 15,
         raise_on_error: bool = False,
     ) -> List[str]:
-        """Queries Loki for active error logs using valid LogQL regex filtering.
-        raise_on_error: re-raise when Loki can't be queried. By default an unreachable Loki returns [], which a
-        caller judging stability cannot tell apart from "no errors"."""
+        """The workload's recent error lines from the configured log source (guardianhub.clients.log_reader; the name
+        predates other sources). raise_on_error: re-raise when it can't be read. By default an unreachable source
+        returns [], which a caller judging stability cannot tell apart from "no errors"."""
         clean_pod = self._clean_pod_name(pod_name)
         if not clean_pod:
             return []
-
-        start_ns = int((time.time() - (lookback_minutes * 60)) * 1e9)
-        # fatal/panic/critical too: postgres reports its errors as "FATAL:" with no "error" in the line, so the
-        # probe returned nothing for it (0 lines while postgres logged 136 FATAL lines an hour)
-        logql = (f'{{namespace="{namespace}", pod=~"{clean_pod}.*"}} '
-                 f'|~ "(?i)error|exception|failed|fatal|panic|critical|keyerror|oom" {QUOTED_LINE_FILTER}')
-
-        url = f"{self.loki_url}/loki/api/v1/query_range"
-        params = {
-            "query": logql,
-            "start": str(start_ns),
-            "limit": limit,
-            "direction": "BACKWARD",
-        }
-
         try:
-            async with httpx.AsyncClient(timeout=self.timeout) as client:
-                resp = await client.get(url, params=params)
-                resp.raise_for_status()
-                data = resp.json()
-
-            results = []
-            streams = data.get("data", {}).get("result", [])
-            for stream in streams:
-                values = stream.get("values", [])
-                for val in values:
-                    if len(val) > 1:
-                        results.append(val[1].strip())
-            return results
-
+            reader = get_log_reader(timeout=self.timeout, url=self._log_url)
+            return [l.text.strip() for l in await recent_errors(namespace, clean_pod, lookback_minutes, limit, reader)]
         except Exception as e:
-            logger.warning(f"⚠️ [LOKI PROBE WARN] Could not fetch Loki logs for pod {clean_pod}: {e}")
+            logger.warning(f"⚠️ [LOG PROBE WARN] Could not fetch logs for {clean_pod}: {type(e).__name__}: {e}")
             if raise_on_error:
                 raise
             return []

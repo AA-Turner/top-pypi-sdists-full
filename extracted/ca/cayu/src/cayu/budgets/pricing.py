@@ -13,6 +13,7 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    PrivateAttr,
     StrictBool,
     StrictInt,
     field_serializer,
@@ -489,6 +490,13 @@ def _pricing_context_selectors_overlap(
     )
 
 
+def price_entry(price: ModelPrice) -> tuple[str, str, object]:
+    """What ``PriceBook.with_prices`` replaces a price by: provider, model and context."""
+
+    context = None if price.pricing_context is None else price.pricing_context.storage_key()
+    return _normalize_provider(price.provider_name), price.model, context
+
+
 class PriceBook(BaseModel):
     """A versioned collection of application-owned commercial model prices."""
 
@@ -499,6 +507,15 @@ class PriceBook(BaseModel):
     prices: tuple[ModelPrice, ...] = Field(min_length=1)
     contextual_pricing_requirements: tuple[ContextualPricingRequirement, ...] = ()
     resource_mappings: tuple[PricingResourceMapping, ...] = ()
+    #: How many of the last prices were put on top of Cayu's bundled book, or ``None``
+    #: for a book that wasn't built on it in this process. It is where the book came
+    #: from, not part of its value: it is never serialized and ``==`` ignores it.
+    _own_prices: int | None = PrivateAttr(default=None)
+
+    def __eq__(self, other: object) -> bool:
+        if type(other) is not type(self):
+            return NotImplemented
+        return self.__dict__ == other.__dict__
 
     @field_validator("price_book_version", "generated_at")
     @classmethod
@@ -578,18 +595,14 @@ class PriceBook(BaseModel):
         aliases or prefixes collide with another entry is rejected.
         """
 
-        def identity(price: ModelPrice) -> tuple[str, str, object]:
-            context = None if price.pricing_context is None else price.pricing_context.storage_key()
-            return (_normalize_provider(price.provider_name), price.model, context)
-
         for price in prices:
             if type(price) is not ModelPrice:
                 raise TypeError("with_prices accepts ModelPrice values.")
-        overrides = {identity(price): price for price in prices}
+        overrides = {price_entry(price): price for price in prices}
         if len(overrides) != len(prices):
             raise ValueError("with_prices received the same model price more than once.")
-        kept = tuple(price for price in self.prices if identity(price) not in overrides)
-        return PriceBook(
+        kept = tuple(price for price in self.prices if price_entry(price) not in overrides)
+        book = PriceBook(
             price_book_version=(
                 f"{self.price_book_version}+application"
                 if price_book_version is None
@@ -600,6 +613,12 @@ class PriceBook(BaseModel):
             contextual_pricing_requirements=self.contextual_pricing_requirements,
             resource_mappings=self.resource_mappings,
         )
+        if self._own_prices is not None:
+            own = self.prices[len(self.prices) - self._own_prices :]
+            book._own_prices = len(prices) + sum(
+                price_entry(price) not in overrides for price in own
+            )
+        return book
 
     def with_fallback(
         self,
@@ -611,18 +630,18 @@ class PriceBook(BaseModel):
 
         This book wins: a fallback price is added only when none of its model
         identities (model, aliases, prefixes) could match a model this book already
-        prices under the same provider, so every model this book priced resolves to
-        the same entry afterwards. Contextual requirements and resource mappings are
+        prices under the same provider in a pricing context that can match the same
+        step, so every model this book priced resolves to the same entry afterwards. Contextual requirements and resource mappings are
         taken from ``fallback`` only for providers and resources this book does not
         configure or price. Neither book is changed.
         """
 
         if type(fallback) is not PriceBook:
             raise TypeError("with_fallback accepts a PriceBook.")
-        own: dict[str, list[_PriceMatchRule]] = {}
+        own: dict[str, list[tuple[_PriceMatchRule, PricingContextSelector | None]]] = {}
         for price in self.prices:
             own.setdefault(_normalize_provider(price.provider_name), []).extend(
-                price._match_rules()
+                (rule, price.pricing_context) for rule in price._match_rules()
             )
 
         def overlaps(left: _PriceMatchRule, right: _PriceMatchRule) -> bool:
@@ -635,13 +654,22 @@ class PriceBook(BaseModel):
                 return b.startswith(a)
             return a.startswith(b) or b.startswith(a)
 
+        def same_context(
+            left: PricingContextSelector | None, right: PricingContextSelector | None
+        ) -> bool:
+            # A step resolves among the prices of its own pricing context only, so
+            # prices in contexts that can't both match one step never compete.
+            if left is None or right is None:
+                return left is right
+            return _pricing_context_selectors_overlap(left, right)
+
         added = tuple(
             price
             for price in fallback.prices
             if not any(
-                overlaps(rule, existing)
+                overlaps(rule, existing) and same_context(price.pricing_context, context)
                 for rule in price._match_rules()
-                for existing in own.get(_normalize_provider(price.provider_name), ())
+                for existing, context in own.get(_normalize_provider(price.provider_name), ())
             )
         )
         requirements = {
@@ -652,7 +680,7 @@ class PriceBook(BaseModel):
             (_normalize_provider(mapping.provider_name), mapping.resource_id)
             for mapping in self.resource_mappings
         }
-        return PriceBook(
+        book = PriceBook(
             price_book_version=(
                 f"{self.price_book_version}+{fallback.price_book_version}"
                 if price_book_version is None
@@ -679,11 +707,14 @@ class PriceBook(BaseModel):
                     # this book prices directly would replace that price.
                     and not any(
                         overlaps(_PriceMatchRule(mapping.resource_id, "exact"), existing)
-                        for existing in own.get(_normalize_provider(mapping.provider_name), ())
+                        for existing, _ in own.get(_normalize_provider(mapping.provider_name), ())
                     )
                 ),
             ),
         )
+        if self._own_prices is not None:
+            book._own_prices = self._own_prices + len(added)
+        return book
 
     def input_token_tier_boundaries(self) -> tuple[int, ...]:
         """Input-token counts at which any price in this book changes tier.
@@ -1004,7 +1035,9 @@ def _external_tool_dispatch_price() -> ModelPrice:
 def default_price_book() -> PriceBook:
     """Load Cayu's bundled, dated price book without network access."""
     resource = resources.files("cayu.data").joinpath("default_price_book.json")
-    return PriceBook.model_validate_json(resource.read_text(encoding="utf-8"))
+    book = PriceBook.model_validate_json(resource.read_text(encoding="utf-8"))
+    book._own_prices = 0
+    return book
 
 
 class CostLineItem(BaseModel):
@@ -1178,6 +1211,12 @@ class SessionCostTotals(BaseModel):
     missing_usage_model_steps: StrictInt = Field(default=0, ge=0)
     missing_pricing_model_steps: StrictInt = Field(default=0, ge=0)
     unsupported_pricing_model_steps: StrictInt = Field(default=0, ge=0)
+    #: The model steps and auxiliary attempts that had no price, by the provider that
+    #: served them, so an enforcer can tell whose prices are missing (a Gateway's
+    #: catalog prices only its own models). It is enforcement state: left out of every
+    #: dump, since line items already name each one's provider, and a detailed summary
+    #: counts it from its line items.
+    missing_pricing_by_provider: dict[str, StrictInt] = Field(default_factory=dict, exclude=True)
 
     total_cost: Decimal = Field(ge=0)
 
@@ -1186,8 +1225,21 @@ class SessionCostTotals(BaseModel):
     def validate_identity(cls, value: str, info) -> str:
         return require_clean_nonblank(value, info.field_name)
 
+    @field_validator("missing_pricing_by_provider")
+    @classmethod
+    def validate_missing_pricing_by_provider(cls, value: dict[str, int]) -> dict[str, int]:
+        for provider_name, count in value.items():
+            require_clean_nonblank(provider_name, "provider name")
+            if count < 1:
+                raise ValueError("A provider's missing-pricing count must be positive.")
+        return dict(sorted(value.items()))
+
     @model_validator(mode="after")
     def validate_step_totals(self) -> SessionCostTotals:
+        self._check_step_totals()
+        return self
+
+    def _check_step_totals(self) -> None:
         if self.unpriced_auxiliary_attempts > self.auxiliary_attempts:
             raise ValueError("Unpriced auxiliary attempts cannot exceed auxiliary_attempts.")
         if self.priced_model_steps + self.unpriced_model_steps != self.model_steps:
@@ -1199,9 +1251,13 @@ class SessionCostTotals(BaseModel):
             > self.unpriced_model_steps
         ):
             raise ValueError("Unpriced categories cannot exceed unpriced_model_steps.")
+        if (
+            sum(self.missing_pricing_by_provider.values())
+            > self.missing_pricing_model_steps + self.unpriced_auxiliary_attempts
+        ):
+            raise ValueError("Missing pricing by provider cannot exceed the unpriced counts.")
         if not self.total_cost.is_finite():
             raise ValueError("total_cost must be finite.")
-        return self
 
 
 class SessionCostSummary(SessionCostTotals):
@@ -1228,7 +1284,49 @@ class SessionCostSummary(SessionCostTotals):
         completed_steps = [item.model_step for item in self.line_items if item.model_step > 0]
         if completed_steps != list(range(1, self.model_steps + 1)):
             raise ValueError("Completion cost line items must cover each model step exactly once.")
+        counted = missing_pricing_by_provider(self.line_items)
+        if (
+            "missing_pricing_by_provider" in self.model_fields_set
+            and self.missing_pricing_by_provider != counted
+        ):
+            raise ValueError("Missing pricing by provider must match the line items.")
+        # A dump leaves it out, so a summary read back counts it again, and the totals'
+        # own rules are checked again with it.
+        self.missing_pricing_by_provider = counted
+        self._check_step_totals()
         return self
+
+
+def missing_pricing_counted(item: CostLineItem) -> str | None:
+    """The provider ``item`` counts under in ``missing_pricing_by_provider``, or ``None``.
+
+    A model step or auxiliary attempt that had no price, under the provider whose prices
+    would price it: its billing identity's provider when it has one, as price books
+    match, else the provider that served it, normalized as price books match names.
+    One without a provider name can't be told apart, so it counts under none.
+    """
+
+    if (
+        item.priced
+        or item.unpriced_reason != "missing_pricing"
+        or not (item.model_step or item.auxiliary_attempt)
+    ):
+        return None
+    provider_name = (
+        item.billing_identity.provider_name
+        if item.billing_identity is not None
+        else item.provider_name
+    )
+    return None if provider_name is None else _normalize_provider(provider_name)
+
+
+def missing_pricing_by_provider(items: Iterable[CostLineItem]) -> dict[str, int]:
+    counts: dict[str, int] = {}
+    for item in items:
+        provider_name = missing_pricing_counted(item)
+        if provider_name is not None:
+            counts[provider_name] = counts.get(provider_name, 0) + 1
+    return dict(sorted(counts.items()))
 
 
 def session_cost_totals(summary: SessionCostTotals) -> SessionCostTotals:
@@ -1281,7 +1379,7 @@ class CausalBudgetCostSummary(BaseModel):
 def copy_price_book(price_book: PriceBook) -> PriceBook:
     if type(price_book) is not PriceBook:
         raise TypeError("price_book must be a PriceBook instance.")
-    return PriceBook(
+    copied = PriceBook(
         price_book_version=price_book.price_book_version,
         generated_at=price_book.generated_at,
         prices=tuple(price.model_copy(deep=True) for price in price_book.prices),
@@ -1293,6 +1391,8 @@ def copy_price_book(price_book: PriceBook) -> PriceBook:
             mapping.model_copy(deep=True) for mapping in price_book.resource_mappings
         ),
     )
+    copied._own_prices = price_book._own_prices
+    return copied
 
 
 def estimate_session_cost(
@@ -1326,7 +1426,8 @@ def _estimate_session_cost(
     """Estimate one session from already validated scalar inputs and a pricing snapshot."""
 
     from cayu.budgets.aggregates import (
-        aggregate_hosted_tool_usage_metrics_from_event_payload,
+        hosted_tool_cost_metrics_from_event_payload,
+        hosted_tool_is_free,
     )
 
     line_items: list[CostLineItem] = []
@@ -1337,7 +1438,7 @@ def _estimate_session_cost(
             raise TypeError("events must contain Event instances.")
         if event.type != EventType.MODEL_HOSTED_TOOL_CALL:
             continue
-        hosted_metrics = aggregate_hosted_tool_usage_metrics_from_event_payload(event.payload)
+        hosted_metrics = hosted_tool_cost_metrics_from_event_payload(event.payload)
         if hosted_metrics is None:
             continue
         model_attempt_id = _optional_nonblank(event.payload.get("model_attempt_id"))
@@ -1370,7 +1471,6 @@ def _estimate_session_cost(
         auxiliary = event.type == EventType.MODEL_AUXILIARY_ATTEMPT_SETTLED
         model_step += int(not auxiliary)
         line_step = 0 if auxiliary else model_step
-        metrics = _cost_usage_metrics_from_event_payload(event.payload)
         execution_profile_fingerprint = _optional_execution_profile_fingerprint(
             event.payload.get("execution_profile_fingerprint")
         )
@@ -1380,8 +1480,9 @@ def _estimate_session_cost(
             if model_attempt_id is None
             else hosted_by_attempt.pop((event.session_id, model_attempt_id), None)
         )
-        if hosted_evidence is not None:
-            metrics = _merge_hosted_cost_metrics(metrics, hosted_evidence[0])
+        metrics = _cost_usage_metrics_from_event_payload(
+            event.payload, None if hosted_evidence is None else hosted_evidence[0]
+        )
         if metrics is None:
             line_items.append(
                 _unpriced_line_item(
@@ -1414,6 +1515,8 @@ def _estimate_session_cost(
         *(evidence for evidence in hosted_by_attempt.values()),
     ]
     for hosted_metrics, timestamp, execution_profile_fingerprint in remaining_hosted:
+        if hosted_tool_is_free(hosted_metrics):
+            continue
         line_items.append(
             _cost_line_item(
                 model_step=0,
@@ -2091,14 +2194,61 @@ def _optional_billing_identity(value: object) -> BillingIdentity | None:
         return None
 
 
-def _cost_usage_metrics_from_event_payload(payload: dict[str, Any]) -> UsageMetrics | None:
+def _cost_usage_metrics_from_event_payload(
+    payload: dict[str, Any],
+    hosted: UsageMetrics | None = None,
+) -> UsageMetrics | None:
     """Return priceable metrics without reinterpreting a normalized projection.
 
     A present ``usage_metrics`` field is authoritative even when malformed. The
     strict raw-usage fallback remains only for events written before normalized
     usage was published. Invalid price-relevant data makes the step unpriced
     instead of aborting cost composition or budget enforcement.
+
+    ``hosted`` is the attempt's terminal hosted-call evidence. Every reader of cost
+    events builds a completion's metrics here, by one rule: identity and tokens come
+    from the completion; the search count comes from that evidence when there is
+    some, else from the completion's own count; and a step is priceable when it has
+    token usage or a search that was billed or may have been. Token usage that is
+    there but can't be read leaves the step unpriced, whatever the searches cost.
     """
+
+    from cayu.budgets.aggregates import hosted_tool_is_free
+
+    metrics = _token_cost_metrics(payload)
+    if metrics is None and (
+        payload.get("usage_normalization_failed") is True
+        or "usage_metrics" in payload
+        or payload.get("usage") is not None
+    ):
+        return None
+    hosted_tools = (
+        hosted_tool_usage_metrics_from_payload(payload) if hosted is None else hosted.hosted_tools
+    )
+    if hosted_tools is None:
+        return metrics
+    if metrics is None:
+        if hosted_tool_is_free(hosted_tools):
+            # Free calls say nothing about the tokens of a completion without usage.
+            return None
+        metrics = UsageMetrics(
+            provider_name=_optional_nonblank(payload.get("provider_name")),
+            requested_model=_optional_nonblank(payload.get("requested_model")),
+            model=_optional_nonblank(payload.get("model")),
+            billing_identity=_optional_billing_identity(payload.get("billing_identity")),
+        )
+    update: dict[str, object] = {"hosted_tools": hosted_tools}
+    if hosted is not None:
+        update |= {
+            "provider_name": metrics.provider_name or hosted.provider_name,
+            "requested_model": metrics.requested_model or hosted.requested_model,
+            "model": metrics.model or hosted.model,
+        }
+    return metrics.model_copy(update=update, deep=True)
+
+
+def _token_cost_metrics(payload: dict[str, Any]) -> UsageMetrics | None:
+    """A completion's own usage, leaving out its hosted count; None when it has none."""
 
     if payload.get("usage_normalization_failed") is True:
         return None
@@ -2117,26 +2267,11 @@ def _cost_usage_metrics_from_event_payload(payload: dict[str, Any]) -> UsageMetr
             MAX_USAGE_PRICING_INPUT_BYTES,
         ):
             return None
-        try:
-            metrics = usage_metrics_from_event_payload(pricing_payload)
-        except (TypeError, ValueError):
-            return None
-    else:
-        try:
-            metrics = usage_metrics_from_event_payload(payload)
-        except (TypeError, ValueError):
-            return None
-    hosted_tools = hosted_tool_usage_metrics_from_payload(payload)
-    if hosted_tools is None:
-        return metrics
-    if metrics is None:
-        return UsageMetrics(
-            provider_name=_optional_nonblank(payload.get("provider_name")),
-            requested_model=_optional_nonblank(payload.get("requested_model")),
-            model=_optional_nonblank(payload.get("model")),
-            hosted_tools=hosted_tools,
-        )
-    return metrics.model_copy(update={"hosted_tools": hosted_tools}, deep=True)
+        payload = pricing_payload
+    try:
+        return usage_metrics_from_event_payload(payload)
+    except (TypeError, ValueError):
+        return None
 
 
 def _combine_hosted_cost_metrics(left: UsageMetrics, right: UsageMetrics) -> UsageMetrics:
@@ -2160,23 +2295,6 @@ def _combine_hosted_cost_metrics(left: UsageMetrics, right: UsageMetrics) -> Usa
                 + right.hosted_tools.web_search_outcome_unknown
             ),
         ),
-    )
-
-
-def _merge_hosted_cost_metrics(
-    metrics: UsageMetrics | None,
-    hosted: UsageMetrics,
-) -> UsageMetrics:
-    if metrics is None:
-        return hosted
-    return metrics.model_copy(
-        update={
-            "provider_name": metrics.provider_name or hosted.provider_name,
-            "requested_model": metrics.requested_model or hosted.requested_model,
-            "model": metrics.model or hosted.model,
-            "hosted_tools": hosted.hosted_tools,
-        },
-        deep=True,
     )
 
 

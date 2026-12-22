@@ -765,6 +765,8 @@ class TestOther(unittest.TestCase):
         self.assertEqual(f("Zm9vYmFy"), "foobar")
         self.assertEqual(f("SGVsbG8gV29ybGQ="), "Hello World")
         self.assertEqual(f("SGVsbG8gV29ybG=="), "Hello Worl")
+        self.assertEqual(f("SGVsbG8gV29ybGQ"), "Hello World")
+        self.assertEqual(f("SGVsbG8gV29ybG"), "Hello Worl")
 
     def test_b64rdecode(self, f=util.b64rdecode):
         self.assertEqual(f(""), b"")

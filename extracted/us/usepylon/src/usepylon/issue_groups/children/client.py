@@ -77,7 +77,7 @@ class ChildrenClient:
         """
         Removes one child issue. An issue group must retain at least one child.
 
-        **Rate limit:** 120 requests per minute
+        **Rate limit:** 180 requests per minute
 
         Parameters
         ----------
@@ -185,7 +185,7 @@ class AsyncChildrenClient:
         """
         Removes one child issue. An issue group must retain at least one child.
 
-        **Rate limit:** 120 requests per minute
+        **Rate limit:** 180 requests per minute
 
         Parameters
         ----------

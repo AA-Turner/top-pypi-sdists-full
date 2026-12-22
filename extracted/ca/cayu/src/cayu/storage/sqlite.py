@@ -98,7 +98,7 @@ from cayu.storage._read_lanes import ReadLane, current_read_lane
 from cayu.storage._session_execution import SQLiteSessionExecutionMixin
 from cayu.storage._session_summary_schema import SESSION_SUMMARY_REVISION
 from cayu.storage._trace_event_schema import TRACE_EVENTS_REVISION
-from cayu.storage._usage_projection_schema import USAGE_PROJECTION_REVISION
+from cayu.storage._usage_projection_schema import HOSTED_SEARCH_BILLING_REVISION
 from cayu.storage.targets import require_sqlite_store_allowed
 
 if TYPE_CHECKING:
@@ -476,7 +476,7 @@ _SQLITE_SESSION_MIN_REQUIRED_REVISION = max(
     EVENT_CHAIN_REVISION,
     TRACE_EVENTS_REVISION,
     SESSION_SUMMARY_REVISION,
-    USAGE_PROJECTION_REVISION,
+    HOSTED_SEARCH_BILLING_REVISION,
 )
 _T = TypeVar("_T")
 # Read-only connections per file-backed session store. Interactive reads (one
@@ -7035,26 +7035,7 @@ class SQLiteSessionStore(
         return await session_queries.event_exists(self._run_read, query)
 
     async def read_store_identity(self) -> str:
-        def read(connection: sqlite3.Connection) -> str | None:
-            if (
-                connection.execute(
-                    "SELECT 1 FROM sqlite_master WHERE type = 'table' "
-                    "AND name = 'cayu_store_identity'"
-                ).fetchone()
-                is None
-            ):
-                return None
-            row = connection.execute(
-                "SELECT store_id FROM cayu_store_identity WHERE singleton = 1"
-            ).fetchone()
-            return None if row is None else str(row[0])
-
-        identity = await self._run_read(read)
-        if identity is None:
-            raise NotImplementedError(
-                "This database has no store identity; run `cayu storage migrate`."
-            )
-        return identity
+        return await self._run_read(sqlite_support.read_store_identity)
 
     async def fold_event_snapshot(
         self,

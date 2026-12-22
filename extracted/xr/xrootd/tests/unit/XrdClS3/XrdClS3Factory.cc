@@ -25,6 +25,8 @@
 #include <XrdCl/XrdClDefaultEnv.hh>
 #include <XProtocol/XProtocol.hh>
 
+#include <XrdCl/XrdClStatus.hh>
+
 #include <filesystem>
 
 #include <fcntl.h>
@@ -35,12 +37,16 @@ class FactoryCredentialsTest : public testing::Test {
 public:
 
 void SetUp() override {
+    // The key files and the keys of the factory are static: forget those
+    // of an earlier test, which can name a removed directory
+    Factory::ResetCredentials();
     auto temp_dir_path = std::filesystem::temp_directory_path() / "factory_creds.XXXXXX";
     m_tempdir = temp_dir_path.string();
     ASSERT_TRUE(mkdtemp(m_tempdir.data()) != NULL) << "Failed to create temporary directory for credentials";
 };
 
 void TearDown() override {
+    Factory::ResetCredentials();
     if (!m_tempdir.empty()) {
         std::filesystem::remove_all(m_tempdir);
     }
@@ -126,66 +132,95 @@ TEST(FactoryTest, GenerateHttpUrlBuildsUrlsForVirtualAndPathStyles) {
     Factory::SetUrlStyle("virtual");
 
     std::string s3_url = "s3://bucket-name/path/to/object";
-    std::string err_msg;
     std::string https_url;
-    ASSERT_TRUE(Factory::GenerateHttpUrl(s3_url, https_url, nullptr, err_msg));
-    ASSERT_TRUE(err_msg.empty());
+    ASSERT_TRUE(Factory::GenerateHttpUrl(s3_url, https_url, nullptr).IsOK());
     ASSERT_EQ(https_url, "https://bucket-name.us-east-1.s3.amazonaws.com/path/to/object");
 
     Factory::SetEndpoint("");
     s3_url = "s3://p0@localhost:55708/bucket-name/object";
-    ASSERT_TRUE(Factory::GenerateHttpUrl(s3_url, https_url, nullptr, err_msg));
-    ASSERT_TRUE(err_msg.empty());
+    ASSERT_TRUE(Factory::GenerateHttpUrl(s3_url, https_url, nullptr).IsOK());
     ASSERT_EQ(https_url, "https://bucket-name.us-east-1.localhost:55708/object");
 
     Factory::SetEndpoint("s3.amazonaws.com");
     s3_url = "s3://bucket-name/path/to/object?versionId=12345";
-    ASSERT_TRUE(Factory::GenerateHttpUrl(s3_url, https_url, nullptr, err_msg));
-    ASSERT_TRUE(err_msg.empty());
+    ASSERT_TRUE(Factory::GenerateHttpUrl(s3_url, https_url, nullptr).IsOK());
     ASSERT_EQ(https_url, "https://bucket-name.us-east-1.s3.amazonaws.com/path/to/object?versionId=12345");
 
     s3_url = "s3://bucket-name.us-east-1.s3.amazonaws.com/path/to/object";
-    ASSERT_TRUE(Factory::GenerateHttpUrl(s3_url, https_url, nullptr, err_msg));
-    ASSERT_TRUE(err_msg.empty());
+    ASSERT_TRUE(Factory::GenerateHttpUrl(s3_url, https_url, nullptr).IsOK());
     ASSERT_EQ(https_url, "https://bucket-name.us-east-1.s3.amazonaws.com/path/to/object");
     
     s3_url = "s3://s3.amazonaws.com/bucket-name/path/to/object";
-    ASSERT_TRUE(Factory::GenerateHttpUrl(s3_url, https_url, nullptr, err_msg));
-    ASSERT_TRUE(err_msg.empty());
+    ASSERT_TRUE(Factory::GenerateHttpUrl(s3_url, https_url, nullptr).IsOK());
     ASSERT_EQ(https_url, "https://bucket-name.us-east-1.s3.amazonaws.com/path/to/object");
 
     Factory::SetEndpoint("");
     s3_url = "s3://s3.amazonaws.com/bucket-name/path";
-    ASSERT_TRUE(Factory::GenerateHttpUrl(s3_url, https_url, nullptr, err_msg));
-    ASSERT_TRUE(err_msg.empty());
+    ASSERT_TRUE(Factory::GenerateHttpUrl(s3_url, https_url, nullptr).IsOK());
     ASSERT_EQ(https_url, "https://bucket-name.us-east-1.s3.amazonaws.com/path");
 
     Factory::SetUrlStyle("path");
     s3_url = "s3://s3.amazonaws.com/bucket-name/path";
-    ASSERT_TRUE(Factory::GenerateHttpUrl(s3_url, https_url, nullptr, err_msg));
-    ASSERT_TRUE(err_msg.empty());
+    ASSERT_TRUE(Factory::GenerateHttpUrl(s3_url, https_url, nullptr).IsOK());
     ASSERT_EQ(https_url, "https://us-east-1.s3.amazonaws.com/bucket-name/path");
 
     Factory::SetRegion("");
-    ASSERT_TRUE(Factory::GenerateHttpUrl(s3_url, https_url, nullptr, err_msg));
-    ASSERT_TRUE(err_msg.empty());
+    ASSERT_TRUE(Factory::GenerateHttpUrl(s3_url, https_url, nullptr).IsOK());
     ASSERT_EQ(https_url, "https://s3.amazonaws.com/bucket-name/path");
 
     std::string obj;
     s3_url = "s3://localhost:9000/mybucket";
-    ASSERT_TRUE(Factory::GenerateHttpUrl(s3_url, https_url, &obj, err_msg));
-    ASSERT_TRUE(err_msg.empty());
+    ASSERT_TRUE(Factory::GenerateHttpUrl(s3_url, https_url, &obj).IsOK());
     ASSERT_EQ(https_url, "https://localhost:9000/mybucket");
     ASSERT_TRUE(obj.empty());
 
     s3_url = "s3://localhost:9000/mybucket/";
-    ASSERT_TRUE(Factory::GenerateHttpUrl(s3_url, https_url, &obj, err_msg));
-    ASSERT_TRUE(err_msg.empty());
+    ASSERT_TRUE(Factory::GenerateHttpUrl(s3_url, https_url, &obj).IsOK());
     ASSERT_EQ(https_url, "https://localhost:9000/mybucket");
     ASSERT_TRUE(obj.empty());
 
     s3_url = "s3://localhost:9000/";
-    ASSERT_FALSE(Factory::GenerateHttpUrl(s3_url, https_url, &obj, err_msg));
+    ASSERT_FALSE(Factory::GenerateHttpUrl(s3_url, https_url, &obj).IsOK());
+}
+
+namespace {
+
+// Sets the URL style, the endpoint and the region of the factory, and gives
+// them their initial values again at the end of a test
+class UrlSettings {
+public:
+    UrlSettings(const std::string &style, const std::string &endpoint, const std::string &region) {
+        Factory::SetUrlStyle(style);
+        Factory::SetEndpoint(endpoint);
+        Factory::SetRegion(region);
+    }
+
+    ~UrlSettings() {
+        Factory::SetUrlStyle("path");
+        Factory::SetEndpoint("");
+        Factory::SetRegion("");
+    }
+};
+
+}
+
+TEST(FactoryTest, GenerateHttpUrlRejectsAnUnknownUrlStyleWithAConfigError) {
+    UrlSettings settings("fooo", "s3.amazonaws.com", "us-east-1");
+
+    std::string https_url;
+    auto st = Factory::GenerateHttpUrl("s3://bucket/key", https_url, nullptr);
+    EXPECT_FALSE(st.IsOK());
+    EXPECT_EQ(st.code, XrdCl::errConfig);
+    EXPECT_EQ(st.GetErrorMessage(), "Invalid S3 URL style 'fooo'; expected 'path' or 'virtual'");
+}
+
+TEST(FactoryTest, GenerateHttpUrlLeavesAnEmptyRegionOutOfAVirtualHost) {
+    UrlSettings settings("virtual", "s3.amazonaws.com", "");
+
+    std::string https_url;
+    auto st = Factory::GenerateHttpUrl("s3://bucket-name/path/to/object", https_url, nullptr);
+    ASSERT_TRUE(st.IsOK()) << st.ToStr();
+    EXPECT_EQ(https_url, "https://bucket-name.s3.amazonaws.com/path/to/object");
 }
 
 TEST(FactoryTest, GetBucketFromHttpsUrlFindsTheBucketInBothUrlStyles) {

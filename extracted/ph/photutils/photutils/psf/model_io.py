@@ -15,6 +15,7 @@ from astropy.io.fits.verify import VerifyWarning
 from astropy.nddata import NDData, reshape_as_blocks
 
 from photutils.utils._deprecation import deprecated_positional_kwargs
+from photutils.utils._validation import validate_choice
 
 __all__ = ['GriddedPSFModelRead', 'stdpsf_reader', 'webbpsf_reader']
 __doctest_skip__ = ['GriddedPSFModelRead']
@@ -311,9 +312,7 @@ def _split_wfc_uvis(grid_data, detector_id):
     if detector_id is None:
         msg = 'detector_id must be specified for ACS/WFC and WFC3/UVIS ePSFs'
         raise ValueError(msg)
-    if detector_id not in (1, 2):
-        msg = 'detector_id must be 1 or 2'
-        raise ValueError(msg)
+    validate_choice(detector_id, 'detector_id', (1, 2))
 
     # ACS/WFC1 and WFC3/UVIS1 chip1 (sci, 2) are above chip2 (sci, 1)
     # in y-pixel coordinates
@@ -563,7 +562,8 @@ def stdpsf_reader(filename, detector_id=None):
     model : `~photutils.psf.GriddedPSFModel`
         The gridded ePSF model.
     """
-    from photutils.psf import GriddedPSFModel  # prevent circular import
+    # Avoid a circular import with photutils.psf.gridded_models
+    from photutils.psf import GriddedPSFModel
 
     grid_data = _read_stdpsf(filename)
 
@@ -640,7 +640,8 @@ def webbpsf_reader(filename):
     the STPSF ``calc_psf`` method returns. See :ref:`psf-image-models`
     for the measured errors and an example.
     """
-    from photutils.psf import GriddedPSFModel  # prevent circular import
+    # Avoid a circular import with photutils.psf.gridded_models
+    from photutils.psf import GriddedPSFModel
 
     with warnings.catch_warnings():
         warnings.simplefilter('ignore', VerifyWarning)

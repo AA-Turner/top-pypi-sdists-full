@@ -475,6 +475,13 @@ class RTSPSStreams(ProtectBaseObject):
 class PublicIdentifiedModel(ProtectModelWithId):
     """Public model carrying the optional device self-description (``type`` / ``guid``)."""
 
+    # Fields a write-through merge must never overwrite from a PATCH response
+    # or a refetch: stable identity plus any library-owned out-of-band state.
+    # Subclasses extend this (see :class:`PublicCamera`). ``_update_sync.lock``
+    # (inherited from :class:`~uiprotect.data.base.ProtectModelWithId`) is what
+    # serializes the read-modify-write setters — no separate lock is introduced.
+    _WRITE_THROUGH_SKIP: ClassVar[frozenset[str]] = frozenset({"id"})
+
     # Present on newer firmware; older consoles omit both, so they default to
     # ``None`` and ``from_unifi_dict`` must not raise on the old shape.
     # ``device_type`` is the human model name (wire ``type``), distinct from
@@ -503,19 +510,36 @@ class PublicIdentifiedModel(ProtectModelWithId):
         """Human-facing name, falling back ``name -> type`` (no ``market_name`` here)."""
         return self.name or self.type or ""
 
+    def _apply_from_response(self, response: Self) -> None:
+        """Merge a PATCH response and protect this object from a running refresh."""
+        self._merge_from_response(response)
+        if self._api is not None:
+            self._api._record_public_write(self)
+
+    def _merge_from_response(
+        self, response: Self, keep: frozenset[str] = frozenset()
+    ) -> None:
+        """
+        Merge a fetched model into this instance in place, except ``keep``.
+
+        Copies the fields set on ``response`` unvalidated, defaults included;
+        a required field it lacks keeps its cached value. Private attributes
+        are preserved.
+        """
+        # Lock-free: no ``await``, so atomic for the event loop. Setters hold
+        # the non-reentrant ``_update_sync.lock`` around this call.
+        skip = type(self)._WRITE_THROUGH_SKIP | keep
+        fields = type(self).model_fields
+        for name, value in response.__dict__.items():
+            if name in fields and name not in skip:
+                self.__dict__[name] = value
+
 
 class PublicDeviceModel(PublicIdentifiedModel):
     """Shared base for dedicated public device models carrying ``mac`` / ``state``."""
 
     state: DeviceState
     mac: str
-
-    # Fields a write-through merge must never overwrite from a PATCH response:
-    # stable identity plus any library-owned out-of-band state. Subclasses
-    # extend this (see :class:`PublicCamera`). ``_update_sync.lock`` (inherited
-    # from :class:`~uiprotect.data.base.ProtectModelWithId`) is what serializes
-    # the read-modify-write setters below — no separate lock is introduced.
-    _WRITE_THROUGH_SKIP: ClassVar[frozenset[str]] = frozenset({"id"})
 
     # Human model name for families current firmware does not self-describe
     # (wire ``type`` absent, so ``device_type`` is ``None``). Subclasses fill
@@ -531,24 +555,6 @@ class PublicDeviceModel(PublicIdentifiedModel):
     def model_name(self) -> str | None:
         """Human model name, from the console when it reports one."""
         return self.device_type or self._MODEL_NAME
-
-    def _apply_from_response(self, response: Self) -> None:
-        """
-        Merge a fresh PATCH-response model into this cached instance in place.
-
-        Lock-free by design: it performs a run of plain attribute assignments
-        with no ``await`` in between, so it is atomic with respect to the event
-        loop. Read-modify-write setters take ``self._update_sync.lock`` around
-        their read+patch+apply themselves; this helper must not, or a setter
-        holding that lock would deadlock on the non-reentrant ``asyncio.Lock``.
-        Private ``PrivateAttr`` state (detection caches, ...) is not part of
-        ``model_fields`` and is therefore preserved untouched.
-        """
-        skip = type(self)._WRITE_THROUGH_SKIP
-        for name in type(self).model_fields:
-            if name in skip:
-                continue
-            setattr(self, name, getattr(response, name))
 
 
 class PublicCamera(PublicDeviceModel):
@@ -593,6 +599,10 @@ class PublicCamera(PublicDeviceModel):
     # ``None`` rather than mutating the dict in place, so a snapshot already
     # captured by the events-WS diff stays a distinct object from the rebuild.
     _detection_state_cache: dict[str, bool] | None = PrivateAttr(default=None)
+
+    # Raised by each stream delete: a stream fetch started before it must not
+    # write, since ``rtsps_streams`` can be ``None`` both before and after.
+    _rtsps_deletes: int = PrivateAttr(default=0)
 
     @classmethod
     def unifi_dict_to_dict(cls, data: dict[str, Any]) -> dict[str, Any]:

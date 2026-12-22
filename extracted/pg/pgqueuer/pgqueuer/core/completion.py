@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 import asyncio
+import functools
+import warnings
 from collections import defaultdict
 from contextlib import suppress
 from dataclasses import dataclass, field
 from datetime import timedelta
 from itertools import chain
-from typing import Self
+from typing import Literal, Self, cast
 
 from pgqueuer.core import listeners, tm
 from pgqueuer.domain import models, types
@@ -26,14 +28,14 @@ class CompletionWatcher:
 
     Usage example::
 
-        async with CompletionWatcher(driver,
+        async with CompletionWatcher(queries=queries,
                                      refresh_interval=timedelta(seconds=2),
                                      debounce=timedelta(milliseconds=100)) as w:
             status = await w.wait_for(job_id)
             print("final status ->", status)
     """
 
-    driver: Driver
+    driver: Driver | None = None
     queries: RepositoryPort = field(kw_only=True)
     refresh_interval: timedelta | None = field(
         default_factory=lambda: timedelta(seconds=5),
@@ -77,16 +79,25 @@ class CompletionWatcher:
     listener: NotificationListener = field(init=False, repr=False)
 
     def __post_init__(self) -> None:
+        if self.driver is not None:
+            warnings.warn(
+                "The driver argument of CompletionWatcher is deprecated. Pass only queries=. "
+                "The next major release removes it.",
+                DeprecationWarning,
+                stacklevel=3,
+            )
         self.listener = listeners.listener_for(self.queries, self.driver)
 
     async def __aenter__(self) -> Self:
         if self.refresh_interval is not None:
             self.task_manager.add(asyncio.create_task(self._poll_for_change(self.refresh_interval)))
-        await self.listener.add_listener(self.queries.qbe.settings.channel, self._is_relevant_event)
+        await self.listener.add_listener(
+            listeners.channel_of(self.queries), self._is_relevant_event
+        )
         self._schedule_refresh_waiters()
         return self
 
-    async def __aexit__(self, exc_type: type[BaseException] | None, *_: object) -> bool:
+    async def __aexit__(self, exc_type: type[BaseException] | None, *_: object) -> Literal[False]:
         if exc_type is not None:
             for waiter in chain.from_iterable(self.waiters.values()):
                 waiter.cancel()
@@ -101,19 +112,36 @@ class CompletionWatcher:
             self.shutdown.set()
             await self.task_manager.gather_tasks()
             await self.listener.remove_listener(
-                self.queries.qbe.settings.channel, self._is_relevant_event
+                listeners.channel_of(self.queries), self._is_relevant_event
             )
         return False
 
     def wait_for(self, jid: types.JobId) -> asyncio.Future[types.JOB_STATUS]:
         """Return a Future that resolves when *jid* reaches a terminal state."""
-        fut: asyncio.Future[types.JOB_STATUS] = asyncio.get_running_loop().create_future()
+        fut = cast("asyncio.Future[types.JOB_STATUS]", asyncio.get_running_loop().create_future())
         self.waiters[jid].append(fut)
+        fut.add_done_callback(functools.partial(self.discard_waiter, jid))
         self._schedule_refresh_waiters()
         return fut
 
+    def discard_waiter(
+        self,
+        jid: types.JobId,
+        fut: asyncio.Future[types.JOB_STATUS],
+    ) -> None:
+        """Remove *fut* from ``waiters`` once done, pruning empty job entries."""
+        waiters = self.waiters.get(jid)
+        if waiters is None:
+            return
+        with suppress(ValueError):
+            waiters.remove(fut)
+        if not waiters:
+            self.waiters.pop(jid, None)
+
     def _schedule_refresh_waiters(self) -> None:
         """(Re)arm debounce timer; coalesces multiple triggers into one query."""
+        if not self.waiters:
+            return
         self.refresh_requested = True
         if self.debounce_task and not self.debounce_task.done():
             return  # the running task picks the request up
@@ -158,6 +186,8 @@ class CompletionWatcher:
     async def _refresh_waiters(self) -> None:
         """Resolve Futures for waiting jobs that have reached a terminal state."""
         async with self.lock:
+            if not self.waiters:
+                return
             for jid, status in await self.queries.job_status(list(self.waiters.keys())):
                 if self._is_terminal(status):
                     for waiter in self.waiters.pop(jid, []):

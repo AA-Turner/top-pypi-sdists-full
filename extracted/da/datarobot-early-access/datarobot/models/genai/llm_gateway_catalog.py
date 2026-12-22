@@ -359,22 +359,22 @@ class LLMGatewayCatalog(APIObject):
             import datarobot as dr
 
             # List all active, non-deprecated LLMs
-            llms = dr.LlmGatewayCatalog.list()
+            llms = dr.genai.LLMGatewayCatalog.list()
 
             # List all LLMs that support the chat completions endpoint (/chat/completions)
-            llms = dr.LlmGatewayCatalog.list(chat_completions_supported_only=True)
+            llms = dr.genai.LLMGatewayCatalog.list(chat_completions_supported_only=True)
 
             # List all LLMs (including deprecated and inactive)
-            all_llms = dr.LlmGatewayCatalog.list(
+            all_llms = dr.genai.LLMGatewayCatalog.list(
                 only_active=False,
                 only_non_deprecated=False
             )
 
             # Get specific LLM
-            gpt4_models = dr.LlmGatewayCatalog.list(llm_id="azure-openai-gpt-4")
+            gpt4_models = dr.genai.LLMGatewayCatalog.list(llm_id="azure-openai-gpt-4")
 
             # Get as dictionaries instead
-            llms_dict = dr.LlmGatewayCatalog.list_as_dict()
+            llms_dict = dr.genai.LLMGatewayCatalog.list_as_dict()
         """
         params: Dict[str, Union[int, str]] = {}
         if offset is not None:
@@ -446,7 +446,7 @@ class LLMGatewayCatalog(APIObject):
             import datarobot as dr
 
             # Get as dictionaries for raw data access
-            llms_dict = dr.LlmGatewayCatalog.list_as_dict()
+            llms_dict = dr.genai.LLMGatewayCatalog.list_as_dict()
             for llm in llms_dict:
                 print(f"Model: {llm['model']}, Active: {llm['is_active']}")
         """
@@ -491,10 +491,10 @@ class LLMGatewayCatalog(APIObject):
             import datarobot as dr
 
             # Get production-ready models
-            models = dr.LlmGatewayCatalog.get_available_models()
+            models = dr.genai.LLMGatewayCatalog.get_available_models()
 
             # Get all models including preview
-            all_models = dr.LlmGatewayCatalog.get_available_models(
+            all_models = dr.genai.LLMGatewayCatalog.get_available_models(
                 include_preview=True,
                 only_active=False,
                 only_non_deprecated=False
@@ -538,7 +538,7 @@ class LLMGatewayCatalog(APIObject):
 
             # Validate a model is available
             try:
-                model_entry = dr.LlmGatewayCatalog.verify_model_availability("azure-openai-gpt-4")
+                model_entry = dr.genai.LLMGatewayCatalog.verify_model_availability("azure-openai-gpt-4")
                 print(f"Model {model_entry.name} is available")
             except ValueError as e:
                 print(f"Model validation failed: {e}")
@@ -589,7 +589,7 @@ class LLMGatewayCatalog(APIObject):
 
             import datarobot as dr
 
-            model_entry = dr.LlmGatewayCatalog.get_model_by_id("azure-openai-gpt-4")
+            model_entry = dr.genai.LLMGatewayCatalog.get_model_by_id("azure-openai-gpt-4")
             if model_entry:
                 print(f"Found model: {model_entry.name}")
             else:

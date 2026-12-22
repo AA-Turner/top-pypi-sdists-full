@@ -22,6 +22,7 @@ from ..ua.ua_binary import (
     to_binary,
     unpack_uatype,
 )
+from ..ua.uaerrors import UaError
 from ..ua.uaprotocol_auto import (
     DataSetMetaDataType,
     EndpointDescription,
@@ -58,11 +59,13 @@ class MessageHeaderFlags(IntFlag):
     GROUP_HEADER = 0b00100000
     PAYLOAD_HEADER = 0b01000000
     EXTENDED_FLAGS_1 = 0b10000000
-    # FlagsExtend1
-    # When No PublisherId is set then Id is Byte!
+    # FlagsExtend1, bits 0-2 select the PublisherId type (Part 14 Table 154):
+    # 000 Byte (the default when ExtendedFlags1 is omitted), 001 UInt16,
+    # 010 UInt32, 011 UInt64, 100 String, 101-111 reserved.
+    PUBLISHER_ID_TYPE_MASK = 0b0000011100000000
     PUBLISHER_ID_UINT16 = 0b0000000100000000
     PUBLISHER_ID_UINT32 = 0b0000001000000000
-    PUBLISHER_ID_UINT64 = 0b0000011000000000
+    PUBLISHER_ID_UINT64 = 0b0000001100000000
     PUBLISHER_ID_STRING = 0b0000010000000000
     DATACLASS_SET = 0b0000100000000000
     SECURITY_MODE = 0b0001000000000000
@@ -165,7 +168,7 @@ class UadpHeader:
         return b"".join(b)
 
     @staticmethod
-    def from_binary(data) -> tuple[MessageHeaderFlags, UadpHeader]:
+    def from_binary(data: Buffer) -> tuple[MessageHeaderFlags, UadpHeader]:
         header = UadpHeader()
         flags = MessageHeaderFlags(Primitives.Byte.unpack(data))
         if MessageHeaderFlags.EXTENDED_FLAGS_1 in flags:
@@ -173,14 +176,22 @@ class UadpHeader:
             if MessageHeaderFlags.EXTENDED_FLAGS_2 in flags:
                 flags |= MessageHeaderFlags(Primitives.Byte.unpack(data) << 16)
         if MessageHeaderFlags.PUBLISHER_ID in flags:
-            if MessageHeaderFlags.PUBLISHER_ID_STRING in flags:
-                header.PublisherId = Primitives.String.unpack(data)
-            elif MessageHeaderFlags.PUBLISHER_ID_UINT16 in flags:
+            # Decode the complete 3-bit type field of ExtendedFlags1 (Part 14
+            # Table 154); testing single bits would overlap the type values.
+            publisher_id_type = (int(flags) & MessageHeaderFlags.PUBLISHER_ID_TYPE_MASK) >> 8
+            if publisher_id_type == 0b001:
                 header.PublisherId = UInt16(Primitives.UInt16.unpack(data))
-            elif MessageHeaderFlags.PUBLISHER_ID_UINT32 in flags:
+            elif publisher_id_type == 0b010:
                 header.PublisherId = UInt32(Primitives.UInt32.unpack(data))
-            elif MessageHeaderFlags.PUBLISHER_ID_UINT64 in flags:
+            elif publisher_id_type == 0b011:
                 header.PublisherId = UInt64(Primitives.UInt64.unpack(data))
+            elif publisher_id_type == 0b100:
+                # Wrap in String so the decoded id keeps its type and can be
+                # re-encoded; a plain str would not match the type-flag checks.
+                header.PublisherId = String(Primitives.String.unpack(data))
+            elif publisher_id_type > 0b100:
+                # Reserved type values: the receiver shall skip the message.
+                raise UaError(f"Reserved UADP PublisherId type 0b{publisher_id_type:03b} in NetworkMessage header")
             else:
                 header.PublisherId = Byte(Primitives.Byte.unpack(data))
         if MessageHeaderFlags.DATACLASS_SET in flags:
@@ -204,12 +215,12 @@ class UadpChunk:
         return b"".join(b)
 
     @staticmethod
-    def from_binary(data) -> UadpChunk:
+    def from_binary(data: Buffer) -> UadpChunk:
         chunk = UadpChunk()
         chunk.MessageSequenceNo = Primitives.UInt16.unpack(data)
         chunk.ChunkOffset = Primitives.UInt32.unpack(data)
         chunk.TotalSize = Primitives.UInt32.unpack(data)
-        chunk.ChunkData = data.read()
+        chunk.ChunkData = data.read(len(data))
         return chunk
 
 
@@ -247,7 +258,7 @@ class UadpGroupHeader:
         return b"".join(b)
 
     @staticmethod
-    def from_binary(data) -> UadpGroupHeader:
+    def from_binary(data: Buffer) -> UadpGroupHeader:
         gp = UadpGroupHeader()
         flags = MessageGroupHeaderFlags(Primitives.Byte.unpack(data))
         if MessageGroupHeaderFlags.WRITER_GROUP_ID in flags:
@@ -307,7 +318,7 @@ class UadpDataSetMessageHeader:
         return b"".join(b)
 
     @staticmethod
-    def from_binary(data) -> tuple[MessageDataSetFlags, UadpDataSetMessageHeader]:
+    def from_binary(data: Buffer) -> tuple[MessageDataSetFlags, UadpDataSetMessageHeader]:
         header = UadpDataSetMessageHeader()
         flags = MessageDataSetFlags(Primitives.Byte.unpack(data))
         if MessageDataSetFlags.FLAGS2 in flags:
@@ -366,7 +377,7 @@ class UadpDataSetWriterResp:
 
 @dataclass
 class UadpDiscoveryRequest:
-    Type: InformationType = 0
+    Type: InformationType
     DataSetWriterIds: list[UInt16] = field(default_factory=list)
 
 
@@ -382,7 +393,7 @@ class UadpDiscoveryResponse:
 @dataclass
 class DeltaVariant:
     No: UInt16 = field(default_factory=lambda: UInt16(0))
-    Value: Variant = field(default_factory=lambda: Variant)
+    Value: Variant = field(default_factory=Variant)
 
 
 @dataclass
@@ -438,7 +449,7 @@ class UadpDataSetDeltaDataValue:
 @dataclass
 class UadpDataSetDeltaRaw:
     Header: UadpDataSetMessageHeader = field(default_factory=UadpDataSetMessageHeader)
-    Data: list[DeltaRaw] = field(default_factory=bytes)
+    Data: list[DeltaRaw] = field(default_factory=list)
 
     def message_to_binary(self) -> bytes:
         raise NotImplementedError("Raw Message is not implemented!")
@@ -513,6 +524,8 @@ class UadpDataSetKeepAlive:
 
 # @dataclass
 class UadpDataSetMessage(Protocol):
+    Header: UadpDataSetMessageHeader
+
     def message_to_binary(self) -> bytes:
         raise NotImplementedError("UadpDataSetMessage is a abstract class")
 
@@ -585,7 +598,9 @@ class UadpNetworkMessage:
     Timestamp: DateTime | None = None
     PicoSeconds: UInt16 | None = None
     PromotedFields: list[Variant] = field(default_factory=list)
-    Payload: list[UadpDataSetMessage] | UadpDiscoveryRequest | UadpDiscoveryResponse | UadpChunk = None
+    Payload: list[UadpDataSetMessage] | UadpDiscoveryRequest | UadpDiscoveryResponse | UadpChunk = field(
+        default_factory=list
+    )
 
     def to_binary(self) -> bytes:
         flags = MessageHeaderFlags.NONE

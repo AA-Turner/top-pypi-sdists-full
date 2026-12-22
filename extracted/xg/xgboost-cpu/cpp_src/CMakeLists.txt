@@ -4,7 +4,7 @@ if(PLUGIN_SYCL)
   string(REPLACE " -isystem ${CONDA_PREFIX}/include" "" CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS}")
 endif()
 
-project(xgboost LANGUAGES CXX C VERSION 3.4.1)
+project(xgboost LANGUAGES CXX C VERSION 3.5.0)
 include(cmake/Utils.cmake)
 list(APPEND CMAKE_MODULE_PATH "${xgboost_SOURCE_DIR}/cmake/modules")
 
@@ -49,7 +49,15 @@ include(CMakeDependentOption)
 
 ## User options
 option(BUILD_C_DOC "Build documentation for C APIs using Doxygen." OFF)
-option(USE_OPENMP "Build with OpenMP support." ON)
+if(APPLE)
+  set(default_use_openmp OFF)
+  set(default_use_threadpool ON)
+else()
+  set(default_use_openmp ON)
+  set(default_use_threadpool OFF)
+endif()
+option(USE_OPENMP "Build with OpenMP support." ${default_use_openmp})
+option(USE_THREADPOOL "Use the thread pool for parallel execution." ${default_use_threadpool})
 option(BUILD_STATIC_LIB "Build static library" OFF)
 option(BUILD_DEPRECATED_CLI "Build the deprecated command line interface" OFF)
 option(FORCE_SHARED_CRT "Build with dynamic CRT on Windows (/MD)" OFF)
@@ -65,7 +73,6 @@ option(FORCE_COLORED_OUTPUT "Force colored output from compilers, useful when ni
 option(ENABLE_ALL_WARNINGS "Enable all compiler warnings. Only effective for GCC/Clang" OFF)
 option(LOG_CAPI_INVOCATION "Log all C API invocations for debugging" OFF)
 option(GOOGLE_TEST "Build google tests" OFF)
-option(USE_DMLC_GTEST "Use google tests bundled with dmlc-core submodule" OFF)
 option(USE_DEVICE_DEBUG "Generate CUDA device debug info." OFF)
 option(USE_NVTX "Build with cuda profiling annotations. Developers only." OFF)
 set(NVTX_HEADER_DIR "" CACHE PATH "Path to the stand-alone nvtx header")
@@ -80,7 +87,6 @@ option(__XGBOOST_FOR_PYTHON_WHEEL
 ## CUDA
 option(USE_CUDA  "Build with GPU acceleration" OFF)
 option(USE_NCCL  "Build with NCCL to enable distributed GPU support." OFF)
-option(USE_NVCOMP "Build with nvcomp to enable sparse data compression. (experimental)" OFF)
 # This is specifically designed for PyPI binary release and should be disabled for most of the cases.
 option(USE_DLOPEN_NCCL "Whether to load nccl dynamically." OFF)
 option(BUILD_WITH_SHARED_NCCL "Build with shared NCCL library." OFF)
@@ -98,21 +104,20 @@ endif()
 
 # CUDA device LTO was introduced in CMake v3.25 and requires host LTO to also be enabled but can still
 # be explicitly disabled allowing for LTO on host only, host and device, or neither, but device-only LTO
-# is not a supproted configuration
+# is not a supported configuration
 cmake_dependent_option(USE_CUDA_LTO
   "Enable link-time optimization for CUDA device code"
   "${CMAKE_INTERPROCEDURAL_OPTIMIZATION}"
   "CMAKE_VERSION VERSION_GREATER_EQUAL 3.25;USE_CUDA;CMAKE_INTERPROCEDURAL_OPTIMIZATION"
   OFF)
 ## Sanitizers
-option(USE_SANITIZER "Use santizer flags" OFF)
+option(USE_SANITIZER "Use sanitizer flags" OFF)
 option(SANITIZER_PATH "Path to sanitizes.")
 set(ENABLED_SANITIZERS "address" "leak" CACHE STRING
   "Semicolon separated list of sanitizer names. E.g 'address;leak'. Supported sanitizers are
 address, leak, undefined and thread.")
 ## Plugins
 option(PLUGIN_RMM "Build with RAPIDS Memory Manager (RMM)" OFF)
-option(PLUGIN_FEDERATED "Build with Federated Learning" OFF)
 ## TODO: 1. Add check if DPC++ compiler is used for building
 option(PLUGIN_SYCL "SYCL plugin" OFF)
 option(ADD_PKGCONFIG "Add xgboost.pc into system." ON)
@@ -132,9 +137,6 @@ if(USE_NVTX)
 endif()
 if(USE_NCCL AND (NOT USE_CUDA))
   message(SEND_ERROR "`USE_NCCL` must be enabled with `USE_CUDA` flag.")
-endif()
-if(USE_NVCOMP AND (NOT USE_CUDA))
-  message(SEND_ERROR "`USE_NVCOMP` must be enabled with `USE_CUDA` flag.")
 endif()
 if(USE_DEVICE_DEBUG AND (NOT USE_CUDA))
   message(SEND_ERROR "`USE_DEVICE_DEBUG` must be enabled with `USE_CUDA` flag.")
@@ -163,6 +165,9 @@ endif()
 if(PLUGIN_RMM AND NOT (USE_CUDA))
   message(SEND_ERROR "`PLUGIN_RMM` must be enabled with `USE_CUDA` flag.")
 endif()
+if(PLUGIN_RMM)
+  message(DEPRECATION "`PLUGIN_RMM` has been deprecated in v3.5.0. Use the CUDA async pool instead.")
+endif()
 if(PLUGIN_RMM AND NOT ((CMAKE_CXX_COMPILER_ID STREQUAL "Clang") OR (CMAKE_CXX_COMPILER_ID STREQUAL "GNU")))
   message(SEND_ERROR "`PLUGIN_RMM` must be used with GCC or Clang compiler.")
 endif()
@@ -177,24 +182,13 @@ endif()
 if(BUILD_STATIC_LIB AND (R_LIB OR JVM_BINDINGS))
   message(SEND_ERROR "Cannot build a static library libxgboost.a when R or JVM packages are enabled.")
 endif()
-if(PLUGIN_FEDERATED)
-  if(CMAKE_CROSSCOMPILING)
-    message(SEND_ERROR "Cannot cross compile with federated learning support")
-  endif()
-  if(BUILD_STATIC_LIB)
-    message(SEND_ERROR "Cannot build static lib with federated learning support")
-  endif()
-  if(R_LIB OR JVM_BINDINGS)
-    message(SEND_ERROR "Cannot enable federated learning support when R or JVM packages are enabled.")
-  endif()
-  if(WIN32)
-    message(SEND_ERROR "Federated learning not supported for Windows platform")
-  endif()
-endif()
 
 #-- Removed options
 if(USE_AVX)
   message(SEND_ERROR  "The option `USE_AVX` is deprecated as experimental AVX features have been removed from XGBoost.")
+endif()
+if(PLUGIN_FEDERATED)
+  message(SEND_ERROR "The option `PLUGIN_FEDERATED` has been removed from XGBoost.")
 endif()
 if(PLUGIN_LZ4)
   message(SEND_ERROR  "The option `PLUGIN_LZ4` is removed from XGBoost.")
@@ -207,6 +201,9 @@ if(USE_S3)
 endif()
 if(USE_AZURE)
   message(SEND_ERROR "The option `USE_AZURE` has been removed from XGBoost")
+endif()
+if(USE_DMLC_GTEST)
+  message(SEND_ERROR "The option `USE_DMLC_GTEST` has been removed from XGBoost")
 endif()
 if(USE_HDFS)
   message(SEND_ERROR "The option `USE_HDFS` has been removed from XGBoost")
@@ -227,8 +224,15 @@ if(USE_SANITIZER)
   enable_sanitizers("${ENABLED_SANITIZERS}")
 endif()
 
+if(APPLE AND USE_OPENMP)
+  message(FATAL_ERROR "OpenMP support has been removed on macOS. "
+    "Configure with -DUSE_OPENMP=OFF -DUSE_THREADPOOL=ON to use the built-in thread pool.")
+endif()
+if(USE_THREADPOOL AND USE_OPENMP)
+  message(FATAL_ERROR "USE_OPENMP and USE_THREADPOOL cannot both be enabled.")
+endif()
+
 if(USE_CUDA)
-  set(USE_OPENMP ON CACHE BOOL "CUDA requires OpenMP" FORCE)
   # `export CXX=' is ignored by CMake CUDA.
   if(NOT DEFINED CMAKE_CUDA_HOST_COMPILER AND NOT DEFINED ENV{CUDAHOSTCXX})
     set(CMAKE_CUDA_HOST_COMPILER ${CMAKE_CXX_COMPILER} CACHE FILEPATH
@@ -257,11 +261,6 @@ if(USE_CUDA)
   find_package(CUDAToolkit 12.9 REQUIRED)
 endif()
 
-if(USE_NVCOMP)
-  find_package(nvcomp REQUIRED)
-endif()
-
-
 if(FORCE_COLORED_OUTPUT AND (CMAKE_GENERATOR STREQUAL "Ninja") AND
     ((CMAKE_CXX_COMPILER_ID STREQUAL "GNU") OR
       (CMAKE_CXX_COMPILER_ID STREQUAL "Clang")))
@@ -273,13 +272,8 @@ if(NOT (CMAKE_SYSTEM_NAME STREQUAL "Emscripten"))
 endif()
 
 # -- OpenMP
-include(cmake/FindOpenMPMacOS.cmake)
 if(USE_OPENMP)
-  if(APPLE)
-    find_openmp_macos()
-  else()
-    find_package(OpenMP REQUIRED C CXX)
-  endif()
+  find_package(OpenMP REQUIRED C CXX)
 endif()
 
 # Add for IBM i
@@ -308,7 +302,17 @@ if(BUILD_WITH_SYSTEM_DMLC)
   find_package(dmlc REQUIRED)
 else()
   set(DMLC_FORCE_SHARED_CRT ${FORCE_SHARED_CRT})
-  add_subdirectory(${xgboost_SOURCE_DIR}/dmlc-core)
+  # dmlc-core also has a 'GOOGLE_TEST' option.
+  #
+  # Setting it to OFF prevents dmlc-core's tests from being built alongside
+  # XGBoost's (relies on CMake CMP0077). Doing that in a function avoids
+  # changing the value of 'GOOGLE_TEST' for the rest of XGBoost's CMake.
+  #
+  function(xgboost_add_dmlc_core_without_tests)
+    set(GOOGLE_TEST OFF)
+    add_subdirectory(${xgboost_SOURCE_DIR}/dmlc-core)
+  endfunction()
+  xgboost_add_dmlc_core_without_tests()
 endif()
 
 if(MSVC)
@@ -323,7 +327,7 @@ endif()
 # core xgboost
 add_subdirectory(${xgboost_SOURCE_DIR}/src)
 # dmlc-core
-if(BUILD_WTIH_SYSTEM_DMLC)
+if(BUILD_WITH_SYSTEM_DMLC)
   target_link_libraries(objxgboost PUBLIC ${dmlc-LIBRARIES})
 else()
   target_link_libraries(objxgboost PUBLIC dmlc)
@@ -403,11 +407,13 @@ endif()
 if(BUILD_STATIC_LIB)
   add_library(xgboost STATIC)
 else()
-  # Provide versioned shared object
+  # R installs the library itself and expects an unversioned regular file.
   add_library(xgboost SHARED)
-  set_target_properties(xgboost PROPERTIES
-    VERSION ${PROJECT_VERSION}
-    SOVERSION ${PROJECT_VERSION_MAJOR})
+  if(NOT R_LIB)
+    set_target_properties(xgboost PROPERTIES
+      VERSION ${PROJECT_VERSION}
+      SOVERSION ${PROJECT_VERSION_MAJOR})
+  endif()
 endif()
 target_link_libraries(xgboost PRIVATE objxgboost)
 target_include_directories(xgboost
@@ -422,6 +428,7 @@ foreach(target xgboost objxgboost)
   xgboost_target_link_libraries(${target})
   xgboost_target_defs(${target})
 endforeach()
+
 if(NOT BUILD_WITH_SYSTEM_DMLC)
   xgboost_target_properties(dmlc)
   xgboost_target_link_libraries(dmlc)
@@ -434,25 +441,18 @@ if(JVM_BINDINGS)
   xgboost_target_defs(xgboost4j)
 endif()
 
-if(USE_OPENMP AND APPLE AND NOT BUILD_STATIC_LIB)
-  patch_openmp_path_macos(xgboost libxgboost)
-endif()
-
 if(KEEP_BUILD_ARTIFACTS_IN_BINARY_DIR)
   set_output_directory(xgboost ${xgboost_BINARY_DIR}/lib)
 else()
   set_output_directory(xgboost ${xgboost_SOURCE_DIR}/lib)
 endif()
 
-#-- Installing XGBoost
+#-- R shared library naming
 if(R_LIB)
-  include(cmake/RPackageInstallTargetSetup.cmake)
   set_target_properties(xgboost PROPERTIES PREFIX "")
   if(APPLE)
     set_target_properties(xgboost PROPERTIES SUFFIX ".so")
   endif()
-  setup_rpackage_install_target(xgboost "${CMAKE_CURRENT_BINARY_DIR}/R-package-install")
-  set(CMAKE_INSTALL_PREFIX "${CMAKE_CURRENT_BINARY_DIR}/dummy_inst")
 endif()
 if(MINGW)
   set_target_properties(xgboost PROPERTIES PREFIX "")

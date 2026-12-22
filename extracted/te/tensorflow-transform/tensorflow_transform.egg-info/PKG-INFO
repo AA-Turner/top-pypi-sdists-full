@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: tensorflow-transform
-Version: 1.21.0
+Version: 1.22.0
 Summary: A library for data preprocessing with TensorFlow
 Home-page: https://www.tensorflow.org/tfx/transform/get_started
 Download-URL: https://github.com/tensorflow/transform/tags
@@ -20,6 +20,7 @@ Classifier: Programming Language :: Python :: 3.10
 Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
+Classifier: Programming Language :: Python :: 3.14
 Classifier: Programming Language :: Python :: 3 :: Only
 Classifier: Topic :: Scientific/Engineering
 Classifier: Topic :: Scientific/Engineering :: Artificial Intelligence
@@ -30,16 +31,16 @@ Classifier: Topic :: Software Development :: Libraries :: Python Modules
 Requires-Python: >=3.10,<4
 Description-Content-Type: text/markdown
 License-File: LICENSE
-Requires-Dist: absl-py<2.0.0,>=0.9
+Requires-Dist: absl-py<3.0.0,>=0.9
 Requires-Dist: apache-beam[gcp]<3,>=2.53
 Requires-Dist: numpy>=1.22.0
-Requires-Dist: protobuf<7.0.0,>=6.0.0
+Requires-Dist: protobuf<8.0.0,>=6.31.1
 Requires-Dist: pyarrow>14
 Requires-Dist: pydot<2,>=1.2
-Requires-Dist: tensorflow<2.22,>=2.21
-Requires-Dist: tensorflow-metadata<1.22.0,>=1.21.0
+Requires-Dist: tensorflow<2.23,>=2.22
+Requires-Dist: tensorflow-metadata<1.23.0,>=1.22.0
 Requires-Dist: tf_keras>=2
-Requires-Dist: tfx-bsl<1.22.0,>=1.21.0
+Requires-Dist: tfx-bsl<1.23.0,>=1.22.0
 Provides-Extra: dev
 Requires-Dist: pre-commit; extra == "dev"
 Provides-Extra: test
@@ -74,7 +75,7 @@ Dynamic: summary
 
 # TensorFlow Transform
 
-[![Python](https://img.shields.io/badge/python%7C3.10%7C3.11%7C3.12%7C3.13-blue)](https://github.com/tensorflow/transform)
+[![Python](https://img.shields.io/badge/python%7C3.10%7C3.11%7C3.12%7C3.13%7C3.14-blue)](https://github.com/tensorflow/transform)
 [![PyPI](https://badge.fury.io/py/tensorflow-transform.svg)](https://badge.fury.io/py/tensorflow-transform)
 [![Documentation](https://img.shields.io/badge/api-reference-blue.svg)](https://www.tensorflow.org/tfx/transform/api_docs/python/tft)
 
@@ -179,7 +180,8 @@ other *untested* combinations may also work.
 
 tensorflow-transform                                                            | apache-beam[gcp] | pyarrow | tensorflow        | tensorflow-metadata | tfx-bsl |
 ------------------------------------------------------------------------------- | -----------------| --------|-------------------|---------------------|---------|
-[GitHub master](https://github.com/tensorflow/transform/blob/master/RELEASE.md) | 2.72.0           | 14.0.0  | nightly (2.x)     | 1.21.0              | 1.21.0  |
+[GitHub master](https://github.com/tensorflow/transform/blob/master/RELEASE.md) | 2.78.0           | 14.0.0  | nightly (2.x)     | 1.22.0              | 1.22.0  |
+[1.22.0](https://github.com/tensorflow/transform/blob/v1.22.0/RELEASE.md)       | 2.78.0           | 14.0.0  | 2.22              | 1.22.0              | 1.22.0  |
 [1.21.0](https://github.com/tensorflow/transform/blob/v1.21.0/RELEASE.md)       | 2.72.0           | 14.0.0  | 2.21              | 1.21.0              | 1.21.0  |
 [1.17.0](https://github.com/tensorflow/transform/blob/v1.17.0/RELEASE.md)       | 2.65.0           | 10.0.1  | 2.17              | 1.17.1              | 1.17.1  |
 [1.16.0](https://github.com/tensorflow/transform/blob/v1.16.0/RELEASE.md)       | 2.60.0           | 10.0.1  | 2.16              | 1.16.1              | 1.16.1  |

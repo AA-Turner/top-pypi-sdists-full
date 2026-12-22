@@ -22,6 +22,7 @@ MAX_PAGE_TEXT_CHARS = 20_000
 MAX_LISTED_REQUESTS = 20
 UNRECORDED_PASSWORD = "password-not-recorded"
 KEYED_HASH_PREFIX = "hmac-sha256:"
+PLAIN_HASH_PREFIX = "sha256:"
 SAME_PAGE_WORD_SHARE = 0.9
 RECORDED_TYPES = frozenset({"Document", "Stylesheet", "Script", "XHR", "Fetch"})
 _DROPPED_HEADERS = frozenset(
@@ -180,12 +181,14 @@ def body_key_id(key: bytes) -> str:
 
 
 def body_hash(body: str | None, redact: Redact | None, key: bytes | None) -> str | None:
-    if not body or key is None:
+    if not body:
         return None
     if redact is not None:
         body = redact(body)
-    digest = hmac.new(key, body.encode("utf-8", "surrogatepass"), hashlib.sha256)
-    return KEYED_HASH_PREFIX + digest.hexdigest()
+    encoded = body.encode("utf-8", "surrogatepass")
+    if key is None:
+        return PLAIN_HASH_PREFIX + hashlib.sha256(encoded).hexdigest()
+    return KEYED_HASH_PREFIX + hmac.new(key, encoded, hashlib.sha256).hexdigest()
 
 
 def unkeyed_body_hash(body: str | None, redact: Redact | None) -> str | None:
@@ -196,9 +199,17 @@ def unkeyed_body_hash(body: str | None, redact: Redact | None) -> str | None:
     return hashlib.sha256(body.encode("utf-8", "surrogatepass")).hexdigest()
 
 
-def hashed_without_key(web_data: dict[str, Any]) -> bool:
+def hashed_before_prefixes(web_data: dict[str, Any]) -> bool:
     return any(
-        isinstance(found, str) and not found.startswith(KEYED_HASH_PREFIX)
+        isinstance(found, str)
+        and not found.startswith((KEYED_HASH_PREFIX, PLAIN_HASH_PREFIX))
+        for found in (r.get("requestHash") for r in web_data.get("responses") or [])
+    )
+
+
+def hashed_with_key(web_data: dict[str, Any]) -> bool:
+    return any(
+        isinstance(found, str) and found.startswith(KEYED_HASH_PREFIX)
         for found in (r.get("requestHash") for r in web_data.get("responses") or [])
     )
 

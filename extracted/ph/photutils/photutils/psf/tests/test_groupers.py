@@ -10,6 +10,8 @@ from scipy.cluster.hierarchy import fclusterdata
 
 from photutils.psf import SourceGrouper, SourceGroups
 from photutils.utils._optional_deps import HAS_MATPLOTLIB
+from photutils.utils.exceptions import PhotutilsDeprecationWarning
+from photutils.utils.tests.thread_test_helpers import check_concurrent_deepcopy
 
 
 class TestSourceGrouper:
@@ -30,7 +32,7 @@ class TestSourceGrouper:
         Test that a nonpositive or nonfinite min_separation raises
         ValueError.
         """
-        match = 'min_separation must be a positive finite value'
+        match = 'min_separation must be a finite positive number'
         with pytest.raises(ValueError, match=match):
             SourceGrouper(min_separation=min_separation)
 
@@ -113,7 +115,7 @@ class TestSourceGrouper:
         xx = np.array([1, 2, 3, 4])
         yy = np.array([1, 2])
         grouper = SourceGrouper(min_separation=10)
-        match = 'x and y must have the same shape'
+        match = 'y must have the same shape as x'
         with pytest.raises(ValueError, match=match):
             grouper(xx, yy)
 
@@ -587,6 +589,7 @@ def sample_groups():
     Fixture providing sample source grouping data for tests.
 
     Creates a simple dataset with 3 groups:
+
     - Group 1: 3 sources at (0, 0), (0.1, 0.1), (0.2, 0.0)
     - Group 2: 2 sources at (10, 10), (10.1, 10.1)
     - Group 3: 1 isolated source at (20, 20)
@@ -595,6 +598,7 @@ def sample_groups():
     -------
     dict
         Dictionary containing:
+
         - 'x': x coordinates array
         - 'y': y coordinates array
         - 'groups_array': group IDs array
@@ -641,7 +645,7 @@ class TestSourceGroups:
         y = np.array([1, 2])
         groups = np.array([1, 1, 1])
 
-        match = 'x, y, and groups must have the same shape'
+        match = 'y must have the same shape as x'
         with pytest.raises(ValueError, match=match):
             SourceGroups(x, y, groups)
 
@@ -653,7 +657,7 @@ class TestSourceGroups:
         y = np.array([1, 2, 3])
         groups = np.array([1, 1])
 
-        match = 'x, y, and groups must have the same shape'
+        match = 'groups must have the same shape as x'
         with pytest.raises(ValueError, match=match):
             SourceGroups(x, y, groups)
 
@@ -801,6 +805,7 @@ class TestSourceGroups:
         """
         Test basic plot functionality.
         """
+        # matplotlib is an optional dependency
         import matplotlib.pyplot as plt
 
         fig, ax = plt.subplots()
@@ -810,10 +815,32 @@ class TestSourceGroups:
         plt.close(fig)
 
     @pytest.mark.skipif(not HAS_MATPLOTLIB, reason='matplotlib is required')
+    def test_plot_seed_deprecated(self, sample_groups):
+        """
+        Test that the deprecated ``seed`` keyword raises a deprecation
+        warning and gives the same colors as ``rng``.
+        """
+        # matplotlib is an optional dependency
+        import matplotlib.pyplot as plt
+
+        groups = sample_groups['groups']
+        fig, ax = plt.subplots(ncols=2)
+        groups.plot(radius=0.5, ax=ax[0], rng=123)
+        match = "'seed' was deprecated in version 3.2"
+        with pytest.warns(PhotutilsDeprecationWarning, match=match) as record:
+            groups.plot(radius=0.5, ax=ax[1], seed=123)
+        assert record[0].filename == __file__
+        colors0 = [patch.get_edgecolor() for patch in ax[0].patches]
+        colors1 = [patch.get_edgecolor() for patch in ax[1].patches]
+        assert_allclose(colors0, colors1)
+        plt.close(fig)
+
+    @pytest.mark.skipif(not HAS_MATPLOTLIB, reason='matplotlib is required')
     def test_plot_cmap(self, sample_groups):
         """
         Test cmap string input.
         """
+        # matplotlib is an optional dependency
         import matplotlib.pyplot as plt
 
         fig, ax = plt.subplots()
@@ -824,10 +851,37 @@ class TestSourceGroups:
         plt.close(fig)
 
     @pytest.mark.skipif(not HAS_MATPLOTLIB, reason='matplotlib is required')
+    def test_plot_cmap_instance(self, sample_groups):
+        """
+        Test that the colors of a Colormap instance input are used for
+        the groups.
+        """
+        # matplotlib is an optional dependency
+        import matplotlib.pyplot as plt
+        from matplotlib import colormaps
+
+        fig, ax = plt.subplots()
+        groups = sample_groups['groups']
+        cmap = colormaps['Blues']
+        result_ax = groups.plot(radius=0.5, ax=ax, cmap=cmap)
+
+        assert result_ax is ax
+
+        # Each source has one patch, and the patches are drawn group by
+        # group
+        _, counts = np.unique(groups.groups, return_counts=True)
+        group_colors = cmap(np.linspace(0, 1, groups.n_groups))
+        expected = np.repeat(group_colors, counts, axis=0)
+        edge_colors = [patch.get_edgecolor() for patch in ax.patches]
+        assert_allclose(edge_colors, expected)
+        plt.close(fig)
+
+    @pytest.mark.skipif(not HAS_MATPLOTLIB, reason='matplotlib is required')
     def test_plot_with_label_offset(self, sample_groups):
         """
         Test plot with label offset.
         """
+        # matplotlib is an optional dependency
         import matplotlib.pyplot as plt
 
         fig, ax = plt.subplots()
@@ -842,6 +896,7 @@ class TestSourceGroups:
         """
         Test plot with custom styling kwargs.
         """
+        # matplotlib is an optional dependency
         import matplotlib.pyplot as plt
 
         fig, ax = plt.subplots()
@@ -859,6 +914,7 @@ class TestSourceGroups:
         """
         Test that a user-supplied color overrides the group colors.
         """
+        # matplotlib is an optional dependency
         import matplotlib.pyplot as plt
 
         fig, ax = plt.subplots()
@@ -873,6 +929,7 @@ class TestSourceGroups:
         """
         Test that user label_kwargs are merged with the defaults.
         """
+        # matplotlib is an optional dependency
         import matplotlib.pyplot as plt
 
         fig, ax = plt.subplots()
@@ -890,9 +947,21 @@ class TestSourceGroups:
         """
         Test plot creates axes if none provided.
         """
+        # matplotlib is an optional dependency
         import matplotlib.pyplot as plt
 
         result_ax = sample_groups['groups'].plot(radius=0.5)
 
         assert result_ax is not None
         plt.close('all')
+
+
+def test_source_groups_concurrent_deepcopy():
+    """
+    Regression test that a shared SourceGroups object can be deep
+    copied while other threads compute its cached properties.
+    """
+    x = np.array([1.0, 2.0, 10.0, 11.0, 30.0])
+    y = np.array([1.0, 1.5, 10.0, 12.0, 30.0])
+    groups = np.array([1, 1, 2, 2, 3])
+    check_concurrent_deepcopy(lambda: SourceGroups(x, y, groups))

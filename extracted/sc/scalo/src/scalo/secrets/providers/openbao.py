@@ -18,8 +18,8 @@ from ..exceptions import (
     SecretPermissionError,
     SecretVersionNotFoundError,
 )
-from ..types import OpenBaoConfig, SecretFilter, SecretMetadata, SecretValue
-from .base import HealthLog, VersionedProvider, credential_digest
+from ..types import OpenBaoConfig, SecretFilter, SecretMetadata, SecretValue, clean_credential
+from .base import HealthLog, LoopClients, VersionedProvider, credential_digest
 
 logger = logging.getLogger(__name__)
 
@@ -97,7 +97,7 @@ class OpenBaoProvider(VersionedProvider):
         self._config = config
         self._token: str | None = config.token
         self._token_expires_at: datetime | None = None
-        self._client: httpx.AsyncClient | None = None
+        self._clients = LoopClients(self._build_async_client, lambda client: client.aclose())
         self._sync_client: httpx.Client | None = None
         self._health = HealthLog(logger, self.name)
 
@@ -107,7 +107,7 @@ class OpenBaoProvider(VersionedProvider):
         return "openbao"
 
     def cache_identity(self, salt: bytes) -> tuple[str, ...]:
-        """See base class."""
+        """See base class. The role id names the principal, and a secret id is often renewed at each deploy."""
         return (
             self.name,
             self._config.address,
@@ -118,7 +118,6 @@ class OpenBaoProvider(VersionedProvider):
             self._config.token_path,
             credential_digest(self._config.token, salt),
             credential_digest(self._config.role_id, salt),
-            credential_digest(self._config.secret_id, salt),
         )
 
     def _get_base_headers(self) -> dict[str, str]:
@@ -138,9 +137,14 @@ class OpenBaoProvider(VersionedProvider):
         """
         from scalo.crypto import ssl_context
 
-        ctx = ssl_context(
-            cafile=self._config.ca_cert or None, exception=self._config.tls_exception, connection=self._config.address
-        )
+        try:
+            ctx = ssl_context(
+                cafile=self._config.ca_cert or None,
+                exception=self._config.tls_exception,
+                connection=self._config.address,
+            )
+        except OSError as e:
+            raise ProviderError(self.name, f"cannot load the CA {self._config.ca_cert}: {e}") from e
         if self._config.skip_verify:
             # check_hostname goes first: CERT_NONE while it is True raises ValueError.
             ctx.check_hostname = False
@@ -152,16 +156,17 @@ class OpenBaoProvider(VersionedProvider):
         """Return the per-request timeout httpx takes: ``timeout_secs``, or None for ``0``, which sets no limit."""
         return self._config.timeout_secs or None
 
+    def _build_async_client(self) -> httpx.AsyncClient:
+        return httpx.AsyncClient(
+            base_url=self._config.address,
+            headers=self._get_base_headers(),
+            timeout=self._timeout(),
+            verify=self._get_ssl_context(),
+        )
+
     async def _get_async_client(self) -> httpx.AsyncClient:
-        """Get or create async HTTP client."""
-        if self._client is None:
-            self._client = httpx.AsyncClient(
-                base_url=self._config.address,
-                headers=self._get_base_headers(),
-                timeout=self._timeout(),
-                verify=self._get_ssl_context(),
-            )
-        return self._client
+        """Get or create the running event loop's HTTP client."""
+        return self._clients.get()
 
     def _get_sync_client(self) -> httpx.Client:
         """Get or create sync HTTP client."""
@@ -244,16 +249,26 @@ class OpenBaoProvider(VersionedProvider):
             raise self._login_error("AppRole", e) from e
         self._set_token_from_auth(data)
 
+    def _service_account_jwt(self) -> str:
+        """Return the service account token Kubernetes login sends.
+
+        Raises:
+            AuthenticationError: The file is missing, or the token holds a control character.
+        """
+        token_path = Path(self._config.token_path)
+        if not token_path.exists():
+            raise AuthenticationError(self.name, f"Service account token not found: {token_path}")
+        try:
+            return clean_credential(token_path.read_text(encoding="utf-8"), "service account token") or ""
+        except ValueError as e:
+            raise AuthenticationError(self.name, str(e)) from None
+
     async def _auth_kubernetes_async(self, client: httpx.AsyncClient) -> None:
         """Authenticate with Kubernetes service account."""
         if not self._config.role:
             raise AuthenticationError(self.name, "Kubernetes auth requires role")
 
-        token_path = Path(self._config.token_path)
-        if not token_path.exists():
-            raise AuthenticationError(self.name, f"Service account token not found: {token_path}")
-
-        jwt = token_path.read_text(encoding="utf-8").strip()
+        jwt = self._service_account_jwt()
         mount = self._config.mount or "kubernetes"
         url = f"/v1/auth/{mount}/login"
 
@@ -270,11 +285,7 @@ class OpenBaoProvider(VersionedProvider):
         if not self._config.role:
             raise AuthenticationError(self.name, "Kubernetes auth requires role")
 
-        token_path = Path(self._config.token_path)
-        if not token_path.exists():
-            raise AuthenticationError(self.name, f"Service account token not found: {token_path}")
-
-        jwt = token_path.read_text(encoding="utf-8").strip()
+        jwt = self._service_account_jwt()
         mount = self._config.mount or "kubernetes"
         url = f"/v1/auth/{mount}/login"
 
@@ -318,8 +329,8 @@ class OpenBaoProvider(VersionedProvider):
                 self._token_expires_at = datetime.now(UTC).replace(microsecond=0) + timedelta(seconds=lease_duration)
 
         # Update client headers
-        if self._client:
-            self._client.headers["X-Vault-Token"] = self._token
+        for client in self._clients.live():
+            client.headers["X-Vault-Token"] = self._token
         if self._sync_client:
             self._sync_client.headers["X-Vault-Token"] = self._token
 
@@ -513,9 +524,11 @@ class OpenBaoProvider(VersionedProvider):
 
     async def close(self) -> None:
         """Close HTTP clients."""
-        if self._client:
-            await self._client.aclose()
-            self._client = None
+        await self._clients.close()
+        self._close_sync()
+
+    def _close_sync(self) -> None:
+        """Close the sync client."""
         if self._sync_client:
             self._sync_client.close()
             self._sync_client = None
@@ -545,6 +558,9 @@ class OpenBaoProvider(VersionedProvider):
 
     def _normalize_list_path(self, prefix: str) -> str:
         """Normalize a prefix into a KV v2 LIST URL (trailing slash required)."""
+        mount, _, rest = prefix.strip("/").partition("/")
+        if mount != "v1" and rest in ("", "data", "metadata"):
+            return f"/v1/{mount}/metadata/"
         url = self._normalize_metadata_path(prefix)
         if not url.endswith("/"):
             url += "/"

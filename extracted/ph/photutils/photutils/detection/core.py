@@ -8,7 +8,6 @@ that finds stars in an image.
 """
 
 import abc
-import inspect
 import math
 import warnings
 from functools import cached_property
@@ -22,11 +21,14 @@ from photutils.utils._deprecation import (create_empty_deprecated_qtable,
                                           deprecated_getattr,
                                           deprecated_positional_kwargs,
                                           deprecated_renamed_argument)
-from photutils.utils._misc import _get_meta
-from photutils.utils._parameters import validate_table_columns
+from photutils.utils._misc import (_get_meta, deepcopy_instance,
+                                   get_cached_property_names)
 from photutils.utils._quantity_helpers import check_units
-from photutils.utils._repr import make_repr
+from photutils.utils._repr import make_repr, make_str
 from photutils.utils._round import round_half_away
+from photutils.utils._validation import (mask_nonfinite, validate_array,
+                                         validate_int, validate_number,
+                                         validate_table_columns)
 from photutils.utils.cutouts import _make_cutouts
 from photutils.utils.exceptions import (NoDetectionsWarning,
                                         PhotutilsDeprecationWarning)
@@ -56,14 +58,18 @@ class StarFinderBase(metaclass=abc.ABCMeta):
 
         Parameters
         ----------
-        data : 2D `~numpy.ndarray` or `~astropy.units.Quantity`
-            The 2D image array.
+        data : 2D `~numpy.ndarray`, `~numpy.ma.MaskedArray`, \
+                `~astropy.utils.masked.Masked`, or `~astropy.units.Quantity`
+            The 2D image array. If ``data`` is a `~numpy.ma.MaskedArray`
+            or an `~astropy.utils.masked.Masked` array, its mask is
+            combined with the input ``mask``.
 
         mask : 2D bool array, optional
             A boolean mask with the same shape as ``data``, where a
             `True` value indicates the corresponding element of ``data``
-            is masked. Masked pixels are ignored when searching for
-            stars.
+            is masked. Masked pixels cannot be detected as stars, but
+            their data values are still used to convolve the data and
+            to measure the star properties.
 
         Returns
         -------
@@ -82,8 +88,8 @@ class StarFinderBase(metaclass=abc.ABCMeta):
         Parameters
         ----------
         convolved_data : 2D `~numpy.ndarray`
-            The convolved 2D array. Should be NaN-free. Any NaN values
-            should be handled before calling this method.
+            The convolved 2D array. Its nonfinite values are masked
+            without a warning.
 
         kernel : `_StarFinderKernel` or 2D `~numpy.ndarray`
             The convolution kernel. ``StarFinder`` inputs the kernel
@@ -157,16 +163,22 @@ class StarFinderBase(metaclass=abc.ABCMeta):
             else:
                 yborder = kernel.y_radius
                 xborder = kernel.x_radius
-            border_width = (yborder, xborder)
+            border = (yborder, xborder)
         else:
-            border_width = None
+            border = None
+
+        # The convolved data can have nonfinite values from the input
+        # data. They are masked here so that find_peaks does not warn
+        # about them.
+        mask = validate_array(mask, 'mask', shape=convolved_data.shape)
+        mask = mask_nonfinite(convolved_data, mask=mask, warn=False)
 
         # Find local peaks in the convolved data.
         # Suppress any NoDetectionsWarning from find_peaks.
         with warnings.catch_warnings():
             warnings.filterwarnings('ignore', category=NoDetectionsWarning)
             tbl = find_peaks(convolved_data, threshold, mask=mask,
-                             border_width=border_width, **find_peaks_kwargs)
+                             border=border, **find_peaks_kwargs)
 
         if tbl is None:
             return None
@@ -180,14 +192,18 @@ class StarFinderBase(metaclass=abc.ABCMeta):
 
         Parameters
         ----------
-        data : 2D `~numpy.ndarray` or `~astropy.units.Quantity`
-            The 2D image array.
+        data : 2D `~numpy.ndarray`, `~numpy.ma.MaskedArray`, \
+                `~astropy.utils.masked.Masked`, or `~astropy.units.Quantity`
+            The 2D image array. If ``data`` is a `~numpy.ma.MaskedArray`
+            or an `~astropy.utils.masked.Masked` array, its mask is
+            combined with the input ``mask``.
 
         mask : 2D bool array, optional
             A boolean mask with the same shape as ``data``, where a
             `True` value indicates the corresponding element of ``data``
-            is masked. Masked pixels are ignored when searching for
-            stars.
+            is masked. Masked pixels cannot be detected as stars, but
+            their data values are still used to convolve the data and
+            to measure the star properties.
 
         Returns
         -------
@@ -209,10 +225,13 @@ class StarFinderCatalogBase(metaclass=abc.ABCMeta):
 
     * :attr:`x_centroid` property: the object centroid in the x
       direction.
+
     * :attr:`y_centroid` property: the object centroid in the y
       direction.
+
     * `apply_filters` method: filter the catalog using
       algorithm-specific criteria.
+
     * ``default_columns`` attribute: a tuple of column names used
       by `to_table` when no explicit columns are given. This should
       be set in the subclass ``__init__``.
@@ -222,7 +241,9 @@ class StarFinderCatalogBase(metaclass=abc.ABCMeta):
     * `_get_init_attributes`: return attribute names to copy
       during slicing. The override should include
       ``'default_columns'`` in the returned tuple.
+
     * `make_cutouts`: customize how cutout arrays are extracted.
+
     * `cutout_data`: customize the cutouts used for photometry
       (e.g., zeroing negative pixels).
 
@@ -278,6 +299,10 @@ class StarFinderCatalogBase(metaclass=abc.ABCMeta):
 
         self.id = np.arange(len(self)) + 1
 
+    def __deepcopy__(self, memo):
+        # Other threads may add cached properties while the copy runs
+        return deepcopy_instance(self, memo)
+
     def __repr__(self):
         params = ('n_sources',)
         overrides = {'n_sources': len(self)}
@@ -286,7 +311,7 @@ class StarFinderCatalogBase(metaclass=abc.ABCMeta):
     def __str__(self):
         params = ('n_sources',)
         overrides = {'n_sources': len(self)}
-        return make_repr(self, params, overrides=overrides, long=True)
+        return make_str(self, params, overrides=overrides)
 
     def __len__(self):
         return len(self.xypos)
@@ -346,25 +371,12 @@ class StarFinderCatalogBase(metaclass=abc.ABCMeta):
         return ('data', 'unit', 'kernel', 'n_brightest', 'peak_max',
                 'cutout_shape', 'default_columns')
 
-    @property
-    def _cached_properties(self):
-        """
-        Return all cached properties (even in superclasses).
-
-        The result is cached on the class to avoid repeated
-        introspection via `inspect.getmembers`.
-        """
-        cls = self.__class__
-        attr = '_cached_properties_cache'
-        # Subclasses get their own cached-property list
-        if attr not in cls.__dict__:
-            def is_cached_property(obj):
-                return isinstance(obj, cached_property)
-
-            setattr(cls, attr,
-                    [i[0] for i in inspect.getmembers(
-                        cls, predicate=is_cached_property)])
-        return getattr(cls, attr)
+    def __init_subclass__(cls, **kwargs):
+        super().__init_subclass__(**kwargs)
+        # The cached-property names are found once, when the class is
+        # created, so the class is never modified while other threads
+        # may read it
+        cls._cached_properties = get_cached_property_names(cls)
 
     @property
     def _properties(self):
@@ -464,8 +476,7 @@ class StarFinderCatalogBase(metaclass=abc.ABCMeta):
         xpowers = np.stack([np.ones_like(dx), dx, dx**2], axis=-1)
         # Batched matmul: ypowers^T @ data @ xpowers per source
         moments = (np.transpose(ypowers, (0, 2, 1)) @ data @ xpowers)
-        with warnings.catch_warnings():
-            warnings.simplefilter('ignore', RuntimeWarning)
+        with np.errstate(divide='ignore', invalid='ignore'):
             return moments / self.moments[:, 0, 0][:, np.newaxis, np.newaxis]
 
     @cached_property
@@ -477,8 +488,7 @@ class StarFinderCatalogBase(metaclass=abc.ABCMeta):
         moments = self.moments
 
         # Ignore divide-by-zero RuntimeWarning
-        with warnings.catch_warnings():
-            warnings.simplefilter('ignore', RuntimeWarning)
+        with np.errstate(divide='ignore', invalid='ignore'):
             y_centroid = moments[:, 1, 0] / moments[:, 0, 0]
             x_centroid = moments[:, 0, 1] / moments[:, 0, 0]
         return np.transpose((y_centroid, x_centroid))
@@ -567,8 +577,7 @@ class StarFinderCatalogBase(metaclass=abc.ABCMeta):
         The value is 0 for a circular source and approaches 1 for a
         highly elongated source.
         """
-        with warnings.catch_warnings():
-            warnings.simplefilter('ignore', RuntimeWarning)
+        with np.errstate(divide='ignore', invalid='ignore'):
             return (np.sqrt(self.mu_diff**2
                             + 4.0 * self.moments_central[:, 1, 1]**2)
                     / self.mu_sum)
@@ -593,8 +602,7 @@ class StarFinderCatalogBase(metaclass=abc.ABCMeta):
         The instrumental magnitudes.
         """
         # Ignore RuntimeWarning if flux is <= 0
-        with warnings.catch_warnings():
-            warnings.simplefilter('ignore', RuntimeWarning)
+        with np.errstate(divide='ignore', invalid='ignore'):
             flux = self.flux
             if isinstance(flux, u.Quantity):
                 flux = flux.value
@@ -798,6 +806,11 @@ class StarFinderCatalogBase(metaclass=abc.ABCMeta):
         return table
 
 
+# Subclasses get their names from __init_subclass__
+StarFinderCatalogBase._cached_properties = get_cached_property_names(
+    StarFinderCatalogBase)
+
+
 class _StarFinderKernel:
     """
     Container class for a 2D Gaussian density enhancement kernel.
@@ -888,17 +901,9 @@ class _StarFinderKernel:
             msg = 'fwhm must be a scalar value'
             raise TypeError(msg)
 
-        if fwhm <= 0:
-            msg = 'fwhm must be positive'
-            raise ValueError(msg)
-
-        if ratio <= 0 or ratio > 1:
-            msg = 'ratio must be > 0 and <= 1.0'
-            raise ValueError(msg)
-
-        if sigma_radius <= 0:
-            msg = 'sigma_radius must be positive'
-            raise ValueError(msg)
+        validate_number(fwhm, 'fwhm')
+        validate_number(ratio, 'ratio', maximum=1)
+        validate_number(sigma_radius, 'sigma_radius')
 
         self.fwhm = fwhm
         self.ratio = ratio
@@ -971,34 +976,26 @@ class _StarFinderKernel:
 
     def __str__(self):
         params = ('fwhm', 'ratio', 'theta', 'sigma_radius')
-        return make_repr(self, params, long=True)
+        return make_str(self, params)
 
 
 def _validate_n_brightest(n_brightest):
     """
     Validate the ``n_brightest`` parameter.
 
-    It must be >0 and an integer.
-
     Parameters
     ----------
     n_brightest : int or `None`
         The number of brightest sources to select. If `None`, all
-        sources are selected. If a boolean is passed, a `TypeError` is
-        raised.
+        sources are selected.
+
+    Returns
+    -------
+    n_brightest : int or `None`
+        The validated value.
     """
     if n_brightest is not None:
-        if isinstance(n_brightest, bool):
-            msg = 'n_brightest must be an integer'
-            raise TypeError(msg)
-        if n_brightest <= 0:
-            msg = 'n_brightest must be > 0'
-            raise ValueError(msg)
-        bright_int = int(n_brightest)
-        if bright_int != n_brightest:
-            msg = 'n_brightest must be an integer'
-            raise ValueError(msg)
-        n_brightest = bright_int
+        n_brightest = validate_int(n_brightest, 'n_brightest')
     return n_brightest
 
 
@@ -1068,8 +1065,9 @@ def _handle_deprecated_range(old_lower, old_upper, new_range,
         The resolved range.
     """
     if old_lower is not _DEPR_DEFAULT or old_upper is not _DEPR_DEFAULT:
-        msg = (f"The '{old_name}lo' and '{old_name}hi' parameters are "
-               'deprecated and will be removed in version 4.0. '
+        msg = (f"The '{old_name}lo' and '{old_name}hi' parameters were "
+               'deprecated in version 3.0 and will be removed in version '
+               '4.0. '
                f"Use '{new_name}=(lower, upper)' instead.")
         warnings.warn(msg, PhotutilsDeprecationWarning)
         _default = new_range if new_range is not None else default_range

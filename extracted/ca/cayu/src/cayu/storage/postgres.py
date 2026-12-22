@@ -103,7 +103,7 @@ from cayu.storage._receipt_ledger_rows import join_receipt_ledger
 from cayu.storage._session_execution import PostgresSessionExecutionMixin
 from cayu.storage._session_summary_schema import SESSION_SUMMARY_REVISION
 from cayu.storage._trace_event_schema import TRACE_EVENTS_REVISION
-from cayu.storage._usage_projection_schema import USAGE_PROJECTION_REVISION
+from cayu.storage._usage_projection_schema import HOSTED_SEARCH_BILLING_REVISION
 from cayu.storage.budget_postgres import PostgresBudgetLedger as PostgresBudgetLedger
 from cayu.storage.event_watchers_postgres import (
     PostgresEventWatcherStore as PostgresEventWatcherStore,
@@ -486,7 +486,7 @@ _POSTGRES_SESSION_MIN_REQUIRED_REVISION = max(
     EVENT_CHAIN_REVISION,
     TRACE_EVENTS_REVISION,
     SESSION_SUMMARY_REVISION,
-    USAGE_PROJECTION_REVISION,
+    HOSTED_SEARCH_BILLING_REVISION,
 )
 
 _SESSION_LABELS_QUERY = locked_reads.SESSION_LABELS_QUERY
@@ -6808,21 +6808,6 @@ class PostgresSessionStore(
 
     async def event_exists(self, query: EventQuery) -> bool:
         return await session_queries.event_exists(self._ready_connection, query)
-
-    async def read_store_identity(self) -> str:
-        identity = None
-        async with self._ready_connection() as conn, conn.cursor() as cur:
-            await cur.execute("SELECT to_regclass('cayu_store_identity')")
-            registered = await cur.fetchone()
-            if registered is not None and registered[0] is not None:
-                await cur.execute("SELECT store_id FROM cayu_store_identity WHERE singleton = 1")
-                row = await cur.fetchone()
-                identity = None if row is None else str(row[0])
-        if identity is None:
-            raise NotImplementedError(
-                "This database has no store identity; run `cayu storage migrate`."
-            )
-        return identity
 
     async def read_usage_accounting(
         self, query: EventQuery, *, by_session: bool = False, by_identity: bool = False

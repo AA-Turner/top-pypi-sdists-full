@@ -41,6 +41,42 @@ import salt.utils.versions
 
 log = logging.getLogger(__name__)
 
+
+def _log_write_in_progress():
+    """
+    Return ``True`` if the current thread is in the middle of emitting a log
+    record, i.e. it holds the lock of one of the root logger's handlers.
+    """
+    for handler in logging.getLogger().handlers:
+        lock = getattr(handler, "lock", None)
+        is_owned = getattr(lock, "_is_owned", None)
+        try:
+            if is_owned is not None and is_owned():
+                return True
+        except Exception:  # pylint: disable=broad-except
+            continue
+    return False
+
+
+def signal_safe_log(logger, level, msg, *args):
+    """
+    Log a message from a signal handler (or from code reached by one).
+
+    A signal handler runs on the main thread between two bytecodes. If the
+    signal interrupts the main thread while it is writing a log record to
+    ``stderr``, logging again from the handler re-enters the (non-reentrant)
+    ``BufferedWriter`` and fails with ``RuntimeError: reentrant call inside
+    <_io.BufferedWriter name='<stderr>'>``, producing noisy
+    ``--- Logging error ---`` tracebacks on shutdown (issue #67735).
+
+    The message is dropped in that situation, since it cannot be written
+    safely; otherwise it is logged normally.
+    """
+    if _log_write_in_progress():
+        return
+    logger.log(level, msg, *args)
+
+
 HAS_PSUTIL = False
 try:
     import psutil
@@ -704,14 +740,11 @@ class ProcessManager:
                 # Check again after sleep - in async mode, exit if no processes
                 if not self._process_map:
                     break
-            # OSError is raised if a signal handler is called (SIGTERM) during os.wait
+            # OSError is raised if a signal handler is called (SIGTERM) during os.wait.
+            # Any OSError ends the loop. This includes EINTR from time.sleep() on
+            # Windows. IOError used to be handled separately to re-raise the other
+            # errors, but IOError is an alias of OSError in Python 3.
             except OSError:
-                break
-            except OSError as exc:  # pylint: disable=duplicate-except
-                # IOError with errno of EINTR (4) may be raised
-                # when using time.sleep() on Windows.
-                if exc.errno != errno.EINTR:
-                    raise
                 break
 
     def check_children(self):
@@ -1155,7 +1188,7 @@ class SignalHandlingProcess(Process):
         elif signum == signal.SIGTERM:
             msg += "SIGTERM"
         msg += ". Exiting"
-        log.debug(msg)
+        signal_safe_log(log, logging.DEBUG, msg)
 
         # Run any registered process finalization routines
         for method, args, kwargs in self._finalize_methods:
@@ -1253,16 +1286,18 @@ class SubprocessList:
         with self.lock:
             for proc in self.processes[:]:
                 try:
-                    proc.join(0.01)
+                    # is_alive() uses waitpid(WNOHANG) and never blocks.
+                    # join() without a timeout would block until the child
+                    # exits, so skip live children entirely -- a periodic
+                    # callback running every 200ms cannot afford to wait
+                    # on a live process.
+                    if proc.is_alive():
+                        continue
+                    proc.join()
                     if hasattr(proc, "exitcode"):
-                        # Only processes have exitcode and a close method, threads
-                        # do not.
-                        if proc.exitcode is None:
-                            continue
+                        # Only processes have exitcode and a close method,
+                        # threads do not.
                         proc.close()
-                    else:
-                        if proc.is_alive():
-                            continue
                 except (ValueError, OSError):
                     # Process may be closed or already cleaned up
                     pass

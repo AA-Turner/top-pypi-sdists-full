@@ -13599,8 +13599,9 @@ def _s3tables_table_create(logical_id, props, stack_name):
         ]
     except ValueError:
         raise ValueError("The specified metadata is not valid") from None
-    iceberg_metadata = _s3tables._initial_iceberg_metadata(table_name, schema_fields, location)
-    metadata_location = f"s3://{bucket_name}/{namespace}/{table_name}/metadata/v0.metadata.json"
+    iceberg_metadata = _s3tables._created_table_metadata(table_name, schema_fields, location, {})
+    metadata_location = (f"s3://{bucket_name}/{namespace}/{table_name}/metadata/v0.metadata.json"
+                         if props.get("IcebergMetadata") else None)
     table_arn = _s3tables._table_arn(bucket_arn, namespace, table_name)
     _s3tables._tables[key] = {
         "name": table_name, "tableARN": table_arn, "namespace": [namespace],
@@ -13611,6 +13612,8 @@ def _s3tables_table_create(logical_id, props, stack_name):
         "_iceberg_metadata": iceberg_metadata, "_metadata_version": 0,
         "_schema_fields": schema_fields,
     }
+    if metadata_location:
+        _s3tables._write_metadata_file(metadata_location, iceberg_metadata)
     for b in _s3tables._table_buckets.values():
         if b["arn"] == bucket_arn:
             b["tableCount"] = b.get("tableCount", 0) + 1
@@ -15575,6 +15578,8 @@ def _scheduler_schedule_update(physical_id, old_props, new_props, stack_name):
     schedule = _sched._schedules.get(key)
     if schedule is None:
         return _scheduler_schedule_create(physical_id, new_props, stack_name)
+    if "ScheduleExpression" in new_props:
+        _sched._forget_last_run_if_moved(key, schedule["ScheduleExpression"], new_props["ScheduleExpression"])
     for prop in ("ScheduleExpression", "FlexibleTimeWindow", "Target",
                  "State", "Description"):
         if prop in new_props:

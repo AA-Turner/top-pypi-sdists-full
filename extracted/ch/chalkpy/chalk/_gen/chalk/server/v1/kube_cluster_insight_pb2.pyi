@@ -234,6 +234,7 @@ class UpdateGKEClusterRequest(_message.Message):
         "autoscaling_max_memory",
         "gpu_resource_limits",
         "autoprovisioning_locations",
+        "default_service_account",
     )
     NODE_AUTOPROVISIONING_ENABLED_FIELD_NUMBER: _ClassVar[int]
     AUTOSCALING_MIN_CPU_FIELD_NUMBER: _ClassVar[int]
@@ -242,6 +243,7 @@ class UpdateGKEClusterRequest(_message.Message):
     AUTOSCALING_MAX_MEMORY_FIELD_NUMBER: _ClassVar[int]
     GPU_RESOURCE_LIMITS_FIELD_NUMBER: _ClassVar[int]
     AUTOPROVISIONING_LOCATIONS_FIELD_NUMBER: _ClassVar[int]
+    DEFAULT_SERVICE_ACCOUNT_FIELD_NUMBER: _ClassVar[int]
     node_autoprovisioning_enabled: bool
     autoscaling_min_cpu: int
     autoscaling_max_cpu: int
@@ -249,6 +251,7 @@ class UpdateGKEClusterRequest(_message.Message):
     autoscaling_max_memory: int
     gpu_resource_limits: KubeClusterGKEGPUResourceLimits
     autoprovisioning_locations: KubeClusterGKENAPLocations
+    default_service_account: str
     def __init__(
         self,
         node_autoprovisioning_enabled: bool = ...,
@@ -258,6 +261,7 @@ class UpdateGKEClusterRequest(_message.Message):
         autoscaling_max_memory: _Optional[int] = ...,
         gpu_resource_limits: _Optional[_Union[KubeClusterGKEGPUResourceLimits, _Mapping]] = ...,
         autoprovisioning_locations: _Optional[_Union[KubeClusterGKENAPLocations, _Mapping]] = ...,
+        default_service_account: _Optional[str] = ...,
     ) -> None: ...
 
 class UpdateEKSClusterRequest(_message.Message):

@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: apple-symbols
-Version: 0.0.6
+Version: 0.0.7
 Summary: Symbolicate addresses of Apple devices using Xcode DeviceSupport symbols and kernelcaches
 Author-email: doronz88 <doron88@gmail.com>
 Maintainer-email: doronz88 <doron88@gmail.com>
@@ -21,8 +21,10 @@ Requires-Python: >=3.9
 Description-Content-Type: text/markdown
 License-File: LICENSE
 Requires-Dist: bytestruct>=0.2.0
+Requires-Dist: itanium-demangler>=1.1; sys_platform != "darwin"
 Provides-Extra: test
 Requires-Dist: pytest; extra == "test"
+Requires-Dist: itanium-demangler>=1.1; extra == "test"
 Requires-Dist: symbolicator-server>=0.6.0; extra == "test"
 Provides-Extra: remote
 Requires-Dist: symbolicator-server>=0.6.0; extra == "remote"
@@ -67,6 +69,11 @@ image = symbols.image_by_address(0x180012345)
 Apple ships some images of the shared cache with no local symbols at all. The functions of such an
 image which implement Objective-C methods are named after its Objective-C metadata instead, e.g.
 `-[APSigningAuthority setupWithCompletion:completion:]`; its other functions stay unnamed.
+
+C++ names are demangled (`Foo::bar(int)`, not `_ZN3Foo3barEi`), by everything here which names an address.
+Set `APPLE_SYMBOLS_DEMANGLE=0` in the environment to get them as the symbol tables hold them. `demangle()`
+does the same to a name from elsewhere. macOS and Linux do it with their C++ runtime. Windows
+uses a pure Python demangler, which leaves some names mangled.
 
 Splitting a cache into such a tree takes Xcode. `SharedCacheSymbols` reads a cache which was not
 split instead (the main file, its sub caches and its `.symbols` file, as downloaded from a device),

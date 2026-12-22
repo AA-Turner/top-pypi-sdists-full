@@ -3,7 +3,6 @@
 Tools for detecting sources in an image.
 """
 
-import numpy as np
 
 from photutils.segmentation.deblend import (_validate_deblend_kwargs,
                                             deblend_sources)
@@ -11,8 +10,9 @@ from photutils.segmentation.detect import detect_sources
 from photutils.utils._deprecation import (deprecated_getattr,
                                           deprecated_positional_kwargs,
                                           deprecated_renamed_argument)
-from photutils.utils._parameters import as_pair
-from photutils.utils._repr import make_repr
+from photutils.utils._misc import split_masked_array
+from photutils.utils._repr import make_repr, make_str
+from photutils.utils._validation import as_pair, validate_bool
 
 __all__ = ['SourceFinder']
 
@@ -157,12 +157,14 @@ class SourceFinder:
         from astropy.convolution import convolve
         from astropy.visualization import simple_norm
         from photutils.background import Background2D, MedianBackground
-        from photutils.datasets import make_100gaussians_image
-        from photutils.segmentation import (SourceFinder,
-                                            make_2dgaussian_kernel)
+        from photutils.psf import CircularGaussianPRF
+        from photutils.simulation import make_galaxy_image, make_gaussian_noise
+        from photutils.segmentation import SourceFinder, make_2dgaussian_kernel
 
         # Make a simulated image
-        data = make_100gaussians_image()
+        psf_model = CircularGaussianPRF(fwhm=2.5)
+        data, _ = make_galaxy_image((300, 500), psf_model, 100, rng=0)
+        data += 5.0 + make_gaussian_noise(data.shape, sigma=2.0, rng=1)
 
         # Estimate the background using Background2D and subtract it
         bkg_estimator = MedianBackground()
@@ -187,6 +189,10 @@ class SourceFinder:
         fig.tight_layout()
     """
 
+    _repr_params = ('n_pixels', 'deblend', 'connectivity', 'n_levels',
+                    'contrast', 'contrast_method', 'mode', 'relabel',
+                    'n_threads', 'n_processes', 'progress_bar')
+
     @deprecated_renamed_argument('npixels', 'n_pixels', '3.0', until='4.0')
     @deprecated_renamed_argument('nlevels', 'n_levels', '3.0', until='4.0')
     @deprecated_renamed_argument('nproc', None, '3.0', until='4.0')
@@ -198,11 +204,9 @@ class SourceFinder:
                  n_threads=1,
                  nproc=1,  # noqa: ARG002
                  n_processes=1, progress_bar=True):
-        self.n_pixels = as_pair('n_pixels', n_pixels, check_odd=False)
-        for name, value in (('deblend', deblend), ('relabel', relabel)):
-            if not isinstance(value, (bool, np.bool_)):
-                msg = f'{name} must be a boolean, got {value!r}'
-                raise TypeError(msg)
+        self.n_pixels = as_pair('n_pixels', n_pixels, minimum=1)
+        deblend = validate_bool(deblend, 'deblend')
+        relabel = validate_bool(relabel, 'relabel')
         _validate_deblend_kwargs(n_levels=n_levels, contrast=contrast,
                                  contrast_method=contrast_method,
                                  mode=mode, connectivity=connectivity,
@@ -219,10 +223,10 @@ class SourceFinder:
         self.progress_bar = progress_bar
 
     def __repr__(self):
-        params = ('n_pixels', 'deblend', 'connectivity', 'n_levels',
-                  'contrast', 'contrast_method', 'mode', 'relabel',
-                  'n_threads', 'n_processes', 'progress_bar')
-        return make_repr(self, params)
+        return make_repr(self, self._repr_params)
+
+    def __str__(self):
+        return make_str(self, self._repr_params)
 
     # Remove in 4.0
     def __getattr__(self, name):
@@ -238,10 +242,13 @@ class SourceFinder:
 
         Parameters
         ----------
-        data : 2D `~numpy.ndarray`
+        data : 2D `~numpy.ndarray`, `~numpy.ma.MaskedArray`, or \
+                `~astropy.utils.masked.Masked`
             The 2D array from which to detect sources. Typically, this
             array should be an image that has been convolved with a
-            smoothing kernel.
+            smoothing kernel. If ``data`` is a `~numpy.ma.MaskedArray`
+            or an `~astropy.utils.masked.Masked` array, its mask is
+            combined with the input ``mask``.
 
         threshold : 2D `~numpy.ndarray` or float
             The data value or pixel-wise data values (as an array) to be
@@ -281,6 +288,7 @@ class SourceFinder:
             nonpositive minimum data values or to "linear" due to too
             many potential deblended sources.
         """
+        data, mask = split_masked_array(data, mask)
         segment_img = detect_sources(data, threshold, self.n_pixels[0],
                                      mask=mask, connectivity=self.connectivity)
         if segment_img is None:

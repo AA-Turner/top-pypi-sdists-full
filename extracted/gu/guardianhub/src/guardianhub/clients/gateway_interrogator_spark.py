@@ -979,6 +979,13 @@ class GatewayInterrogatorSpark:
                 and not "".join(b.get("text", "") for b in blocks if b.get("type") == "text").strip()
                 and str(m.get("stopReason") or "stop") in ("stop", "error", "aborted"))
 
+    RESULT_REMINDER_GRACE_S = 120.0
+
+    @staticmethod
+    def result_reminder(marker: str) -> str:
+        return (f"Your reply has no {marker} line. Reply now with only that line and its JSON object, exactly as the "
+                f"task asked, from what you have already found. Run no more commands.")
+
     async def run_agent_task(self, agent_id: str, message: str, session_label: Optional[str] = None,
                              timeout: float = 900.0, poll_interval: float = 8.0,
                              on_progress: Any = None, result_marker: Optional[str] = None,
@@ -1035,15 +1042,19 @@ class GatewayInterrogatorSpark:
                                   on_progress: Any, result_marker: Optional[str], on_messages: Any,
                                   run_trace: Any, max_tool_calls: Optional[int] = None,
                                   wrap_up_message: Optional[str] = None, wrap_up_grace: float = 120.0) -> Dict[str, Any]:
+        from guardianhub.agents import mission_usage
+        from guardianhub.agents.observability import MISSION
         deadline = time.monotonic() + timeout
         unchanged, last_seen, streamed = 0, None, 1      # message 0 is the task we sent
         wrapping_up = False
+        reminded_at, prose = None, ""                     # the reply without the result line, and where we asked
         while time.monotonic() < deadline:
             await asyncio.sleep(poll_interval)
             history = await self._call("chat.history", {"sessionKey": key})
             messages = (history.get("payload") or {}).get("messages") or []
             if len(messages) > streamed:
                 run_trace.record(messages[streamed:])
+                await mission_usage.count_agent_turns(MISSION.get(), messages[streamed:])
             if on_messages and len(messages) > streamed:
                 try:
                     pending = on_messages(messages[streamed:])
@@ -1080,6 +1091,18 @@ class GatewayInterrogatorSpark:
             blocks = self._blocks(last)
             text = "".join(b.get("text", "") for b in blocks if b.get("type") == "text").strip()
             if last.get("role") == "assistant" and text and not any(b.get("type") == "toolCall" for b in blocks):
+                if result_marker and reminded_at is None:
+                    # A reply without the result line is lost to the caller (UNPARSED). Long runs, and runs OpenClaw
+                    # resumed with a bare "continue", forget the format asked for at the end of the task: aiops'
+                    # 4C9B7DFD R1/R2 (21 Dec) wrote a prose report after 33 commands. Ask once for the line itself.
+                    reminded_at, prose = len(messages), text
+                    deadline = max(deadline, time.monotonic() + self.RESULT_REMINDER_GRACE_S)
+                    sent = await self._call("sessions.send", {"key": key, "message": self.result_reminder(result_marker)})
+                    logger.info(f"📝 [OPENCLAW_TASK] {key}: answered without {result_marker} after {calls} tool "
+                                f"call(s), asked for it ({'sent' if sent.get('ok') else sent.get('error')})")
+                    continue
+                if reminded_at is not None and len(messages) <= reminded_at:
+                    continue                                 # still the reply we asked about: wait for the next one
                 result.update(ok=True, final_text=text)
                 logger.info(f"🤖 [OPENCLAW_TASK] {key}: answered after {calls} tool call(s)")
                 return result
@@ -1092,6 +1115,10 @@ class GatewayInterrogatorSpark:
                     sent = await self._call("sessions.send", {"key": key, "message": wrap_up_message})
                     logger.info(f"✋ [OPENCLAW_TASK] {key}: tool budget {max_tool_calls} reached ({calls} calls), "
                                 f"asked to answer now ({'sent' if sent.get('ok') else sent.get('error')})")
+        if prose:                                   # asked for the line and it never came: the reply as before
+            result.update(ok=True, final_text=prose)
+            logger.info(f"🤖 [OPENCLAW_TASK] {key}: no {result_marker} after the reminder; the reply stands")
+            return result
         if wrapping_up:
             result["error"] = (f"no final answer after the tool budget of {max_tool_calls} call(s) "
                                f"({result['tool_calls']} tool call(s) made)")

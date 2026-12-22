@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: tinker_cookbook
-Version: 0.8.4
+Version: 0.8.5
 Summary: Implementations of post-training algorithms using the Tinker API
 Project-URL: Homepage, https://thinkingmachines.ai/tinker
 Project-URL: Repository, https://github.com/thinking-machines-lab/tinker-cookbook
@@ -51,6 +51,7 @@ Requires-Dist: soundfile>=0.12.0; extra == 'all'
 Requires-Dist: syllapy; extra == 'all'
 Requires-Dist: sympy>=1.12.0; extra == 'all'
 Requires-Dist: textarena>=0.7.4; extra == 'all'
+Requires-Dist: tml-inference==0.0.2; extra == 'all'
 Requires-Dist: trackio<1.0.0; extra == 'all'
 Requires-Dist: verifiers<0.1.10,>=0.1.9; extra == 'all'
 Requires-Dist: wandb>=0.16.0; extra == 'all'
@@ -114,6 +115,8 @@ Provides-Extra: multiplayer-rl
 Requires-Dist: textarena>=0.7.4; extra == 'multiplayer-rl'
 Provides-Extra: neptune-scale
 Requires-Dist: neptune-scale>=0.27.0; extra == 'neptune-scale'
+Provides-Extra: tml-inference
+Requires-Dist: tml-inference==0.0.2; extra == 'tml-inference'
 Provides-Extra: trackio
 Requires-Dist: trackio<1.0.0; extra == 'trackio'
 Provides-Extra: tutorials

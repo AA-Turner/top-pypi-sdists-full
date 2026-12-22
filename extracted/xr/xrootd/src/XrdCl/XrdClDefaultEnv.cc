@@ -21,6 +21,7 @@
 #include "XrdCl/XrdClConstants.hh"
 #include "XrdCl/XrdClPostMaster.hh"
 #include "XrdCl/XrdClStopAtExit.hh"
+#include "XrdCl/XrdClRedirectorRegistry.hh"
 #include "XrdCl/XrdClLog.hh"
 #include "XrdCl/XrdClForkHandler.hh"
 #include "XrdCl/XrdClFileTimer.hh"
@@ -41,6 +42,7 @@
 #include <libgen.h>
 #include <cstring>
 #include <map>
+#include <set>
 #include <vector>
 #include <algorithm>
 #include <cctype>
@@ -50,6 +52,24 @@
 #include <unistd.h>
 
 XrdVERSIONINFO( XrdCl, client );
+
+namespace
+{
+  //----------------------------------------------------------------------------
+  // The lock of the start of the post master. The fork handler takes it before
+  // all its other locks, thus a fork waits until a start which runs in another
+  // thread is complete, and the fork handler then stops the new threads. The
+  // client never starts the post master while it holds the lock of a File or
+  // of a FileSystem, which the fork handler takes later (see
+  // FileStateHandler::OpenImpl()). Initialize() makes this mutex, for the
+  // reason of InitMutex().
+  //----------------------------------------------------------------------------
+  XrdSysMutex &PostMasterMutex()
+  {
+    static XrdSysMutex mutex;
+    return mutex;
+  }
+}
 
 //------------------------------------------------------------------------------
 // Forking functions
@@ -75,7 +95,10 @@ extern "C"
     int runForkHandler = DefaultRunForkHandler;
     env->GetInt( "RunForkHandler", runForkHandler );
     if( runForkHandler )
+    {
+      PostMasterMutex().Lock();
       forkHandler->Prepare();
+    }
   }
 
   //----------------------------------------------------------------------------
@@ -100,6 +123,7 @@ extern "C"
     {
       log->SetPid(pid);
       forkHandler->Parent();
+      PostMasterMutex().UnLock();
     }
   }
 
@@ -127,6 +151,7 @@ extern "C"
     {
       log->SetPid(pid);
       forkHandler->Child();
+      PostMasterMutex().UnLock();
     }
   }
 }
@@ -374,18 +399,21 @@ namespace XrdCl
 
     for( it = config.begin(); it != config.end(); ++it )
       log->Dump( UtilityMsg, "[Global config] \"%s\" = \"%s\"",
-                 it->first.c_str(), it->second.c_str() );
+                 it->first.c_str(),
+                 LogValue( it->first, it->second ).c_str() );
 
     for( it = userConfig.begin(); it != userConfig.end(); ++it )
     {
       config[it->first] = it->second;
       log->Dump( UtilityMsg, "[User config] \"%s\" = \"%s\"",
-                 it->first.c_str(), it->second.c_str() );
+                 it->first.c_str(),
+                 LogValue( it->first, it->second ).c_str() );
     }
 
     for( it = config.begin(); it != config.end(); ++it )
       log->Debug( UtilityMsg, "[Effective config] \"%s\" = \"%s\"",
-                  it->first.c_str(), it->second.c_str() );
+                  it->first.c_str(),
+                  LogValue( it->first, it->second ).c_str() );
 
     //--------------------------------------------------------------------------
     // Monitoring settings
@@ -411,11 +439,10 @@ namespace XrdCl
       it = config.find( varsInt[i].name );
       if( it != config.end() )
       {
-        char *endPtr = 0;
-        int value = (int)strtol( it->second.c_str(), &endPtr, 0 );
-        if( *endPtr )
-          log->Warning( UtilityMsg, "Unable to set %s to %s: not a proper "
-                        "integer", varsInt[i].name.c_str(),
+        int value = 0;
+        if( !Utils::ToInt( it->second, value ) )
+          log->Warning( UtilityMsg, "Unable to set %s to %s: not an integer in "
+                        "the range of int", varsInt[i].name.c_str(),
                         it->second.c_str() );
         else
           PutInt( varsInt[i].name, value );
@@ -441,6 +468,25 @@ namespace XrdCl
       std::transform( name.begin(), name.end(), name.begin(), ::toupper );
       ImportString( varsStr[i].name, name );
     }
+
+    //--------------------------------------------------------------------------
+    // The plug-ins, for example XrdClS3, read their settings from the
+    // environment, thus put there also the strings of the configuration files
+    // which are not settings of XrdCl
+    //--------------------------------------------------------------------------
+    auto lower = []( std::string name )
+    {
+      std::transform( name.begin(), name.end(), name.begin(),
+                      []( unsigned char c ) { return std::tolower( c ); } );
+      return name;
+    };
+    std::set<std::string> known = { "appname", "moninfo", "clientsite" };
+    for( auto &var : varsInt ) known.insert( lower( var.name ) );
+    for( auto &var : varsStr ) known.insert( lower( var.name ) );
+
+    for( it = config.begin(); it != config.end(); ++it )
+      if( !known.count( lower( it->first ) ) )
+        PutString( it->first, it->second );
 
     //--------------------------------------------------------------------------
     // Register fork handlers
@@ -491,7 +537,7 @@ namespace XrdCl
 
     if( unlikely( !postMaster ) )
     {
-      XrdSysMutexHelper scopedLock( InitMutex() );
+      XrdSysMutexHelper scopedLock( PostMasterMutex() );
       postMaster = AtomicGet(sPostMaster);
 
       if( postMaster )
@@ -552,9 +598,18 @@ namespace XrdCl
   //----------------------------------------------------------------------------
   void DefaultEnv::StopAtExit()
   {
-    gStoppedAtExit = true;
     PostMaster *postMaster = AtomicGet( sPostMaster );
-    if( postMaster )
+
+    //--------------------------------------------------------------------------
+    // The child of a fork without the fork handler has a copy of the post
+    // master of its parent, but not its threads. Thus, it has no threads to
+    // stop: a stop of the threads of the parent aborted the child (see also
+    // Finalize()).
+    //--------------------------------------------------------------------------
+    bool ownThreads = !postMaster || gStartPid.load() == getpid();
+
+    gStoppedAtExit = true;
+    if( postMaster && ownThreads )
       postMaster->Stop();
   }
 
@@ -776,6 +831,7 @@ namespace XrdCl
   void DefaultEnv::Initialize()
   {
     InitMutex(); // see InitMutex()
+    PostMasterMutex(); // see PostMasterMutex()
     sLog           = new Log();
     SetUpLog();
 
@@ -783,6 +839,12 @@ namespace XrdCl
     sForkHandler   = new ForkHandler();
     sFileTimer     = new FileTimer();
     sPlugInManager = new PlugInManager();
+
+    //--------------------------------------------------------------------------
+    // The registry which the threads of the client use. Finalize() deletes
+    // it after the stop of the threads.
+    //--------------------------------------------------------------------------
+    RedirectorRegistry::Create();
 
     sPlugInManager->ProcessEnvironmentSettings();
     sForkHandler->RegisterFileTimer( sFileTimer );
@@ -823,13 +885,19 @@ namespace XrdCl
   //----------------------------------------------------------------------------
   void DefaultEnv::Finalize()
   {
-    if( sPostMaster )
+    //--------------------------------------------------------------------------
+    // In the child of a fork without the fork handler, the post master is a
+    // copy of the one of the parent, without its threads. Its sockets and its
+    // poll set are the ones of the parent: a removal of a socket from the
+    // poll set also removes it for the parent. Thus, leave it as it is.
+    //--------------------------------------------------------------------------
+    if( sPostMaster && gStartPid.load() == getpid() )
     {
       sPostMaster->Stop();
       sPostMaster->Finalize();
       delete sPostMaster;
-      sPostMaster = 0;
     }
+    sPostMaster = 0;
 
     delete sTransportManager;
     sTransportManager = 0;
@@ -857,6 +925,8 @@ namespace XrdCl
 
     delete sEnv;
     sEnv = 0;
+
+    RedirectorRegistry::Destroy();
 
     delete sLog;
     sLog = 0;

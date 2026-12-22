@@ -8,6 +8,23 @@ from unittest import mock
 from pytube import YouTube
 
 
+class NetworkAccess(BaseException):
+    """Raised when a test opens a connection. A BaseException, so that
+    pytube's best-effort ``except Exception`` handlers can't swallow it."""
+
+
+@pytest.fixture(autouse=True)
+def no_network(request, monkeypatch):
+    """Fail any test that would reach the network instead of a mock."""
+    if request.node.get_closest_marker("live"):
+        return
+
+    def connect(*args, **kwargs):
+        raise NetworkAccess('tests must not make network requests')
+    monkeypatch.setattr('socket.socket.connect', connect)
+    monkeypatch.setattr('socket.create_connection', connect)
+
+
 def load_playback_file(filename):
     """Load a gzip json playback file."""
     cur_fp = os.path.realpath(__file__)

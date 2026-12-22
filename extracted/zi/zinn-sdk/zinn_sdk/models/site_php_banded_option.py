@@ -7,6 +7,7 @@ from typing import Any, TypeVar, cast
 from attrs import define as _attrs_define
 
 from ..models.site_php_banded_option_band import SitePhpBandedOptionBand
+from ..models.site_php_banded_option_cap_source import SitePhpBandedOptionCapSource
 from ..models.site_php_banded_option_kind import SitePhpBandedOptionKind
 from ..types import UNSET, Unset
 
@@ -35,6 +36,11 @@ class SitePhpBandedOption:
                 not a translated label of ours: a per-directive string would be a computed i18n key family AND twenty-five
                 sentences to keep true as PHP changes, and it would silently mislabel a control that still wrote the right key
                 the first time CloudLinux altered one.
+            cap_source (SitePhpBandedOptionCapSource | Unset): Where `cap` comes from. `server` for the memory-derived
+                directives (`memory_limit`, `post_max_size`, `upload_max_filesize`) of a site on the customer's OWN cloud
+                server: the cap is that server's RAM, and a value above it is refused with `refusal.php.iniOverServerMemory` (a
+                server resize, never a hosting-plan upgrade). On such a site every other cap is our fixed limit: a value above
+                it is refused with `refusal.php.iniOverServerLimit`, also never a hosting-plan upgrade. `plan` everywhere else.
             override_expires_at (datetime.datetime | None | Unset): When the support override lapses. Every override
                 expires.
     """
@@ -48,6 +54,7 @@ class SitePhpBandedOption:
     cap: str
     cap_raised_by_support: bool
     description: str
+    cap_source: SitePhpBandedOptionCapSource | Unset = UNSET
     override_expires_at: datetime.datetime | None | Unset = UNSET
 
     def to_dict(self) -> dict[str, Any]:
@@ -69,6 +76,10 @@ class SitePhpBandedOption:
         cap_raised_by_support = self.cap_raised_by_support
 
         description = self.description
+
+        cap_source: str | Unset = UNSET
+        if not isinstance(self.cap_source, Unset):
+            cap_source = self.cap_source.value
 
         override_expires_at: None | str | Unset
         if isinstance(self.override_expires_at, Unset):
@@ -93,6 +104,8 @@ class SitePhpBandedOption:
                 "description": description,
             }
         )
+        if cap_source is not UNSET:
+            field_dict["cap_source"] = cap_source
         if override_expires_at is not UNSET:
             field_dict["override_expires_at"] = override_expires_at
 
@@ -124,6 +137,13 @@ class SitePhpBandedOption:
 
         description = d.pop("description")
 
+        _cap_source = d.pop("cap_source", UNSET)
+        cap_source: SitePhpBandedOptionCapSource | Unset
+        if isinstance(_cap_source, Unset):
+            cap_source = UNSET
+        else:
+            cap_source = SitePhpBandedOptionCapSource(_cap_source)
+
         def _parse_override_expires_at(data: object) -> datetime.datetime | None | Unset:
             if data is None:
                 return data
@@ -151,6 +171,7 @@ class SitePhpBandedOption:
             cap=cap,
             cap_raised_by_support=cap_raised_by_support,
             description=description,
+            cap_source=cap_source,
             override_expires_at=override_expires_at,
         )
 

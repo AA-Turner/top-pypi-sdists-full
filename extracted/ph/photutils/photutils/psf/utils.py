@@ -4,6 +4,8 @@ Tools for PSF-fitting photometry.
 """
 
 import copy
+import re
+import textwrap
 import warnings
 from collections.abc import Iterator
 
@@ -21,9 +23,27 @@ from photutils.psf.flags import PSF_FLAGS
 from photutils.psf.functional_models import CircularGaussianPRF
 from photutils.utils import CutoutImage
 from photutils.utils._flags import define_flag_docstring
-from photutils.utils._parameters import as_pair
+from photutils.utils._misc import split_masked_array
+from photutils.utils._validation import as_pair, mask_nonfinite, validate_array
 
 __all__ = ['fit_2dgaussian', 'fit_fwhm']
+
+# Suffixes of the pixel position column names (e.g., x_fit and y_fit)
+# recognized by the PSF tools, in priority order. The same order is used
+# by extract_stars, PSFPhotometry, and IterativePSFPhotometry. The fit,
+# init, and unsuffixed names are in the same order as the flux names.
+_XY_COLNAME_SUFFIXES = ('_fit', 'fit', '_init', 'init', '', '_0', '0',
+                        '_centroid', 'centroid', '_center', 'center',
+                        '_cen', 'cen', '_pos', 'pos', '_peak')
+_X_COLNAMES = tuple(f'x{suffix}' for suffix in _XY_COLNAME_SUFFIXES)
+_Y_COLNAMES = tuple(f'y{suffix}' for suffix in _XY_COLNAME_SUFFIXES)
+
+# Flux column names recognized by PSFPhotometry and
+# IterativePSFPhotometry, in priority order. The extract_stars function
+# reads only the flux column.
+_FLUX_COLNAMES = ('flux_fit', 'fluxfit', 'flux_init', 'fluxinit', 'flux',
+                  'flux_0', 'flux0', 'source_sum', 'segment_flux',
+                  'kron_flux')
 
 
 def _copy_model_sharing_data(model):
@@ -80,54 +100,6 @@ def _copy_model_sharing_data(model):
     return new_model
 
 
-def _make_mask(image, mask):
-    """
-    Create a mask for the input image.
-
-    Nonfinite values (e.g., NaN or inf) in the ``image`` array are
-    automatically masked. If a mask is provided, then the nonfinite
-    values are combined with the provided mask.
-
-    Parameters
-    ----------
-    image : 2D `~numpy.ndarray`
-        The input image.
-
-    mask : 2D bool `~numpy.ndarray` or None
-        A boolean mask with the same shape as ``image``, where a `True`
-        value indicates the corresponding element of ``image`` is
-        masked.
-
-    Returns
-    -------
-    mask : 2D bool `~numpy.ndarray` or `None`
-        The mask for the input image. A `True` value indicates the
-        corresponding element of ``image`` is masked.
-    """
-    def warn_nonfinite():
-        msg = ('Input data contains unmasked nonfinite values '
-               '(NaN or inf), which were automatically ignored.')
-        warnings.warn(msg, AstropyUserWarning)
-
-    # If NaNs are in the data, no actual fitting takes place
-    # https://github.com/astropy/astropy/pull/12811
-    finite_mask = ~np.isfinite(image)
-
-    if mask is not None:
-        combined_mask = finite_mask | mask
-        if np.any(combined_mask & ~mask):
-            warn_nonfinite()
-        mask = combined_mask
-    else:
-        mask = finite_mask
-        if np.any(finite_mask):
-            warn_nonfinite()
-        else:
-            mask = None
-
-    return mask
-
-
 def _out_of_grid_mask(xi, yi, shape):
     """
     Compute a mask of positions outside an ePSF pixel grid.
@@ -172,7 +144,9 @@ def fit_2dgaussian(data, *, xypos=None, fwhm=None, fix_fwhm=True,
     ----------
     data : 2D array
         The 2D array of the image. The input array must be background
-        subtracted.
+        subtracted. If ``data`` is a `~numpy.ma.MaskedArray` or an
+        `~astropy.utils.masked.Masked` array, its mask is combined with
+        the input ``mask``.
 
     xypos : array-like, optional
         The initial (x, y) pixel coordinates of the sources as a list
@@ -260,14 +234,15 @@ def fit_2dgaussian(data, *, xypos=None, fwhm=None, fix_fwhm=True,
     Fit a 2D Gaussian model to multiple sources in an image:
 
     >>> import numpy as np
-    >>> from photutils.psf import (CircularGaussianPRF, fit_2dgaussian,
-    ...                            make_psf_model_image)
+    >>> from photutils.psf import CircularGaussianPRF, fit_2dgaussian
+    >>> from photutils.simulation import Uniform, make_random_image
     >>> model = CircularGaussianPRF()
-    >>> data, sources = make_psf_model_image((100, 100), model, 5,
-    ...                                      min_separation=25,
-    ...                                      model_shape=(15, 15),
-    ...                                      flux=(100, 200), fwhm=[3, 8])
-    >>> xypos = zip(sources['x_0'], sources['y_0'])
+    >>> data, sources = make_random_image(
+    ...     (100, 100), model, 5,
+    ...     params={'flux': Uniform(100, 200),
+    ...             'fwhm': Uniform(3, 8)},
+    ...     min_separation=25, model_shape=(15, 15), rng=0)
+    >>> xypos = zip(sources['x'], sources['y'])
     >>> psfphot = fit_2dgaussian(data, xypos=xypos, fit_shape=7,
     ...                          fix_fwhm=False)
     >>> phot_tbl = psfphot.results
@@ -282,11 +257,11 @@ def fit_2dgaussian(data, *, xypos=None, fwhm=None, fix_fwhm=True,
     >>> print(phot_tbl[['id'] + cols])
      id  x_fit   y_fit  fwhm_fit flux_fit
     --- ------- ------- -------- --------
-      1 61.7787 74.6905   5.6947 147.9988
-      2 30.2017 27.5858   5.2138 123.2373
-      3 10.5237 82.3776   7.6551 180.1881
-      4  8.4214 12.0369   3.2026 192.3530
-      5 76.9412 35.9061   6.6600 126.6130
+      1 61.2787 74.1905   5.6947 147.9988
+      2 29.7017 27.0858   5.2138 123.2373
+      3 10.0237 81.8776   7.6551 180.1881
+      4  7.9214 11.5369   3.2026 192.3530
+      5 76.4412 35.4061   6.6600 126.6130
     """
     return _fit_2dgaussian(data, xypos=xypos, fwhm=fwhm, fix_fwhm=fix_fwhm,
                            fit_shape=fit_shape, mask=mask, error=error)
@@ -312,11 +287,15 @@ def _fit_2dgaussian(data, *, xypos=None, fwhm=None, fix_fwhm=True,
     result : `~photutils.psf.PSFPhotometry`
         The PSF-fitting photometry results.
     """
-    # Prevent circular import
+    # Avoid a circular import with photutils.psf.photometry
     from photutils.psf.photometry import PSFPhotometry
 
-    # Mask nonfinite values
-    mask = _make_mask(data, mask)
+    # The initial flux sums below use the plain data, so the mask of a
+    # masked array is combined with the input mask first. If NaNs are
+    # in the data, no actual fitting takes place
+    # (https://github.com/astropy/astropy/pull/12811).
+    data, mask = split_masked_array(data, mask)
+    mask = mask_nonfinite(data, mask=mask)
 
     if xypos is None:
         xypos = centroid_com(data, mask=mask)
@@ -348,7 +327,7 @@ def _fit_2dgaussian(data, *, xypos=None, fwhm=None, fix_fwhm=True,
                f'Using fit_shape={fit_shape}.')
         warnings.warn(msg, AstropyUserWarning)
     else:
-        fit_shape = as_pair('fit_shape', fit_shape, lower_bound=(1, 1),
+        fit_shape = as_pair('fit_shape', fit_shape, minimum=1,
                             check_odd=True)
 
     flux_init = []
@@ -409,7 +388,9 @@ def fit_fwhm(data, *, xypos=None, fwhm=None, fit_shape=None, mask=None,
     ----------
     data : 2D array
         The 2D array of the image. The input array must be background
-        subtracted.
+        subtracted. If ``data`` is a `~numpy.ma.MaskedArray` or an
+        `~astropy.utils.masked.Masked` array, its mask is combined with
+        the input ``mask``.
 
     xypos : array-like, optional
         The initial (x, y) pixel coordinates of the sources as a list
@@ -501,14 +482,15 @@ def fit_fwhm(data, *, xypos=None, fwhm=None, fit_shape=None, mask=None,
     Fit the FWHMs of multiple sources in an image:
 
     >>> import numpy as np
-    >>> from photutils.psf import (CircularGaussianPRF, fit_fwhm,
-    ...                            make_psf_model_image)
+    >>> from photutils.psf import CircularGaussianPRF, fit_fwhm
+    >>> from photutils.simulation import Uniform, make_random_image
     >>> model = CircularGaussianPRF()
-    >>> data, sources = make_psf_model_image((100, 100), model, 5,
-    ...                                      min_separation=25,
-    ...                                      model_shape=(15, 15),
-    ...                                      flux=(100, 200), fwhm=[3, 8])
-    >>> xypos = zip(sources['x_0'], sources['y_0'])
+    >>> data, sources = make_random_image(
+    ...     (100, 100), model, 5,
+    ...     params={'flux': Uniform(100, 200),
+    ...             'fwhm': Uniform(3, 8)},
+    ...     min_separation=25, model_shape=(15, 15), rng=0)
+    >>> xypos = zip(sources['x'], sources['y'])
     >>> fwhms = fit_fwhm(data, xypos=xypos, fit_shape=7)
     >>> fwhms
     array([5.69467204, 5.21376414, 7.65508658, 3.20255356, 6.66003098])
@@ -564,13 +546,8 @@ def _interpolate_missing_data(data, mask, *, method='cubic'):
     """
     data_interp = np.array(data, dtype=float)
 
-    if len(data_interp.shape) != 2:
-        msg = 'data must be a 2D array'
-        raise ValueError(msg)
-
-    if mask.shape != data.shape:
-        msg = 'mask and data must have the same shape'
-        raise ValueError(msg)
+    validate_array(data_interp, 'data')
+    validate_array(mask, 'mask', shape=data_interp.shape)
 
     if not np.any(mask):
         return data_interp
@@ -693,6 +670,86 @@ def _get_psf_model_main_params(psf_model):
     return model_params
 
 
+def _format_name_list(names):
+    """
+    Format names as a comma-separated list that ends a sentence.
+
+    Parameters
+    ----------
+    names : list of str
+        The names to format.
+
+    Returns
+    -------
+    result : str
+        The formatted list.
+    """
+    return f"{', '.join(names[:-1])}, and {names[-1]}."
+
+
+_COLNAME_PLACEHOLDERS = {
+    '<x_colnames>': _format_name_list(
+        [f"``'{name}'``" for name in _X_COLNAMES]),
+    '<y_colnames>': _format_name_list(
+        [f"``'{name}'``" for name in _Y_COLNAMES]),
+    '<flux_colnames>': _format_name_list(
+        [f"``'{name}'``" for name in _FLUX_COLNAMES]),
+}
+
+
+def _fill_colname_placeholders(docstring):
+    """
+    Replace the column name placeholders in a docstring.
+
+    Each placeholder must be alone on its line, optionally after a
+    ``*`` bullet marker. The replacement text is wrapped using the
+    indentation of that line, which keeps it aligned on all Python
+    versions, including Python 3.13+, which strips the common leading
+    whitespace from docstrings at compile time.
+
+    Parameters
+    ----------
+    docstring : str
+        The input docstring.
+
+    Returns
+    -------
+    result : str
+        The docstring with the placeholders replaced.
+    """
+    placeholders = '|'.join(_COLNAME_PLACEHOLDERS)
+    pattern = re.compile(rf'^([ \t]*)(\* )?({placeholders})[ \t]*$',
+                         re.MULTILINE)
+
+    def replace(match):
+        indent, bullet, placeholder = match.groups(default='')
+        return textwrap.fill(_COLNAME_PLACEHOLDERS[placeholder], width=72,
+                             initial_indent=f'{indent}{bullet}',
+                             subsequent_indent=indent + ' ' * len(bullet),
+                             break_long_words=False, break_on_hyphens=False)
+
+    return pattern.sub(replace, docstring)
+
+
+def _update_colname_docstring(obj):
+    """
+    Decorator to replace the column name placeholders in a docstring.
+
+    Parameters
+    ----------
+    obj : class or function
+        The object whose docstring is updated in place.
+
+    Returns
+    -------
+    obj : class or function
+        The input object.
+    """
+    if obj.__doc__ is not None:
+        obj.__doc__ = _fill_colname_placeholders(obj.__doc__)
+    return obj
+
+
 def _create_call_docstring(*, iterative=False):
     """
     Decorator factory to create the __call__ method docstring for PSF
@@ -717,21 +774,25 @@ def _create_call_docstring(*, iterative=False):
         """
         Method decorator that updates the method's docstring.
         """
-        # Import PSF_FLAGS here to avoid circular imports
-        from .flags import PSF_FLAGS
-
         base_docstring = """
         Perform PSF photometry.
 
         Parameters
         ----------
-        data : 2D `~numpy.ndarray`, `~astropy.units.Quantity`, or \
+        data : 2D `~numpy.ndarray`, `~numpy.ma.MaskedArray`, \
+                `~astropy.utils.masked.Masked`, `~astropy.units.Quantity`, or \
                 `~astropy.nddata.NDData`
             The 2D array on which to perform photometry. Invalid data
-            values (i.e., NaN or inf) are automatically masked. If an
-            `~astropy.nddata.NDData` object is input, its ``data``,
-            ``mask``, ``uncertainty``, and ``unit`` attributes are used,
-            and the ``mask`` and ``error`` keywords must not be set.
+            values (i.e., NaN or inf) are automatically masked. If
+            ``data`` is a `~numpy.ma.MaskedArray` or an
+            `~astropy.utils.masked.Masked` array, its mask is combined
+            with the input ``mask``. If an `~astropy.nddata.NDData`
+            object is input, its ``data``, ``mask``, ``uncertainty``,
+            ``unit``, and ``wcs`` attributes are used, and the ``mask``,
+            ``error``, and ``wcs`` keywords must not be set. Like the
+            ``wcs`` keyword, a ``wcs`` attribute must be a
+            two-dimensional celestial WCS. An invalid ``wcs`` attribute
+            is deprecated and is ignored.
 
         mask : 2D bool `~numpy.ndarray`, optional
             A boolean mask with the same shape as ``data``, where
@@ -763,36 +824,34 @@ def _create_call_docstring(*, iterative=False):
             flux values refer to the model flux parameters and are
             not corrected for local background values (computed using
             ``local_bkg_estimator`` or input in a ``local_bkg`` column).
-            The allowed column names are:
+            The x and y column names must have the same suffix (e.g.,
+            ``'x_centroid'`` and ``'y_centroid'``). The allowed column
+            names are:
 
-            * ``'x_init'``, ``'xinit'``, ``'x'``, ``'x_0'``, ``'x0'``,
-              ``'xcentroid'``, ``'x_centroid'``, ``'x_peak'``, ``'xcen'``,
-              ``'x_cen'``, ``'xpos'``, ``'x_pos'``, ``'x_fit'``, and
-              ``'xfit'``.
+            * <x_colnames>
 
-            * ``'y_init'``, ``'yinit'``, ``'y'``, ``'y_0'``, ``'y0'``,
-              ``'ycentroid'``, ``'y_centroid'``, ``'y_peak'``, ``'ycen'``,
-              ``'y_cen'``, ``'ypos'``, ``'y_pos'``, ``'y_fit'``, and
-              ``'yfit'``.
+            * <y_colnames>
 
-            * ``'flux_init'``, ``'fluxinit'``, ``'flux'``, ``'flux_0'``,
-              ``'flux0'``, ``'flux_fit'``, ``'fluxfit'``, ``'source_sum'``,
-              ``'segment_flux'``, and ``'kron_flux'``.
+            * <flux_colnames>
 
             * If the PSF model has additional free parameters that are
               fit, they can be included in the table. The column names
               must match the parameter names in the PSF model. They can
-              also be suffixed with either the ``'_init'`` or ``'_fit'``
-              suffix. The suffix search order is ``'_init'``, ``''`` (no
-              suffix), and ``'_fit'``. For example, if the PSF model has
+              also be suffixed with either the ``'_fit'`` or ``'_init'``
+              suffix. The suffix search order is ``'_fit'``, ``'_init'``,
+              and ``''`` (no suffix). For example, if the PSF model has
               an additional parameter named "sigma", then the allowed
-              column names are: ``'sigma_init'``, ``'sigma'``, and
-              ``'sigma_fit'``. If the column name is not found in the
+              column names are: ``'sigma_fit'``, ``'sigma_init'``, and
+              ``'sigma'``. If the column name is not found in the
               table, then the default value from the PSF model will be
               used.
 
             The parameter names are searched in the input table in the
-            above order, stopping at the first match.
+            above order, stopping at the first match. A table of
+            previous results therefore restarts the fit from its fitted
+            values. If any fitted value in a row is nonfinite or
+            masked, then the initial values in that row are used
+            instead.
 
             If ``data`` is a `~astropy.units.Quantity` array, then the
             initial flux values in this table must also have
@@ -804,12 +863,25 @@ def _create_call_docstring(*, iterative=False):
             ``local_bkg`` is input, those values will be used and the
             ``local_bkg_estimator`` will be ignored. If ``data`` has
             units, then the ``local_bkg`` values must have compatible
-            units.
+            units. Masked ``local_bkg`` values are replaced by NaN.
+            Nonfinite ``local_bkg`` values are not subtracted from the
+            data, and those sources are flagged.
 
             The table can also have an ``'id'`` column of unique source
             identification numbers. If it is not input, the sources are
             numbered from 1 in row order. The output table is sorted by
             ``'id'``.
+
+        wcs : WCS object or `None`, optional
+            A world coordinate system (WCS) transformation that
+            supports the `astropy shared interface for WCS
+            <https://docs.astropy.org/en/stable/wcs/wcsapi.html>`_
+            (e.g., `astropy.wcs.WCS`, `gwcs.wcs.WCS`). If input, the
+            sky positions of the fit source centers and their errors
+            are added to the output table. The WCS must support the
+            high-level interface (e.g., ``pixel_to_world``). Otherwise,
+            a `TypeError` is raised. It must also be a two-dimensional
+            celestial WCS. Otherwise, a `ValueError` is raised.
 
         Returns
         -------
@@ -819,29 +891,47 @@ def _create_call_docstring(*, iterative=False):
             the ``'local_bkg'`` and flux columns have the same units.
             The columns are ordered as listed below, except that all
             of the ``_init`` columns come first, followed by all of
-            the ``_fit`` columns and then all of the ``_err`` columns.
+            the ``_fit`` columns, all of the ``_err`` columns, and the
+            ``'position_err_covariance_xy'`` column.
             The table will contain the following columns:
 
             * ``'id'`` : unique identification number for the source
+
             * ``'group_id'`` : unique identification number for the
               source group
+
             * ``'group_size'`` : the total number of sources in the group.
               This number includes sources that are in the group,
               but were not fit due to being masked, having no overlap
               with the input data, or having too few pixels
               for a fit.{iter_detected_column}
+
             * ``'local_bkg'`` : the local background value subtracted
               from the data before the fit (zero if no local background
               was used)
+
             * ``'x_init'``, ``'x_fit'``, ``'x_err'`` : the initial,
               fit, and error of the source x center
+
             * ``'y_init'``, ``'y_fit'``, ``'y_err'`` : the initial, fit,
               and error of the source y center
+
             * ``'flux_init'``, ``'flux_fit'``, ``'flux_err'`` : the
               initial, fit, and error of the source flux
+
             * ``'<name>_init'``, ``'<name>_fit'``, ``'<name>_err'`` :
               the initial, fit, and error of any additional free model
               parameter, where ``<name>`` is the parameter name
+
+            * ``'position_err_covariance_xy'`` : the covariance of the
+              fit source x and y centers, in pixels squared. It is NaN
+              if the x or y center is fixed, if the source was not fit,
+              or if the ``fitter`` did not return a parameter covariance
+              matrix. Together with ``'x_err'`` and ``'y_err'``, it
+              describes the position uncertainty of a source whose fit
+              x and y centers are correlated (e.g., for an elliptical
+              PSF model rotated with respect to the pixel axes).
+
             * ``'n_pixels_fit'`` : the number of unmasked pixels used to
               fit the source
 
@@ -854,6 +944,7 @@ def _create_call_docstring(*, iterative=False):
               of the absolute value of the fit residuals divided by
               the fit flux. ``'qfit'`` is zero for sources that are
               perfectly fit by the PSF model.
+
             * ``'cfit'`` : a quality-of-fit metric defined as the
               fit residual (data - model) in the initial central pixel
               value divided by the fit flux. NaN values indicate that
@@ -862,14 +953,51 @@ def _create_call_docstring(*, iterative=False):
               sources that are sharper than the PSF model (e.g., cosmic
               ray, hot pixel, etc.). Large negative values indicate
               sources that are broader than the PSF model.
+
             * ``'reduced_chi2'`` : the reduced chi-squared statistic. If
               no ``error`` array is provided, ``'reduced_chi2'`` values
               will be NaN.
+
             * ``'flags'`` : The bitwise quality flags for the source.
               A warning is issued if one or more fits may not have
               converged. See `~photutils.psf.decode_psf_flags` for
               decoding flag values. The flags are:
               <flag_descriptions>
+
+            * ``'sky_position'`` : the sky coordinate of the fit
+              source center as a `~astropy.coordinates.SkyCoord`, in
+              the coordinate frame of the ``wcs``. This column is
+              included only if a celestial ``wcs`` is input.
+
+            * ``'sky_position_lon_err'``, ``'sky_position_lat_err'`` :
+              the 1-sigma errors of the sky position along the
+              longitude (as a great-circle angle, i.e., including the
+              cos(lat) factor) and latitude directions of the celestial
+              frame of the ``wcs``, in arcsec. They are computed from
+              ``'x_err'``, ``'y_err'``, and
+              ``'position_err_covariance_xy'`` with
+              `~photutils.utils.pixel_to_sky_covariance`. For an
+              equatorial frame (e.g., ICRS), they are the errors along
+              the Right Ascension and Declination directions. They are
+              NaN where ``'position_err_covariance_xy'`` is NaN (e.g.,
+              for a fixed source center), where it is larger in
+              absolute value than ``'x_err'`` and ``'y_err'`` allow
+              (the position block of the parameter covariance matrix
+              is not positive semidefinite), or where the WCS is
+              undefined (e.g., outside the bounding box of a gwcs).
+              These columns are included only if a celestial ``wcs``
+              is input.
+
+            * ``'sky_position_err_covariance_lon_lat'`` : the
+              covariance of the longitude and latitude errors of the
+              sky position, in arcsec squared. Together with
+              ``'sky_position_lon_err'`` and
+              ``'sky_position_lat_err'``, it describes the position
+              uncertainty on the sky. It is generally nonzero for a
+              WCS that is rotated with respect to the pixel axes, even
+              if the fit x and y centers are uncorrelated. It is NaN
+              where the sky errors are NaN. This column is included
+              only if a celestial ``wcs`` is input.
 
         Notes
         -----
@@ -888,7 +1016,7 @@ def _create_call_docstring(*, iterative=False):
             # Customizations for IterativePSFPhotometry
             indent = ' ' * 12
             suffix = (' *only for the first iteration*')
-            iter_detected_column = (f"\n{indent}* ``'iter_detected'`` : "
+            iter_detected_column = (f"\n\n{indent}* ``'iter_detected'`` : "
                                     'the iteration number in which the\n'
                                     f"{indent}  source was detected")
             customized_docstring = base_docstring.format(
@@ -902,14 +1030,13 @@ def _create_call_docstring(*, iterative=False):
                 iter_detected_column='',
             )
 
-        placeholder = '<flag_descriptions>'
-        if placeholder in customized_docstring:
-            flag_descriptions = define_flag_docstring(PSF_FLAGS, indent=14)
-
-            # Replace the placeholder with the flag descriptions
-            flag_text = '\n'.join(flag_descriptions)
-            customized_docstring = customized_docstring.replace(
-                placeholder, flag_text)
+        # Replace the placeholder with the flag descriptions
+        flag_descriptions = define_flag_docstring(PSF_FLAGS, indent=14)
+        flag_text = '\n'.join(flag_descriptions)
+        customized_docstring = customized_docstring.replace(
+            '<flag_descriptions>', flag_text)
+        customized_docstring = _fill_colname_placeholders(
+            customized_docstring)
 
         # Update the method's docstring
         func.__doc__ = customized_docstring

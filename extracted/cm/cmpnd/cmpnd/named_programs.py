@@ -110,6 +110,8 @@ class Program(dspy.Module, metaclass=_ProgramMeta):
             LM wins, so a caller can choose the model from outside.
         routes: Private routes the deployed program serves, built with
             ``cmpnd.preview.Route``. A preview API; see ``cmpnd.preview``.
+        tools: MCP tools that route functions call directly. Deploy pins these
+            alongside the tools on the module.
 
     Declaring a program makes no network call. The platform creates the program
     the first time a client sends one of its traces. Calling a program directly
@@ -122,6 +124,7 @@ class Program(dspy.Module, metaclass=_ProgramMeta):
         *,
         module: dspy.Module,
         routes: Sequence[Route] = (),
+        tools: Sequence[dspy.Tool] = (),
         lm: dspy.BaseLM,  # pyright: ignore[reportAttributeAccessIssue]  # dspy re-exports BaseLM untyped
     ) -> None:
         """Declare a program named ``name`` that runs ``module`` on ``lm``."""
@@ -131,6 +134,7 @@ class Program(dspy.Module, metaclass=_ProgramMeta):
         _check_lm(lm, "cmpnd.Program(name, module=..., lm=dspy.LM(...))")
         self.module: Any = module
         self.routes = tuple(routes)
+        self.tools = tuple(tools)
         self.lm = lm
 
     def _lm_context(self) -> Any:

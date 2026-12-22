@@ -41,7 +41,7 @@ class RawMacrosClient:
         """
         Returns all macros for the organization. Optionally filter by macro group ID.
 
-        **Rate limit:** 300 requests per minute
+        **Rate limit:** 600 requests per minute
 
         Parameters
         ----------
@@ -142,7 +142,7 @@ class RawMacrosClient:
         """
         Creates a new macro within the specified macro group.
 
-        **Rate limit:** 300 requests per minute
+        **Rate limit:** 450 requests per minute
 
         Parameters
         ----------
@@ -279,7 +279,7 @@ class RawMacrosClient:
         """
         Returns a single macro by ID.
 
-        **Rate limit:** 300 requests per minute
+        **Rate limit:** 600 requests per minute
 
         Parameters
         ----------
@@ -500,7 +500,7 @@ class RawMacrosClient:
         """
         Updates an existing macro by ID. All fields are optional; only provided fields will be updated.
 
-        **Rate limit:** 300 requests per minute
+        **Rate limit:** 450 requests per minute
 
         Parameters
         ----------
@@ -653,7 +653,7 @@ class AsyncRawMacrosClient:
         """
         Returns all macros for the organization. Optionally filter by macro group ID.
 
-        **Rate limit:** 300 requests per minute
+        **Rate limit:** 600 requests per minute
 
         Parameters
         ----------
@@ -754,7 +754,7 @@ class AsyncRawMacrosClient:
         """
         Creates a new macro within the specified macro group.
 
-        **Rate limit:** 300 requests per minute
+        **Rate limit:** 450 requests per minute
 
         Parameters
         ----------
@@ -891,7 +891,7 @@ class AsyncRawMacrosClient:
         """
         Returns a single macro by ID.
 
-        **Rate limit:** 300 requests per minute
+        **Rate limit:** 600 requests per minute
 
         Parameters
         ----------
@@ -1112,7 +1112,7 @@ class AsyncRawMacrosClient:
         """
         Updates an existing macro by ID. All fields are optional; only provided fields will be updated.
 
-        **Rate limit:** 300 requests per minute
+        **Rate limit:** 450 requests per minute
 
         Parameters
         ----------

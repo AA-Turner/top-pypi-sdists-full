@@ -54,6 +54,7 @@ from cayu.approvals.user_input import (
     ambiguous_user_input_supersession_intent_for,
     event_with_ambiguous_user_input_supersession_authority,
     event_with_user_input_supersession_authority,
+    pause_belongs_to_invocation,
     pending_user_input_identity,
     user_input_lifecycle_authority_from_checkpoint,
     user_input_supersession_intent_for,
@@ -962,7 +963,9 @@ def _checkpoint_with_pending_session_interrupt(
             and pending_user_input.session_instance_id == session.instance_id
             and pending_user_input.input_id == expected_foreground_child_wait.parent_effect.pause_id
             and pending_user_input.source_interaction_id == terminal_decision.interaction_id
-            and pending_user_input.execution_profile_fingerprint
+            and active_profile is not None
+            and pause_belongs_to_invocation(pending_user_input, active_profile)
+            and active_profile.profile.fingerprint
             == expected_foreground_child_wait.parent_effect.execution_profile_fingerprint
         )
         # The exact wait was compared above under this transaction. Stopping
@@ -1017,10 +1020,11 @@ def _checkpoint_with_pending_session_interrupt(
                 pending_user_input.session_id != session.id
                 or pending_user_input.session_instance_id != session.instance_id
                 or not current_epoch_matches
-                or pending_user_input.execution_profile_fingerprint != stored_profile.fingerprint
                 or (
-                    active_profile is not None
-                    and active_profile.profile.fingerprint != stored_profile.fingerprint
+                    pending_user_input.execution_profile_fingerprint != stored_profile.fingerprint
+                    if active_profile is None
+                    else active_profile.profile.fingerprint != stored_profile.fingerprint
+                    or not pause_belongs_to_invocation(pending_user_input, active_profile)
                 )
             ):
                 raise RuntimeError(
@@ -2520,6 +2524,7 @@ class SessionFinalization:
                 )
             return transitioned, None, True
 
+        on_interruption_decided = None
         if to_status is SessionStatus.COMPLETED:
             outcome_checkpoint = completion_checkpoint
         if (
@@ -2537,6 +2542,8 @@ class SessionFinalization:
                 owed=owed_outcome,
                 interaction_event=event,
             )
+            if to_status is SessionStatus.INTERRUPTED:
+                on_interruption_decided = owed_outcome.context.on_outcome_decided
         replay_event = copy_event(event)
         from cayu.runtime._session_steering import SessionSteeringBoundaryReached
 
@@ -2774,6 +2781,10 @@ class SessionFinalization:
             result.event.interaction_id,
             replay_transition,
         )
+        if on_interruption_decided is not None:
+            # Keep the fence for settlement even if cancellation or fan-out
+            # ends the publisher before it can yield the committed transition.
+            on_interruption_decided()
         if result.event.type in INTERACTION_TERMINAL_EVENT_TYPES:
             _close_session_interaction(session.id)
             self._foreground_gate_policy_owner.release_interaction(
@@ -3715,7 +3726,28 @@ class SessionFinalization:
         active_run: ActiveSessionRun[SessionUsageTracker] | None = None,
         execution_profile: ExecutionProfileIdentity | None,
         invocation_context: InvocationContext | None = None,
+        elapsed_stop: LimitEvaluation | None = None,
     ) -> AsyncGenerator[Event, None]:
+        if elapsed_stop is not None:
+            # The run's elapsed limit passed during the check
+            # (``RunLimitGate.evaluate_budget_within_elapsed_limit``): stop as for it.
+            async for event in self.apply_limit_evaluation(
+                evaluation=elapsed_stop,
+                session=session,
+                registered_agent=registered_agent,
+                registered_environment=registered_environment,
+                environment_name=environment_name,
+                messages=messages,
+                tool_calls=tool_calls,
+                tool_round_identity=tool_round_identity,
+                run_started_at=run_started_at,
+                turn_usage_tracker=turn_usage_tracker,
+                active_run=active_run,
+                execution_profile=execution_profile,
+                invocation_context=invocation_context,
+            ):
+                yield event
+            return
         for event in evaluation.events:
             yield event
         if evaluation.check is None:
@@ -3783,6 +3815,7 @@ class SessionFinalization:
         reconcile_transition_cancellation: bool,
         structured_output_pending: bool | None = None,
         finish_up: bool = False,
+        publish_interruption: Callable[[Event, bool], AsyncGenerator[Event, None]] | None = None,
     ) -> AsyncGenerator[Event, None]:
         if type(reconcile_transition_cancellation) is not bool:
             raise TypeError("reconcile_transition_cancellation must be a bool.")
@@ -3850,6 +3883,36 @@ class SessionFinalization:
             ):
                 yield event
 
+        def terminal_event() -> Event:
+            terminal_payload = {
+                "interruption_type": _INTERRUPTION_TYPE_LIMIT_REACHED,
+                **limit_payload,
+                # The transition can advance the stored epoch. Correlate the stop
+                # with the executing session, never the post-transition snapshot.
+                "failure_evidence": FailureEvidence(
+                    classification="interruption",
+                    session_id=session.id,
+                    run_epoch=session.run_epoch,
+                ).model_dump(mode="json"),
+            }
+            if tool_round_identity is not None:
+                terminal_payload.update(tool_round_identity.payload())
+            return Event(
+                type=EventType.SESSION_INTERRUPTED,
+                session_id=session.id,
+                agent_name=registered_agent.spec.name,
+                environment_name=environment_name,
+                payload=terminal_payload,
+            )
+
+        if publish_interruption is not None:
+            async with contextlib.aclosing(
+                publish_interruption(terminal_event(), reconcile_transition_cancellation)
+            ) as outcome_events:
+                async for event in outcome_events:
+                    yield event
+            return
+
         if reconcile_transition_cancellation:
             (
                 interrupted_session,
@@ -3879,19 +3942,6 @@ class SessionFinalization:
             )
         if interaction_interrupted_event is not None:
             yield interaction_interrupted_event
-        terminal_payload = {
-            "interruption_type": _INTERRUPTION_TYPE_LIMIT_REACHED,
-            **limit_payload,
-            # The transition can advance the stored epoch. Correlate the stop
-            # with the executing session, never the post-transition snapshot.
-            "failure_evidence": FailureEvidence(
-                classification="interruption",
-                session_id=session.id,
-                run_epoch=session.run_epoch,
-            ).model_dump(mode="json"),
-        }
-        if tool_round_identity is not None:
-            terminal_payload.update(tool_round_identity.payload())
         if run_started_at is not None and turn_usage_tracker is not None:
             for event in await self.emit_turn_completed_once(
                 session=interrupted_session,
@@ -3905,13 +3955,7 @@ class SessionFinalization:
             ):
                 yield event
         async for event in self._terminal_event_publication.emit(
-            event=Event(
-                type=EventType.SESSION_INTERRUPTED,
-                session_id=interrupted_session.id,
-                agent_name=registered_agent.spec.name,
-                environment_name=environment_name,
-                payload=terminal_payload,
-            ),
+            event=terminal_event(),
             phase=RuntimeHookPhase.AFTER_SESSION_INTERRUPTED,
             session=interrupted_session,
             registered_agent=registered_agent,

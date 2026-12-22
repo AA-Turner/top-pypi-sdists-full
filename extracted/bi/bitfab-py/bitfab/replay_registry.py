@@ -19,6 +19,7 @@ from bitfab.function_signature import (
     describe_registered_function,
     register_functions,
 )
+from bitfab.livekit_cloud import import_cloud_sessions, livekit_integration
 from bitfab.livekit_scenarios_file import is_yaml_path, read_livekit_scenarios
 from bitfab.replay import (
     _REPLAY_PERSISTENCE_TIMEOUT_SECONDS,
@@ -559,11 +560,29 @@ def _parser(registry: ReplayRegistry | None) -> argparse.ArgumentParser:
             "experiment, replacing their errored results."
         ),
     )
+    parser.add_argument(
+        "--livekit-sessions",
+        type=_comma_separated,
+        help=(
+            "LiveKit Cloud session IDs (RM_...) of calls to import and replay, "
+            "comma separated, through an entry that integration.simulate_call() "
+            "made. Each call is imported first, as bitfab-import-livekit "
+            "--session does (a call imported before keeps its trace), then "
+            "replayed with any --trace-ids. Needs the lk CLI signed in with the "
+            "admin role on the project."
+        ),
+    )
+    parser.add_argument(
+        "--livekit-project",
+        help="With --livekit-sessions, the lk project to read from.",
+    )
     parser.add_argument("--execute-item", help=argparse.SUPPRESS)
     return parser
 
 
-_CLI_INVOCATION_SKIPPED = frozenset({"help", "seed", "execute_item"})
+_CLI_INVOCATION_SKIPPED = frozenset(
+    {"help", "seed", "execute_item", "livekit_sessions", "livekit_project"}
+)
 
 
 def _cli_flag_value(dest: str, value: Any) -> Any:
@@ -593,6 +612,7 @@ def _cli_invocation_flags(
 
 _RESUME_REFUSED_FLAGS = (
     ("trace_ids", "--trace-ids"),
+    ("livekit_sessions", "--livekit-sessions"),
     ("scenario_ids", "--scenario-ids"),
     ("dataset_ids", "--dataset-ids"),
     ("limit", "--limit"),
@@ -1607,6 +1627,44 @@ def check_replay_arguments(argv: list[str]) -> None:
     _refuse_selection_flags_with_resume(args)
 
 
+def import_livekit_sessions(
+    registry: ReplayRegistry, args: argparse.Namespace, stderr: TextIO
+) -> list[str]:
+    if args.dry_run:
+        raise ValueError(
+            "--dry-run writes nothing, and --livekit-sessions imports calls. "
+            "Import them first with bitfab-import-livekit --session."
+        )
+    if args.scenario_ids is not None:
+        raise ValueError(
+            "--livekit-sessions replays calls as traces, so it cannot be "
+            "combined with --scenario-ids."
+        )
+    results, failed = import_cloud_sessions(
+        livekit_integration(registry, args.pipeline),
+        args.livekit_sessions,
+        project=args.livekit_project,
+        stderr=stderr,
+    )
+    replayable = [result["id"] for result in results if result["replayable"]]
+    if not replayable and args.trace_ids is None:
+        reason = (
+            "none of them could be imported"
+            if len(failed) == len(args.livekit_sessions)
+            else "the other party never spoke in the ones that imported"
+        )
+        raise ValueError(f"None of the LiveKit sessions can be replayed: {reason}.")
+    return replayable
+
+
+def parse_known_replay_arguments(
+    registry: ReplayRegistry, argv: list[str]
+) -> argparse.Namespace:
+    args, _ = _parser(registry).parse_known_args(argv)
+    _require_registry_entry(registry, args.pipeline, sys.stderr)
+    return args
+
+
 def registration_for_args(
     registry: ReplayRegistry, argv: list[str]
 ) -> ReplayRegistration:
@@ -1642,6 +1700,12 @@ def run_replay_cli(
     )
 
     _refuse_selection_flags_with_resume(args)
+    if args.livekit_sessions is not None:
+        args.trace_ids = [
+            *(args.trace_ids or []),
+            *import_livekit_sessions(registry, args, stderr),
+        ]
+        args.livekit_sessions = None
     if args.resume is not None:
         for name in _RESUME_FIXED_OPTIONS:
             options.pop(name, None)

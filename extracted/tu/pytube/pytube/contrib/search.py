@@ -1,23 +1,30 @@
 """Module for interacting with YouTube search."""
 # Native python imports
 import logging
+from typing import List, Optional
 
 # Local imports
-from pytube import YouTube
+from pytube import Channel, Playlist, YouTube
 from pytube.innertube import InnerTube
+
+_PLAYLIST_SEARCH_PARAMS = 'EgIQAw=='
+_CHANNEL_SEARCH_PARAMS = 'EgIQAg=='
 
 
 logger = logging.getLogger(__name__)
 
 
 class Search:
-    def __init__(self, query):
+    def __init__(self, query, params: Optional[str] = None):
         """Initialize Search object.
 
         :param str query:
             Search query provided by the user.
+        :param Optional[str] params:
+            Additional InnerTube search params (e.g. sort or filter token).
         """
         self.query = query
+        self.params = params
         self._innertube_client = InnerTube(client='WEB')
 
         # The first search, without a continuation, is structured differently
@@ -25,6 +32,8 @@ class Search:
         self._initial_results = None
 
         self._results = None
+        self._playlists: Optional[List[Playlist]] = None
+        self._channels: Optional[List[Channel]] = None
         self._completion_suggestions = None
 
         # Used for keeping track of query continuations so that new results
@@ -42,7 +51,9 @@ class Search:
         if self._completion_suggestions:
             return self._completion_suggestions
         if self.results:
-            self._completion_suggestions = self._initial_results['refinements']
+            # YouTube only sends refinements for some queries.
+            self._completion_suggestions = self._initial_results.get(
+                'refinements', [])
         return self._completion_suggestions
 
     @property
@@ -117,12 +128,17 @@ class Search:
             raw_video_list = item_renderer['contents']
             for video_details in raw_video_list:
                 # Skip over ads
-                if video_details.get('searchPyvRenderer', {}).get('ads', None):
+                if 'adSlotRenderer' in video_details or \
+                        video_details.get('searchPyvRenderer', {}).get('ads', None):
                     continue
 
                 # Skip "recommended" type videos e.g. "people also watched" and "popular X"
                 #  that break up the search results
                 if 'shelfRenderer' in video_details:
+                    continue
+
+                # Skip Shorts results
+                if 'reelShelfRenderer' in video_details:
                     continue
 
                 # Skip auto-generated "mix" playlist results
@@ -149,11 +165,33 @@ class Search:
                 if 'backgroundPromoRenderer' in video_details:
                     continue
 
+                # "Showing results for <corrected query>" banner on misspelled queries
+                if 'showingResultsForRenderer' in video_details:
+                    continue
+
+                # Movies to buy or rent
+                if 'movieRenderer' in video_details:
+                    continue
+
+                # Shorts shelf in the current layout
+                if 'gridShelfViewModel' in video_details:
+                    continue
+
+                # Current layout for playlists, mixes and courses. A video in
+                #  this layout carries only its id, so build it from that.
+                if 'lockupViewModel' in video_details:
+                    lockup = video_details['lockupViewModel']
+                    if lockup.get('contentType') == 'LOCKUP_CONTENT_TYPE_VIDEO':
+                        videos.append(YouTube(
+                            f"https://www.youtube.com/watch?v={lockup['contentId']}"
+                        ))
+                    continue
+
                 if 'videoRenderer' not in video_details:
-                    logger.warn('Unexpected renderer encountered.')
-                    logger.warn(f'Renderer name: {video_details.keys()}')
-                    logger.warn(f'Search term: {self.query}')
-                    logger.warn(
+                    logger.warning('Unexpected renderer encountered.')
+                    logger.warning(f'Renderer name: {video_details.keys()}')
+                    logger.warning(f'Search term: {self.query}')
+                    logger.warning(
                         'Please open an issue at '
                         'https://github.com/pytube/pytube/issues '
                         'and provide this log output.'
@@ -168,8 +206,13 @@ class Search:
                 vid_url = f'https://www.youtube.com/watch?v={vid_id}'
                 vid_title = vid_renderer['title']['runs'][0]['text']
                 vid_channel_name = vid_renderer['ownerText']['runs'][0]['text']
-                vid_channel_uri = vid_renderer['ownerText']['runs'][0][
-                    'navigationEndpoint']['commandMetadata']['webCommandMetadata']['url']
+                vid_channel_uri = (
+                    vid_renderer['ownerText']['runs'][0]
+                    .get('navigationEndpoint', {})
+                    .get('commandMetadata', {})
+                    .get('webCommandMetadata', {})
+                    .get('url')
+                )
                 # Livestreams have "runs", non-livestreams have "simpleText",
                 #  and scheduled releases do not have 'viewCountText'
                 if 'viewCountText' in vid_renderer:
@@ -219,7 +262,95 @@ class Search:
         :returns:
             The raw json object returned by the innertube API.
         """
-        query_results = self._innertube_client.search(self.query, continuation)
+        query_results = self._innertube_client.search(
+            self.query, continuation, self.params
+        )
         if not self._initial_results:
             self._initial_results = query_results
         return query_results  # noqa:R504
+
+    @staticmethod
+    def _extract_item_contents(raw_results: dict) -> list:
+        """Return flattened itemSectionRenderer contents from search JSON."""
+        try:
+            sections = raw_results['contents'][
+                'twoColumnSearchResultsRenderer'
+            ]['primaryContents']['sectionListRenderer']['contents']
+        except (KeyError, TypeError):
+            return []
+        items = []
+        for section in sections:
+            if not isinstance(section, dict):
+                continue
+            contents = section.get('itemSectionRenderer', {}).get('contents')
+            if isinstance(contents, list):
+                items.extend(contents)
+        return items
+
+    @property
+    def playlists(self) -> List[Playlist]:
+        """Return playlist search results as :class:`Playlist` objects.
+
+        Supports both current ``lockupViewModel`` entries
+        (``LOCKUP_CONTENT_TYPE_PLAYLIST`` / ``LOCKUP_CONTENT_TYPE_COURSE``)
+        and legacy ``playlistRenderer`` entries.
+
+        :rtype: List[Playlist]
+        """
+        if self._playlists is not None:
+            return self._playlists
+        params = self.params or _PLAYLIST_SEARCH_PARAMS
+        raw = self._innertube_client.search(
+            self.query, None, params
+        )
+        playlists: List[Playlist] = []
+        seen = set()
+        for item in self._extract_item_contents(raw):
+            if not isinstance(item, dict):
+                continue
+            playlist_id = None
+            if 'playlistRenderer' in item:
+                playlist_id = item['playlistRenderer'].get('playlistId')
+            elif 'lockupViewModel' in item:
+                lockup = item['lockupViewModel']
+                if isinstance(lockup, dict) and lockup.get('contentType') in (
+                    'LOCKUP_CONTENT_TYPE_PLAYLIST',
+                    'LOCKUP_CONTENT_TYPE_COURSE',
+                ):
+                    playlist_id = lockup.get('contentId')
+            if playlist_id and playlist_id not in seen:
+                seen.add(playlist_id)
+                playlists.append(
+                    Playlist(f'https://www.youtube.com/playlist?list={playlist_id}')
+                )
+        self._playlists = playlists
+        return self._playlists
+
+    @property
+    def channels(self) -> List[Channel]:
+        """Return channel search results as :class:`Channel` objects.
+
+        :rtype: List[Channel]
+        """
+        if self._channels is not None:
+            return self._channels
+        params = self.params or _CHANNEL_SEARCH_PARAMS
+        raw = self._innertube_client.search(
+            self.query, None, params
+        )
+        channels: List[Channel] = []
+        seen = set()
+        for item in self._extract_item_contents(raw):
+            if not isinstance(item, dict):
+                continue
+            renderer = item.get('channelRenderer')
+            if not isinstance(renderer, dict):
+                continue
+            channel_id = renderer.get('channelId')
+            if channel_id and channel_id not in seen:
+                seen.add(channel_id)
+                channels.append(
+                    Channel(f'https://www.youtube.com/channel/{channel_id}')
+                )
+        self._channels = channels
+        return self._channels

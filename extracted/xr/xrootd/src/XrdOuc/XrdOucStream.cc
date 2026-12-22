@@ -28,6 +28,7 @@
 /******************************************************************************/
 
 #include <cctype>
+#include <cerrno>
 #include <fcntl.h>
 #include <cstdlib>
 #include <cstring>
@@ -387,6 +388,20 @@ int XrdOucStream::Drain()
 }
 
 /******************************************************************************/
+/*                                  K i l l                                   */
+/******************************************************************************/
+
+int XrdOucStream::Kill(int sig)
+{
+    if (!child) {errno = ESRCH; return -1;}
+#ifndef WIN32
+    return kill(-child, sig);
+#else
+    return TerminateProcess((HANDLE)child, 0) ? 0 : -1;
+#endif
+}
+
+/******************************************************************************/
 /*                                  E c h o                                   */
 /******************************************************************************/
 
@@ -451,32 +466,46 @@ int XrdOucStream::Exec(char **parm, int inrd, int efd)
 {
     int fildes[2], Child_in = -1, Child_out = -1, Child_log = -1;
 
-    // Create a pipe. Minimize file descriptor leaks.
+    // Create a pipe. Minimize file descriptor leaks. Other threads can fork
+    // between the pipe() and our fork(), thus all ends close on exec. Else
+    // the program of another thread could keep the end of the child open,
+    // and the stream would not see the end of the output before that program
+    // ends. The dup2() in the child clears the flag of the new descriptor.
     //
     if (inrd >= 0)
-       {if (pipe(fildes))
+       {if (XrdSysFD_Pipe(fildes))
            return Err(Exec, errno, "create input pipe for", parm[0]);
-           else {
-                 fcntl(fildes[0], F_SETFD, FD_CLOEXEC);
-                 Attach(fildes[0]); Child_out = fildes[1];
-                }
+           else {Attach(fildes[0]); Child_out = fildes[1];}
 
         if (inrd)
-           {if (pipe(fildes))
+           {if (XrdSysFD_Pipe(fildes))
                return Err(Exec, errno, "create output pipe for", parm[0]);
-               else {
-                     fcntl(fildes[1], F_SETFD, FD_CLOEXEC);
-                     FE = fildes[1]; Child_in  = fildes[0];
-                    }
+               else {FE = fildes[1]; Child_in  = fildes[0];}
            }
        } else {Child_out = FD; Child_in = FE;}
 
     // Handle the standard error file descriptor
     //
-    if (!efd) Child_log = (Eroute ? dup(Eroute->logger()->originalFD()) : -1);
+    if (!efd) Child_log = (Eroute ? XrdSysFD_Dup(Eroute->logger()->originalFD())
+                                  : -1);
        else if (efd  >  0) Child_log = efd;
        else if (efd == -2){Child_log = Child_out; Child_out = -1;}
        else if (efd == -3) Child_log = Child_out;
+
+    // The parent closes the copy of the log descriptor which it made. With
+    // efd -2 and a new pipe, the log descriptor of the child is the end of the
+    // pipe that the parent closes as Child_out in the other cases. If the
+    // parent kept it open, the stream would never read the end of the output.
+    // Without a new pipe (inrd < 0), it is the attached descriptor FD, which
+    // the stream keeps.
+    //
+    const bool closeLog = (!efd || (efd == -2 && inrd >= 0)) && Child_log >= 0;
+
+    // The parent closes the ends of the pipes which it made for the child.
+    // With inrd < 0, the child uses the attached descriptors FD and FE, which
+    // the stream keeps and Close() closes.
+    //
+    const bool closePipes = inrd >= 0;
 
     // Fork a process first so we can pick up the next request. We also
     // set the process group in case the child hasn't been able to do so.
@@ -485,12 +514,18 @@ int XrdOucStream::Exec(char **parm, int inrd, int efd)
     forkMutex.Lock();
     if ((child = fork()))
        {if (child < 0)
-           {close(Child_in); close(Child_out); forkMutex.UnLock();
-            return Err(Exec, errno, "fork request process for", parm[0]);
+           {int rc = errno;
+            child = 0;
+            if (closePipes) {close(Child_in); close(Child_out);}
+            if (closeLog) close(Child_log);
+            forkMutex.UnLock();
+            return Err(Exec, rc, "fork request process for", parm[0]);
            }
-                  close(Child_out);
-        if (inrd) close(Child_in );
-        if (!efd && Child_log >= 0) close(Child_log);
+        if (closePipes)
+           {          close(Child_out);
+            if (inrd) close(Child_in );
+           }
+        if (closeLog) close(Child_log);
         forkMutex.UnLock();
         setpgid(child, child);
         return 0;
@@ -507,7 +542,8 @@ int XrdOucStream::Exec(char **parm, int inrd, int efd)
            {if (dup2(Child_in, STDIN_FILENO) < 0)
                {Erx(Exec, errno, "setting up standard in for " <<parm[0]);
                 _exit(255);
-               } else if (Child_in != Child_out) close(Child_in);
+               } else if (Child_in != Child_out && Child_in != Child_log)
+                         close(Child_in);
            }
        }
 
@@ -1058,8 +1094,10 @@ bool XrdOucStream::docont()
    if (theWord && strcmp(theWord, "if"))
       return Echo(EINVAL, "expecting 'if' but found", theWord);
 
-// Process the 'if'
+// Process the 'if'. Close() deletes the instance information.
 //
+   if (theWord && !myInfo)
+      return Echo(EINVAL, "instance information missing for 'if'.");
    if (theWord && !XrdOucUtils::doIf(Eroute, *this, "continue directive",
                                 myInfo->myHost,myInfo->myName,myInfo->myExec))
       return true;
@@ -1132,6 +1170,11 @@ bool XrdOucStream::docontD(const char *path, XrdOucTList *tlP)
    static const mode_t isXeq = S_IXUSR | S_IXGRP | S_IXOTH;
    XrdOucNSWalk nsWalk(Eroute, path, 0, XrdOucNSWalk::retFile);
    int rc;
+
+// The list of files is in the instance information, which Close() deletes
+//
+   if (!myInfo)
+      return Echo(EINVAL, "instance information missing for 'continue'", path);
 
 // Get all of the file entries in this directory
 //
@@ -1290,9 +1333,14 @@ char *XrdOucStream::doif()
 //
    snprintf(ifLine, sizeof(ifLine), "%s", token);
 
-// Check if we should continue
+// Check if we should continue. Close() deletes the instance information.
 //
    sawif = 1; skpel = 0;
+   if (!myInfo)
+      {if (Eroute) Eroute->Emsg("Stream", "instance information missing for 'if'.");
+       ecode = EINVAL;
+       return 0;
+      }
    if ((rc = XrdOucUtils::doIf(Eroute,*this,"if directive",
                                myInfo->myHost,myInfo->myName,myInfo->myExec)))
       {if (rc >= 0) skpel = 1;

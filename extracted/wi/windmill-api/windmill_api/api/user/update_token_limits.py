@@ -53,7 +53,8 @@ def sync_detailed(
 
      Tightening (an earlier expiration, a narrower IP list) is always allowed on a token you
     created. Widening is allowed only as far as the calling token could mint a new token
-    with the same rights, and a later expiration is capped by `max_token_expiration_days`.
+    with the same rights: a later expiration is capped by `max_token_expiration_days`, and
+    refused when it is past the calling token's own (a browser session has no such limit).
 
     Args:
         token_prefix (str):
@@ -89,7 +90,8 @@ async def asyncio_detailed(
 
      Tightening (an earlier expiration, a narrower IP list) is always allowed on a token you
     created. Widening is allowed only as far as the calling token could mint a new token
-    with the same rights, and a later expiration is capped by `max_token_expiration_days`.
+    with the same rights: a later expiration is capped by `max_token_expiration_days`, and
+    refused when it is past the calling token's own (a browser session has no such limit).
 
     Args:
         token_prefix (str):

@@ -98,6 +98,18 @@ def sync_detailed(
     records the fix would replace (or whose apex MX is somebody else's) is `refused` with the one-domain
     refusal - bulk never confirms a replacement; that stays a deliberate act on the domain's own Email
     page.
+    `mail_forwarder_add` adds ONE email forwarder (`forwarder`, a `MailForwarderCreate`) on every
+    selected domain that has email with us, through the same write as `createMailForwarder`, and needs
+    `mail.manage` too. A forwarder with no target is a 422 before any domain is asked; a domain that
+    already forwards that source to the same targets is `no_change`; one with no email with us is
+    `no_change` with `mail: none` (`cannot` in the preview); a source the domain cannot take (a full
+    address on another domain) is `refused` on that row only.
+    `mail_mailbox_add` adds ONE mailbox (`mailbox`: `local`, `send`, `receive`) on every selected domain
+    that has email with us, through the same write as `createMailbox` (the domain's mailbox allowance
+    included), and needs `mail.manage`. A `password` in the body is a 422: each applied row carries its
+    own made `password` and the `address`, once. A domain that already has that mailbox is `no_change`
+    with `mailbox_exists`; one with no email with us is `no_change` with `mail: none`; one at its
+    mailbox allowance is `refused` on that row only, and nothing is made there.
 
     ⛔ At most 25 ids per call, and that is a transport bound, not a cap on the work: every row is a
     registrar round-trip inside this request. Send a larger selection in consecutive calls (the
@@ -149,6 +161,18 @@ def sync(
     records the fix would replace (or whose apex MX is somebody else's) is `refused` with the one-domain
     refusal - bulk never confirms a replacement; that stays a deliberate act on the domain's own Email
     page.
+    `mail_forwarder_add` adds ONE email forwarder (`forwarder`, a `MailForwarderCreate`) on every
+    selected domain that has email with us, through the same write as `createMailForwarder`, and needs
+    `mail.manage` too. A forwarder with no target is a 422 before any domain is asked; a domain that
+    already forwards that source to the same targets is `no_change`; one with no email with us is
+    `no_change` with `mail: none` (`cannot` in the preview); a source the domain cannot take (a full
+    address on another domain) is `refused` on that row only.
+    `mail_mailbox_add` adds ONE mailbox (`mailbox`: `local`, `send`, `receive`) on every selected domain
+    that has email with us, through the same write as `createMailbox` (the domain's mailbox allowance
+    included), and needs `mail.manage`. A `password` in the body is a 422: each applied row carries its
+    own made `password` and the `address`, once. A domain that already has that mailbox is `no_change`
+    with `mailbox_exists`; one with no email with us is `no_change` with `mail: none`; one at its
+    mailbox allowance is `refused` on that row only, and nothing is made there.
 
     ⛔ At most 25 ids per call, and that is a transport bound, not a cap on the work: every row is a
     registrar round-trip inside this request. Send a larger selection in consecutive calls (the
@@ -195,6 +219,18 @@ async def asyncio_detailed(
     records the fix would replace (or whose apex MX is somebody else's) is `refused` with the one-domain
     refusal - bulk never confirms a replacement; that stays a deliberate act on the domain's own Email
     page.
+    `mail_forwarder_add` adds ONE email forwarder (`forwarder`, a `MailForwarderCreate`) on every
+    selected domain that has email with us, through the same write as `createMailForwarder`, and needs
+    `mail.manage` too. A forwarder with no target is a 422 before any domain is asked; a domain that
+    already forwards that source to the same targets is `no_change`; one with no email with us is
+    `no_change` with `mail: none` (`cannot` in the preview); a source the domain cannot take (a full
+    address on another domain) is `refused` on that row only.
+    `mail_mailbox_add` adds ONE mailbox (`mailbox`: `local`, `send`, `receive`) on every selected domain
+    that has email with us, through the same write as `createMailbox` (the domain's mailbox allowance
+    included), and needs `mail.manage`. A `password` in the body is a 422: each applied row carries its
+    own made `password` and the `address`, once. A domain that already has that mailbox is `no_change`
+    with `mailbox_exists`; one with no email with us is `no_change` with `mail: none`; one at its
+    mailbox allowance is `refused` on that row only, and nothing is made there.
 
     ⛔ At most 25 ids per call, and that is a transport bound, not a cap on the work: every row is a
     registrar round-trip inside this request. Send a larger selection in consecutive calls (the
@@ -244,6 +280,18 @@ async def asyncio(
     records the fix would replace (or whose apex MX is somebody else's) is `refused` with the one-domain
     refusal - bulk never confirms a replacement; that stays a deliberate act on the domain's own Email
     page.
+    `mail_forwarder_add` adds ONE email forwarder (`forwarder`, a `MailForwarderCreate`) on every
+    selected domain that has email with us, through the same write as `createMailForwarder`, and needs
+    `mail.manage` too. A forwarder with no target is a 422 before any domain is asked; a domain that
+    already forwards that source to the same targets is `no_change`; one with no email with us is
+    `no_change` with `mail: none` (`cannot` in the preview); a source the domain cannot take (a full
+    address on another domain) is `refused` on that row only.
+    `mail_mailbox_add` adds ONE mailbox (`mailbox`: `local`, `send`, `receive`) on every selected domain
+    that has email with us, through the same write as `createMailbox` (the domain's mailbox allowance
+    included), and needs `mail.manage`. A `password` in the body is a 422: each applied row carries its
+    own made `password` and the `address`, once. A domain that already has that mailbox is `no_change`
+    with `mailbox_exists`; one with no email with us is `no_change` with `mail: none`; one at its
+    mailbox allowance is `refused` on that row only, and nothing is made there.
 
     ⛔ At most 25 ids per call, and that is a transport bound, not a cap on the work: every row is a
     registrar round-trip inside this request. Send a larger selection in consecutive calls (the

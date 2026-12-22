@@ -19,9 +19,14 @@ use crate::planner_resolution::_helpers::cursor::cursor_windows::without_destina
 use crate::planner_resolution::_helpers::references::values::string;
 use crate::planner_resolution::_helpers::safety::future_safety::resolve_future_cursor_safety;
 use crate::planner_strategy::main::model_entries::resolve_microbatch_lookback::resolve_microbatch_lookback;
+use dagnet_cursor::algebra::errors::CursorError;
 use dagnet_cursor::algebra::main::compare::compare;
+use dagnet_cursor::algebra::main::floor_to_grain::floor_to_grain;
 use dagnet_cursor::algebra::main::parse_duration::parse_duration;
-use dagnet_cursor::algebra::models::{DurationSpan, Scalar, ScalarValue, Timestamp, ZoneOffset};
+use dagnet_cursor::algebra::main::shift_by_duration::shift_by_duration;
+use dagnet_cursor::algebra::models::{
+    DurationSpan, Grain, Moment, Scalar, ScalarValue, Timestamp, ZoneOffset,
+};
 use dagnet_cursor::planner::main::cursor_end_clamp::cursor_end_clamp;
 use dagnet_cursor::planner::main::exclusive_end_override::exclusive_end_override;
 use dagnet_cursor::planner::main::rolling_window::rolling_window;
@@ -47,6 +52,7 @@ use sqlbuild_python_front::cursor::main::values::local_date_time::local_date_tim
 use sqlbuild_python_front::cursor::main::values::replaced::replaced;
 use sqlbuild_python_front::cursor::models::CursorSession;
 use sqlbuild_python_front::model_config::main::config::config_cursor_bound::config_cursor_bound as typed_cursor_bound;
+use sqlbuild_python_front::model_config::main::config::config_flag::config_flag;
 use sqlbuild_python_front::model_config::main::config::model_values::model_values;
 use sqlbuild_python_project::planner_phases::main::object::object;
 use std::cmp::Ordering;
@@ -143,12 +149,25 @@ pub(crate) fn clamp_cursor_end<'py>(
     bounds: Bound<'py, PyAny>,
     model: &Bound<'py, PyAny>,
 ) -> PyResult<Bound<'py, PyAny>> {
-    let py = model.py();
     let cursor_end = config_bound(model, "cursor_end")?;
-    let cursor_type = config_str(model, "cursor_type")?;
     if bounds.is_none() || cursor_end.is_none() {
         return Ok(bounds);
     }
+    let limit_token = cursor_end.clone();
+    clamp_end(
+        bounds,
+        &config_str(model, "cursor_type")?,
+        (cursor_end, &limit_token),
+    )
+}
+
+/// `bounds` clamped so a concrete window never reaches the exclusive `limit`, ordered by its token.
+fn clamp_end<'py>(
+    bounds: Bound<'py, PyAny>,
+    cursor_type: &Bound<'py, PyAny>,
+    (limit, limit_token): (Bound<'py, PyAny>, &Bound<'py, PyAny>),
+) -> PyResult<Bound<'py, PyAny>> {
+    let py = bounds.py();
     let start = native_field(&bounds, "start")?;
     let end = native_field(&bounds, "end")?;
     if start.eq(sentinel(py, "START")?)? || end.eq(sentinel(py, "END")?)? {
@@ -156,18 +175,70 @@ pub(crate) fn clamp_cursor_end<'py>(
     }
     let session = CursorSession::new(py)?;
     let window = (
-        order_scalar(&session, &token(py, &start)?, &cursor_type)?,
-        order_scalar(&session, &token(py, &end)?, &cursor_type)?,
+        order_scalar(&session, &token(py, &start)?, cursor_type)?,
+        order_scalar(&session, &token(py, &end)?, cursor_type)?,
     );
-    let limit = order_scalar(&session, &cursor_end, &cursor_type)?;
-    match session.checked(cursor_end_clamp((&window.0, &window.1), &limit, &session))? {
+    let ordered = order_scalar(&session, limit_token, cursor_type)?;
+    match session.checked(cursor_end_clamp((&window.0, &window.1), &ordered, &session))? {
         CursorEndClamp::Unchanged => Ok(bounds),
-        CursorEndClamp::Empty => replace(
-            &bounds,
-            &[("start", cursor_end.clone()), ("end", cursor_end)],
-        ),
-        CursorEndClamp::Capped => replace(&bounds, &[("end", cursor_end)]),
+        CursorEndClamp::Empty => replace(&bounds, &[("start", limit.clone()), ("end", limit)]),
+        CursorEndClamp::Capped => replace(&bounds, &[("end", limit)]),
     }
+}
+
+/// `bounds` ending where the clock's UTC `cursor_grain` period starts, under `allow_partial_period false`.
+fn clamp_to_ended_periods<'py>(
+    bounds: Bound<'py, PyAny>,
+    model: &Bound<'py, PyAny>,
+    invocation_time: &Bound<'py, PyAny>,
+) -> PyResult<Bound<'py, PyAny>> {
+    let py = model.py();
+    if bounds.is_none()
+        || config_flag(py, &model_values(model)?, "allow_partial_period")? != Some(false)
+    {
+        return Ok(bounds);
+    }
+    let session = CursorSession::new(py)?;
+    let Some(grain) = session.grain(&config_str(model, "cursor_grain")?)? else {
+        return Ok(bounds);
+    };
+    let (moment, clock) = utc_clock_scalar(invocation_time)?;
+    let period_start = timestamp_value(&moment, &floor_to_grain(&clock, Some(grain)))?;
+    let period_token = token(py, &period_start)?;
+    clamp_end(
+        bounds,
+        &config_str(model, "cursor_type")?,
+        (period_start, &period_token),
+    )
+}
+
+/// The invocation time (or now) in UTC, as a Python datetime and as a cursor timestamp.
+fn utc_clock_scalar<'py>(
+    invocation_time: &Bound<'py, PyAny>,
+) -> PyResult<(Bound<'py, PyAny>, Scalar)> {
+    let py = invocation_time.py();
+    let utc = imported(py, "datetime", "UTC")?;
+    let moment = if invocation_time.is_none() {
+        imported(py, "datetime", "datetime")?.call_method1("now", (&utc,))?
+    } else {
+        invocation_time.clone()
+    };
+    let moment = if native_field(&moment, "tzinfo")?.is_none() {
+        call_with(&native_field(&moment, "replace")?, &[("tzinfo", utc)])?
+    } else {
+        utc_clock(&moment)?
+    };
+    let clock = Scalar {
+        value: ScalarValue::Timestamp(Timestamp {
+            local: local_date_time(&moment)?,
+            fold: native_field(&moment, "fold")?.extract::<u8>()? != 0,
+            offset: ZoneOffset::Fixed(0),
+            template: None,
+            source_text: None,
+        }),
+        handle: None,
+    };
+    Ok((moment, clock))
 }
 
 fn timestamp_value<'py>(clock: &Bound<'py, PyAny>, scalar: &Scalar) -> PyResult<Bound<'py, PyAny>> {
@@ -184,6 +255,32 @@ fn timestamp_value<'py>(clock: &Bound<'py, PyAny>, scalar: &Scalar) -> PyResult<
 /// Whether `value` is an all-zero duration such as `0d`, which `parse_duration` rejects.
 fn is_zero_duration(value: &str) -> bool {
     parse_duration(value).is_none() && parse_duration(&value.replace('0', "1")).is_some()
+}
+
+/// The last second before the `grain` period `clock` falls in.
+fn previous_period_clock(clock: Scalar, grain: Grain) -> Result<Scalar, CursorError> {
+    let ScalarValue::Timestamp(mut anchor) = floor_to_grain(&clock, Some(grain)).value else {
+        return Ok(clock);
+    };
+    let one_second = DurationSpan {
+        months: 0,
+        days: 0,
+        hours: 0,
+        minutes: 0,
+        seconds: 1,
+    };
+    let moment = Moment::Timestamp {
+        local: anchor.local,
+        fold: anchor.fold,
+    };
+    if let Moment::Timestamp { local, fold } = shift_by_duration(moment, &one_second, -1)? {
+        anchor.local = local;
+        anchor.fold = fold;
+    }
+    Ok(Scalar {
+        value: ScalarValue::Timestamp(anchor),
+        handle: None,
+    })
 }
 
 /// The invocation-anchored rolling microbatch window, or `None` without a grain or lookback.
@@ -215,31 +312,14 @@ fn rolling_window_bounds<'py>(
     let (Some(span), false) = (span, grain.is_none()) else {
         return Ok(py.None().into_bound(py));
     };
-    let utc = imported(py, "datetime", "UTC")?;
-    let moment = if invocation_time.is_none() {
-        imported(py, "datetime", "datetime")?.call_method1("now", (&utc,))?
-    } else {
-        invocation_time.clone()
-    };
-    let moment = if native_field(&moment, "tzinfo")?.is_none() {
-        call_with(&native_field(&moment, "replace")?, &[("tzinfo", utc)])?
-    } else {
-        utc_clock(&moment)?
-    };
     let session = CursorSession::new(py)?;
     let Some(grain) = session.grain(&grain)? else {
         return Ok(py.None().into_bound(py));
     };
-    let clock = Scalar {
-        value: ScalarValue::Timestamp(Timestamp {
-            local: local_date_time(&moment)?,
-            fold: native_field(&moment, "fold")?.extract::<u8>()? != 0,
-            offset: ZoneOffset::Fixed(0),
-            template: None,
-            source_text: None,
-        }),
-        handle: None,
-    };
+    let (moment, mut clock) = utc_clock_scalar(invocation_time)?;
+    if config_flag(py, &model_values(model)?, "allow_partial_period")? == Some(false) {
+        clock = session.checked(previous_period_clock(clock, grain))?;
+    }
     let (start, end) = session.checked(rolling_window(&clock, &span, grain))?;
     let mut bounds = new_record_with(
         py,
@@ -258,9 +338,29 @@ fn rolling_window_bounds<'py>(
             &timestamp,
         )? == Ordering::Less
     {
-        bounds = replace(&bounds, &[("start", cursor_start)])?;
+        bounds = from_cursor_start(&bounds, cursor_start)?;
     }
     clamp_cursor_end(bounds, model)
+}
+
+/// `bounds` from `cursor_start`, or empty at its end when `cursor_start` is not before the end.
+fn from_cursor_start<'py>(
+    bounds: &Bound<'py, PyAny>,
+    cursor_start: Bound<'py, PyAny>,
+) -> PyResult<Bound<'py, PyAny>> {
+    let py = bounds.py();
+    let end = native_field(bounds, "end")?;
+    let session = CursorSession::new(py)?;
+    if order(
+        &session,
+        (&token(py, &end)?, &cursor_start),
+        &string(py, TIMESTAMP),
+    )? == Ordering::Greater
+    {
+        replace(bounds, &[("start", cursor_start)])
+    } else {
+        replace(bounds, &[("start", end)])
+    }
 }
 
 fn apply_future_safety<'py>(
@@ -404,7 +504,7 @@ pub(crate) fn microbatch_range<'py>(
         if inputs.full_refresh || inputs.replaces_relation {
             let cursor_start = config_bound(model, "cursor_start")?;
             if !cursor_start.is_none() {
-                return replace(&rolling, &[("start", cursor_start)]);
+                return from_cursor_start(&rolling, cursor_start);
             }
         }
         return Ok(rolling);
@@ -438,7 +538,7 @@ pub(crate) fn microbatch_range<'py>(
         py,
         resolve_microbatch_lookback(model, effective_grain.extract::<Option<String>>()?)?,
     )?;
-    snapshot_bounds(
+    let bounds = snapshot_bounds(
         model,
         inputs,
         BoundsRequest {
@@ -447,7 +547,8 @@ pub(crate) fn microbatch_range<'py>(
             lookback,
             is_microbatch: false,
         },
-    )
+    )?;
+    clamp_to_ended_periods(bounds, model, &inputs.invocation_time)
 }
 
 pub(crate) fn compile_input_error(py: Python<'_>, message: String) -> PyErr {

@@ -336,6 +336,9 @@ PYTHON_GRPC_BIND_HOST = env("PYTHON_GRPC_BIND_HOST", cast=str, default="127.0.0.
 # Minimum payload size to parse JSON or compress a response in a worker thread.
 # (Otherwise, the work runs directly in the event loop.)
 JSON_THREAD_POOL_MINIMUM_SIZE_BYTES = 100 * 1024  # 100 KB
+DISABLE_RESPONSE_COMPRESSION = env(
+    "LANGGRAPH_DISABLE_RESPONSE_COMPRESSION", cast=bool, default=False
+)
 
 # Not in public docs: populated by langgraph.json config, not set as env var directly
 HTTP_CONFIG = env("LANGGRAPH_HTTP", cast=_parse.parse_schema(HttpConfig), default=None)

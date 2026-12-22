@@ -103,10 +103,9 @@ class PdmFormatter(argparse.RawDescriptionHelpFormatter):
             for line in help_lines[1:]:
                 parts.append("{:>{}}{}\n".format("", help_position, line))
 
-        # or add a newline if the description doesn't end with one
-        elif not action_header.endswith("\n"):
-            if action_header:
-                parts.append("\n")
+        # or add a newline if the action header is missing one
+        elif action_header and not action_header.endswith("\n"):
+            parts.append("\n")
 
         # cancel out extra indent when action_header is empty
         if not action_header:
@@ -699,6 +698,22 @@ def is_homebrew_installation() -> bool:
 
 def is_scoop_installation() -> bool:
     return os.name == "nt" and is_path_relative_to(sys.prefix, Path.home() / "scoop/apps/pdm")
+
+
+def is_uv_tool_installation() -> bool:
+    """
+    Detect whether PDM is installed via ``uv tool install``.
+
+    This checks both the default layout and custom UV_TOOL_DIR.
+    """
+    tool_dir = os.getenv("UV_TOOL_DIR")
+    parent = Path(sys.prefix).parent
+    return parent == Path(tool_dir) if tool_dir else parent.parts[-2:] == ("uv", "tools")
+
+
+def is_uvx_runner() -> bool:
+    """Detection of whether PDM is being run via ``uvx``."""
+    return Path(sys.prefix).parent.name.startswith("archive-v")
 
 
 def get_dist_location(dist: Distribution) -> str:

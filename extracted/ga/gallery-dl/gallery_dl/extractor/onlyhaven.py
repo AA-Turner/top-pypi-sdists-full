@@ -62,7 +62,7 @@ class OnlyhavenExtractor(Extractor):
                 post["title"] = text.unescape(text.remove_html(chtml))
             else:
                 post["title"] = \
-                    post.get("caption") or post.get("contentText") or ""
+                    post.get("caption") or post.get("captionText") or ""
 
             if creator_info is not None:
                 key = f"{service}_{creator_id}"
@@ -157,6 +157,7 @@ class OnlyhavenUserPostsExtractor(OnlyhavenExtractor):
     example = "https://cum.st/creators/SERVICE/12345?tab=posts"
 
     def posts(self):
+        self.kwdict["source"] = "post"
         service, self.creator_id, query = self.groups
         params = text.parse_query(query)
 
@@ -175,6 +176,7 @@ class OnlyhavenUserDmsExtractor(OnlyhavenExtractor):
     example = "https://cum.st/creators/SERVICE/12345?tab=dms"
 
     def posts(self):
+        self.kwdict["source"] = "dm"
         service, self.creator_id, query = self.groups
         params = text.parse_query(query)
 
@@ -193,6 +195,7 @@ class OnlyhavenPostExtractor(OnlyhavenExtractor):
     example = "https://cum.st/creators/SERVICE/12345/post/12345"
 
     def posts(self):
+        self.kwdict["source"] = "post"
         service, self.creator_id, post_id = self.groups
         return (self.api.creator_post(service, self.creator_id, post_id),)
 
@@ -204,6 +207,7 @@ class OnlyhavenDmExtractor(OnlyhavenExtractor):
     example = "https://cum.st/creators/SERVICE/12345/dm/12345"
 
     def posts(self):
+        self.kwdict["source"] = "dm"
         service, self.creator_id, dm_id = self.groups
         return (self.api.creator_dm(service, self.creator_id, dm_id),)
 
@@ -215,6 +219,7 @@ class OnlyhavenPostsExtractor(OnlyhavenExtractor):
     example = "https://cum.st/posts"
 
     def posts(self):
+        self.kwdict["source"] = "post"
         self.creator_id = 0
         params = text.parse_query(self.groups[1])
 

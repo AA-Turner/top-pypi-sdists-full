@@ -11,5 +11,5 @@
 # Released under the terms of DataRobot Tool and Utility Agreement.
 from __future__ import annotations
 
-__version__ = "3.22.0rc0"
-__expected_server_version__ = "2.51"
+__version__ = "3.24.0b0"
+__expected_server_version__ = "2.52"

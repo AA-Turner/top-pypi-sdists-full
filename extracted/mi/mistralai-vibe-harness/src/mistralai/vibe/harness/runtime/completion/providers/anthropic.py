@@ -9,8 +9,7 @@ import json
 import os
 import re
 from collections.abc import AsyncIterator, Mapping, Sequence
-from contextvars import ContextVar
-from functools import cache, partial
+from functools import cache
 from typing import Annotated, Any, ClassVar, Literal, Self, TypeGuard
 
 import httpx
@@ -20,7 +19,7 @@ from ....core import protocol as core_protocol
 from ...http_pool import HttpRequestClient, HttpTransportPool
 from ...logging import get_logger
 from ...model import RuntimeModel
-from ..credentials import ProviderCredentialProvider, ProviderCredentialSnapshot
+from ..credentials import ProviderCredentialProvider
 from ..model_facts import ModelFactSettings
 from ..models import (
     CompletionAssistantMessage,
@@ -31,7 +30,6 @@ from ..models import (
     CompletionRequest,
     CompletionRequestDescription,
     CompletionSamplingParams,
-    CompletionStreamItem,
     CompletionSystemMessage,
     CompletionToolDefinition,
     CompletionToolMessage,
@@ -52,16 +50,15 @@ from ..profile import (
     request_reasoning,
 )
 from ..profile import finish_reason as map_finish_reason
-from ..provider import DescribedCompletionProvider
 from ..retry import RetryConfig
 from . import utils
-from .host_credential import HostCredential, credential_headers, stream_http_status
+from .host_credential import HostCredential
+from .http_stream import HttpStreamProvider
 from .stream_normalization import (
     ANTHROPIC_CALL_ID_META_KEY,
     ProviderCompletionChunk,
     ProviderEvent,
     ProviderToolCallDelta,
-    provider_events_to_completion_stream,
     response_identity_chunk,
 )
 
@@ -546,13 +543,11 @@ class _ToolUseStartInputs:
         return None
 
 
-_ACTIVE_POOLED_CLIENT: ContextVar[HttpRequestClient | None] = ContextVar(
-    "_anthropic_active_pooled_client", default=None
-)
-
-
-class AnthropicCompletionProvider(DescribedCompletionProvider):
+class AnthropicCompletionProvider(HttpStreamProvider):
     """Anthropic Messages API adapter implementing CompletionProvider."""
+
+    _LOG_NAME: ClassVar[str] = "anthropic"
+    _CALL_ID_META_KEY: ClassVar[str | None] = ANTHROPIC_CALL_ID_META_KEY
 
     def __init__(
         self,
@@ -591,10 +586,6 @@ class AnthropicCompletionProvider(DescribedCompletionProvider):
         self._cache_ttl: _CacheTTL = cache_ttl
         self._warned_cache_ttl_dropped = False
 
-    @property
-    def model(self) -> str:
-        return self._model
-
     def describe_request(self, request: CompletionRequest) -> CompletionRequestDescription:
         thinking_fields = self._thinking_fields(request.reasoning)
         effort = thinking_fields.get("output_config", {}).get("effort")
@@ -607,17 +598,6 @@ class AnthropicCompletionProvider(DescribedCompletionProvider):
             output_type=utils.output_type(request.response_format),
             request_stream=True,
         )
-
-    @property
-    def client(self) -> httpx.AsyncClient:
-        """Lazy-initialize the HTTP client on first access."""
-        if self._client is None:
-            self._client = httpx.AsyncClient(
-                base_url=self._base_url,
-                timeout=httpx.Timeout(self._timeout),
-                headers=self._client_headers(),
-            )
-        return self._client
 
     # Whether requests use Anthropic's betas, such as the thinking block binding. A cloud that
     # serves the Messages API refuses a beta it does not know, so its subclass uses none and
@@ -633,14 +613,14 @@ class AnthropicCompletionProvider(DescribedCompletionProvider):
             "Content-Type": "application/json",
         }
 
-    def _messages_path(self) -> str:
+    def _stream_path(self) -> str:
         """The path of the Messages endpoint, under the base URL."""
         return "/v1/messages"
 
-    def _auth(self) -> httpx.Auth | None:
-        """What authorizes each attempt of this call's request, taken once per call; None here,
-        where the client's headers carry the key."""
-        return None
+    def _api_error(
+        self, status_code: int, body: str, headers: Mapping[str, str]
+    ) -> AnthropicAPIError:
+        return AnthropicAPIError(status_code, body, headers=headers)
 
     def _host_token_header(self, token: str) -> dict[str, str]:
         """The header that carries a host credential's token."""
@@ -758,57 +738,7 @@ class AnthropicCompletionProvider(DescribedCompletionProvider):
         """The key's header on every request; none when the host's credential replaces it."""
         return {} if self._credentials is not None else {"x-api-key": self._api_key}
 
-    async def _open_stream(self, payload: dict[str, Any]) -> httpx.Response:
-        """Open the streaming response, with the host's credential when it passes one."""
-        attempts = partial(self._open_stream_attempts, payload)
-        if self._credentials is None:
-            return await attempts(None)
-        return await self._credentials.open_with_replay(attempts, stream_http_status)
-
-    async def _open_stream_attempts(
-        self, payload: dict[str, Any], credential: ProviderCredentialSnapshot | None
-    ) -> httpx.Response:
-        """Open the Anthropic streaming response with bounded retry."""
-        active_client = _ACTIVE_POOLED_CLIENT.get() or self.client
-        auth = self._auth()
-        host_headers = credential_headers(credential, self._host_token_header)
-        # A header the host's credential sets, in any case, replaces the request's own.
-        host_names = {name.lower() for name in host_headers}
-        request_headers = {
-            name: value
-            for name, value in self._request_headers(payload).items()
-            if name.lower() not in host_names
-        } | host_headers
-        async for attempt in utils.build_stream_open_retrying(
-            config=self._retry, log_event="anthropic_stream_retry", model=self.model
-        ):
-            with attempt:
-                request = active_client.build_request(
-                    "POST",
-                    self._messages_path(),
-                    json=payload,
-                    headers=request_headers,
-                    timeout=utils.stream_http_timeout(self._timeout),
-                )
-                response = await active_client.send(
-                    request,
-                    # Without a provider auth, the client's own default auth applies.
-                    auth=httpx.USE_CLIENT_DEFAULT if auth is None else auth,
-                    stream=True,
-                )
-                if response.is_success:
-                    return response
-
-                body = (await response.aread()).decode("utf-8", errors="replace")
-                headers = dict(response.headers)
-                await response.aclose()
-                raise AnthropicAPIError(response.status_code, body, headers=headers)
-
-        msg = "stream retry loop exited without returning or raising"
-        raise RuntimeError(msg)
-
-    @staticmethod
-    def _request_headers(payload: dict[str, Any]) -> dict[str, str]:
+    def _request_headers(self, payload: dict[str, Any]) -> dict[str, str]:
         """Per-request headers: the thinking binding field needs its beta."""
         thinking = payload.get("thinking")
         if not isinstance(thinking, dict) or "block_binding" not in thinking:
@@ -929,62 +859,6 @@ class AnthropicCompletionProvider(DescribedCompletionProvider):
             reply_has_ttl_split=isinstance(split, dict),
         )
 
-    def complete(self, request: CompletionRequest) -> AsyncIterator[CompletionStreamItem]:
-        return self._complete_and_close(request)
-
-    async def _complete_and_close(
-        self, request: CompletionRequest
-    ) -> AsyncIterator[CompletionStreamItem]:
-        if self._client is None and self._http_transport_pool is not None:
-            async with (
-                self._http_transport_pool.borrow_client(
-                    pool_class="completion",
-                    base_url=self._base_url,
-                    timeout=httpx.Timeout(self._timeout),
-                    headers=self._client_headers(),
-                ) as pooled_client,
-                utils.aclosing_iter(
-                    self._stream_items(request, http_client=pooled_client)
-                ) as items,
-            ):
-                async for item in items:
-                    yield item
-            return
-        try:
-            async with utils.aclosing_iter(self._stream_items(request)) as items:
-                async for item in items:
-                    yield item
-        finally:
-            if self._owns_client and self._client is not None:
-                client = self._client
-                self._client = None
-                await client.aclose()
-
-    async def _stream_items(
-        self,
-        request: CompletionRequest,
-        *,
-        http_client: HttpRequestClient | None = None,
-    ) -> AsyncIterator[CompletionStreamItem]:
-        try:
-            async with (
-                utils.aclosing_iter(
-                    self._provider_events(request, http_client=http_client)
-                ) as events,
-                utils.aclosing_iter(
-                    provider_events_to_completion_stream(
-                        events,
-                        action_id=request.action_id,
-                        history=request.messages,
-                        provider_call_id_key=ANTHROPIC_CALL_ID_META_KEY,
-                    )
-                ) as stream_items,
-            ):
-                async for item in stream_items:
-                    yield item
-        except utils.PROVIDER_ERRORS as error:
-            raise utils.completion_error_from_provider_error(error, model=self.model) from error
-
     async def _provider_events(
         self,
         request: CompletionRequest,
@@ -1008,12 +882,7 @@ class AnthropicCompletionProvider(DescribedCompletionProvider):
             n_messages=len(messages),
         )
 
-        token = _ACTIVE_POOLED_CLIENT.set(http_client) if http_client is not None else None
-        try:
-            response = await self._open_stream(payload)
-        finally:
-            if token is not None:
-                _ACTIVE_POOLED_CLIENT.reset(token)
+        response = await self._open_stream_on(payload, http_client)
         chunk_count = 0
         saw_finish_reason = False
         active_error: BaseException | None = None

@@ -42,6 +42,7 @@ def process_start(
     command_environment: ProcessCommandEnvironment,
     cwd: str = "",
     env: dict[str, str] | None = None,
+    base_env: Mapping[str, str] | None = None,
     env_base: ProcessEnvBase = "inherit",
     owner: ProcessOwner = DEFAULT_PROCESS_OWNER,
     stdio: ProcessStdio = "terminal",
@@ -63,6 +64,8 @@ def process_start(
         "owner": owner,
         "stdio": stdio,
     }
+    if base_env is not None:
+        payload["baseEnv"] = cast(JsonObject, dict(base_env))
     return _open_client(session_id, state_root, bundle_digest, limit, idle_timeout_seconds).request(
         "process_start",
         payload,

@@ -63,6 +63,10 @@ class DatasetVersionDetail(BaseModel):
     :type revisions: List[DatasetVersionRevisionSummary]
     :param is_member: is_member
     :type is_member: bool
+    :param can_manage_access: can_manage_access
+    :type can_manage_access: bool
+    :param default_leaderboard_id: default_leaderboard_id
+    :type default_leaderboard_id: str
     :param private_task_count: private_task_count
     :type private_task_count: int
     :param readme: readme
@@ -91,5 +95,7 @@ class DatasetVersionDetail(BaseModel):
     task_count: int
     revisions: List[DatasetVersionRevisionSummary]
     is_member: bool
+    can_manage_access: bool
+    default_leaderboard_id: Optional[str]
     private_task_count: int
     readme: Optional[str]

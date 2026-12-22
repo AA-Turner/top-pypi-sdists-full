@@ -45,12 +45,15 @@ from cayu.runners.base import (
 from cayu.workspaces.revisions import WorkspaceIdentity, WorkspaceRevisionObservation
 
 if TYPE_CHECKING:
+    from contextlib import AbstractContextManager
+
     from cayu.environments.admission import (
         ExecutionAdmissionCandidate,
         ExecutionEnvironmentAuthority,
         ExecutionRequirements,
     )
     from cayu.environments.bindings import WorkspaceSnapshot
+    from cayu.events import Event
     from cayu.runners import ExecResult
     from cayu.workspaces import Workspace
     from cayu.workspaces.revisions import WorkspaceWriterIsolationEvidence
@@ -693,6 +696,19 @@ class DeferredRunner(Runner):
         if live is not None:
             await live.close()
         self._closed = True
+
+    def observe_egress_requests(self) -> AbstractContextManager[list[Event]] | None:
+        """Collect the materialized runner's requests; unknown until then."""
+
+        live = self._live()
+        return None if live is None else live.observe_egress_requests()
+
+    async def egress_events_settled(self) -> None:
+        """Wait for the materialized runner's request events; there are none before then."""
+
+        live = self._live()
+        if live is not None:
+            await live.egress_events_settled()
 
     async def await_pending_command_settlement(self) -> bool:
         live = self._live()

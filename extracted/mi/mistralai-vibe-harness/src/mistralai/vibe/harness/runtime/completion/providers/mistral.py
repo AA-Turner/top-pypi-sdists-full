@@ -24,6 +24,7 @@ from pydantic import (
 )
 
 from ....core import protocol as core_protocol
+from ...http import shown_origin
 from ...http_pool import UNUSED_SYNC_HTTP_CLIENT, HttpTransportPool
 from ...logging import get_logger
 from ...model import RuntimeModel
@@ -34,6 +35,7 @@ from ..credentials import (
     ProviderCredentialProvider,
     ProviderCredentialSnapshot,
 )
+from ..image_refusal import classify_image_refusal
 from ..model_facts import ModelFactSettings
 from ..models import (
     PROVIDER_STATUS_KINDS,
@@ -271,7 +273,7 @@ def _completion_assistant_message_to_mistral_message(
             # Tool calls go in their own field, which has no position in `content`: content
             # streamed after a tool call stays in `content`, in its order. The call still ends
             # the current reasoning group: the thinking blocks around it stay separate.
-            utils.require_no_tool_call_continuation("Mistral", part)
+            utils.require_only_provider_call_meta("Mistral", part)
             flush_reasoning()
             tool_calls.append(
                 {
@@ -404,6 +406,16 @@ def _gateway_error_details(error: MistralError) -> JsonValue:
     if error.status_code == 402 and isinstance(body.message, str):
         return {"reason": body.type, "message": body.message}
     return {"reason": body.type}
+
+
+def _route_origin(error: MistralError) -> str | None:
+    """The scheme, host and port of the request `error` answers, never its path or query."""
+    try:
+        url = str(error.raw_response.request.url)
+    except (AttributeError, RuntimeError):
+        # A response built without its request, as a test's can be, has none.
+        return None
+    return shown_origin(url)
 
 
 def _retried_error_details(exc: BaseException) -> JsonValue:
@@ -975,6 +987,9 @@ class MistralCompletionProvider(DescribedCompletionProvider):
                     and _is_retryable_mistral_exception(error),
                     details=_gateway_error_details(error),
                     status_code=status_code if kind in PROVIDER_STATUS_KINDS else None,
+                    image_refusal=classify_image_refusal(
+                        status_code, error.body, route_origin=_route_origin(error)
+                    ),
                 )
             ) from error
 

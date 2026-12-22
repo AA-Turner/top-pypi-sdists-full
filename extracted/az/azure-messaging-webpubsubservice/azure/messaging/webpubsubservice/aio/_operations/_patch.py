@@ -9,7 +9,7 @@
 
 Follow our quickstart for examples: https://aka.ms/azsdk/python/dpcodegen/python/customize
 """
-from typing import Any, Union, Optional, Dict, List, IO, overload
+from typing import Any, Union, Optional, Dict, List, overload
 
 from azure.core.credentials import AzureKeyCredential
 from azure.core.async_paging import AsyncItemPaged
@@ -34,7 +34,7 @@ from ._operations import (
     build_web_pub_sub_service_send_to_user_request,
     build_web_pub_sub_service_send_to_group_request,
 )
-from ..._operations._patch import get_token_by_key
+from ..._operations._patch import IO, _validate_path_parameter, get_token_by_key
 from ..._models import GroupMember
 
 class WebPubSubServiceClientOperationsMixin(WebPubSubServiceClientOperationsMixinGenerated):
@@ -93,7 +93,7 @@ class WebPubSubServiceClientOperationsMixin(WebPubSubServiceClientOperationsMixi
         # Switch from http(s) to ws(s) scheme
 
         client_endpoint = "ws" + endpoint[4:]
-        hub = self._config.hub
+        hub = self._serialize.url("hub", self._config.hub, "str")
         path = "/client/hubs/"
         if client_protocol.lower() == "mqtt":
             path = "/clients/mqtt/hubs/"
@@ -166,6 +166,7 @@ class WebPubSubServiceClientOperationsMixin(WebPubSubServiceClientOperationsMixi
 
 
         """
+        _validate_path_parameter("group", group)
         paged_json = super().list_connections(
             group=group,
             top=top,

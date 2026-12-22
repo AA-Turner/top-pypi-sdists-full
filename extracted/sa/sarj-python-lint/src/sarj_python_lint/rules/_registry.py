@@ -289,6 +289,7 @@ from sarj_python_lint.rules.failed_probe_zero_threshold import FailedProbeZeroTh
 from sarj_python_lint.rules.fastapi_route_declares_security import FastapiRouteDeclaresSecurity
 from sarj_python_lint.rules.inline_single_use_fixture import InlineSingleUseFixture
 from sarj_python_lint.rules.inline_single_use_local import InlineSingleUseLocal
+from sarj_python_lint.rules.limit_requires_order_by import LimitRequiresOrderBy
 from sarj_python_lint.rules.merge_converging_adjacent_guards import MergeConvergingAdjacentGuards
 from sarj_python_lint.rules.nan_hidden_by_builtin_min import NanHiddenByBuiltinMin
 from sarj_python_lint.rules.no_all_string_record import NoAllStringRecord
@@ -393,6 +394,7 @@ from sarj_python_lint.rules.no_work_verb_get_route import NoWorkVerbGetRoute
 from sarj_python_lint.rules.numeric_literal_separators import NumericLiteralSeparators
 from sarj_python_lint.rules.prefer_application_model_joins import PreferApplicationModelJoins
 from sarj_python_lint.rules.prefer_bulk_upsert import PreferBulkUpsert
+from sarj_python_lint.rules.prefer_contextvar_token_with import PreferContextvarTokenWith
 from sarj_python_lint.rules.prefer_coordinated_state_owner import PreferCoordinatedStateOwner
 from sarj_python_lint.rules.prefer_dataclass_slots import PreferDataclassSlots
 from sarj_python_lint.rules.prefer_decimal_money import PreferDecimalMoney
@@ -446,6 +448,7 @@ from sarj_python_lint.rules.preserve_json_merge_patch_nulls import PreserveJsonM
 from sarj_python_lint.rules.pytest_fixture_returns_closed_resource import PytestFixtureReturnsClosedResource
 from sarj_python_lint.rules.pytest_test_size_budget import PytestTestSizeBudget
 from sarj_python_lint.rules.redundant_test_constructor_forwarder import RedundantTestConstructorForwarder
+from sarj_python_lint.rules.require_bounded_fetchall import RequireBoundedFetchall
 from sarj_python_lint.rules.require_bounded_while_loop import RequireBoundedWhileLoop
 from sarj_python_lint.rules.require_entry_point_lifecycle import RequireEntryPointLifecycle
 from sarj_python_lint.rules.require_exp_on_jwt_decode import RequireExpOnJwtDecode
@@ -471,12 +474,15 @@ from sarj_python_lint.rules.validator_returns_witness import ValidatorReturnsWit
 
 _AUTHORING_REGISTRY: Mapping[str, type[Rule]] = MappingProxyType(
     {
+        PreferContextvarTokenWith.id: PreferContextvarTokenWith,
         NoBaseHttpMiddleware.id: NoBaseHttpMiddleware,
         NoVendorExceptionWithoutClient.id: NoVendorExceptionWithoutClient,
         NoVendorSdkImportOutsideAdapter.id: NoVendorSdkImportOutsideAdapter,
         NoRaisingAbcMethodWithoutAbstractmethod.id: NoRaisingAbcMethodWithoutAbstractmethod,
         PreferAsyncDependencyMethod.id: PreferAsyncDependencyMethod,
         NoQuadraticLookupInLoop.id: NoQuadraticLookupInLoop,
+        LimitRequiresOrderBy.id: LimitRequiresOrderBy,
+        RequireBoundedFetchall.id: RequireBoundedFetchall,
         RequireFiniteTimedeltaInput.id: RequireFiniteTimedeltaInput,
         NoGuardedFlagPair.id: NoGuardedFlagPair,
         NoStringifiedNominalId.id: NoStringifiedNominalId,

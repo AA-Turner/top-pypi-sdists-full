@@ -43,6 +43,7 @@ if typing.TYPE_CHECKING:
     from .user_roles.client import AsyncUserRolesClient, UserRolesClient
     from .user_statuses.client import AsyncUserStatusesClient, UserStatusesClient
     from .users.client import AsyncUsersClient, UsersClient
+    from .webhook_endpoints.client import AsyncWebhookEndpointsClient, WebhookEndpointsClient
 
 
 class Pylon:
@@ -161,6 +162,7 @@ class Pylon:
         self._user_roles: typing.Optional[UserRolesClient] = None
         self._user_statuses: typing.Optional[UserStatusesClient] = None
         self._users: typing.Optional[UsersClient] = None
+        self._webhook_endpoints: typing.Optional[WebhookEndpointsClient] = None
         self._qa: typing.Optional[QaClient] = None
 
     @property
@@ -420,6 +422,14 @@ class Pylon:
         return self._users
 
     @property
+    def webhook_endpoints(self):
+        if self._webhook_endpoints is None:
+            from .webhook_endpoints.client import WebhookEndpointsClient  # noqa: E402
+
+            self._webhook_endpoints = WebhookEndpointsClient(client_wrapper=self._client_wrapper)
+        return self._webhook_endpoints
+
+    @property
     def qa(self):
         if self._qa is None:
             from .qa.client import QaClient  # noqa: E402
@@ -565,6 +575,7 @@ class AsyncPylon:
         self._user_roles: typing.Optional[AsyncUserRolesClient] = None
         self._user_statuses: typing.Optional[AsyncUserStatusesClient] = None
         self._users: typing.Optional[AsyncUsersClient] = None
+        self._webhook_endpoints: typing.Optional[AsyncWebhookEndpointsClient] = None
         self._qa: typing.Optional[AsyncQaClient] = None
 
     @property
@@ -822,6 +833,14 @@ class AsyncPylon:
 
             self._users = AsyncUsersClient(client_wrapper=self._client_wrapper)
         return self._users
+
+    @property
+    def webhook_endpoints(self):
+        if self._webhook_endpoints is None:
+            from .webhook_endpoints.client import AsyncWebhookEndpointsClient  # noqa: E402
+
+            self._webhook_endpoints = AsyncWebhookEndpointsClient(client_wrapper=self._client_wrapper)
+        return self._webhook_endpoints
 
     @property
     def qa(self):

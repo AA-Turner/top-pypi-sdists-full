@@ -32,6 +32,45 @@ def urljoin(*path):
     return '/'.join((part.strip('/') for part in path))
 
 
+def encode_entity_path(path):
+    """Percent-encode an OData resource path built from entity-set names and
+       entity keys.
+
+       Structural slashes that separate path segments (e.g. the separator in
+       ``Employees(23)/Addresses``) are preserved, while slashes that appear
+       inside an entity key value (e.g. ``SoftwareComponents('/BAZ/FOO')``) are
+       encoded as ``%2F``.
+
+       This is achieved by encoding the parts outside of the key parentheses
+       with ``safe='/'`` (keeping structural separators intact) and the parts
+       inside the key parentheses with ``safe=''`` (encoding every reserved
+       character, including slashes).
+    """
+
+    encoded = []
+    depth = 0
+    start = 0
+
+    for index, char in enumerate(path):
+        if char == '(':
+            if depth == 0:
+                encoded.append(quote(path[start:index], safe='/'))
+                start = index
+            depth += 1
+        elif char == ')':
+            if depth > 0:
+                depth -= 1
+                if depth == 0:
+                    encoded.append(quote(path[start:index + 1], safe=''))
+                    start = index + 1
+
+    # Encode the trailing part that is outside of any key parentheses. If the
+    # parentheses were unbalanced, the remaining key part keeps full encoding.
+    encoded.append(quote(path[start:], safe='' if depth > 0 else '/'))
+
+    return ''.join(encoded)
+
+
 def encode_multipart(boundary, http_requests):
     """Encode list of requests into multipart body"""
 
@@ -230,6 +269,27 @@ class EntityKey:
         return self.to_key_string()
 
 
+DEFAULT_PORTS = {'http': 80, 'https': 443}
+
+
+def url_origin(url):
+    """Returns (scheme, netloc) of the URL normalized for an origin comparison:
+       scheme and host are case-insensitive and an explicit default port
+       (:80 for http, :443 for https) is the same as an omitted one.
+    """
+
+    parsed = urlparse(url)
+    scheme = parsed.scheme.lower()
+    userinfo, separator, hostport = parsed.netloc.rpartition('@')
+    hostport = hostport.lower()
+
+    default_port = DEFAULT_PORTS.get(scheme)
+    if default_port is not None:
+        hostport = hostport.removesuffix(f':{default_port}')
+
+    return scheme, userinfo + separator + hostport
+
+
 class ODataHttpRequest:
     """Deferred HTTP Request"""
 
@@ -292,9 +352,7 @@ class ODataHttpRequest:
 
     def _build_request(self):
         if self._next_url:
-            parsed_next = urlparse(self._next_url)
-            parsed_base = urlparse(self._url)
-            if (parsed_next.scheme, parsed_next.netloc) != (parsed_base.scheme, parsed_base.netloc):
+            if url_origin(self._next_url) != url_origin(self._url):
                 raise PyODataException(
                     f'cross-origin __next URL rejected: {self._next_url!r} differs from '
                     f'service root {self._url!r}'
@@ -412,7 +470,7 @@ class EntityGetRequest(ODataHttpRequest):
 
     def get_path(self):
         if self.get_encode_path():
-            return quote(self._entity_set_proxy.last_segment + self._entity_key.to_key_string())
+            return encode_entity_path(self._entity_set_proxy.last_segment + self._entity_key.to_key_string())
         return self._entity_set_proxy.last_segment + self._entity_key.to_key_string()
 
     def get_default_headers(self):
@@ -569,7 +627,7 @@ class EntityDeleteRequest(ODataHttpRequest):
 
     def get_path(self):
         if self.get_encode_path():
-            return quote(self._entity_set.name + self._entity_key.to_key_string())
+            return encode_entity_path(self._entity_set.name + self._entity_key.to_key_string())
         return self._entity_set.name + self._entity_key.to_key_string()
 
     def get_encode_path(self):
@@ -613,7 +671,7 @@ class EntityModifyRequest(ODataHttpRequest):
 
     def get_path(self):
         if self.get_encode_path():
-            return quote(self._entity_set.name + self._entity_key.to_key_string())
+            return encode_entity_path(self._entity_set.name + self._entity_key.to_key_string())
         return self._entity_set.name + self._entity_key.to_key_string()
 
     def get_method(self):
@@ -1367,7 +1425,7 @@ class GetEntitySetRequest(QueryRequest):
 
     def get_path(self):
         if self.get_encode_path():
-            path = quote(self._last_segment)
+            path = encode_entity_path(self._last_segment)
         else:
             path = self._last_segment
 
@@ -1724,7 +1782,7 @@ class FunctionContainer:
                 case model.EntityType():
                     entity_set = self._service.schema.entity_set(fimport.entity_set_name)
                     return EntityProxy(self._service, entity_set, fimport.return_type, response_data)
-                case model.Collection():
+                case model.Collection() if isinstance(fimport.return_type.item_type, model.EntityType):
                     entity_set = self._service.schema.entity_set(fimport.entity_set_name)
                     total_count = None
                     next_url = None

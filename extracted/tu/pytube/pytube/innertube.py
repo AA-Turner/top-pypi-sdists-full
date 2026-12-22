@@ -5,9 +5,11 @@ interfaces returns raw results. These should instead be parsed to extract
 the useful information for the end user.
 """
 # Native python imports
+import copy
 import json
 import os
 import pathlib
+import tempfile
 import time
 from urllib import parse
 
@@ -28,18 +30,51 @@ _api_keys = [
     'AIzaSyDHQ9ipnphqTzDqZsbtd8_Ru4_kiKVQe2k'
 ]
 
+# Client settings for WEB, IOS, VISION_OS and ANDROID_VR follow pytubefix
+# (https://github.com/JuanBindez/pytubefix), which is under the MIT License:
+#
+#   Copyright (c) 2023 - 2026 Juan Bindez <juanbindez780@gmail.com>
+#
+#   Permission is hereby granted, free of charge, to any person obtaining a
+#   copy of this software and associated documentation files (the
+#   "Software"), to deal in the Software without restriction, including
+#   without limitation the rights to use, copy, modify, merge, publish,
+#   distribute, sublicense, and/or sell copies of the Software, and to
+#   permit persons to whom the Software is furnished to do so, subject to
+#   the following conditions:
+#
+#   The above copyright notice and this permission notice shall be included
+#   in all copies or substantial portions of the Software.
+#
+#   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS
+#   OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+#   MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+#   IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+#   CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
+#   TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
+#   SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+#
+# ``require_js_player`` marks clients whose stream urls need the signature
+# and ``n`` parameter deciphered with the player's base.js. Clients without
+# the key are treated as needing it.
 _default_clients = {
     'WEB': {
         'context': {
             'client': {
                 'clientName': 'WEB',
-                'clientVersion': '2.20200720.00.02'
+                'osName': 'Windows',
+                'osVersion': '10.0',
+                'clientVersion': '2.20260708.00.00',
+                'platform': 'DESKTOP'
             }
         },
         'header': {
-            'User-Agent': 'Mozilla/5.0'
+            'User-Agent': 'Mozilla/5.0',
+            'X-Youtube-Client-Name': '1',
+            'X-Youtube-Client-Version': '2.20260708.00.00'
         },
-        'api_key': 'AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8'
+        'api_key': 'AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8',
+        'require_js_player': True
     },
     'ANDROID': {
         'context': {
@@ -58,14 +93,69 @@ _default_clients = {
         'context': {
             'client': {
                 'clientName': 'IOS',
-                'clientVersion': '17.33.2',
-                'deviceModel': 'iPhone14,3'
+                'clientVersion': '21.26.4',
+                'deviceMake': 'Apple',
+                'platform': 'MOBILE',
+                'osName': 'iPhone',
+                'osVersion': '18.1.0.22B83',
+                'deviceModel': 'iPhone16,2'
             }
         },
         'header': {
-            'User-Agent': 'com.google.ios.youtube/'
+            'User-Agent': (
+                'com.google.ios.youtube/21.26.4 '
+                '(iPhone16,2; U; CPU iOS 18_1_0 like Mac OS X;)'
+            ),
+            'X-Youtube-Client-Name': '5'
         },
-        'api_key': 'AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8'
+        'api_key': 'AIzaSyB-63vPrdThhKuerbB2N_l7Kwwcxj6yUAc',
+        'require_js_player': False
+    },
+    'VISION_OS': {
+        'context': {
+            'client': {
+                'clientName': 'VISIONOS',
+                'clientVersion': '1.02',
+                'deviceMake': 'Apple',
+                'platform': 'MOBILE',
+                'osName': 'visionOS',
+                'osVersion': '26.5.23O471',
+                'deviceModel': 'RealityDevice17,1'
+            }
+        },
+        'header': {
+            'User-Agent': (
+                'Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) '
+                'AppleWebKit/605.1.15 (KHTML, like Gecko) '
+                'Version/26.0 Safari/605.1.15'
+            ),
+            'X-Youtube-Client-Name': '101'
+        },
+        'api_key': 'AIzaSyB-63vPrdThhKuerbB2N_l7Kwwcxj6yUAc',
+        'require_js_player': False
+    },
+    'ANDROID_VR': {
+        'context': {
+            'client': {
+                'clientName': 'ANDROID_VR',
+                'clientVersion': '1.65.10',
+                'deviceMake': 'Oculus',
+                'deviceModel': 'Quest 3',
+                'osName': 'Android',
+                'osVersion': '12L',
+                'androidSdkVersion': '32'
+            }
+        },
+        'header': {
+            'User-Agent': (
+                'com.google.android.apps.youtube.vr.oculus/1.65.10 '
+                '(Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) '
+                'gzip'
+            ),
+            'X-Youtube-Client-Name': '28'
+        },
+        'api_key': 'AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8',
+        'require_js_player': False
     },
 
     'WEB_EMBED': {
@@ -213,6 +303,32 @@ _default_clients = {
         'api_key': 'AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8'
     },
 }
+# Client used for video playback by default, and the clients tried in turn
+# when YouTube says the video is not available to the one before.
+#
+# VISION_OS is pytubefix's default. Its stream urls download without a PO
+# token or base.js, but it returns adaptive formats only, so there is no
+# progressive stream. pytubefix's other fallbacks don't work without its
+# Node.js and SABR code: TV needs base.js deciphering, and IOS returns only
+# server ABR formats with no urls. ANDROID_VR returns direct urls, but they
+# answered 403 when downloaded (21 Dec 2026), so no fallback is set by
+# default. Set ``YouTube.fallback_clients`` to try others.
+DEFAULT_CLIENT = 'VISION_OS'
+# Live-tested order as of Dec 2026:
+# 1. VISION_OS: OK, direct adaptive URLs, downloads HTTP 200 without PO token
+# 2. ANDROID_VR: OK, direct URLs (incl. progressive), needs PO token (HTTP 403)
+# 3. IOS: OK, SABR-only (no direct URLs)
+# All other 13 built-in clients return UNPLAYABLE/LOGIN_REQUIRED/ERROR/400/403/404.
+RECOMMENDED_FALLBACK_ORDER = ('VISION_OS', 'ANDROID_VR', 'IOS')
+FALLBACK_CLIENTS = ()
+
+# playabilityStatus reasons that mean "try another client" rather than
+# "this video can't be played".
+CLIENT_UNAVAILABLE_REASONS = (
+    'This video is not available',
+    'The page needs to be reloaded.',
+)
+
 _token_timeout = 1800
 _cache_dir = pathlib.Path(__file__).parent.resolve() / '__cache__'
 _token_file = os.path.join(_cache_dir, 'tokens.json')
@@ -220,24 +336,49 @@ _token_file = os.path.join(_cache_dir, 'tokens.json')
 
 class InnerTube:
     """Object for interacting with the innertube API."""
-    def __init__(self, client='ANDROID_MUSIC', use_oauth=False, allow_cache=True):
+    def __init__(
+        self,
+        client=DEFAULT_CLIENT,
+        use_oauth=False,
+        allow_cache=True,
+        cache_dir=None,
+    ):
         """Initialize an InnerTube object.
 
         :param str client:
-            Client to use for the object.
-            Default to web because it returns the most playback types.
+            Client to use for the object. Defaults to VISION_OS, which
+            YouTube still serves stream urls to without a PO token or
+            deciphering.
         :param bool use_oauth:
             Whether or not to authenticate to YouTube.
         :param bool allow_cache:
             Allows caching of oauth tokens on the machine.
+        :param str cache_dir:
+            Optional directory for OAuth token cache. Defaults to the
+            ``PYTUBE_OAUTH_CACHE_DIR`` environment variable when set, or
+            ``pytube/__cache__``.
         """
-        self.context = _default_clients[client]['context']
-        self.header = _default_clients[client]['header']
+        self.client_name = client
+        # Copied so per-request changes (visitorData) don't leak between
+        # instances through the shared client table.
+        self.context = copy.deepcopy(_default_clients[client]['context'])
+        self.header = dict(_default_clients[client]['header'])
         self.api_key = _default_clients[client]['api_key']
+        self.require_js_player = _default_clients[client].get(
+            'require_js_player', True
+        )
         self.access_token = None
         self.refresh_token = None
+        self.po_token = None
         self.use_oauth = use_oauth
         self.allow_cache = allow_cache
+        resolved_cache_dir = (
+            cache_dir
+            or os.environ.get('PYTUBE_OAUTH_CACHE_DIR')
+            or _cache_dir
+        )
+        self.cache_dir = pathlib.Path(resolved_cache_dir)
+        self.token_file = str(self.cache_dir / 'tokens.json')
 
         # Stored as epoch time
         self.expires = None
@@ -245,13 +386,33 @@ class InnerTube:
         # Try to load from file if specified
         if self.use_oauth and self.allow_cache:
             # Try to load from file if possible
-            if os.path.exists(_token_file):
-                with open(_token_file) as f:
+            if os.path.exists(self.token_file):
+                with open(self.token_file) as f:
                     data = json.load(f)
                     self.access_token = data['access_token']
                     self.refresh_token = data['refresh_token']
                     self.expires = data['expires']
                     self.refresh_bearer_token()
+
+    def insert_visitor_data(self, visitor_data):
+        """Send ``visitorData`` with this client's requests.
+
+        YouTube rejects player requests that don't carry a visitorData value.
+
+        :param str visitor_data:
+            The visitorData value, as returned in a ``responseContext``.
+        """
+        if visitor_data:
+            self.context['client']['visitorData'] = visitor_data
+
+    def insert_po_token(self, po_token):
+        """Send a BotGuard ``poToken`` with player requests.
+
+        :param str po_token:
+            Proof-of-origin token generated for the matching ``visitorData``.
+        """
+        if po_token:
+            self.po_token = po_token
 
     def cache_tokens(self):
         """Cache tokens to file if allowed."""
@@ -263,10 +424,40 @@ class InnerTube:
             'refresh_token': self.refresh_token,
             'expires': self.expires
         }
-        if not os.path.exists(_cache_dir):
-            os.mkdir(_cache_dir)
-        with open(_token_file, 'w') as f:
-            json.dump(data, f)
+        os.makedirs(self.cache_dir, mode=0o700, exist_ok=True)
+        if os.path.islink(self.cache_dir):
+            raise PermissionError(
+                f'Refusing to use symlinked OAuth cache directory: {self.cache_dir}'
+            )
+        os.chmod(self.cache_dir, 0o700)
+        if os.path.islink(self.token_file):
+            raise PermissionError(
+                f'Refusing to write to symlinked OAuth token file: {self.token_file}'
+            )
+        fd, tmp_path = tempfile.mkstemp(
+            prefix='.tokens-',
+            suffix='.tmp',
+            dir=self.cache_dir,
+        )
+        try:
+            if hasattr(os, 'fchmod'):
+                os.fchmod(fd, 0o600)
+            with os.fdopen(fd, 'w') as f:
+                fd = None
+                json.dump(data, f)
+            os.replace(tmp_path, self.token_file)
+        except BaseException:
+            if fd is not None:
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
+            try:
+                if os.path.exists(tmp_path):
+                    os.remove(tmp_path)
+            except OSError:
+                pass
+            raise
 
     def refresh_bearer_token(self, force=False):
         """Refreshes the OAuth token if necessary.
@@ -370,7 +561,7 @@ class InnerTube:
         """Make a request to a given endpoint with the provided query parameters and data."""
         # Remove the API key if oauth is being used.
         if self.use_oauth:
-            del query['key']
+            query.pop('key', None)
 
         endpoint_url = f'{endpoint}?{parse.urlencode(query)}'
         headers = {
@@ -422,14 +613,21 @@ class InnerTube:
         ...
         # return self._call_api(endpoint, query, self.base_data)  # noqa:E800
 
-    def next(self):
+    def next(self, video_id):
         """Make a request to the next endpoint.
 
-        TODO: Figure out how we can use this
+        :param str video_id:
+            The video id to get next info for.
+        :rtype: dict
+        :returns:
+            Raw next info results.
         """
-        # endpoint = f'{self.base_url}/next'  # noqa:E800
-        ...
-        # return self._call_api(endpoint, query, self.base_data)  # noqa:E800
+        endpoint = f'{self.base_url}/next'
+        query = {
+            'videoId': video_id,
+        }
+        query.update(self.base_params)
+        return self._call_api(endpoint, query, self.base_data)
 
     def player(self, video_id):
         """Make a request to the player endpoint.
@@ -442,16 +640,27 @@ class InnerTube:
         """
         endpoint = f'{self.base_url}/player'
         query = {
-            'videoId': video_id,
+            'prettyPrint': 'false',
         }
-        query.update(self.base_params)
-        return self._call_api(endpoint, query, self.base_data)
+        data = {
+            'videoId': video_id,
+            'contentCheckOk': True,
+            'racyCheckOk': True,
+        }
+        if self.po_token:
+            data['serviceIntegrityDimensions'] = {'poToken': self.po_token}
+        data.update(self.base_data)
+        return self._call_api(endpoint, query, data)
 
-    def search(self, search_query, continuation=None):
+    def search(self, search_query, continuation=None, search_params=None):
         """Make a request to the search endpoint.
 
         :param str search_query:
             The query to search.
+        :param Optional[str] continuation:
+            Continuation token for fetching the next page of results.
+        :param Optional[str] search_params:
+            Optional InnerTube search params (e.g. sort or filter token).
         :rtype: dict
         :returns:
             Raw search query results.
@@ -464,6 +673,8 @@ class InnerTube:
         data = {}
         if continuation:
             data['continuation'] = continuation
+        if search_params:
+            data['params'] = search_params
         data.update(self.base_data)
         return self._call_api(endpoint, query, data)
 

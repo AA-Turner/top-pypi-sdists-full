@@ -28,6 +28,7 @@ class EnvironmentSuspensionSource(int, metaclass=_enum_type_wrapper.EnumTypeWrap
     ENVIRONMENT_SUSPENSION_SOURCE_CUSTOMER: _ClassVar[EnvironmentSuspensionSource]
     ENVIRONMENT_SUSPENSION_SOURCE_ADMIN: _ClassVar[EnvironmentSuspensionSource]
     ENVIRONMENT_SUSPENSION_SOURCE_AUTO_IDLE: _ClassVar[EnvironmentSuspensionSource]
+    ENVIRONMENT_SUSPENSION_SOURCE_ADMIN_RESUMABLE: _ClassVar[EnvironmentSuspensionSource]
 
 class CloudProviderKind(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     __slots__ = ()
@@ -110,6 +111,7 @@ ENVIRONMENT_SUSPENSION_SOURCE_UNSPECIFIED: EnvironmentSuspensionSource
 ENVIRONMENT_SUSPENSION_SOURCE_CUSTOMER: EnvironmentSuspensionSource
 ENVIRONMENT_SUSPENSION_SOURCE_ADMIN: EnvironmentSuspensionSource
 ENVIRONMENT_SUSPENSION_SOURCE_AUTO_IDLE: EnvironmentSuspensionSource
+ENVIRONMENT_SUSPENSION_SOURCE_ADMIN_RESUMABLE: EnvironmentSuspensionSource
 CLOUD_PROVIDER_KIND_UNSPECIFIED: CloudProviderKind
 CLOUD_PROVIDER_KIND_UNKNOWN: CloudProviderKind
 CLOUD_PROVIDER_KIND_GCP: CloudProviderKind
@@ -612,6 +614,35 @@ class DeleteSelfSignupTeamRequest(_message.Message):
     def __init__(self, team_id: _Optional[str] = ...) -> None: ...
 
 class DeleteSelfSignupTeamResponse(_message.Message):
+    __slots__ = (
+        "archived_environment_ids",
+        "archived_project_ids",
+        "deleted_user_count",
+        "deleted_role_assignment_count",
+    )
+    ARCHIVED_ENVIRONMENT_IDS_FIELD_NUMBER: _ClassVar[int]
+    ARCHIVED_PROJECT_IDS_FIELD_NUMBER: _ClassVar[int]
+    DELETED_USER_COUNT_FIELD_NUMBER: _ClassVar[int]
+    DELETED_ROLE_ASSIGNMENT_COUNT_FIELD_NUMBER: _ClassVar[int]
+    archived_environment_ids: _containers.RepeatedScalarFieldContainer[str]
+    archived_project_ids: _containers.RepeatedScalarFieldContainer[str]
+    deleted_user_count: int
+    deleted_role_assignment_count: int
+    def __init__(
+        self,
+        archived_environment_ids: _Optional[_Iterable[str]] = ...,
+        archived_project_ids: _Optional[_Iterable[str]] = ...,
+        deleted_user_count: _Optional[int] = ...,
+        deleted_role_assignment_count: _Optional[int] = ...,
+    ) -> None: ...
+
+class DeleteSignupProberTeamRequest(_message.Message):
+    __slots__ = ("team_id",)
+    TEAM_ID_FIELD_NUMBER: _ClassVar[int]
+    team_id: str
+    def __init__(self, team_id: _Optional[str] = ...) -> None: ...
+
+class DeleteSignupProberTeamResponse(_message.Message):
     __slots__ = (
         "archived_environment_ids",
         "archived_project_ids",

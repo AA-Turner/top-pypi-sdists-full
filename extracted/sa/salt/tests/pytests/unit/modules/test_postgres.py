@@ -6,6 +6,7 @@ from pytestskipmarkers.utils import platform
 
 import salt.modules.config as configmod
 import salt.modules.postgres as postgres
+import salt.utils.files
 from salt.exceptions import SaltInvocationError
 from tests.support.mock import MagicMock, Mock, call, patch
 
@@ -1924,6 +1925,186 @@ def test_has_privileges_on_table(get_test_privileges_list_table_csv):
         assert ret is True
 
 
+def _relations_csv(*relations):
+    """
+    The csv psql prints for the name, owner and ACL of the relations of a schema
+    """
+    lines = ["name,owner,acl"]
+    lines.extend(f'{name},{owner},"{acl}"' for name, owner, acl in relations)
+    return "\n".join(lines) + "\n"
+
+
+def _has_privileges_all(responses, *args, **kwargs):
+    """
+    Run postgres.has_privileges() against canned psql output and return its
+    result together with the mock that stood in for psql
+    """
+    run_psql = Mock(side_effect=[{"retcode": 0, "stdout": out} for out in responses])
+    with patch("salt.modules.postgres._run_psql", run_psql), patch(
+        "salt.utils.path.which", MagicMock(return_value="/usr/bin/pgsql")
+    ):
+        ret = postgres.has_privileges(
+            *args,
+            maintenance_db="db_name",
+            runas="user",
+            host="testhost",
+            port="testport",
+            user="testuser",
+            password="testpassword",
+            **kwargs,
+        )
+    return ret, run_psql
+
+
+def test_has_privileges_all_tables_reads_the_schema_once_70291():
+    """
+    object_name ALL has to be looked up as every table of the schema. It used to
+    be looked up as a table literally named ALL, so the grants that
+    privileges_grant() had made were never found and the state granted again on
+    every run.
+    """
+    csv = _relations_csv(
+        ("t1", "owner", "{reader=r/owner}"),
+        ("t2", "owner", "{owner=arwdDxtm/owner,reader=r/owner}"),
+    )
+    ret, run_psql = _has_privileges_all([csv], "reader", "ALL", "table", "SELECT")
+    assert ret is True
+    # One query for the whole schema, not two psql calls per table.
+    assert run_psql.call_count == 1
+    sql = " ".join(run_psql.call_args[0][0])
+    assert "nspname = 'public'" in sql
+    assert "relkind in ('r', 'v')" in sql
+    assert "relname = 'ALL'" not in sql
+
+
+def test_has_privileges_all_tables_is_case_insensitive_70291():
+    """
+    privileges_grant() accepts any case for ALL, so the check must too
+    """
+    csv = _relations_csv(("t1", "owner", "{reader=r/owner}"))
+    ret, _ = _has_privileges_all([csv], "reader", "all", "table", "SELECT")
+    assert ret is True
+
+
+def test_has_privileges_all_tables_uses_prepend_70291():
+    csv = _relations_csv(("t1", "owner", "{reader=r/owner}"))
+    ret, run_psql = _has_privileges_all(
+        [csv], "reader", "ALL", "table", "SELECT", prepend="app"
+    )
+    assert ret is True
+    assert "nspname = 'app'" in " ".join(run_psql.call_args[0][0])
+
+
+def test_has_privileges_all_tables_one_table_without_grant_70291():
+    """
+    A table that was created after the grant has no entry for the role, so the
+    next run must grant again
+    """
+    csv = _relations_csv(
+        ("t1", "owner", "{reader=r/owner}"),
+        ("t2", "owner", "{owner=arwdDxtm/owner}"),
+    )
+    ret, _ = _has_privileges_all([csv], "reader", "ALL", "table", "SELECT")
+    assert ret is False
+
+
+def test_has_privileges_all_tables_without_any_acl_70291():
+    """
+    A table with no explicit ACL (relacl is NULL) grants nothing to the role
+    """
+    csv = _relations_csv(("t1", "owner", ""))
+    ret, _ = _has_privileges_all([csv], "reader", "ALL", "table", "SELECT")
+    assert ret is False
+
+
+def test_has_privileges_all_tables_owner_needs_no_grant_70291():
+    csv = _relations_csv(("t1", "reader", ""), ("t2", "reader", "{reader=r/reader}"))
+    ret, _ = _has_privileges_all([csv], "reader", "ALL", "table", "SELECT")
+    assert ret is True
+
+
+def test_has_privileges_all_tables_missing_privilege_70291():
+    csv = _relations_csv(("t1", "owner", "{reader=r/owner}"))
+    ret, _ = _has_privileges_all([csv], "reader", "ALL", "table", "SELECT,INSERT")
+    assert ret is False
+
+
+def test_has_privileges_all_tables_with_all_privileges_70291():
+    """
+    privileges=ALL on every table means every table privilege
+    """
+    full = _relations_csv(("t1", "owner", "{reader=arwdDxtm/owner}"))
+    ret, _ = _has_privileges_all([full], "reader", "ALL", "table", "ALL")
+    assert ret is True
+
+    partial = _relations_csv(
+        ("t1", "owner", "{reader=arwdDxtm/owner}"),
+        ("t2", "owner", "{reader=r/owner}"),
+    )
+    ret, _ = _has_privileges_all([partial], "reader", "ALL", "table", "ALL")
+    assert ret is False
+
+
+def test_has_privileges_all_tables_grant_option_70291():
+    csv = _relations_csv(("t1", "owner", "{reader=a*r*w*d*D*x*t*m*/owner}"))
+    ret, _ = _has_privileges_all(
+        [csv], "reader", "ALL", "table", "ALL", grant_option=True
+    )
+    assert ret is True
+
+    csv = _relations_csv(("t1", "owner", "{reader=r*/owner}"))
+    ret, _ = _has_privileges_all(
+        [csv], "reader", "ALL", "table", "ALL", grant_option=True
+    )
+    assert ret is False
+
+
+def test_has_privileges_all_sequences_70291():
+    csv = _relations_csv(
+        ("s1", "owner", "{reader=U/owner}"),
+        ("s2", "owner", "{reader=U/owner}"),
+    )
+    ret, run_psql = _has_privileges_all([csv], "reader", "ALL", "sequence", "USAGE")
+    assert ret is True
+    assert run_psql.call_count == 1
+    assert "relkind in ('S')" in " ".join(run_psql.call_args[0][0])
+
+    csv = _relations_csv(
+        ("s1", "owner", "{reader=U/owner}"),
+        ("s2", "owner", "{owner=rwU/owner}"),
+    )
+    ret, _ = _has_privileges_all([csv], "reader", "ALL", "sequence", "USAGE")
+    assert ret is False
+
+
+def test_has_privileges_all_in_an_empty_schema_70291():
+    """
+    An empty schema has nothing to grant, but a schema that does not exist must
+    still reach the grant so the error is reported
+    """
+    no_relations = "name,owner,acl\n"
+    ret, run_psql = _has_privileges_all(
+        [no_relations, "name\nowner\n"], "reader", "ALL", "table", "SELECT"
+    )
+    assert ret is True
+    # The second call asked who owns the schema.
+    assert run_psql.call_count == 2
+
+    ret, _ = _has_privileges_all(
+        [no_relations, "name\n"], "reader", "ALL", "table", "SELECT"
+    )
+    assert ret is False
+
+
+def test_parse_acl_70291():
+    assert postgres._parse_acl("{=r/owner,reader=a*r/owner,junk}") == {
+        "public": {"SELECT": False},
+        "reader": {"INSERT": True, "SELECT": False},
+    }
+    assert postgres._parse_acl("{}") == {}
+    assert postgres._parse_acl("") == {}
+
+
 def test_has_privileges_on_group(get_test_privileges_list_group_csv):
     """
     Test privilege checks on group
@@ -2916,6 +3097,146 @@ def test_find_pg_binary_returns_none_when_not_found_anywhere():
     ), patch("salt.utils.path.which", MagicMock(return_value=None)):
         result = postgres._find_pg_binary("psql")
     assert result is None
+
+
+def _rows_for_owner_to_query(query):
+    """
+    Return catalog rows for the SQL ``owner_to`` sends.
+
+    Predicates are checked before the broader ``proisagg`` / ``prokind``
+    fragments so the function query is not mistaken for the aggregate query.
+    """
+    if "information_schema.schemata" in query:
+        return [{"n": "public"}, {"n": '"app"'}]
+    if "information_schema.tables" in query:
+        return [{"n": "public.t"}, {"n": '"app"."v"'}]
+    if "information_schema.sequences" in query:
+        return [{"n": "public.q"}]
+    if "p.prokind = 'p'" in query:
+        return [{"n": "public.pr()"}]
+    if "p.prokind in ('f', 'w')" in query or "not p.proisagg" in query:
+        return [{"n": "public.f()"}]
+    if "p.prokind = 'a'" in query or "and p.proisagg" in query:
+        return [{"n": "public.sum(integer)"}]
+    raise AssertionError(f"unexpected owner_to query: {query}")
+
+
+@pytest.mark.parametrize(
+    "server_version,expect_prokind",
+    [
+        ("17.2", True),
+        ("16.15 (Ubuntu 16.15-0ubuntu0.24.04.1)", True),
+        ("11.0", True),
+        ("10.23", False),
+        ("9.6.24 (Debian 9.6.24-5.pgdg90+1)", False),
+        (None, False),
+    ],
+)
+def test_owner_to_writes_text_sql_and_skips_system_catalogs(
+    server_version, expect_prokind
+):
+    """
+    ``owner_to`` must write a text SQL script, use ``prokind`` on PostgreSQL
+    11 and newer (functions, window functions, aggregates, and procedures),
+    keep ``proisagg`` on older servers, and omit system schemas.
+    """
+    queries = []
+
+    def fake_query(query, **kwargs):
+        assert kwargs == {
+            "user": "dbuser",
+            "host": "dbhost",
+            "port": "5432",
+            "maintenance_db": "testdb",
+            "password": "secret",
+            "runas": "postgres",
+        }
+        queries.append(query)
+        return _rows_for_owner_to_query(query)
+
+    def fake_run(args, **kwargs):
+        assert args[0] == "-f"
+        assert kwargs["user"] == "dbuser"
+        assert kwargs["host"] == "dbhost"
+        assert kwargs["port"] == "5432"
+        assert kwargs["maintenance_db"] == "testdb"
+        assert kwargs["password"] == "secret"
+        assert kwargs["runas"] == "postgres"
+        with salt.utils.files.fopen(args[1]) as sql_fp:
+            return {
+                "retcode": 0,
+                "stdout": sql_fp.read(),
+                "stderr": "",
+            }
+
+    version_mock = Mock(return_value=server_version)
+    with patch("salt.modules.postgres.version", version_mock), patch(
+        "salt.modules.postgres.psql_query", side_effect=fake_query
+    ), patch("salt.modules.postgres._psql_prepare_and_run", side_effect=fake_run):
+        ret = postgres.owner_to(
+            "testdb",
+            "newowner",
+            user="dbuser",
+            host="dbhost",
+            port="5432",
+            password="secret",
+            runas="postgres",
+        )
+
+    version_mock.assert_called_once_with(
+        "dbuser",
+        host="dbhost",
+        port="5432",
+        maintenance_db="testdb",
+        password="secret",
+        runas="postgres",
+    )
+    schema_query = queries[0]
+    assert "information_schema.schemata" in schema_query
+    assert (
+        "schema_name not in ('pg_catalog', 'information_schema', 'pg_toast')"
+        in schema_query
+    )
+    assert "schema_name not like 'pg_temp_%'" in schema_query
+    assert "schema_name not like 'pg_toast_temp_%'" in schema_query
+
+    catalog_sql = "\n".join(queries)
+    procedure_sql = ""
+    if expect_prokind:
+        assert len(queries) == 6
+        assert "p.prokind in ('f', 'w')" in catalog_sql
+        assert "p.prokind = 'a'" in catalog_sql
+        assert "p.prokind = 'p'" in catalog_sql
+        assert "p.prokind <> 'a'" not in catalog_sql
+        assert "proisagg" not in catalog_sql
+        proc_queries = [q for q in queries if "p.prokind = 'p'" in q]
+        assert len(proc_queries) == 1
+        assert (
+            "ns.nspname not in ('pg_catalog', 'information_schema')" in proc_queries[0]
+        )
+        procedure_sql = "alter procedure public.pr() owner to newowner;\n"
+    else:
+        assert len(queries) == 5
+        assert "not p.proisagg" in catalog_sql
+        assert "and p.proisagg" in catalog_sql
+        assert "prokind" not in catalog_sql
+
+    assert ret["stdout"] == (
+        "begin;\n"
+        'alter database "testdb" owner to "newowner";\n'
+        "alter schema public owner to newowner;\n"
+        'alter schema "app" owner to newowner;\n'
+        "alter table public.t owner to newowner;\n"
+        'alter table "app"."v" owner to newowner;\n'
+        "alter function public.f() owner to newowner;\n"
+        f"{procedure_sql}"
+        "alter aggregate public.sum(integer) owner to newowner;\n"
+        "alter sequence public.q owner to newowner;\n"
+        "commit;\n"
+    )
+    assert "pg_catalog" not in ret["stdout"]
+    assert "information_schema" not in ret["stdout"]
+    assert "pg_toast" not in ret["stdout"]
 
 
 def test_tablespace_remove():

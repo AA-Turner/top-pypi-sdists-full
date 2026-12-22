@@ -186,7 +186,7 @@ def minion_process():
         minion = salt.cli.daemons.Minion()
         signal.signal(signal.SIGHUP, functools.partial(handle_hup, minion))
         minion.start()
-    except (SaltClientError, SaltReqTimeoutError, SaltSystemExit) as exc:
+    except (SaltClientError, SaltReqTimeoutError, SaltSystemExit):
         lock.acquire(blocking=True)
         log.warning(
             "Fatal functionality error caught by minion handler:\n", exc_info=True
@@ -362,7 +362,7 @@ def proxy_minion_process(queue):
         SaltClientError,
         SaltReqTimeoutError,
         SaltSystemExit,
-    ) as exc:
+    ):
         # pylint: enable=broad-except
         log.error("Proxy Minion failed to start: ", exc_info=True)
         restart = True
@@ -758,6 +758,12 @@ def _pip_environment(
         new_env["PIP_NO_INDEX"] = "1"
     if disable_version_check:
         new_env["PIP_DISABLE_PIP_VERSION_CHECK"] = "1"
+    # Suppress pip's periodic "A new release of pip is available" check by
+    # default (#70024). The onedir bundles a packager-pinned pip, so the
+    # outbound HTTPS round-trip is pure noise (and a proxy-config gotcha;
+    # cf. #69910). ``setdefault`` so operators can opt back in by exporting
+    # ``PIP_DISABLE_PIP_VERSION_CHECK=0`` before invoking salt-pip.
+    new_env.setdefault("PIP_DISABLE_PIP_VERSION_CHECK", "1")
     if not allow_find_links:
         new_env.pop("PIP_FIND_LINKS", None)
     return new_env

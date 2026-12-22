@@ -39,7 +39,7 @@ class RelationshipsClient:
         """
         Creates a parent or partner relationship for the account in the URL.
 
-        **Rate limit:** 120 requests per minute
+        **Rate limit:** 180 requests per minute
 
         Parameters
         ----------
@@ -87,7 +87,7 @@ class RelationshipsClient:
         """
         Returns the parent-child and partner-client relationships where the account is the child or client.
 
-        **Rate limit:** 300 requests per minute
+        **Rate limit:** 600 requests per minute
 
         Parameters
         ----------
@@ -182,7 +182,7 @@ class AsyncRelationshipsClient:
         """
         Creates a parent or partner relationship for the account in the URL.
 
-        **Rate limit:** 120 requests per minute
+        **Rate limit:** 180 requests per minute
 
         Parameters
         ----------
@@ -238,7 +238,7 @@ class AsyncRelationshipsClient:
         """
         Returns the parent-child and partner-client relationships where the account is the child or client.
 
-        **Rate limit:** 300 requests per minute
+        **Rate limit:** 600 requests per minute
 
         Parameters
         ----------

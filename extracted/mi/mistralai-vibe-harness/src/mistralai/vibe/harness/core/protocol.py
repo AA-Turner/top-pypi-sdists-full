@@ -657,6 +657,8 @@ class ToolSettings(ProtocolModel):
 
 
 class HarnessSettings(ProtocolModel):
+    # Recompiled on open and route changes. Never part of a saved document.
+    route_instruction: SkipJsonSchema[str | None] = Field(default=None, exclude=True)
     turn: TurnSettings
     context: ContextSettings
     tools: ToolSettings
@@ -675,6 +677,18 @@ InstructionsContent = Annotated[str, Field(pattern=r"\S")]
 
 
 class HarnessConfig(ProtocolModel):
+    def core_json(self) -> str:
+        """Layer research overrides over route defaults only at the Core boundary."""
+        instruction = self.settings.route_instruction
+        if instruction is None:
+            return self.model_dump_json(exclude_none=True)
+        prompts = dict(self.settings.prompts or {})
+        compaction = prompts.get("compaction", {})
+        if isinstance(compaction, dict):
+            prompts["compaction"] = {"in_context": instruction, **compaction}
+        settings = self.settings.model_copy(update={"prompts": prompts})
+        return self.model_copy(update={"settings": settings}).model_dump_json(exclude_none=True)
+
     task_id: str
     # Omitted when unset, so a saved configuration keeps its shape.
     action_id_namespace: str | None = Field(default=None, exclude_if=lambda value: value is None)

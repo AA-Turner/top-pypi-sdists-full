@@ -7,6 +7,7 @@ from hashlib import sha256
 from typing import Any
 
 from cayu._validation import (
+    MAX_DURABLE_JSON_INTEGER,
     DurableValueError,
     canonical_durable_json_bytes,
     copy_durable_json_object,
@@ -72,6 +73,7 @@ from cayu.runtime.provider_operations import provider_operation_progress_event_i
 from cayu.runtime.retry_policy import RetryDecision, retry_diagnostic_payload
 from cayu.sessions._model_stage import ModelCompletionStage
 from cayu.sessions.records import Session
+from cayu.tool_inventory import DEFAULT_HOSTED_TOOL_NAME
 
 
 @dataclass(frozen=True)
@@ -297,6 +299,16 @@ def _validated_hosted_tool_call_payload(payload: dict[str, Any]) -> dict[str, An
         "outcome_unknown",
     }:
         raise ValueError("Hosted tool stream events have an unsupported status.")
+    billed = copied.get("billed_searches")
+    if billed is not None and (
+        type(billed) is not int or not 0 <= billed <= MAX_DURABLE_JSON_INTEGER
+    ):
+        raise ValueError("Hosted tool stream events require a nonnegative billed_searches count.")
+    hosted_tool = copied.get("hosted_tool")
+    if hosted_tool is not None:
+        if type(hosted_tool) is not str:
+            raise ValueError("Hosted tool stream events require a string hosted_tool.")
+        copied["hosted_tool"] = require_durable_clean_nonblank(hosted_tool, "hosted_tool")
     action = copied.get("action")
     if action is not None:
         copied["action"] = WebSearchAction.model_validate(action).model_dump(mode="json")
@@ -435,6 +447,11 @@ def _model_stream_event_to_runtime_event(
             "model": requested_model,
             "provider_operation_id": _provider_operation_id(model_attempt_identity),
         }
+        # An agent has at most one hosted tool, so a call its adapter didn't name ran
+        # that one. OpenAI's is what an unnamed call counts under already.
+        for tool in registered_agent.hosted_tools:
+            if tool.type != DEFAULT_HOSTED_TOOL_NAME:
+                payload.setdefault("hosted_tool", tool.type)
     elif stream_event.type == ModelStreamEventType.CITATION:
         event_type = EventType.MODEL_CITATION
         payload = {

@@ -35,6 +35,8 @@ class GelbooruV02Extractor(booru.BooruExtractor):
 
         if self.category == "rule34":
             self._file_url = self._file_url_rule34
+            self._tags = self._tags_rule34
+            self._html = lambda _: ""
         elif self.category == "hypnohub":
             self._file_url = self._file_url_hypnohub
 
@@ -160,6 +162,25 @@ class GelbooruV02Extractor(booru.BooruExtractor):
         pattern = text.re(r"(?s)tag-type-([^\"' ]+).*?[?;]tags=([^\"'&]+)")
         for tag_type, tag_name in pattern.findall(tag_container):
             tags[tag_type].append(text.unescape(text.unquote(tag_name)))
+        for key, value in tags.items():
+            post["tags_" + key] = " ".join(value)
+
+    def _tags_rule34(self, post, page):
+        url = self.root_api + "/index.php?page=dapi&s=post&q=index"
+        params = {
+            "json"   : "1",
+            "fields" : "tag_info",
+            "id"     : post["id"],
+            "api_key": self.api_key,
+            "user_id": self.user_id,
+        }
+        data = self.request_json(url, params=params)
+
+        tags = collections.defaultdict(list)
+        for tag in data[0]["tag_info"]:
+            if (tag_type := tag["type"]) == "tag":
+                tag_type = "general"
+            tags[tag_type].append(tag["tag"])
         for key, value in tags.items():
             post["tags_" + key] = " ".join(value)
 

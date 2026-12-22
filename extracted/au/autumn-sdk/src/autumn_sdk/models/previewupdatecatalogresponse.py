@@ -15,27 +15,28 @@ from .migrationplanfilteroutput import (
     MigrationPlanFilterOutputTypedDict,
 )
 from .plan import Plan, PlanTypedDict
-from .previewupdatecatalogresponseplansitemplanchange1previousattributes1billingcontrols1usagealerts1itemthresholdtype import (
+from .previewupdatecatalogresponseplansitemplanchange1previousattributes1billingcontrols1usagelimits1itemfilterbillingmethod import (
     PreviewUpdateCatalogResponsePlansItemPromotionDetails,
     PreviewUpdateCatalogResponsePlansItemPromotionDetailsTypedDict,
     PreviewUpdateCatalogResponsePlansItemState,
     PreviewUpdateCatalogResponsePlansItemStateTypedDict,
 )
-from .previewupdatecatalogresponseplansitemsiblingversionsitemplanchange1customizeupsertlicensesitemcustomize1additemsitempricediscounts1itemtiersitemto import (
+from .previewupdatecatalogresponseplansitemsiblingversionsitemplanchange1customizeupsertlicensesitemcustomize1additemsitemresetinterval import (
     PreviewUpdateCatalogResponsePlansItemSiblingVersionsItemPlanChange1FreeTrialChange,
     PreviewUpdateCatalogResponsePlansItemSiblingVersionsItemPlanChange1FreeTrialChangeTypedDict,
     PreviewUpdateCatalogResponsePlansItemSiblingVersionsItemPlanChange1ItemChangesItem,
     PreviewUpdateCatalogResponsePlansItemSiblingVersionsItemPlanChange1ItemChangesItemTypedDict,
+    PreviewUpdateCatalogResponsePlansItemSiblingVersionsItemPlanChange1PreviousAttributes1,
+    PreviewUpdateCatalogResponsePlansItemSiblingVersionsItemPlanChange1PreviousAttributes1TypedDict,
     PreviewUpdateCatalogResponsePlansItemSiblingVersionsItemPlanChange1PriceChange,
     PreviewUpdateCatalogResponsePlansItemSiblingVersionsItemPlanChange1PriceChangeTypedDict,
 )
-from .previewupdatecatalogresponseplansitemsiblingversionsitemplanchange1licensechangesitemplanchange1customizeadditemsitemprorationonincrease import (
+from .previewupdatecatalogresponseplansitemsiblingversionsitemplanchange1licensechangesitemplanchange1customizeadditemsitempriceadditionalcurrenciesitem import (
     PreviewUpdateCatalogResponsePlansItemSiblingVersionsItemPlanChange1Customize,
     PreviewUpdateCatalogResponsePlansItemSiblingVersionsItemPlanChange1CustomizeTypedDict,
     PreviewUpdateCatalogResponsePlansItemSiblingVersionsItemPlanChange1LicenseChangesItemAction,
-    PreviewUpdateCatalogResponsePlansItemSiblingVersionsItemPlanChange1LicenseChangesItemPlanChange1CustomizeAddItemsItemPrice,
-    PreviewUpdateCatalogResponsePlansItemSiblingVersionsItemPlanChange1LicenseChangesItemPlanChange1CustomizeAddItemsItemPriceTypedDict,
-    PreviewUpdateCatalogResponsePlansItemSiblingVersionsItemPlanChange1LicenseChangesItemPlanChange1CustomizeAddItemsItemProrationOnIncrease,
+    PreviewUpdateCatalogResponsePlansItemSiblingVersionsItemPlanChange1LicenseChangesItemPlanChange1CustomizeAddItemsItemPriceAdditionalCurrenciesItem,
+    PreviewUpdateCatalogResponsePlansItemSiblingVersionsItemPlanChange1LicenseChangesItemPlanChange1CustomizeAddItemsItemPriceAdditionalCurrenciesItemTypedDict,
     PreviewUpdateCatalogResponsePlansItemSiblingVersionsItemPlanChange1LicenseChangesItemPlanChange1CustomizeAddItemsItemReset,
     PreviewUpdateCatalogResponsePlansItemSiblingVersionsItemPlanChange1LicenseChangesItemPlanChange1CustomizeAddItemsItemResetTypedDict,
     PreviewUpdateCatalogResponsePlansItemSiblingVersionsItemPlanChange1LicenseChangesItemPlanChange1CustomizeAddItemsItemThresholdBilling1,
@@ -53,12 +54,10 @@ from .previewupdatecatalogresponseplansitemsiblingversionsitemplanchange1license
     PreviewUpdateCatalogResponsePlansItemSiblingVersionsItemPlanChange1LicenseChangesItemPreviousAttributes1,
     PreviewUpdateCatalogResponsePlansItemSiblingVersionsItemPlanChange1LicenseChangesItemPreviousAttributes1TypedDict,
 )
-from .previewupdatecatalogresponseplansitemsiblingversionsitemplanchange1pricechangeprevious11interval import (
+from .previewupdatecatalogresponseplansitemsiblingversionsitemplanchange1previousattributes1billingcontrols1usagelimits1itemfilterbillingmethod import (
     PreviewUpdateCatalogResponsePlansItemAction,
     PreviewUpdateCatalogResponsePlansItemPlanChange1,
     PreviewUpdateCatalogResponsePlansItemPlanChange1TypedDict,
-    PreviewUpdateCatalogResponsePlansItemSiblingVersionsItemPlanChange1PreviousAttributes1,
-    PreviewUpdateCatalogResponsePlansItemSiblingVersionsItemPlanChange1PreviousAttributes1TypedDict,
     PreviewUpdateCatalogResponsePlansItemSiblingVersionsItemPromotionDetails,
     PreviewUpdateCatalogResponsePlansItemSiblingVersionsItemPromotionDetailsTypedDict,
     PreviewUpdateCatalogResponsePlansItemSiblingVersionsItemState,
@@ -80,6 +79,465 @@ from pydantic import model_serializer
 from pydantic.functional_validators import AfterValidator
 from typing import Any, Dict, List, Literal, Optional, Union
 from typing_extensions import Annotated, NotRequired, TypeAliasType, TypedDict
+
+
+PreviewUpdateCatalogResponsePlansItemSiblingVersionsItemPlanChange1LicenseChangesItemPlanChange1CustomizeAddItemsItemPriceTiersItemToTypedDict = TypeAliasType(
+    "PreviewUpdateCatalogResponsePlansItemSiblingVersionsItemPlanChange1LicenseChangesItemPlanChange1CustomizeAddItemsItemPriceTiersItemToTypedDict",
+    Union[float, str],
+)
+
+
+PreviewUpdateCatalogResponsePlansItemSiblingVersionsItemPlanChange1LicenseChangesItemPlanChange1CustomizeAddItemsItemPriceTiersItemTo = TypeAliasType(
+    "PreviewUpdateCatalogResponsePlansItemSiblingVersionsItemPlanChange1LicenseChangesItemPlanChange1CustomizeAddItemsItemPriceTiersItemTo",
+    Union[float, str],
+)
+
+
+class PreviewUpdateCatalogResponsePlansItemSiblingVersionsItemPlanChange1LicenseChangesItemPlanChange1CustomizeAddItemsItemPriceTiersItemAdditionalCurrenciesItemTypedDict(
+    TypedDict
+):
+    currency: str
+    r"""Three-letter Stripe-supported currency code (e.g. 'eur', 'gbp')."""
+    amount: NotRequired[float]
+    r"""Per-unit amount for this tier in this currency."""
+    flat_amount: NotRequired[float]
+    r"""Flat amount for this tier in this currency, if the tier uses one."""
+
+
+class PreviewUpdateCatalogResponsePlansItemSiblingVersionsItemPlanChange1LicenseChangesItemPlanChange1CustomizeAddItemsItemPriceTiersItemAdditionalCurrenciesItem(
+    BaseModel
+):
+    currency: str
+    r"""Three-letter Stripe-supported currency code (e.g. 'eur', 'gbp')."""
+
+    amount: Optional[float] = None
+    r"""Per-unit amount for this tier in this currency."""
+
+    flat_amount: Optional[float] = None
+    r"""Flat amount for this tier in this currency, if the tier uses one."""
+
+    @model_serializer(mode="wrap")
+    def serialize_model(self, handler):
+        optional_fields = set(["amount", "flat_amount"])
+        serialized = handler(self)
+        m = {}
+
+        for n, f in type(self).model_fields.items():
+            k = f.alias or n
+            val = serialized.get(k, serialized.get(n))
+
+            if val != UNSET_SENTINEL:
+                if val is not None or k not in optional_fields:
+                    m[k] = val
+
+        return m
+
+
+class PreviewUpdateCatalogResponsePlansItemSiblingVersionsItemPlanChange1LicenseChangesItemPlanChange1CustomizeAddItemsItemPriceTiersItemTypedDict(
+    TypedDict
+):
+    to: PreviewUpdateCatalogResponsePlansItemSiblingVersionsItemPlanChange1LicenseChangesItemPlanChange1CustomizeAddItemsItemPriceTiersItemToTypedDict
+    amount: float
+    flat_amount: NotRequired[float]
+    additional_currencies: NotRequired[
+        List[
+            PreviewUpdateCatalogResponsePlansItemSiblingVersionsItemPlanChange1LicenseChangesItemPlanChange1CustomizeAddItemsItemPriceTiersItemAdditionalCurrenciesItemTypedDict
+        ]
+    ]
+
+
+class PreviewUpdateCatalogResponsePlansItemSiblingVersionsItemPlanChange1LicenseChangesItemPlanChange1CustomizeAddItemsItemPriceTiersItem(
+    BaseModel
+):
+    to: PreviewUpdateCatalogResponsePlansItemSiblingVersionsItemPlanChange1LicenseChangesItemPlanChange1CustomizeAddItemsItemPriceTiersItemTo
+
+    amount: float
+
+    flat_amount: Optional[float] = None
+
+    additional_currencies: Optional[
+        List[
+            PreviewUpdateCatalogResponsePlansItemSiblingVersionsItemPlanChange1LicenseChangesItemPlanChange1CustomizeAddItemsItemPriceTiersItemAdditionalCurrenciesItem
+        ]
+    ] = None
+
+    @model_serializer(mode="wrap")
+    def serialize_model(self, handler):
+        optional_fields = set(["flat_amount", "additional_currencies"])
+        serialized = handler(self)
+        m = {}
+
+        for n, f in type(self).model_fields.items():
+            k = f.alias or n
+            val = serialized.get(k, serialized.get(n))
+
+            if val != UNSET_SENTINEL:
+                if val is not None or k not in optional_fields:
+                    m[k] = val
+
+        return m
+
+
+PreviewUpdateCatalogResponsePlansItemSiblingVersionsItemPlanChange1LicenseChangesItemPlanChange1CustomizeAddItemsItemPriceTierBehavior = Union[
+    Literal[
+        "graduated",
+        "volume",
+    ],
+    UnrecognizedStr,
+]
+r"""How tiers price usage. 'graduated' (default) charges each unit at the rate of the tier it falls in. 'volume' picks one tier from total usage. On usage-based items it bills only usage past the included amount, at the rate of the tier total usage reaches, plus its flat_amount. On prepaid items it charges every unit, the included ones too, at that tier's rate plus its flat_amount."""
+
+
+PreviewUpdateCatalogResponsePlansItemSiblingVersionsItemPlanChange1LicenseChangesItemPlanChange1CustomizeAddItemsItemPriceInterval = Union[
+    Literal[
+        "one_off",
+        "week",
+        "month",
+        "quarter",
+        "semi_annual",
+        "year",
+    ],
+    UnrecognizedStr,
+]
+r"""Billing interval. For usage-based features, should match reset.interval, unless the price has graduated tiers and reset.interval is a whole multiple of it: each invoice then bills only the newly owed usage, at the tier the reset period has reached."""
+
+
+PreviewUpdateCatalogResponsePlansItemSiblingVersionsItemPlanChange1LicenseChangesItemPlanChange1CustomizeAddItemsItemPriceBillingMethod = Union[
+    Literal[
+        "prepaid",
+        "usage_based",
+    ],
+    UnrecognizedStr,
+]
+r"""'prepaid' for upfront payment (seats), 'usage_based' for pay-as-you-go."""
+
+
+PreviewUpdateCatalogResponsePlansItemSiblingVersionsItemPlanChange1LicenseChangesItemPlanChange1CustomizeAddItemsItemPriceVolumeDiscount1TiersItemToTypedDict = TypeAliasType(
+    "PreviewUpdateCatalogResponsePlansItemSiblingVersionsItemPlanChange1LicenseChangesItemPlanChange1CustomizeAddItemsItemPriceVolumeDiscount1TiersItemToTypedDict",
+    Union[float, str],
+)
+
+
+PreviewUpdateCatalogResponsePlansItemSiblingVersionsItemPlanChange1LicenseChangesItemPlanChange1CustomizeAddItemsItemPriceVolumeDiscount1TiersItemTo = TypeAliasType(
+    "PreviewUpdateCatalogResponsePlansItemSiblingVersionsItemPlanChange1LicenseChangesItemPlanChange1CustomizeAddItemsItemPriceVolumeDiscount1TiersItemTo",
+    Union[float, str],
+)
+
+
+class PreviewUpdateCatalogResponsePlansItemSiblingVersionsItemPlanChange1LicenseChangesItemPlanChange1CustomizeAddItemsItemPriceVolumeDiscount1TiersItemTypedDict(
+    TypedDict
+):
+    to: PreviewUpdateCatalogResponsePlansItemSiblingVersionsItemPlanChange1LicenseChangesItemPlanChange1CustomizeAddItemsItemPriceVolumeDiscount1TiersItemToTypedDict
+    percent_off: float
+
+
+class PreviewUpdateCatalogResponsePlansItemSiblingVersionsItemPlanChange1LicenseChangesItemPlanChange1CustomizeAddItemsItemPriceVolumeDiscount1TiersItem(
+    BaseModel
+):
+    to: PreviewUpdateCatalogResponsePlansItemSiblingVersionsItemPlanChange1LicenseChangesItemPlanChange1CustomizeAddItemsItemPriceVolumeDiscount1TiersItemTo
+
+    percent_off: float
+
+
+class PreviewUpdateCatalogResponsePlansItemSiblingVersionsItemPlanChange1LicenseChangesItemPlanChange1CustomizeAddItemsItemPriceVolumeDiscount1TypedDict(
+    TypedDict
+):
+    tiers: List[
+        PreviewUpdateCatalogResponsePlansItemSiblingVersionsItemPlanChange1LicenseChangesItemPlanChange1CustomizeAddItemsItemPriceVolumeDiscount1TiersItemTypedDict
+    ]
+
+
+class PreviewUpdateCatalogResponsePlansItemSiblingVersionsItemPlanChange1LicenseChangesItemPlanChange1CustomizeAddItemsItemPriceVolumeDiscount1(
+    BaseModel
+):
+    tiers: List[
+        PreviewUpdateCatalogResponsePlansItemSiblingVersionsItemPlanChange1LicenseChangesItemPlanChange1CustomizeAddItemsItemPriceVolumeDiscount1TiersItem
+    ]
+
+
+PreviewUpdateCatalogResponsePlansItemSiblingVersionsItemPlanChange1LicenseChangesItemPlanChange1CustomizeAddItemsItemPriceDiscounts1ItemBasedOnMeasure = Union[
+    Literal[
+        "spend",
+        "units",
+    ],
+    UnrecognizedStr,
+]
+
+
+class PreviewUpdateCatalogResponsePlansItemSiblingVersionsItemPlanChange1LicenseChangesItemPlanChange1CustomizeAddItemsItemPriceDiscounts1ItemBasedOnTypedDict(
+    TypedDict
+):
+    feature_ids: NotRequired[List[str]]
+    measure: NotRequired[
+        PreviewUpdateCatalogResponsePlansItemSiblingVersionsItemPlanChange1LicenseChangesItemPlanChange1CustomizeAddItemsItemPriceDiscounts1ItemBasedOnMeasure
+    ]
+
+
+class PreviewUpdateCatalogResponsePlansItemSiblingVersionsItemPlanChange1LicenseChangesItemPlanChange1CustomizeAddItemsItemPriceDiscounts1ItemBasedOn(
+    BaseModel
+):
+    feature_ids: Optional[List[str]] = None
+
+    measure: Optional[
+        PreviewUpdateCatalogResponsePlansItemSiblingVersionsItemPlanChange1LicenseChangesItemPlanChange1CustomizeAddItemsItemPriceDiscounts1ItemBasedOnMeasure
+    ] = None
+
+    @model_serializer(mode="wrap")
+    def serialize_model(self, handler):
+        optional_fields = set(["feature_ids", "measure"])
+        serialized = handler(self)
+        m = {}
+
+        for n, f in type(self).model_fields.items():
+            k = f.alias or n
+            val = serialized.get(k, serialized.get(n))
+
+            if val != UNSET_SENTINEL:
+                if val is not None or k not in optional_fields:
+                    m[k] = val
+
+        return m
+
+
+PreviewUpdateCatalogResponsePlansItemSiblingVersionsItemPlanChange1LicenseChangesItemPlanChange1CustomizeAddItemsItemPriceDiscounts1ItemTiersItemToTypedDict = TypeAliasType(
+    "PreviewUpdateCatalogResponsePlansItemSiblingVersionsItemPlanChange1LicenseChangesItemPlanChange1CustomizeAddItemsItemPriceDiscounts1ItemTiersItemToTypedDict",
+    Union[float, str],
+)
+
+
+PreviewUpdateCatalogResponsePlansItemSiblingVersionsItemPlanChange1LicenseChangesItemPlanChange1CustomizeAddItemsItemPriceDiscounts1ItemTiersItemTo = TypeAliasType(
+    "PreviewUpdateCatalogResponsePlansItemSiblingVersionsItemPlanChange1LicenseChangesItemPlanChange1CustomizeAddItemsItemPriceDiscounts1ItemTiersItemTo",
+    Union[float, str],
+)
+
+
+class PreviewUpdateCatalogResponsePlansItemSiblingVersionsItemPlanChange1LicenseChangesItemPlanChange1CustomizeAddItemsItemPriceDiscounts1ItemTiersItemTypedDict(
+    TypedDict
+):
+    to: PreviewUpdateCatalogResponsePlansItemSiblingVersionsItemPlanChange1LicenseChangesItemPlanChange1CustomizeAddItemsItemPriceDiscounts1ItemTiersItemToTypedDict
+    percent_off: float
+
+
+class PreviewUpdateCatalogResponsePlansItemSiblingVersionsItemPlanChange1LicenseChangesItemPlanChange1CustomizeAddItemsItemPriceDiscounts1ItemTiersItem(
+    BaseModel
+):
+    to: PreviewUpdateCatalogResponsePlansItemSiblingVersionsItemPlanChange1LicenseChangesItemPlanChange1CustomizeAddItemsItemPriceDiscounts1ItemTiersItemTo
+
+    percent_off: float
+
+
+class PreviewUpdateCatalogResponsePlansItemSiblingVersionsItemPlanChange1LicenseChangesItemPlanChange1CustomizeAddItemsItemPriceDiscounts1ItemTypedDict(
+    TypedDict
+):
+    id: str
+    tiers: List[
+        PreviewUpdateCatalogResponsePlansItemSiblingVersionsItemPlanChange1LicenseChangesItemPlanChange1CustomizeAddItemsItemPriceDiscounts1ItemTiersItemTypedDict
+    ]
+    name: NotRequired[str]
+    applies_to: NotRequired[List[str]]
+    based_on: NotRequired[
+        PreviewUpdateCatalogResponsePlansItemSiblingVersionsItemPlanChange1LicenseChangesItemPlanChange1CustomizeAddItemsItemPriceDiscounts1ItemBasedOnTypedDict
+    ]
+
+
+class PreviewUpdateCatalogResponsePlansItemSiblingVersionsItemPlanChange1LicenseChangesItemPlanChange1CustomizeAddItemsItemPriceDiscounts1Item(
+    BaseModel
+):
+    id: str
+
+    tiers: List[
+        PreviewUpdateCatalogResponsePlansItemSiblingVersionsItemPlanChange1LicenseChangesItemPlanChange1CustomizeAddItemsItemPriceDiscounts1ItemTiersItem
+    ]
+
+    name: Optional[str] = None
+
+    applies_to: Optional[List[str]] = None
+
+    based_on: Optional[
+        PreviewUpdateCatalogResponsePlansItemSiblingVersionsItemPlanChange1LicenseChangesItemPlanChange1CustomizeAddItemsItemPriceDiscounts1ItemBasedOn
+    ] = None
+
+    @model_serializer(mode="wrap")
+    def serialize_model(self, handler):
+        optional_fields = set(["name", "applies_to", "based_on"])
+        serialized = handler(self)
+        m = {}
+
+        for n, f in type(self).model_fields.items():
+            k = f.alias or n
+            val = serialized.get(k, serialized.get(n))
+
+            if val != UNSET_SENTINEL:
+                if val is not None or k not in optional_fields:
+                    m[k] = val
+
+        return m
+
+
+class PreviewUpdateCatalogResponsePlansItemSiblingVersionsItemPlanChange1LicenseChangesItemPlanChange1CustomizeAddItemsItemPriceTypedDict(
+    TypedDict
+):
+    r"""Pricing for usage beyond included units. Omit for free features."""
+
+    interval: PreviewUpdateCatalogResponsePlansItemSiblingVersionsItemPlanChange1LicenseChangesItemPlanChange1CustomizeAddItemsItemPriceInterval
+    r"""Billing interval. For usage-based features, should match reset.interval, unless the price has graduated tiers and reset.interval is a whole multiple of it: each invoice then bills only the newly owed usage, at the tier the reset period has reached."""
+    billing_method: PreviewUpdateCatalogResponsePlansItemSiblingVersionsItemPlanChange1LicenseChangesItemPlanChange1CustomizeAddItemsItemPriceBillingMethod
+    r"""'prepaid' for upfront payment (seats), 'usage_based' for pay-as-you-go."""
+    amount: NotRequired[float]
+    r"""Price per billing_units after included usage. Either 'amount' or 'tiers' is required."""
+    additional_currencies: NotRequired[
+        List[
+            PreviewUpdateCatalogResponsePlansItemSiblingVersionsItemPlanChange1LicenseChangesItemPlanChange1CustomizeAddItemsItemPriceAdditionalCurrenciesItemTypedDict
+        ]
+    ]
+    r"""Amounts in additional currencies for this flat price. The base 'amount' is in the org's default currency. Only valid with 'amount', not 'tiers'."""
+    tiers: NotRequired[
+        List[
+            PreviewUpdateCatalogResponsePlansItemSiblingVersionsItemPlanChange1LicenseChangesItemPlanChange1CustomizeAddItemsItemPriceTiersItemTypedDict
+        ]
+    ]
+    r"""Tiered pricing.  Either 'amount' or 'tiers' is required."""
+    tier_behavior: NotRequired[
+        PreviewUpdateCatalogResponsePlansItemSiblingVersionsItemPlanChange1LicenseChangesItemPlanChange1CustomizeAddItemsItemPriceTierBehavior
+    ]
+    r"""How tiers price usage. 'graduated' (default) charges each unit at the rate of the tier it falls in. 'volume' picks one tier from total usage. On usage-based items it bills only usage past the included amount, at the rate of the tier total usage reaches, plus its flat_amount. On prepaid items it charges every unit, the included ones too, at that tier's rate plus its flat_amount."""
+    interval_count: NotRequired[float]
+    r"""Number of intervals per billing cycle. Defaults to 1."""
+    billing_units: NotRequired[float]
+    r"""Units per price increment. Usage is rounded UP when billed (e.g. billing_units=100 means 101 rounds to 200)."""
+    max_purchase: NotRequired[Nullable[float]]
+    r"""Max units purchasable beyond included. E.g. included=100, max_purchase=300 allows 400 total. Null for no limit."""
+    group_by: NotRequired[Nullable[str]]
+    r"""Invoice setting for usage-based prices: one event property (e.g. 'api_key') to split this price's usage lines by. Null for no split."""
+    volume_discount: NotRequired[
+        Nullable[
+            PreviewUpdateCatalogResponsePlansItemSiblingVersionsItemPlanChange1LicenseChangesItemPlanChange1CustomizeAddItemsItemPriceVolumeDiscount1TypedDict
+        ]
+    ]
+    r"""Deprecated: set graduated `tiers` on the monetary credit system's price instead; later tiers are billed as % off the first paid rate on one volume discount line. Still honoured when set: % off total spend across the system's features, by spend thresholds. Null for none."""
+    discounts: NotRequired[
+        Nullable[
+            List[
+                PreviewUpdateCatalogResponsePlansItemSiblingVersionsItemPlanChange1LicenseChangesItemPlanChange1CustomizeAddItemsItemPriceDiscounts1ItemTypedDict
+            ]
+        ]
+    ]
+    r"""Usage discounts on a monetary credit system's usage-based price. Each entry takes `percent_off` the list price of the `applies_to` features once list spend (or units) on the `based_on` features passes a threshold in the item's reset period. `applies_to` and `based_on.feature_ids` default to every feature the item prices; `based_on.measure` is 'spend' (default) or 'units' (exactly one feature). The last tier's `to` is 'inf'. Each entry bills as its own negative invoice line. Null or empty for none."""
+
+
+class PreviewUpdateCatalogResponsePlansItemSiblingVersionsItemPlanChange1LicenseChangesItemPlanChange1CustomizeAddItemsItemPrice(
+    BaseModel
+):
+    r"""Pricing for usage beyond included units. Omit for free features."""
+
+    interval: PreviewUpdateCatalogResponsePlansItemSiblingVersionsItemPlanChange1LicenseChangesItemPlanChange1CustomizeAddItemsItemPriceInterval
+    r"""Billing interval. For usage-based features, should match reset.interval, unless the price has graduated tiers and reset.interval is a whole multiple of it: each invoice then bills only the newly owed usage, at the tier the reset period has reached."""
+
+    billing_method: PreviewUpdateCatalogResponsePlansItemSiblingVersionsItemPlanChange1LicenseChangesItemPlanChange1CustomizeAddItemsItemPriceBillingMethod
+    r"""'prepaid' for upfront payment (seats), 'usage_based' for pay-as-you-go."""
+
+    amount: Optional[float] = None
+    r"""Price per billing_units after included usage. Either 'amount' or 'tiers' is required."""
+
+    additional_currencies: Optional[
+        List[
+            PreviewUpdateCatalogResponsePlansItemSiblingVersionsItemPlanChange1LicenseChangesItemPlanChange1CustomizeAddItemsItemPriceAdditionalCurrenciesItem
+        ]
+    ] = None
+    r"""Amounts in additional currencies for this flat price. The base 'amount' is in the org's default currency. Only valid with 'amount', not 'tiers'."""
+
+    tiers: Optional[
+        List[
+            PreviewUpdateCatalogResponsePlansItemSiblingVersionsItemPlanChange1LicenseChangesItemPlanChange1CustomizeAddItemsItemPriceTiersItem
+        ]
+    ] = None
+    r"""Tiered pricing.  Either 'amount' or 'tiers' is required."""
+
+    tier_behavior: Optional[
+        PreviewUpdateCatalogResponsePlansItemSiblingVersionsItemPlanChange1LicenseChangesItemPlanChange1CustomizeAddItemsItemPriceTierBehavior
+    ] = None
+    r"""How tiers price usage. 'graduated' (default) charges each unit at the rate of the tier it falls in. 'volume' picks one tier from total usage. On usage-based items it bills only usage past the included amount, at the rate of the tier total usage reaches, plus its flat_amount. On prepaid items it charges every unit, the included ones too, at that tier's rate plus its flat_amount."""
+
+    interval_count: Optional[float] = 1
+    r"""Number of intervals per billing cycle. Defaults to 1."""
+
+    billing_units: Optional[float] = 1
+    r"""Units per price increment. Usage is rounded UP when billed (e.g. billing_units=100 means 101 rounds to 200)."""
+
+    max_purchase: OptionalNullable[float] = UNSET
+    r"""Max units purchasable beyond included. E.g. included=100, max_purchase=300 allows 400 total. Null for no limit."""
+
+    group_by: OptionalNullable[str] = UNSET
+    r"""Invoice setting for usage-based prices: one event property (e.g. 'api_key') to split this price's usage lines by. Null for no split."""
+
+    volume_discount: Annotated[
+        OptionalNullable[
+            PreviewUpdateCatalogResponsePlansItemSiblingVersionsItemPlanChange1LicenseChangesItemPlanChange1CustomizeAddItemsItemPriceVolumeDiscount1
+        ],
+        pydantic.Field(
+            deprecated="warning: ** DEPRECATED ** - This will be removed in a future release, please migrate away from it as soon as possible."
+        ),
+    ] = UNSET
+    r"""Deprecated: set graduated `tiers` on the monetary credit system's price instead; later tiers are billed as % off the first paid rate on one volume discount line. Still honoured when set: % off total spend across the system's features, by spend thresholds. Null for none."""
+
+    discounts: OptionalNullable[
+        List[
+            PreviewUpdateCatalogResponsePlansItemSiblingVersionsItemPlanChange1LicenseChangesItemPlanChange1CustomizeAddItemsItemPriceDiscounts1Item
+        ]
+    ] = UNSET
+    r"""Usage discounts on a monetary credit system's usage-based price. Each entry takes `percent_off` the list price of the `applies_to` features once list spend (or units) on the `based_on` features passes a threshold in the item's reset period. `applies_to` and `based_on.feature_ids` default to every feature the item prices; `based_on.measure` is 'spend' (default) or 'units' (exactly one feature). The last tier's `to` is 'inf'. Each entry bills as its own negative invoice line. Null or empty for none."""
+
+    @model_serializer(mode="wrap")
+    def serialize_model(self, handler):
+        optional_fields = set(
+            [
+                "amount",
+                "additional_currencies",
+                "tiers",
+                "tier_behavior",
+                "interval_count",
+                "billing_units",
+                "max_purchase",
+                "group_by",
+                "volume_discount",
+                "discounts",
+            ]
+        )
+        nullable_fields = set(
+            ["max_purchase", "group_by", "volume_discount", "discounts"]
+        )
+        serialized = handler(self)
+        m = {}
+
+        for n, f in type(self).model_fields.items():
+            k = f.alias or n
+            val = serialized.get(k, serialized.get(n))
+            is_nullable_and_explicitly_set = (
+                k in nullable_fields
+                and (self.__pydantic_fields_set__.intersection({n}))  # pylint: disable=no-member
+            )
+
+            if val != UNSET_SENTINEL:
+                if (
+                    val is not None
+                    or k not in optional_fields
+                    or is_nullable_and_explicitly_set
+                ):
+                    m[k] = val
+
+        return m
+
+
+PreviewUpdateCatalogResponsePlansItemSiblingVersionsItemPlanChange1LicenseChangesItemPlanChange1CustomizeAddItemsItemProrationOnIncrease = Union[
+    Literal[
+        "bill_immediately",
+        "prorate_immediately",
+        "prorate_next_cycle",
+        "bill_next_cycle",
+    ],
+    UnrecognizedStr,
+]
+r"""Billing behavior when quantity increases mid-cycle."""
 
 
 PreviewUpdateCatalogResponsePlansItemSiblingVersionsItemPlanChange1LicenseChangesItemPlanChange1CustomizeAddItemsItemProrationOnDecrease = Union[
@@ -1286,12 +1744,28 @@ PreviewUpdateCatalogResponsePlansItemSiblingVersionsItemPlanChange1LicenseChange
 r"""Window alignment. 'billing_cycle' phases the interval to the customer's renewal time; 'utc' aligns to the UTC calendar."""
 
 
+PreviewUpdateCatalogResponsePlansItemSiblingVersionsItemPlanChange1LicenseChangesItemPlanChange1CustomizeBillingControlsUsageLimitsItemFilterBillingMethod = Union[
+    Literal[
+        "included",
+        "prepaid",
+        "usage_based",
+    ],
+    UnrecognizedStr,
+]
+r"""Count only usage billed this way. 'prepaid': balances bought up front, such as credit packs. 'usage_based': only paid overage on pay-per-use items, beyond their free allowance. 'included': usage that costs nothing extra, such as a plan's free allowance, the free allowance on a pay-per-use item, or credits granted outside a plan. Other balances can still be spent once the cap is reached."""
+
+
 class PreviewUpdateCatalogResponsePlansItemSiblingVersionsItemPlanChange1LicenseChangesItemPlanChange1CustomizeBillingControlsUsageLimitsItemFilterTypedDict(
     TypedDict
 ):
     r"""When set, only usage from events whose properties match counts toward this cap. Omit to count all usage of the feature."""
 
-    properties: Dict[str, str]
+    properties: NotRequired[Dict[str, str]]
+    r"""Event property equality conditions. A usage event counts toward this cap only when every listed property matches (AND)."""
+    billing_method: NotRequired[
+        PreviewUpdateCatalogResponsePlansItemSiblingVersionsItemPlanChange1LicenseChangesItemPlanChange1CustomizeBillingControlsUsageLimitsItemFilterBillingMethod
+    ]
+    r"""Count only usage billed this way. 'prepaid': balances bought up front, such as credit packs. 'usage_based': only paid overage on pay-per-use items, beyond their free allowance. 'included': usage that costs nothing extra, such as a plan's free allowance, the free allowance on a pay-per-use item, or credits granted outside a plan. Other balances can still be spent once the cap is reached."""
 
 
 class PreviewUpdateCatalogResponsePlansItemSiblingVersionsItemPlanChange1LicenseChangesItemPlanChange1CustomizeBillingControlsUsageLimitsItemFilter(
@@ -1299,7 +1773,29 @@ class PreviewUpdateCatalogResponsePlansItemSiblingVersionsItemPlanChange1License
 ):
     r"""When set, only usage from events whose properties match counts toward this cap. Omit to count all usage of the feature."""
 
-    properties: Dict[str, str]
+    properties: Optional[Dict[str, str]] = None
+    r"""Event property equality conditions. A usage event counts toward this cap only when every listed property matches (AND)."""
+
+    billing_method: Optional[
+        PreviewUpdateCatalogResponsePlansItemSiblingVersionsItemPlanChange1LicenseChangesItemPlanChange1CustomizeBillingControlsUsageLimitsItemFilterBillingMethod
+    ] = None
+    r"""Count only usage billed this way. 'prepaid': balances bought up front, such as credit packs. 'usage_based': only paid overage on pay-per-use items, beyond their free allowance. 'included': usage that costs nothing extra, such as a plan's free allowance, the free allowance on a pay-per-use item, or credits granted outside a plan. Other balances can still be spent once the cap is reached."""
+
+    @model_serializer(mode="wrap")
+    def serialize_model(self, handler):
+        optional_fields = set(["properties", "billing_method"])
+        serialized = handler(self)
+        m = {}
+
+        for n, f in type(self).model_fields.items():
+            k = f.alias or n
+            val = serialized.get(k, serialized.get(n))
+
+            if val != UNSET_SENTINEL:
+                if val is not None or k not in optional_fields:
+                    m[k] = val
+
+        return m
 
 
 class PreviewUpdateCatalogResponsePlansItemSiblingVersionsItemPlanChange1LicenseChangesItemPlanChange1CustomizeBillingControlsUsageLimitsItemTypedDict(
@@ -1392,12 +1888,28 @@ PreviewUpdateCatalogResponsePlansItemSiblingVersionsItemPlanChange1LicenseChange
 r"""What 100% means. balance: every grant on the feature. included: the plan allowance only. recurring: grants that reset. usage_limit: the cap of the usage limit with the same feature and filter."""
 
 
+PreviewUpdateCatalogResponsePlansItemSiblingVersionsItemPlanChange1LicenseChangesItemPlanChange1CustomizeBillingControlsUsageAlertsItemFilterBillingMethod = Union[
+    Literal[
+        "included",
+        "prepaid",
+        "usage_based",
+    ],
+    UnrecognizedStr,
+]
+r"""Count only usage billed this way. 'prepaid': balances bought up front, such as credit packs. 'usage_based': only paid overage on pay-per-use items, beyond their free allowance. 'included': usage that costs nothing extra, such as a plan's free allowance, the free allowance on a pay-per-use item, or credits granted outside a plan. Other balances can still be spent once the cap is reached."""
+
+
 class PreviewUpdateCatalogResponsePlansItemSiblingVersionsItemPlanChange1LicenseChangesItemPlanChange1CustomizeBillingControlsUsageAlertsItemFilterTypedDict(
     TypedDict
 ):
     r"""Only valid with basis usage_limit. Points the alert at the usage limit carrying the same filter."""
 
-    properties: Dict[str, str]
+    properties: NotRequired[Dict[str, str]]
+    r"""Event property equality conditions. A usage event counts toward this cap only when every listed property matches (AND)."""
+    billing_method: NotRequired[
+        PreviewUpdateCatalogResponsePlansItemSiblingVersionsItemPlanChange1LicenseChangesItemPlanChange1CustomizeBillingControlsUsageAlertsItemFilterBillingMethod
+    ]
+    r"""Count only usage billed this way. 'prepaid': balances bought up front, such as credit packs. 'usage_based': only paid overage on pay-per-use items, beyond their free allowance. 'included': usage that costs nothing extra, such as a plan's free allowance, the free allowance on a pay-per-use item, or credits granted outside a plan. Other balances can still be spent once the cap is reached."""
 
 
 class PreviewUpdateCatalogResponsePlansItemSiblingVersionsItemPlanChange1LicenseChangesItemPlanChange1CustomizeBillingControlsUsageAlertsItemFilter(
@@ -1405,7 +1917,29 @@ class PreviewUpdateCatalogResponsePlansItemSiblingVersionsItemPlanChange1License
 ):
     r"""Only valid with basis usage_limit. Points the alert at the usage limit carrying the same filter."""
 
-    properties: Dict[str, str]
+    properties: Optional[Dict[str, str]] = None
+    r"""Event property equality conditions. A usage event counts toward this cap only when every listed property matches (AND)."""
+
+    billing_method: Optional[
+        PreviewUpdateCatalogResponsePlansItemSiblingVersionsItemPlanChange1LicenseChangesItemPlanChange1CustomizeBillingControlsUsageAlertsItemFilterBillingMethod
+    ] = None
+    r"""Count only usage billed this way. 'prepaid': balances bought up front, such as credit packs. 'usage_based': only paid overage on pay-per-use items, beyond their free allowance. 'included': usage that costs nothing extra, such as a plan's free allowance, the free allowance on a pay-per-use item, or credits granted outside a plan. Other balances can still be spent once the cap is reached."""
+
+    @model_serializer(mode="wrap")
+    def serialize_model(self, handler):
+        optional_fields = set(["properties", "billing_method"])
+        serialized = handler(self)
+        m = {}
+
+        for n, f in type(self).model_fields.items():
+            k = f.alias or n
+            val = serialized.get(k, serialized.get(n))
+
+            if val != UNSET_SENTINEL:
+                if val is not None or k not in optional_fields:
+                    m[k] = val
+
+        return m
 
 
 class PreviewUpdateCatalogResponsePlansItemSiblingVersionsItemPlanChange1LicenseChangesItemPlanChange1CustomizeBillingControlsUsageAlertsItemTypedDict(

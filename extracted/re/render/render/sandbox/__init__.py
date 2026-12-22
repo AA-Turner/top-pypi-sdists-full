@@ -37,6 +37,7 @@ from render.sandbox.errors import (
     SandboxGroupSuspendedError,
     SandboxNotFoundError,
     SandboxNotRunningError,
+    SandboxSessionUnsupportedError,
     SandboxWaitTimeoutError,
     SnapshotCreateWaitError,
     SnapshotFailedError,
@@ -45,6 +46,8 @@ from render.sandbox.errors import (
     SnapshotPlanMismatchError,
     SnapshotWaitTimeoutError,
 )
+from render.sandbox.process import SandboxProcess
+from render.sandbox.process_sync import SyncSandboxProcess
 from render.sandbox.types import (
     Build,
     BuildSource,
@@ -63,10 +66,12 @@ from render.sandbox.types import (
     SandboxExecEvent,
     SandboxExecExit,
     SandboxExecOutput,
+    SandboxFileStat,
     SandboxGroup,
     SandboxGroupList,
     SandboxList,
     SandboxPlan,
+    SandboxProcessResult,
     SandboxWaitOptions,
     SharedFilesystemMount,
     Snapshot,
@@ -113,6 +118,7 @@ __all__ = [
     "SandboxExecOutput",
     "SandboxExecStreamError",
     "SandboxFileNotFoundError",
+    "SandboxFileStat",
     "SandboxGroup",
     "SandboxGroupList",
     "SandboxGroupSuspendedError",
@@ -120,6 +126,9 @@ __all__ = [
     "SandboxNotFoundError",
     "SandboxNotRunningError",
     "SandboxPlan",
+    "SandboxProcess",
+    "SandboxProcessResult",
+    "SandboxSessionUnsupportedError",
     "SandboxWaitOptions",
     "SandboxWaitTimeoutError",
     "SharedFilesystemMount",
@@ -137,5 +146,6 @@ __all__ = [
     "SyncImageClient",
     "SyncPortClient",
     "SyncSandboxClient",
+    "SyncSandboxProcess",
     "SyncSnapshotClient",
 ]

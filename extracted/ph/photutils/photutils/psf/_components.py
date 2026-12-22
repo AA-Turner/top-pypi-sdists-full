@@ -20,11 +20,14 @@ from astropy.table import QTable, Table, hstack, join
 from astropy.utils.exceptions import AstropyUserWarning
 
 from photutils.aperture import AperturePhotometry, CircularAperture
-from photutils.datasets import make_model_image as _make_model_image
-from photutils.utils._deprecation import DeprecatedColumnQTable
+from photutils.simulation.images import _make_image
+from photutils.utils._deprecation import (DeprecatedColumnQTable,
+                                          deprecated_renamed_argument)
 from photutils.utils._flags import update_flag_docstring
-from photutils.utils._misc import _get_meta
+from photutils.utils._misc import _get_meta, split_masked_array
+from photutils.utils._moments import is_invalid_xy_covariance
 from photutils.utils._overlap import overlap_slices
+from photutils.utils.wcs import pixel_to_sky_covariance
 
 from .flags import PSF_FLAGS
 
@@ -49,15 +52,13 @@ def _apply_bounds_to_param(model, param_name, param_value, bound_value):
     param_value : float
         Current value of the parameter.
 
-    bound_value : float or None
+    bound_value : float
         The bound offset (parameter will be bounded to
-        [param_value - bound_value, param_value + bound_value]). If
-        None, no bounds are applied.
+        [param_value - bound_value, param_value + bound_value]).
     """
-    if bound_value is not None:
-        param_obj = getattr(model, param_name)
-        param_obj.bounds = (param_value - bound_value,
-                            param_value + bound_value)
+    param_obj = getattr(model, param_name)
+    param_obj.bounds = (param_value - bound_value,
+                        param_value + bound_value)
 
 
 def _update_flags_docstring(func):
@@ -93,6 +94,11 @@ def _create_flat_model_class(n_sources, psf_model):
 
     The dynamic flat model class directly evaluates each PSF and sums them,
     providing much better performance for large groups.
+
+    If the base PSF model has an analytic Jacobian (``fit_deriv``), the
+    flat model class also defines one, built from the derivatives of the
+    base PSF model for each source. Otherwise, the flat model class has
+    no ``fit_deriv`` and the fitter uses a finite-difference Jacobian.
 
     Each flat parameter copies the default value, fixed status, and
     bounds from the base PSF model parameter. Tied constraints are not
@@ -137,7 +143,7 @@ def _create_flat_model_class(n_sources, psf_model):
         super(type(self), self).__init__(**kwargs)
         self.n_sources = n_sources
         # All instances share this single model copy. This is safe
-        # only because evaluate() is stateless.
+        # only because evaluate() and fit_deriv() are stateless.
         self.base_psf_model = base_psf_model
         self.base_param_names = base_param_names
 
@@ -163,8 +169,34 @@ def _create_flat_model_class(n_sources, psf_model):
 
         return result
 
+    def fit_deriv(self, x, y, *params):
+        """
+        Calculate the partial derivatives of the flat PSF group model
+        with respect to its parameters.
+
+        The derivative of the summed model with respect to a parameter
+        of one source is the derivative of the PSF model of that source.
+        The derivatives are returned in the order of the flat parameter
+        names, including the fixed parameters, which the fitter removes.
+        """
+        n_base_params = len(self.base_param_names)
+        derivs = []
+        for i in range(self.n_sources):
+            source_params = params[i * n_base_params:(i + 1) * n_base_params]
+            derivs.extend(self.base_psf_model.fit_deriv(x, y,
+                                                        *source_params))
+
+        return derivs
+
     class_attrs['__init__'] = model_init
     class_attrs['evaluate'] = evaluate
+
+    # The analytic Jacobian is defined only if the base PSF model has
+    # one that returns one array for each parameter. Otherwise, the
+    # fitter uses a finite-difference Jacobian.
+    if base_psf_model.fit_deriv is not None and base_psf_model.col_fit_deriv:
+        class_attrs['fit_deriv'] = fit_deriv
+
     class_attrs['__doc__'] = (f'Cached flat PSF model for '
                               f'{n_sources} sources.')
 
@@ -346,51 +378,6 @@ class PSFDataProcessor:
         # Cache for offset grids
         self._cached_offsets = None
 
-    def validate_array(self, array, name, *, data_shape=None):
-        """
-        Validate input arrays (data, error, mask).
-
-        Parameters
-        ----------
-        array : array-like or None
-            Input array to validate. Can be None for optional arrays.
-
-        name : str
-            Name of the array, used in error messages (e.g., 'data',
-            'error', 'mask'). If 'mask', `numpy.ma.nomask` is converted
-            to None and the array is converted to bool.
-
-        data_shape : tuple of int, optional
-            Expected shape of the array. If provided, validates that
-            the array shape matches this shape.
-
-        Returns
-        -------
-        array : `~numpy.ndarray` or None
-            Validated 2D array or None if input was None.
-
-        Raises
-        ------
-        ValueError
-            If the array is not 2D or if the shape doesn't match
-            ``data_shape`` when provided.
-        """
-        if name == 'mask' and array is np.ma.nomask:
-            array = None
-        if array is not None:
-            array = np.asanyarray(array)
-            if array.ndim != 2:
-                msg = f'{name} must be a 2D array'
-                raise ValueError(msg)
-            if data_shape is not None and array.shape != data_shape:
-                msg = f'data and {name} must have the same shape'
-                raise ValueError(msg)
-            if name == 'mask':
-                # Coerce to bool so integer masks (e.g., 0/1 DQ
-                # arrays) cannot be misused as fancy indices
-                array = array.astype(bool)
-        return array
-
     def normalize_init_units(self, init_params, colname):
         """
         Normalize the units of a column in the input init_params table
@@ -486,7 +473,8 @@ class PSFDataProcessor:
                 or self.param_mapper.init_colnames['y'] not in
                 init_params.colnames):
             msg = ('init_params must contain valid column names for the '
-                   'x and y source positions')
+                   'x and y source positions. The x and y column names '
+                   'must have the same suffix.')
             raise ValueError(msg)
 
         flux_col = self.param_mapper.init_colnames['flux']
@@ -494,6 +482,15 @@ class PSFDataProcessor:
             init_params = self.normalize_init_units(init_params, flux_col)
 
         if 'local_bkg' in init_params.colnames:
+            # Masked local_bkg values are handled as nonfinite values.
+            # They are filled before the units are normalized because
+            # the conversion of a MaskedColumn with a unit to a Quantity
+            # drops the mask.
+            local_bkg = init_params['local_bkg']
+            if hasattr(local_bkg, 'mask'):
+                init_params['local_bkg'] = local_bkg.astype(float).filled(
+                    np.nan)
+
             # Nonfinite local_bkg will not be subtracted, and a flag
             # will be set in the results.
             init_params = self.normalize_init_units(init_params, 'local_bkg')
@@ -617,7 +614,8 @@ class PSFDataProcessor:
         y_name_found = self.param_mapper.find_column(sources, 'y')
         if x_name_found is None or y_name_found is None:
             msg = ("The table returned by the 'finder' must contain columns "
-                   'for x and y coordinates. Valid column names are: '
+                   'for x and y coordinates that have the same suffix. '
+                   'Valid column names are: '
                    f"x: {self.param_mapper.VALID_INIT_COLNAMES['x']}, "
                    f"y: {self.param_mapper.VALID_INIT_COLNAMES['y']}")
             raise ValueError(msg)
@@ -681,7 +679,9 @@ class PSFDataProcessor:
                        'not in init_params')
                 raise ValueError(msg)
 
-            # Only finite local_bkg values are subtracted
+            # Only finite local_bkg values are subtracted. The local_bkg
+            # values are already in the data units, and the data here
+            # have no units.
             local_bkg = np.asarray(init_params['local_bkg'].value)
             flux = self.get_aper_fluxes(data, mask, init_params,
                                         local_bkg=local_bkg)
@@ -779,16 +779,22 @@ class PSFDataProcessor:
             Dictionary containing cutout information:
 
             - 'valid' : bool, whether the cutout is valid
+
             - 'reason' : str or None, reason if invalid ('no_overlap'
               or 'fully_masked')
+
             - 'xx' : 1D array or None, x pixel indices of the unmasked
               cutout pixels
+
             - 'yy' : 1D array or None, y pixel indices of the unmasked
               cutout pixels
+
             - 'cutout' : 1D array or None, data values of the unmasked
               cutout pixels, with the local background subtracted if
               it is finite
+
             - 'n_pixels' : int, number of unmasked pixels in the cutout
+
             - 'cen_index' : int or nan, index in the 1D arrays of the
               pixel containing the source center, or nan if that pixel
               is masked or outside the image
@@ -1141,12 +1147,9 @@ class PSFFitter:
             # Extract parameter values and bounds for this source from
             # the flat model
             for param_name in param_names:
-                flat_param_name = f'{param_name}_{i}'
-                if hasattr(flat_model, flat_param_name):
-                    flat_param = getattr(flat_model, flat_param_name)
-                    setattr(source_model, param_name, flat_param.value)
-                    getattr(source_model,
-                            param_name).bounds = flat_param.bounds
+                flat_param = getattr(flat_model, f'{param_name}_{i}')
+                setattr(source_model, param_name, flat_param.value)
+                getattr(source_model, param_name).bounds = flat_param.bounds
 
             source_models.append(source_model)
 
@@ -1197,6 +1200,96 @@ class PSFResultsAssembler:
                if any(info.get(key) not in (None, 1, 2, 3, 4)
                       for key in ('ierr', 'status'))]
         return np.array(bad, dtype=int)
+
+    def get_xy_covariances(self, fit_info):
+        """
+        Get the covariance of the fitted x and y positions of each
+        source.
+
+        Parameters
+        ----------
+        fit_info : list of dict
+            List of fit information dictionaries. The ``'param_cov'``
+            entry of each is the covariance matrix of the source, with
+            rows and columns ordered as the fitted model parameters.
+
+        Returns
+        -------
+        xy_cov : `~numpy.ndarray`
+            The x-y position covariance of each source. The values are
+            NaN for sources without a ``'param_cov'`` entry and for all
+            sources if the x or y position is fixed.
+        """
+        mapper = self.param_mapper
+        fitted_params = mapper.fitted_param_names
+        x_param = mapper.alias_to_model_param['x']
+        y_param = mapper.alias_to_model_param['y']
+        xy_cov = np.full(len(fit_info), np.nan)
+        if x_param not in fitted_params or y_param not in fitted_params:
+            return xy_cov
+
+        x_index = fitted_params.index(x_param)
+        y_index = fitted_params.index(y_param)
+        for i, info in enumerate(fit_info):
+            if (param_cov := info.get('param_cov')) is not None:
+                xy_cov[i] = param_cov[x_index, y_index]
+        return xy_cov
+
+    def add_sky_columns(self, results_tbl, wcs):
+        """
+        Add the sky positions and their errors to a results table.
+
+        The ``sky_position``, ``sky_position_lon_err``,
+        ``sky_position_lat_err``, and
+        ``sky_position_err_covariance_lon_lat`` columns are appended to
+        the table. The sky errors and their covariance are computed
+        from the ``x_err``, ``y_err``, and
+        ``position_err_covariance_xy`` columns with
+        `~photutils.utils.pixel_to_sky_covariance`.
+
+        Parameters
+        ----------
+        results_tbl : `~astropy.table.QTable`
+            The results table, which is modified in place.
+
+        wcs : WCS object
+            The world coordinate system (WCS) transformation of the
+            data.
+        """
+        mapper = self.param_mapper
+        x_fit = np.asarray(results_tbl[mapper.fit_colnames['x']], dtype=float)
+        y_fit = np.asarray(results_tbl[mapper.fit_colnames['y']], dtype=float)
+        x_err = np.asarray(results_tbl[mapper.err_colnames['x']], dtype=float)
+        y_err = np.asarray(results_tbl[mapper.err_colnames['y']], dtype=float)
+        xy_cov = np.asarray(results_tbl['position_err_covariance_xy'],
+                            dtype=float)
+
+        # A fitter covariance matrix that is not positive semidefinite
+        # can have an x-y covariance larger in absolute value than
+        # x_err * y_err. Its sky errors are undefined, so they are set
+        # to NaN instead of raising an error.
+        invalid_cov = is_invalid_xy_covariance(x_err, y_err, xy_cov)
+        xy_cov = np.where(invalid_cov, np.nan, xy_cov)
+
+        # Ignore floating-point errors from nonfinite or huge errors,
+        # which give NaN sky errors.
+        with np.errstate(over='ignore', invalid='ignore'):
+            var_x = x_err**2
+            var_y = y_err**2
+
+        pixel_covariance = np.empty((len(x_fit), 2, 2))
+        pixel_covariance[:, 0, 0] = var_x
+        pixel_covariance[:, 1, 1] = var_y
+        pixel_covariance[:, 0, 1] = xy_cov
+        pixel_covariance[:, 1, 0] = xy_cov
+        sky_covariance = pixel_to_sky_covariance(wcs, x_fit, y_fit,
+                                                 pixel_covariance)
+
+        results_tbl['sky_position'] = wcs.pixel_to_world(x_fit, y_fit)
+        results_tbl['sky_position_lon_err'] = np.sqrt(sky_covariance[:, 0, 0])
+        results_tbl['sky_position_lat_err'] = np.sqrt(sky_covariance[:, 1, 1])
+        results_tbl['sky_position_err_covariance_lon_lat'] = (
+            sky_covariance[:, 0, 1])
 
     def param_errors_to_table(self, fit_param_errs, data_unit):
         """
@@ -1428,7 +1521,7 @@ class PSFResultsAssembler:
         y_col = self.param_mapper.fit_colnames['y']
         flux_col = self.param_mapper.fit_colnames['flux']
 
-        # n_pixels_fit smaller than full fit_shape region
+        # Fewer fitted pixels than the full fit_shape region
         flag1_mask = (results_tbl['n_pixels_fit']
                       < np.prod(self.fit_shape))
         flags[flag1_mask] |= PSF_FLAGS.N_PIXELS_FIT_PARTIAL
@@ -1498,11 +1591,9 @@ class PSFResultsAssembler:
         non_finite_flux_mask = ~np.isfinite(flux_fit)
         flags[non_finite_flux_mask] |= PSF_FLAGS.NON_FINITE_FLUX
 
-        # Nonfinite local background
-        local_bkg_vals = init_params['local_bkg']
-        if hasattr(local_bkg_vals, 'value'):
-            # Handle Quantity
-            local_bkg_vals = local_bkg_vals.value
+        # Nonfinite local background. The local_bkg column is a Column
+        # or a Quantity, so it always has a value attribute.
+        local_bkg_vals = init_params['local_bkg'].value
         non_finite_bkg_mask = ~np.isfinite(local_bkg_vals)
         flags[non_finite_bkg_mask] |= PSF_FLAGS.NON_FINITE_LOCAL_BKG
 
@@ -1538,7 +1629,8 @@ class PSFResultsAssembler:
         The final results table is built by merging the input
         ``init_params`` table with the ``fit_params`` table. Additional
         columns are added for ``n_pixels_fit``, ``group_size``, ``qfit``,
-        ``cfit``, ``reduced_chi2``, and ``flags``.
+        ``cfit``, ``reduced_chi2``, ``flags``, and
+        ``position_err_covariance_xy``.
 
         This method also cleans up the state dictionary as data is
         consumed to reduce memory usage.
@@ -1586,6 +1678,8 @@ class PSFResultsAssembler:
             - Quality metrics (qfit, cfit, reduced_chi2)
             - Bitwise flags indicating fit conditions
             - Fit statistics (n_pixels_fit, group_size)
+            - Covariance of the fitted x and y positions
+              (position_err_covariance_xy)
         """
         # Add metrics and flags column to fit_params. The results in the
         # state container match the order of the fit_params results,
@@ -1598,6 +1692,7 @@ class PSFResultsAssembler:
         #   consumed by calc_fit_metrics_func
         # - 'fit_error_indices', 'fitted_models_table',
         #   'valid_mask_by_id': consumed by define_flags_func
+        # - 'position_err_covariance_xy': added after the error columns
 
         # Consume n_pixels_fit and group_size data, removing from state
         fit_params['n_pixels_fit'] = state.pop('n_pixels_fit')
@@ -1617,6 +1712,12 @@ class PSFResultsAssembler:
         # Calculate flags and check for convergence warnings before cleanup
         fit_params['flags'] = define_flags_func(
             fit_params, data_shape, init_params)
+
+        # Place the position covariance after the error columns
+        colname = 'position_err_covariance_xy'
+        last_err_colname = list(self.param_mapper.err_colnames.values())[-1]
+        index = fit_params.colnames.index(last_err_colname) + 1
+        fit_params.add_column(state.pop(colname), name=colname, index=index)
 
         # Join the fit_params table (with metrics and flags) to the
         # init_params table. By default, join will sort the rows by the
@@ -1681,11 +1782,11 @@ def _make_model_image_docstring(func):
             Whether to include the local background in the rendered
             output image. Note that the local background level is
             included around each source over the region defined by
-            ``psf_shape``. Thus, regions where the ``psf_shape`` of
-            sources overlap will have the local background added
-            multiple times. Nonfinite local background values (NaN or
-            inf) are treated as zero and not included in the output
-            image.
+            ``psf_shape``. Regions where the ``psf_shape`` of sources
+            overlap will have the mean of the local backgrounds of the
+            overlapping sources. Nonfinite local background values
+            (NaN or inf) are not included and are left out of that
+            mean.
 
         Returns
         -------
@@ -1699,6 +1800,12 @@ def _make_model_image_docstring(func):
         ValueError
             If no results are available because the instance has not
             been run or no sources were found.
+
+        See Also
+        --------
+        photutils.simulation.make_image :
+            Make an image from a PSF model and a table of source
+            positions and fluxes, without photometry results.
         """
     return func
 
@@ -1714,7 +1821,10 @@ def _make_residual_image_docstring(func):
 `~astropy.nddata.NDData`
             The 2D array on which photometry was performed. This should
             be the same array input when calling the PSF-photometry
-            class.
+            class. If ``data`` is a `~numpy.ma.MaskedArray` or an
+            `~astropy.utils.masked.Masked` array, the residual image
+            is made from its data values, including the masked ones,
+            and is returned as a plain array.
 
         psf_shape : int, 2-tuple of int, or `None`, optional
             The shape of the region around the center of the fit model
@@ -1728,10 +1838,10 @@ def _make_residual_image_docstring(func):
             Whether to include the local background in the subtracted
             model. Note that the local background level is subtracted
             around each source over the region defined by ``psf_shape``.
-            Thus, regions where the ``psf_shape`` of sources overlap
-            will have the local background subtracted multiple times.
-            Nonfinite local background values (NaN or inf) are not
-            subtracted from the residual image.
+            Regions where the ``psf_shape`` of sources overlap will
+            have the mean of the local backgrounds of the overlapping
+            sources subtracted. Nonfinite local background values (NaN
+            or inf) are not subtracted and are left out of that mean.
 
         Returns
         -------
@@ -1787,19 +1897,12 @@ optional
         local_bkgs = self.local_bkg
         progress_bar = self.progress_bar
 
-        if include_local_bkg:
-            # Add local_bkg, but set nonfinite values to 0 to avoid
-            # corrupting the model image
-            model_params = model_params.copy()
-            if local_bkgs is None:
-                local_bkgs_clean = np.zeros(len(model_params))
-            else:
-                local_bkgs_clean = local_bkgs.copy()
-                # Replace nonfinite values with 0
-                nonfinite_mask = ~np.isfinite(local_bkgs_clean)
-                if np.any(nonfinite_mask):
-                    local_bkgs_clean[nonfinite_mask] = 0
-            model_params['local_bkg'] = local_bkgs_clean
+        local_bkg = None
+        if include_local_bkg and local_bkgs is not None:
+            # A nonfinite local background is not included and is left
+            # out of the mean where the psf_shape regions of sources
+            # overlap. A column with units is converted to a Quantity.
+            local_bkg = QTable({'local_bkg': local_bkgs})['local_bkg']
 
         try:
             x_name = psf_model.x_name
@@ -1808,10 +1911,10 @@ optional
             x_name = 'x_0'
             y_name = 'y_0'
 
-        return _make_model_image(shape, psf_model, model_params,
-                                 model_shape=psf_shape,
-                                 x_name=x_name, y_name=y_name,
-                                 progress_bar=progress_bar)
+        return _make_image(shape, psf_model, model_params,
+                           model_shape=psf_shape,
+                           x_name=x_name, y_name=y_name,
+                           progress_bar=progress_bar, local_bkg=local_bkg)
 
     @_make_residual_image_docstring
     def make_residual_image(self, data, *, psf_shape=None,
@@ -1825,9 +1928,87 @@ optional
                 data_arr, psf_shape=psf_shape,
                 include_local_bkg=include_local_bkg)
         else:
+            # A masked array cannot be written to the plain residual
+            # array, so its data values are used
+            data, _ = split_masked_array(data, None)
             residual = self.make_model_image(
                 data.shape, psf_shape=psf_shape,
                 include_local_bkg=include_local_bkg)
             np.subtract(data, residual, out=residual)
 
         return residual
+
+
+class _ModelImageMixin:
+    """
+    Mixin class that adds the model and residual image methods to the
+    PSF photometry classes.
+
+    The class using this mixin must have a ``results`` attribute and
+    a ``results_to_model_params`` method. Its ``_psf_photometry``
+    attribute is the `PSFPhotometry` instance whose ``psf_model`` and
+    ``progress_bar`` are used to render the images.
+    """
+
+    @property
+    def _psf_photometry(self):
+        """
+        The `PSFPhotometry` instance used to render the images.
+        """
+        return self
+
+    def _get_model_image_params(self):
+        # Convert fitted parameters to model parameter names without
+        # filtering, so the row indices align with self.results
+        model_params = self.results_to_model_params(remove_invalid=False)
+
+        # Filter out invalid sources (those with NaN fitted values)
+        keep = np.all([np.isfinite(model_params[col])
+                       for col in model_params.colnames], axis=0)
+        model_params = model_params[keep]
+
+        # Extract local_bkg for the same valid sources
+        local_bkg = self.results['local_bkg'][keep]
+
+        return model_params, local_bkg
+
+    def _make_image_maker(self):
+        """
+        Make the object that renders the model and residual images.
+
+        Returns
+        -------
+        maker : `_ModelImageMaker`
+            The image maker for the valid fit results.
+
+        Raises
+        ------
+        ValueError
+            If the photometry has not been run.
+        """
+        if self.results is None:
+            msg = (f'No results available. Please run the '
+                   f'{type(self).__name__} instance first.')
+            raise ValueError(msg)
+
+        model_params, local_bkg = self._get_model_image_params()
+        psfphot = self._psf_photometry
+        return _ModelImageMaker(psfphot.psf_model, model_params,
+                                local_bkg=local_bkg,
+                                progress_bar=psfphot.progress_bar)
+
+    @deprecated_renamed_argument('include_localbkg', 'include_local_bkg',
+                                 '3.0', until='4.0')
+    @_make_model_image_docstring
+    def make_model_image(self, shape, *, psf_shape=None,
+                         include_local_bkg=False):
+        return self._make_image_maker().make_model_image(
+            shape, psf_shape=psf_shape, include_local_bkg=include_local_bkg)
+
+    @deprecated_renamed_argument('include_localbkg', 'include_local_bkg',
+                                 '3.0', until='4.0')
+    @_make_residual_image_docstring
+    def make_residual_image(self, data, *, psf_shape=None,
+                            include_local_bkg=False):
+        return self._make_image_maker().make_residual_image(
+            data, psf_shape=psf_shape, include_local_bkg=include_local_bkg)

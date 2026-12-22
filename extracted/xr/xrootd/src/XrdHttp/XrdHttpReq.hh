@@ -135,6 +135,12 @@ private:
   // after a response body has started
   bool m_status_trailer{false};
 
+  // The request line has HTTP/1.0, which allows no chunked response
+  bool m_http_1_0{false};
+
+  // The status line of a listing is out, thus an error can only cut its body
+  bool m_listing_started{false};
+
   int parseHost(char *);
 
   void parseScitag(const std::string & val);
@@ -203,12 +209,23 @@ private:
   // into a footer.
   int sendFooterError(const std::string &);
 
+  // Send stringresp as the next part of a listing, after the status line on
+  // the first part. Returns like PostProcessHTTPReq.
+  int sendListingPart(int code, const char *desc, const char *header, bool final_);
+
+  // Send the error of a listing, or cut its body after the status line.
+  // Returns -1.
+  int sendListingError();
+
   // Set the age header from the file modification time
   void addAgeHeader(std::string & headers);
 
   // Set the ETag header containing union of stat.st_ino and stat.st_dev
   // See XrdXrootdProtocol::StatGen() for the full definition of etag value.
   void addETagHeader(std::string & headers);
+
+  // Set the Accept-Ranges header, for a file: a GET of it takes byte ranges
+  void addAcceptRangesHeader(std::string & headers);
 
   /**
    * Convenient function to prepare the checksum query to the bridge
@@ -313,7 +330,7 @@ public:
   bool keepalive;
   /// A Connection header line of the request has the close option
   bool connectionClose{false};
-  ssize_t length;  // Total size from client for PUT; total length of response TO client for GET.
+  long long length;  // Total size from client for PUT; total length of response TO client for GET.
   bool length_seen{false};  // Set once a Content-Length header has been accepted (RFC 7230 §3.3.3 rule 4).
   int depth;
   bool sendcontinue;

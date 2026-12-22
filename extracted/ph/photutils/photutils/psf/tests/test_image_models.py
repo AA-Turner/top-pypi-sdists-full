@@ -15,8 +15,8 @@ from astropy.table import QTable
 from numpy.testing import assert_allclose, assert_equal
 from scipy.interpolate import RectBivariateSpline
 
-from photutils.datasets import make_model_image
 from photutils.psf import CircularGaussianPSF, ImagePSF
+from photutils.simulation import make_image
 from photutils.utils.exceptions import PhotutilsDeprecationWarning
 
 
@@ -243,6 +243,7 @@ class TestImagePSF:
         with pytest.raises(TypeError, match=match):
             ImagePSF(42)
 
+        match = 'data must be a 2D array'
         with pytest.raises(ValueError, match=match):
             ImagePSF(np.ones(10))
 
@@ -269,7 +270,7 @@ class TestImagePSF:
             else:
                 assert_equal(model.oversampling, oversampling)
 
-        match = 'oversampling must be > 0'
+        match = 'oversampling must be >= 1'
         for oversampling in [-1, [-2, 4]]:
             with pytest.raises(ValueError, match=match):
                 ImagePSF(data, oversampling=oversampling)
@@ -284,13 +285,12 @@ class TestImagePSF:
             with pytest.raises(ValueError, match=match):
                 ImagePSF(data, oversampling=oversampling)
 
-        match = 'oversampling must have integer values'
-        with pytest.raises(ValueError, match=match):
+        match = 'oversampling must be an integer or a pair of integers'
+        with pytest.raises(TypeError, match=match):
             ImagePSF(data, oversampling=2.1)
 
-        match = 'oversampling must be a finite value'
         for oversampling in [np.nan, (1, np.inf)]:
-            with pytest.raises(ValueError, match=match):
+            with pytest.raises(TypeError, match=match):
                 ImagePSF(data, oversampling=oversampling)
 
     def test_shape(self, image_psf):
@@ -420,12 +420,12 @@ class TestImagePSF:
         model = ImagePSF(self._gaussian_image())
         params = QTable({'x_0': [20.0, 30.5], 'y_0': [20.0, 15.25],
                          'flux': [5.0, 3.0] * u.Jy})
-        image = make_model_image((40, 45), model, params,
-                                 model_shape=(9, 9))
+        image = make_image((40, 45), model, params,
+                           model_shape=(9, 9))
         plain = QTable({'x_0': params['x_0'], 'y_0': params['y_0'],
                         'flux': params['flux'].value})
-        expected = make_model_image((40, 45), model, plain,
-                                    model_shape=(9, 9))
+        expected = make_image((40, 45), model, plain,
+                              model_shape=(9, 9))
         assert image.unit == u.Jy
         assert_equal(image.value, expected)
 
@@ -461,7 +461,7 @@ class TestImagePSF:
             def __init__(self, spline):
                 self.spline = spline
 
-            def __call__(self, xi, yi, grid=False):
+            def __call__(self, xi, yi, *, grid=False):
                 return self.spline(xi, yi, grid=grid)
 
             def partial_derivative(self, dx, dy):
@@ -501,6 +501,15 @@ class TestImagePSF:
         assert '_spline' not in model.__dict__
         model.copy()
         assert '_spline' in model.__dict__
+
+        # The derivative interpolators are not built when fit_deriv is
+        # disabled
+        with pytest.warns(PhotutilsDeprecationWarning, match=match):
+            custom = CustomImagePSF(data, origin=(12.0, 12.0))
+        custom.fit_deriv = None
+        custom._precompute_interpolators()
+        assert 'interpolator' in custom.__dict__
+        assert '_deriv_interpolators' not in custom.__dict__
 
     @pytest.mark.parametrize('evaluate_first', [False, True])
     @pytest.mark.parametrize('degree', [2, 3])
@@ -614,6 +623,7 @@ class TestImagePSF:
         match = 'Input data must be a 2D numpy array'
         with pytest.raises(TypeError, match=match):
             model.data = 42
+        match = 'data must be a 2D array'
         with pytest.raises(ValueError, match=match):
             model.data = np.ones(10)
 
@@ -639,21 +649,29 @@ class TestImagePSF:
         model.oversampling = 4
         assert_equal(model.oversampling, (4, 4))
 
-        match = 'oversampling must be > 0'
+        match = 'oversampling must be >= 1'
         with pytest.raises(ValueError, match=match):
             model.oversampling = -3
         assert_equal(model.oversampling, (4, 4))
 
     def test_origin_inputs(self):
-        match = 'origin must be 1D and have 2-elements'
+        match = 'origin must contain exactly two values'
         with pytest.raises(ValueError, match=match):
             ImagePSF(np.ones((10, 10)), origin=(1, 2, 3))
         with pytest.raises(ValueError, match=match):
             ImagePSF(np.ones((10, 10)), origin=np.ones((2, 2)))
 
-        match = 'All elements of origin must be finite'
+        match = 'origin must contain only finite values'
         with pytest.raises(ValueError, match=match):
             ImagePSF(np.ones((10, 10)), origin=(np.nan, 1))
+
+        match = 'origin must contain real numbers'
+        with pytest.raises(TypeError, match=match):
+            ImagePSF(np.ones((10, 10)), origin=(1, 2) * u.pix)
+
+        model = ImagePSF(np.ones((10, 10)), origin=(4, 5))
+        assert model.origin.dtype == float
+        assert_equal(model.origin, (4.0, 5.0))
 
     @pytest.mark.parametrize('deepcopy', [False, True])
     def test_copy(self, deepcopy):
@@ -683,6 +701,7 @@ class TestImagePSF:
         assert model_copy2.x_0.fixed
         assert model_copy2.fixed == model_copy.fixed
 
+    @pytest.mark.iterations(1)
     @pytest.mark.parametrize('unpickled', [False, True])
     def test_copies_share_spline(self, spline_builds, unpickled):
         """

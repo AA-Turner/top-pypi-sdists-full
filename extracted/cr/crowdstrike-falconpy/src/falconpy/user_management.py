@@ -556,8 +556,12 @@ class UserManagement(ServiceClass):
             body=body
             )
 
-    @force_default(defaults=["body"], default_types=["dict"])
-    def create_user_mssp(self: object, body: dict = None, **kwargs) -> Union[Dict[str, Union[int, dict]], Result]:
+    @force_default(defaults=["body", "parameters"], default_types=["dict", "dict"])
+    def create_user_mssp(self: object,
+                         body: dict = None,
+                         parameters: dict = None,
+                         **kwargs
+                         ) -> Union[Dict[str, Union[int, dict]], Result]:
         """Create a new user. Supports Flight Control.
 
         After creating a user, assign one or more roles with `user_roles_action`.
@@ -595,6 +599,10 @@ class UserManagement(ServiceClass):
             single sign-on is not enabled, we send a user activation request to their
             email address when you create the user with no password. The user should use
             the activation email to set their own password.
+        validate_only : bool
+            Only validate the request, without creating the user.
+        parameters : dict
+            Full parameters payload. Not required if using other keywords.
 
         Arguments
         ---------
@@ -619,7 +627,9 @@ class UserManagement(ServiceClass):
             calling_object=self,
             endpoints=Endpoints,
             operation_id="createUserV1",
-            body=body
+            keywords=kwargs,
+            body=body,
+            params=parameters
             )
 
     @force_default(defaults=["parameters"], default_types=["dict"])
@@ -731,15 +741,14 @@ class UserManagement(ServiceClass):
         Keyword arguments
         -----------------
         action : str
-            Actionable purpose of the query. Default: grant
+            Determines the intended operation. Available values: grant, revoke. Defaults to grant.
         cid : str
-            Customer ID to get available roles for. An empty `cid` keyword will return
-            role IDs for the current CID.
+            Customer ID to get available roles for. Defaults to the caller's CID.
         parameters : str
             Full parameters payload in JSON format, not required.
         user_uuid : str
-            User UUID to get available roles for. An empty `user_uuid` keyword will return
-            all role IDs available for the customer.
+            User UUID to scope available roles for. When provided, results are filtered by the user's authorization for the
+            given action. When omitted, results are scoped to the CID only.
 
         Arguments
         ---------

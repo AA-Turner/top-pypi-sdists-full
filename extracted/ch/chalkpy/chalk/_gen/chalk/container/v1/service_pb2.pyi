@@ -1313,17 +1313,26 @@ class CreateContainerDebugTTYResponse(_message.Message):
     def __init__(self, data: _Optional[bytes] = ..., error: _Optional[str] = ..., closed: bool = ...) -> None: ...
 
 class WorkloadPrincipalIdentity(_message.Message):
-    __slots__ = ("permissions", "feature_permissions", "customer_claims", "creator_subject", "creator_actor_subject")
+    __slots__ = (
+        "permissions",
+        "feature_permissions",
+        "customer_claims",
+        "creator_subject",
+        "creator_actor_subject",
+        "session_template",
+    )
     PERMISSIONS_FIELD_NUMBER: _ClassVar[int]
     FEATURE_PERMISSIONS_FIELD_NUMBER: _ClassVar[int]
     CUSTOMER_CLAIMS_FIELD_NUMBER: _ClassVar[int]
     CREATOR_SUBJECT_FIELD_NUMBER: _ClassVar[int]
     CREATOR_ACTOR_SUBJECT_FIELD_NUMBER: _ClassVar[int]
+    SESSION_TEMPLATE_FIELD_NUMBER: _ClassVar[int]
     permissions: _containers.RepeatedScalarFieldContainer[_permissions_pb2.Permission]
     feature_permissions: _featurepermission_pb2.FeaturePermissions
     customer_claims: _containers.RepeatedCompositeFieldContainer[_agent_pb2.CustomClaim]
     creator_subject: str
     creator_actor_subject: str
+    session_template: str
     def __init__(
         self,
         permissions: _Optional[_Iterable[_Union[_permissions_pb2.Permission, str]]] = ...,
@@ -1331,6 +1340,7 @@ class WorkloadPrincipalIdentity(_message.Message):
         customer_claims: _Optional[_Iterable[_Union[_agent_pb2.CustomClaim, _Mapping]]] = ...,
         creator_subject: _Optional[str] = ...,
         creator_actor_subject: _Optional[str] = ...,
+        session_template: _Optional[str] = ...,
     ) -> None: ...
 
 class SandboxGroupLimits(_message.Message):

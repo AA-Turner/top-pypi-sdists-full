@@ -1,14 +1,14 @@
 Metadata-Version: 2.4
 Name: rdflib-turbo
-Version: 0.2.13
+Version: 0.2.20
 Requires-Dist: rdflib>=7.3,<8
 Requires-Dist: packaging>=26.3 ; extra == 'test'
 Requires-Dist: owlrl==7.6.2 ; extra == 'test'
-Requires-Dist: pyshacl-turbo>=0.10.27,<0.11 ; extra == 'test'
+Requires-Dist: pyshacl-turbo>=0.10.34,<0.11 ; extra == 'test'
 Requires-Dist: pytest>=8,<10 ; extra == 'test'
 Requires-Dist: pytest-cov>=7.1,<8 ; extra == 'test'
 Requires-Dist: ruff>=0.12 ; extra == 'test'
-Requires-Dist: owlrl-turbo>=0.2.1,<0.3 ; extra == 'test'
+Requires-Dist: owlrl-turbo>=0.2.5,<0.3 ; extra == 'test'
 Provides-Extra: test
 License-File: LICENSE-MIT
 License-File: LICENSE-APACHE
@@ -102,8 +102,10 @@ and [the measured run](https://github.com/legra-ai/pyshacl-turbo/actions/runs/49
 [owlrl-turbo](https://github.com/legra-ai/owlrl-turbo#performance) infers
 RDFS/OWL-RL closures on this native dataset 8–34× faster than OWL-RL, and
 [pyshacl-turbo](https://github.com/legra-ai/pyshacl-turbo#performance) validates
-it 1.4–1.6× faster than pySHACL. The two sections below measure all three
-packages used together.
+it 5.2–90× faster than pySHACL on
+[five realistic Core shape sets](https://github.com/legra-ai/pyshacl-turbo/blob/main/benchmarks/realistic-validation.md), and 238–378× faster on
+SPARQL constraints (CPU time, rdflib-turbo 0.2.13 with pyshacl-turbo 0.10.31).
+The two sections below measure all three packages used together.
 
 ### Load, infer and validate
 
@@ -515,6 +517,7 @@ Intentional differences from RDFLib:
 
 | Behaviour | RDFLib 7.6 | rdflib-turbo |
 | --- | --- | --- |
+| Lexical forms of parsed typed literals | Normalized by default: `"2020-04-22T17:56:44Z"^^xsd:dateTime` becomes `"2020-04-22T17:56:44+00:00"` | Kept as written in the document, including when read back, queried and serialized. Two spellings of one value are two RDF terms, so compare values (`literal.value`, SPARQL `=`) rather than terms when matching against graphs parsed by plain RDFLib |
 | `Graph.isomorphic(other)` | Heuristic: compares sizes and ground triples only, so it can return `True` for graphs that differ in blank-node structure | Exact, the same answer as `rdflib.compare.isomorphic` |
 | Canonical blank-node labels (`to_canonical_graph`, `graph_diff`) | `cb<hash>` from RGDA1 | RDFC-1.0 `c14n0`, `c14n1`, ...; equally deterministic, not equal to RDFLib's labels; `stats` holds only `triple_count` |
 | Pathological ("poison") inputs | Runs without a limit | Raises `CanonicalizationBudgetExceeded` (a `RuntimeError`) once `work_budget` (default 1,000,000 units) is spent; pass a larger budget to continue |
@@ -557,8 +560,18 @@ with Store() as store:
         assert tx.query("ASK { GRAPH <urn:inferred> { <urn:alice> a <urn:Parent> } }").askAnswer
 ```
 
-Inference reads the union of graph contexts and writes only new facts to the
-requested destination (the default graph when omitted). It sees pending updates;
+Inference reads the union of graph contexts and writes to the requested
+destination (the default graph when omitted). `output` selects what it writes:
+
+| `output` | The destination receives |
+| --- | --- |
+| `InferenceOutput.ORDINARY` | New RDF facts only: no literal subjects, and nothing the call already read |
+| `InferenceOutput.GENERALIZED` (default) | What Python owlrl writes: also generalized statements with a literal subject, such as `"lit" owl:sameAs "lit"`, which are not valid RDF, and, for `rdfs` and optional axioms, asserted statements repeated in a separate destination |
+
+Both derive the same ordinary conclusions. Use `ORDINARY` when the result is
+stored, serialized or exchanged as RDF. See
+[ADR 0089](https://github.com/legra-ai/rdflib-turbo/blob/main/docs/adr/0089-select-inference-output.md).
+Inference sees pending updates;
 errors abort the entire transaction. Standalone store.infer(...) is atomic.
 See the [direct inference contract](docs/adr/0008-direct-transaction-inference.md).
 Dataset, Store and Transaction also accept `axiomatic_triples=True` and
@@ -628,8 +641,11 @@ shapes and native data inputs. Default compilation retains pySHACL behavior;
 
 This shared companion path accepts Dataset, Graph, Store and Transaction owners.
 Graph views retain their selected physical scope; Dataset validation reads its
-union. StoreDataset is the same class as Dataset. Converting native facades through
-Dataset.from_rdflib is explicitly rejected to prevent copying input.
+union. StoreDataset is the same class as Dataset. `Dataset.from_rdflib(graph)`
+copies RDFLib and native inputs alike, so it also accepts what `rdflib.Graph()`
+builds under the import alias. The result is independent of its input; a Graph
+of either kind fills the default graph. Use the native object itself, not a copy,
+when no second owner is needed.
 
 The canonical-facade integration requires coordinated provider and companion
 artifacts with matching runtime and engine identities; installed-wheel acceptance
@@ -717,7 +733,7 @@ native operation. Other literal datatypes and nested RDF triple terms are opaque
 `owl:real` and `owl:rational` are excluded from this OWL-RL numeric selection.
 
 Equality/difference and membership consequences remain generalized triples with
-literal subjects. An asserted incompatible numeric type emits the existing
+literal subjects, so `InferenceOutput.ORDINARY` writes none of them. An asserted incompatible numeric type emits the existing
 atomic diagnostic RDF and `last_inference.error_messages`, with the
 `numeric/dt-not-type` identifier. Missing membership is never negative evidence.
 Graph scope, Dataset union, named destinations and transaction rollback use the

@@ -154,7 +154,8 @@ class ComputeServer:
             panel_lsws_price (ComputePanelLswsPrice | None | Unset): CP-LSWS r3: what LiteSpeed Enterprise costs on THIS
                 machine, by its vCPU tier, in the machine's billed currency. Sent wherever buy charges the tier: an offered
                 built panel AND a panel order whose panel is pending or failed (BUILD-CLOUD r411). Null when buying LiteSpeed
-                here is not tier-priced or when no tier row can price it (buying it is then refused).
+                here is not tier-priced or when no tier row can price it (buying it is then refused). Always null on a
+                terminated machine (BUILD-CLOUD r440).
             panel_sites_unseparated (bool | Unset): The Zinn® panel runs on this machine or is being put there (ours, or the
                 customer's own connected server), so the sites on it are NOT separated from each other: no per-site share of
                 processor, memory or disk and no per-site cage. The panel does not run on CloudLinux, so the CloudLinux add-on

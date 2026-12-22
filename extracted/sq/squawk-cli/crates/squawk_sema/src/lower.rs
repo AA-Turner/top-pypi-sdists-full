@@ -1,4 +1,4 @@
-use std::{borrow::Cow, cmp::Ordering, collections::hash_map::Entry, range::Range};
+use std::{borrow::Cow, collections::hash_map::Entry};
 
 use la_arena::Idx;
 use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
@@ -18,6 +18,7 @@ use crate::builtin_am::BuiltinAm;
 use crate::builtin_fn::BuiltinFn;
 use crate::builtin_ty::BuiltinTy;
 use crate::column_exprs::{ColumnExpr, ColumnExprId, ColumnExprKind, ColumnExprs, ColumnKey};
+use crate::cte_scopes::{CteScopes, PendingCte};
 use crate::dependency_graph::{DependencyGraph, Object, rename_schema_objects, set_object_schema};
 use crate::edit_distance::{find_best_match_for_name, find_best_match_for_name_with_substrings};
 use crate::expr_context::{ConditionKind, ExprContext};
@@ -33,12 +34,21 @@ use crate::partition_bound::{
     BoundKeyType, ListValue, PartitionBound, PartitionKey, RangeValue, partition_bounds_overlap,
     range_value, range_values,
 };
-use crate::pg_float::{FloatInputError, FloatType};
-use crate::pg_int::{IntInputError, IntType};
-use crate::pg_json::{JsonInputError, JsonType};
-use crate::pg_numeric::{NumericInputError, NumericTypmod};
 use crate::qualified_index::{Qualified, QualifiedIndex};
+use crate::query_scopes::{QueryContexts, QueryDepth, QueryScope, QueryScopes, ScopeMerge};
 use crate::undo::{Identity, OpenSavepoint, OpenTransaction, SetScope, Setting, Snapshot, Undo};
+use squawk_literal::array::{self, ArrayEvent};
+use squawk_literal::bit::{self, BitInputError};
+use squawk_literal::bool;
+use squawk_literal::bytea::{self, ByteaInputError};
+use squawk_literal::float::{self, FloatInputError, FloatType};
+use squawk_literal::input_error::InputError;
+use squawk_literal::int::{self, IntInputError, IntType};
+use squawk_literal::json::{self, JsonInputError, JsonType};
+use squawk_literal::numeric::{self, NumericInputError, NumericTypmod};
+use squawk_literal::range::{self, Range, RangeBound, RangeEvent};
+use squawk_literal::uuid;
+use squawk_literal::value::Value;
 use squawk_syntax::comments::preceding_comment;
 
 use crate::{
@@ -51,40 +61,96 @@ use crate::{
         EventTrigger, EventTriggerId, Extension, ExtensionId, ForeignDataWrapper,
         ForeignDataWrapperId, Function, FunctionId, FunctionKind, GraphElement, GraphElementId,
         GraphElementKind, GraphLabel, GraphLabelId, GraphProperty, GraphPropertyId, IdentityKind,
-        Index, IndexId, IntervalTypmod, Item, ItemRange, JsonPath, JsonPathId, Language,
+        Index, IndexId, IndexKey, IntervalTypmod, Item, ItemRange, JsonPath, JsonPathId, Language,
         LanguageId, MemberKind, MemberOwner, Merge, Operand, Operands, Operator, OperatorClass,
         OperatorClassId, OperatorFamily, OperatorFamilyId, OperatorFamilyMember,
         OperatorFamilyMemberId, OperatorId, Param, ParamId, ParamMode, Policy, PolicyId,
         PreparedStatement, PreparedStatementId, PreparedTransaction, PreparedTransactionId,
         Publication, PublicationId, Query, QueryId, QueryKind, RefId, Reference, ReferenceKind,
         Resolution, ReturnKind, Role, RoleId, RoutineKind, Rule, RuleBehavior, RuleEnabled,
-        RuleEvent, RuleId, RuleMode, Savepoint, Schema, SchemaId, Scope, ScopeId, SearchPathChange,
-        SequenceOwner, Server, ServerId, Source, SourceId, SourceKind, Star, Statistics,
-        StatisticsId, Subscript, Subscription, SubscriptionId, Substitution, SystemColumn, Table,
-        TableId, TableKind, Tablespace, TablespaceId, TextSearch, TextSearchId, TextSearchKind,
-        Transaction, TransactionId, Transform, TransformId, TransformKey, Trigger, TriggerId, Ty,
-        Type, TypeCategory, TypeId, TypeKind, Typmod, Window, WindowClauses, WindowId,
+        RuleEvent, RuleId, RuleMode, Savepoint, Schema, SchemaId, Scope, SearchPathChange,
+        SequenceOwner, Server, ServerId, Source, SourceId, SourceKind, SourcePosition, SourceRange,
+        Star, Statistics, StatisticsId, Subscript, Subscription, SubscriptionId, Substitution,
+        SystemColumn, Table, TableId, TableKind, Tablespace, TablespaceId, TextSearch,
+        TextSearchId, TextSearchKind, Transaction, TransactionId, Transform, TransformId,
+        TransformKey, Trigger, TriggerId, Ty, Type, TypeCategory, TypeId, TypeKind, Typmod, Window,
+        WindowClauses, WindowId,
     },
     sema_error::{
-        ArgKeyword, ArgLabel, AssignmentCast, CandidateReason, ColumnDefListReason,
-        ColumnDependent, ColumnDependentKind, ColumnListKind, ColumnTypeName, Comparison,
-        CompoundOp, ConflictAction, ConflictRuleEvent, ConflictTargetKey, DefaultChange,
-        DirectArgs, DocumentTest, DomainConstraint, DropRelation, ErrorArg, ErrorArgs,
-        ErrorCandidate, ErrorCandidates, ErrorParam, ErrorReturnType, ForeignKeyPair,
-        GeneratedKind, LockStrength, LockedSource, LookupKind, NumericOverflow, ObjectKind,
-        OperandName, OperatorReplacement, OrdinalityColumnDefListFix, OutsideSearchPath,
-        Quantifier, SemaError, SetReturningConstruct, Similar, SimilarColumn, SimilarType,
-        TriggerFunctionKind, TruncateCascade, UniqueKind, ViewColumnRename, WindowClause,
+        AmbiguousCandidates, ArgKeyword, ArgLabel, AssignmentCast, CandidateReason, CascadeEdit,
+        ColumnDefListReason, ColumnDependent, ColumnDependentKind, ColumnListKind, ColumnTypeName,
+        Comparison, CompoundOp, ConflictAction, ConflictRuleEvent, ConflictTargetKey,
+        DefaultChange, DirectArgs, DocumentTest, DomainConstraint, DropRelation, ErrorArg,
+        ErrorArgs, ErrorCandidate, ErrorCandidates, ErrorParam, ErrorReturnType, ForeignKeyPair,
+        GeneratedKind, IndexOwner, LenError, LenUnit, LockStrength, LockedSource, LockingConflict,
+        LookupKind, MismatchSource, MissingOpField, MissingOpType, NumericOverflow, ObjectKind,
+        OpClause, OpNeed, OpReplacement, OperandName, OrdinalityColumnDefListFix,
+        OutsideSearchPath, Quantifier, RowParens, SemaError, SetReturningConstruct, Similar,
+        SimilarColumn, SimilarType, TriggerFunctionKind, TruncateCascade, UniqueKind,
+        ViewColumnRename, ViewNotUpdatable, WindowClause,
     },
     semantic_index::{ColumnsVersion, IndexData, NameVersion, ObjectName, ObjectNameVersion},
 };
 use crate::{
-    overload::{
-        ArgCount, ArgMismatch, ArgType, BuiltinTypes, CallArg, CallMismatch, Coercion, CommonType,
-        CommonTypeResult, MissingParam, Overloads,
+    pg_names,
+    type_system::{
+        ArgCount, ArgMismatch, ArgType, BuiltinTypes, CallArg, CallMismatch, Coercion,
+        CommonMismatch, CommonType, CommonTypeResult, MissingParam, PolymorphicConstraint,
+        TypeMismatch, TypeSystem,
     },
-    pg_bool, pg_float, pg_int, pg_json, pg_names, pg_numeric, pg_uuid,
 };
+
+#[derive(Clone, Copy)]
+enum OpSupport {
+    Supported,
+    Missing(MissingSupport),
+    Unknown,
+}
+
+#[derive(Clone, Copy)]
+struct MissingSupport {
+    ty: Ty,
+    field: Option<MissingSupportField>,
+}
+
+#[derive(Clone, Copy)]
+struct MissingSupportField {
+    name: Name,
+    owner: Ty,
+}
+
+#[derive(Clone, Copy)]
+enum OpStrategy {
+    BtreeLess,
+    BtreeEqual,
+    HashEqual,
+}
+
+impl OpStrategy {
+    fn for_need(need: OpNeed) -> &'static [Self] {
+        match need {
+            OpNeed::Equality => &[Self::BtreeEqual, Self::HashEqual],
+            OpNeed::Ordering => &[Self::BtreeLess],
+            OpNeed::Hashing => &[Self::HashEqual],
+        }
+    }
+
+    fn access_method(self) -> BuiltinAm {
+        match self {
+            Self::BtreeLess | Self::BtreeEqual => BuiltinAm::Btree,
+            Self::HashEqual => BuiltinAm::Hash,
+        }
+    }
+
+    fn number(self) -> u16 {
+        // https://github.com/postgres/postgres/blob/master/src/include/access/stratnum.h
+        match self {
+            Self::BtreeLess => 1,
+            Self::BtreeEqual => 3,
+            Self::HashEqual => 1,
+        }
+    }
+}
 
 impl Lowerer {
     pub(crate) fn new(mut index: IndexData) -> Lowerer {
@@ -99,12 +165,10 @@ impl Lowerer {
         Lowerer {
             index,
             file_id: FileId::Builtins.into(),
-            ctes: vec![],
-            pending_ctes: vec![],
+            ctes: CteScopes::default(),
             pending_operator_refs: vec![],
             future_ctes: vec![],
-            scopes: vec![],
-            windows: vec![],
+            scopes: QueryScopes::default(),
             json_paths: vec![],
             from_subqueries: vec![],
             expr_context: ExprContext::Unrestricted,
@@ -136,8 +200,10 @@ impl Lowerer {
             on_commit_drop: smallvec![],
             identity: Setting::new(Identity::default()),
             search_cycle: None,
-            cte_levels: FxHashMap::default(),
             search_cycle_columns: FxHashMap::default(),
+            recursive_ctes: SmallVec::new(),
+            cte_refs: FxHashMap::default(),
+            cte_hash_errors: vec![],
             unexpanded_columns: FxHashMap::default(),
             preparing: false,
             prepared_states: FxHashMap::default(),
@@ -149,7 +215,7 @@ impl Lowerer {
             reserved_constraint_names: SmallVec::new(),
             index_constraint_merges: IndexConstraintMerges::default(),
             merge_action_fn: MergeActionFn::Disallowed,
-            query_contexts: vec![],
+            query_contexts: QueryContexts::default(),
             record_columns: FxHashMap::default(),
             view_bases: FxHashMap::default(),
             insert_values: vec![],
@@ -172,6 +238,7 @@ impl Lowerer {
         self.channels.clear();
         for stmt in file.value.stmts() {
             self.lower_stmt(&stmt);
+            self.report_cte_hash_errors();
             self.check_foreign_keys();
             self.stmt.clear();
         }
@@ -244,14 +311,44 @@ enum LiteralTarget {
     Numeric(Option<NumericTypmod>),
     Uuid,
     Json(JsonType),
+    Bit,
+    Bytea,
+    Range {
+        subtype: Option<Ty>,
+    },
+    Multirange {
+        subtype: Option<Ty>,
+    },
+    Array {
+        element: Ty,
+        typmod: Typmod,
+        delimiter: char,
+    },
 }
 
-struct QueryScope {
-    query: QueryId,
-    scope: ScopeId,
-    merges: Vec<ScopeMerge>,
-    windows: Range<usize>,
-    alias_boundary: usize,
+struct LiteralError {
+    range: Option<TextRange>,
+    error: SemaError,
+}
+
+impl LiteralError {
+    fn whole(error: SemaError) -> LiteralError {
+        LiteralError { range: None, error }
+    }
+
+    fn at(range: TextRange, error: SemaError) -> LiteralError {
+        LiteralError {
+            range: Some(range),
+            error,
+        }
+    }
+
+    fn syntax(error: InputError) -> LiteralError {
+        LiteralError {
+            range: error.range,
+            error: SemaError::InvalidLiteralSyntax { error: error.kind },
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -272,16 +369,23 @@ struct DropRoutine {
     function_range: Option<TextRange>,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum CalleeKind {
-    Plain,
-    OrderedSet,
+struct CalleeName {
+    schema: Option<Name>,
+    name: Name,
+    node: SyntaxNode,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum WindowSpecKind {
+#[derive(Clone, Copy)]
+enum CallProjection {
+    Disallowed,
+    RowSource(SourceId),
+    Expr,
+}
+
+#[derive(Clone, Copy)]
+enum WindowSpecKind<'a> {
     WindowClause,
-    OverClause,
+    OverClause(&'a ast::OverWindowSpec),
 }
 
 #[derive(Clone, Copy)]
@@ -307,12 +411,6 @@ enum MergeSide {
     Left,
     Right,
     Both,
-}
-
-struct ScopeMerge {
-    name: Name,
-    column: ColumnId,
-    sources: Range<usize>,
 }
 
 #[derive(Default)]
@@ -354,12 +452,6 @@ struct IndexConstraintSpec {
     key: IndexConstraintKey,
 }
 
-#[derive(Clone, Copy)]
-struct CteLevel {
-    scopes: usize,
-    query_contexts: usize,
-}
-
 struct JoinColumns<'a> {
     join_merges: &'a [ScopeMerge],
     query: &'a Query,
@@ -371,15 +463,15 @@ struct JoinColumns<'a> {
 impl JoinColumns<'_> {
     fn expand_from(
         &mut self,
-        start: usize,
+        start: SourcePosition,
         mut f: impl FnMut(&mut LayeredArena<Column>, ColumnId),
     ) {
-        self.expand((start..self.query.sources.len()).into(), &mut f);
+        self.expand(self.query.positions_from(start), &mut f);
     }
 
     fn expand(
         &mut self,
-        range: Range<usize>,
+        range: SourceRange,
         f: &mut impl FnMut(&mut LayeredArena<Column>, ColumnId),
     ) {
         for merge in self.join_merges {
@@ -387,37 +479,37 @@ impl JoinColumns<'_> {
                 f(self.column_arena, merge.column);
             }
         }
-        let mut index = range.start;
-        while index < range.end {
+        let mut pos = range.start;
+        while pos < range.end {
             let nested_end = self
                 .join_merges
                 .iter()
                 .filter(|merge| {
-                    merge.sources.start == index
+                    merge.sources.start == pos
                         && merge.sources.end <= range.end
                         && merge.sources != range
                 })
                 .map(|merge| merge.sources.end)
                 .max();
             if let Some(end) = nested_end {
-                self.expand((index..end).into(), f);
-                index = end;
+                self.expand(SourceRange::new(pos, end), f);
+                pos = end;
                 continue;
             }
-            let id = self.query.sources[index];
+            let id = self.query.source_at(pos);
             let source = &self.source_arena[id];
             if !source.kind.is_qualified_only()
                 && !matches!(source.kind, SourceKind::Excluded(_))
-                && !self.query.is_aliased(index)
+                && !self.query.is_aliased(pos)
             {
                 let unexpanded = self.unexpanded.get(&id).copied().unwrap_or(0);
                 for column in source.columns.range.without_last(unexpanded) {
-                    if !self.is_merged(index, self.column_arena[column].name) {
+                    if !self.is_merged(pos, self.column_arena[column].name) {
                         f(self.column_arena, column);
                     }
                 }
             }
-            index += 1;
+            pos = pos.next();
         }
     }
 
@@ -425,16 +517,15 @@ impl JoinColumns<'_> {
         self.join_merges.iter().any(|outer| {
             outer.name == merge.name
                 && outer.sources != merge.sources
-                && outer.sources.start <= merge.sources.start
-                && merge.sources.end <= outer.sources.end
+                && outer.sources.contains_range(merge.sources)
         })
     }
 
-    fn is_merged(&self, source: usize, name: Option<Name>) -> bool {
+    fn is_merged(&self, source: SourcePosition, name: Option<Name>) -> bool {
         name.is_some_and(|name| {
             self.join_merges
                 .iter()
-                .any(|merge| merge.name == name && merge.sources.contains(&source))
+                .any(|merge| merge.name == name && merge.sources.contains(source))
         })
     }
 }
@@ -462,8 +553,8 @@ struct SchemaForeignKey {
 }
 
 struct FromSubquery {
-    scope: usize,
-    sources: usize,
+    depth: QueryDepth,
+    sources: SourcePosition,
     lateral_at: TextSize,
 }
 
@@ -475,12 +566,10 @@ enum ScopedColumn {
 pub(crate) struct Lowerer {
     index: IndexData,
     file_id: IrFileId,
-    ctes: Vec<CteId>,
-    pending_ctes: Vec<PendingCte>,
+    ctes: CteScopes,
     pending_operator_refs: Vec<PendingOperatorRef>,
     future_ctes: Vec<FutureCtes>,
-    scopes: Vec<QueryScope>,
-    windows: Vec<WindowId>,
+    scopes: QueryScopes,
     json_paths: Vec<JsonPathId>,
     from_subqueries: Vec<FromSubquery>,
     expr_context: ExprContext,
@@ -512,8 +601,10 @@ pub(crate) struct Lowerer {
     on_commit_drop: SmallVec<[TableId; 1]>,
     identity: Setting<Identity>,
     search_cycle: Option<SearchCycle>,
-    cte_levels: FxHashMap<CteId, CteLevel>,
     search_cycle_columns: FxHashMap<CteId, usize>,
+    recursive_ctes: SmallVec<[CteId; 2]>,
+    cte_refs: FxHashMap<CteId, u32>,
+    cte_hash_errors: Vec<CteHashError>,
     unexpanded_columns: FxHashMap<SourceId, usize>,
     preparing: bool,
     prepared_states: FxHashMap<Name, PreparedState>,
@@ -525,7 +616,7 @@ pub(crate) struct Lowerer {
     reserved_constraint_names: SmallVec<[ReservedConstraintName; 2]>,
     index_constraint_merges: IndexConstraintMerges,
     merge_action_fn: MergeActionFn,
-    query_contexts: Vec<QueryContext>,
+    query_contexts: QueryContexts,
     record_columns: FxHashMap<InIrFile<SyntaxNodePtr>, RecordColumns>,
     view_bases: FxHashMap<TableId, TableId>,
     insert_values: Vec<InsertValue>,
@@ -541,12 +632,14 @@ pub(crate) struct Lowerer {
 struct StmtScratch {
     column_origins: FxHashMap<ColumnId, ColumnId>,
     percent_type_refs: FxHashSet<RefId>,
+    output_aggregates: FxHashMap<ColumnId, AggregateCallKind>,
 }
 
 impl StmtScratch {
     fn clear(&mut self) {
         self.column_origins.clear();
         self.percent_type_refs.clear();
+        self.output_aggregates.clear();
     }
 }
 
@@ -592,6 +685,11 @@ struct Dropped {
     operators: FxHashSet<OperatorId>,
     casts: FxHashSet<CastId>,
     functions: FxHashSet<FunctionId>,
+}
+
+struct CalledFunction {
+    reference: RefId,
+    function: FunctionId,
 }
 
 #[derive(PartialEq, Eq, Hash)]
@@ -650,12 +748,6 @@ enum MergeActionFn {
     Disallowed,
 }
 
-#[derive(Clone, Copy)]
-struct QueryContext {
-    depth: usize,
-    context: ExprContext,
-}
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Certainty {
     Certain,
@@ -664,7 +756,7 @@ enum Certainty {
 
 #[derive(Clone, Copy)]
 struct AggregateOwner {
-    depth: usize,
+    depth: QueryDepth,
     certainty: Certainty,
 }
 
@@ -748,10 +840,22 @@ struct SearchCycle {
     added: Option<IdxRange<Column>>,
 }
 
+struct CteHashError {
+    cte: CteId,
+    self_refs: u32,
+    ptr: InIrFile<SyntaxNodePtr>,
+    error: SemaError,
+}
+
 #[derive(Clone, Copy)]
 struct RecursiveCte {
     id: CteId,
     column_list: bool,
+}
+
+struct CaseResult {
+    ty: ArgType,
+    expr: ast::Expr,
 }
 
 #[derive(Clone, Copy)]
@@ -773,6 +877,7 @@ struct Replacement<'a> {
     ret: Option<Ty>,
     returns: ReturnKind,
     params: IdxRange<Param>,
+    columns: Option<Columns>,
     ret_clause: Option<&'a ast::RetType>,
     segment: &'a ast::PathSegment,
 }
@@ -809,13 +914,6 @@ struct QualifiedColumn {
 struct GeneratedRefs {
     table: TableId,
     refs: IdxRange<Reference>,
-}
-
-struct PendingCte {
-    id: CteId,
-    with_table: ast::WithTable,
-    scopes: usize,
-    ctes: usize,
 }
 
 struct PendingOperatorRef {
@@ -1007,16 +1105,23 @@ enum ColumnDefs<'a> {
     Rejected,
 }
 
+#[derive(Clone, Copy)]
+enum SourceRow {
+    Scalar(Ty),
+    Composite(Ty),
+    Record,
+}
+
 struct FunctionSource {
     callee: Option<Callee>,
     function: Option<FunctionId>,
     columns: Columns,
-    scalar: Option<Ty>,
+    row: SourceRow,
 }
 
 struct FunctionColumns {
     columns: Columns,
-    scalar: Option<Ty>,
+    row: SourceRow,
 }
 
 #[derive(Clone, Copy)]
@@ -1092,11 +1197,11 @@ impl RuleRelations {
         }
     }
 
-    fn range(self) -> Range<usize> {
+    fn range(self) -> SourceRange {
         match self {
-            RuleRelations::Old => (0..1).into(),
-            RuleRelations::New => (1..2).into(),
-            RuleRelations::OldAndNew => (0..2).into(),
+            RuleRelations::Old => SourceRange::single(SourcePosition::new(0)),
+            RuleRelations::New => SourceRange::single(SourcePosition::new(1)),
+            RuleRelations::OldAndNew => SourceRange::up_to(SourcePosition::new(2)),
         }
     }
 }
@@ -1136,7 +1241,7 @@ struct IdentPart<'a> {
 #[derive(Clone, Copy)]
 struct FieldFunction {
     function: FunctionId,
-    arg: Ty,
+    arg: ArgType,
 }
 
 #[derive(Clone, Copy)]
@@ -1148,6 +1253,7 @@ enum RecordColumns {
 enum FieldBase {
     Source(Option<SourceId>),
     Scalar(Ty),
+    UnknownLiteral(Option<Ty>),
     Expr(Option<Ty>),
     OpaqueRecord(Option<Ty>),
     Columns { columns: Columns, ty: Option<Ty> },
@@ -1898,6 +2004,7 @@ impl Lowerer {
                         SemaError::DependentObjects {
                             object: ObjectKind::Type,
                             name: self.index.types[*ty].name,
+                            cascade: self.cascade_edit(path.syntax(), drop_behavior),
                         },
                     );
                     return;
@@ -2128,7 +2235,10 @@ impl Lowerer {
         recurse: bool,
     ) {
         if !recurse && self.has_live_children(table) {
-            self.push_error(from_node, SemaError::InheritedColumnRename { column: from });
+            self.push_error(
+                from_node,
+                SemaError::ColumnRenameSkipsChildren { column: from },
+            );
             return;
         }
         if self.find_table_column(table, from).is_none() {
@@ -2165,7 +2275,7 @@ impl Lowerer {
             if constraint.is_some() && !recurse && self.has_live_children(table) {
                 self.push_error(
                     segment.syntax(),
-                    SemaError::InheritedConstraintRename { name },
+                    SemaError::ConstraintRenameSkipsChildren { name },
                 );
                 return;
             }
@@ -2325,13 +2435,13 @@ impl Lowerer {
                 index: id,
                 columns: previous,
             });
-            if !self.index_key_contains(id, from) {
-                continue;
-            }
             let Some(key) = self.index.indexes[id].key else {
                 continue;
             };
-            let key = self.index.indexes.alloc_renamed_key(key, from, to);
+            if !self.index.indexes.key_contains(key, from) {
+                continue;
+            }
+            let key = self.index.indexes.alloc_renamed_index_key(key, from, to);
             let previous = self.index.indexes.set_key(id, Some(key));
             self.txn.on_rollback(Undo::IndexKey {
                 index: id,
@@ -2579,7 +2689,9 @@ impl Lowerer {
             && self.index.tables.is_local(view)
             && !self.dropped.tables.contains(&view)
             && self
-                .find_unique_index(view, &|_, index| !index.partial && index.key.is_some())
+                .find_unique_index(view, &|id, index| {
+                    !index.partial && self.index.indexes.column_key(id).is_some()
+                })
                 .is_none()
         {
             let name = self.index.tables[view].name;
@@ -3020,6 +3132,20 @@ impl Lowerer {
         {
             params.aggregate_kind = Some(AggregateKind::Hypothetical { direct });
         }
+        if params.aggregate_kind.is_some()
+            && let Some(variadic) = params
+                .params
+                .iter()
+                .find(|id| self.index.params[*id].mode == ParamMode::Variadic)
+            && let Some(ty) = self.index.params[variadic].ty
+            && Some(ty) != self.builtin_ty(BuiltinTy::Any)
+        {
+            self.push_error_ptr(
+                self.index.params[variadic].ptr,
+                SemaError::OrderedSetVariadicNotAny,
+            );
+            return;
+        }
         let function = create_aggregate
             .aggregate_name()
             .and_then(|name| name.path())
@@ -3144,10 +3270,7 @@ impl Lowerer {
                         .map(|ty| CallArg::positional(ty.map_or(ArgType::Untyped, ArgType::Known)))
                         .collect();
                     let function = &self.index.functions[function];
-                    finalfunc_ret = self
-                        .overloads()
-                        .return_type(function, &args)
-                        .or(function.ret);
+                    finalfunc_ret = self.types().return_type(function, &args).or(function.ret);
                 }
             }
         }
@@ -4332,7 +4455,7 @@ impl Lowerer {
             ColumnExprKind::Default => ExprContext::Default,
             ColumnExprKind::Generated { .. } => ExprContext::GeneratedColumn,
         };
-        let errors = self.index.errors.len();
+        let errors = self.index.errors.checkpoint();
         let ty = self.lower_expr_in(context, expr);
         let (Some(table), Some(column)) = (table, column) else {
             return;
@@ -4342,7 +4465,7 @@ impl Lowerer {
             && let Some(assignment) =
                 self.column_assignment(column, id, expr_arg_type(Some(expr), ty), true)
             && !self.attach_empty_array_cast(assignment.target, expr)
-            && self.index.errors.len() == errors
+            && !self.index.errors.any_since(errors)
         {
             self.check_assignment(assignment, expr);
         }
@@ -4819,6 +4942,7 @@ impl Lowerer {
                 let error = SemaError::DependentObjects {
                     object: ObjectKind::Table(table.kind),
                     name: table.name,
+                    cascade: self.cascade_edit(path.syntax(), drop_behavior),
                 };
                 self.push_error(path.syntax(), error);
                 return;
@@ -5700,7 +5824,7 @@ impl Lowerer {
         let (Some(role), Some(new_role)) = (role, rename.role()) else {
             return;
         };
-        if new_role.ident_token().is_none() {
+        if new_role.kind() != Some(ast::RoleKind::Name) {
             return;
         }
         let new_name = self.intern(&new_role.text());
@@ -9023,7 +9147,7 @@ impl Lowerer {
                 self.declare_element_variable(graph, query, &primary);
             }
         }
-        self.set_visible((0..self.scope_sources_len()).into());
+        self.set_visible(self.scope_positions());
         for pattern in patterns.iter().flat_map(|list| list.path_patterns()) {
             for primary in pattern.primaries() {
                 if let Some(expr) = primary.where_clause().and_then(|clause| clause.expr()) {
@@ -9083,8 +9207,8 @@ impl Lowerer {
             return;
         };
         let name = self.intern(&ast::normalize_name_node(variable.syntax()));
-        let len = self.index.queries[query].sources.len();
-        if let Some(existing) = self.find_query_source(query, len, name) {
+        let end = self.index.queries[query].next_position();
+        if let Some(existing) = self.find_query_source(query, end, name) {
             self.add_ref(
                 name,
                 ReferenceKind::Relation,
@@ -9803,20 +9927,21 @@ impl Lowerer {
                 name
             }
             Some(ast::CreateSchemaTarget::AuthorizationSchema(authorization)) => {
-                authorization.role().map(|role| {
-                    if role.ident_token().is_some() {
-                        let name = self.intern(&role.text());
-                        self.alloc_schema(if_exists, create_schema, role.syntax(), name);
-                        self.add_role_ref(name, role.syntax(), IfMissing::Error);
-                        return name;
-                    }
-                    let name = if role.session_user_token().is_some() {
-                        self.intern("session_user")
-                    } else {
-                        self.intern("current_user")
+                authorization.role().and_then(|role| {
+                    let name = match role.kind()? {
+                        ast::RoleKind::Name => {
+                            let name = self.intern(&role.text());
+                            self.alloc_schema(if_exists, create_schema, role.syntax(), name);
+                            self.add_role_ref(name, role.syntax(), IfMissing::Error);
+                            return Some(name);
+                        }
+                        ast::RoleKind::SessionUser => self.intern("session_user"),
+                        ast::RoleKind::CurrentRole | ast::RoleKind::CurrentUser => {
+                            self.intern("current_user")
+                        }
                     };
                     self.alloc_schema(if_exists, create_schema, role.syntax(), name);
-                    name
+                    Some(name)
                 })
             }
             None => None,
@@ -9925,6 +10050,10 @@ impl Lowerer {
                     SemaError::DependentObjects {
                         object: ObjectKind::Schema,
                         name,
+                        cascade: self.cascade_edit(
+                            schema_ref.syntax(),
+                            drop_schema.drop_behavior().as_ref(),
+                        ),
                     },
                 );
             } else {
@@ -10833,6 +10962,8 @@ impl Lowerer {
                     SemaError::DependentObjects {
                         object: ObjectKind::Operator,
                         name: self.index.operators[id].name,
+                        cascade: self
+                            .cascade_edit(op.syntax(), drop_operator.drop_behavior().as_ref()),
                     },
                 );
             }
@@ -11026,6 +11157,7 @@ impl Lowerer {
                                 right: OperandName::Ty(self.index.ty_name(right)),
                                 lookup: LookupKind::Signature,
                                 ambiguous: false,
+                                candidates: None,
                                 replacement: None,
                             };
                             self.push_error_at(InIrFile::new(self.file_id, range), error);
@@ -11068,9 +11200,61 @@ impl Lowerer {
         left: Option<ArgType>,
         right: Option<ArgType>,
     ) -> Resolution {
-        let candidates = self
-            .search_path(schema, Lookup::Operator)
-            .flat_map(|schema| {
+        self.types()
+            .select_operator(self.operator_candidates(schema, name), left, right)
+    }
+
+    fn tied_operators(
+        &mut self,
+        schema: Option<Name>,
+        name: Name,
+        left: Option<ArgType>,
+        right: Option<ArgType>,
+    ) -> Option<ErrorCandidates> {
+        let types = self.types();
+        let mut tied = types.tied_operators(self.operator_candidates(schema, name), left, right);
+        let mut shown: SmallVec<[OperatorId; MAX_CANDIDATES]> =
+            tied.by_ref().take(MAX_CANDIDATES).collect();
+        let total = shown.len() + tied.count();
+        if total < 2 {
+            return None;
+        }
+        shown.sort_unstable();
+        let start = self.index.errors.candidates.next_idx();
+        for operator in shown {
+            let Operator { left, right, .. } = self.index.operators[operator];
+            let args_start = self.index.errors.args.next_idx();
+            for operand in [left, right] {
+                let ty = match operand {
+                    Operand::None => continue,
+                    Operand::Unknown => OperandName::Unknown,
+                    Operand::Ty(ty) => OperandName::Ty(self.index.ty_name(ty)),
+                };
+                self.index.errors.args.alloc(ErrorArg {
+                    name: None,
+                    ty,
+                    mode: ParamMode::In,
+                });
+            }
+            let args = ErrorArgs::List(self.index.errors.args.range_from(args_start));
+            self.index
+                .errors
+                .candidates
+                .alloc(ErrorCandidate { args, reason: None });
+        }
+        Some(ErrorCandidates {
+            shown: self.index.errors.candidates.range_from(start),
+            total,
+        })
+    }
+
+    fn operator_candidates(
+        &self,
+        schema: Option<Name>,
+        name: Name,
+    ) -> impl Iterator<Item = (OperatorId, &Operator)> {
+        self.search_path(schema, Lookup::Operator)
+            .flat_map(move |schema| {
                 self.index
                     .operators
                     .named(schema, name)
@@ -11079,8 +11263,7 @@ impl Lowerer {
                         self.visible(operator.schema, operator.ptr.file_id)
                             && !self.dropped.operators.contains(id)
                     })
-            });
-        self.overloads().select_operator(candidates, left, right)
+            })
     }
 
     fn lower_create_cast(&mut self, create_cast: &ast::CreateCast) {
@@ -11344,7 +11527,7 @@ impl Lowerer {
                                 self.index.errors.args.alloc(ErrorArg {
                                     name: None,
                                     ty,
-                                    variadic: false,
+                                    mode: ParamMode::In,
                                 });
                             }
                             let args = match param_list.star_token() {
@@ -11575,6 +11758,7 @@ impl Lowerer {
                         SemaError::DependentObjects {
                             object: ObjectKind::Function,
                             name: self.index.functions[function].name,
+                            cascade: self.cascade_edit(path.syntax(), drop_behavior),
                         },
                     );
                 }
@@ -11983,7 +12167,7 @@ impl Lowerer {
                         if let Some(name) = def.name
                             && self.find_column_from(inherited_end, name).is_some()
                         {
-                            let error = SemaError::ColumnSpecifiedMoreThanOnce { name };
+                            let error = SemaError::DuplicateColumnInList { name };
                             self.push_error(column_name.syntax(), error);
                             continue;
                         }
@@ -12014,7 +12198,7 @@ impl Lowerer {
                         if let Some(name) = column.name
                             && self.find_column_from(inherited_end, name).is_some()
                         {
-                            let error = SemaError::ColumnSpecifiedMoreThanOnce { name };
+                            let error = SemaError::DuplicateColumnInList { name };
                             self.push_error(like.syntax(), error);
                             continue;
                         }
@@ -12767,7 +12951,7 @@ impl Lowerer {
         let refs = self.index.references.next_idx();
         let stars = self.index.star_columns.next_idx();
         let start = self.index.tables.next_idx();
-        let calls = self.calls.marks();
+        let calls = self.calls.checkpoint();
         let outer_join_columns = self.join_columns.replace(vec![]);
         let recursive = self.alloc_recursive_view_cte(create_view);
         let query = create_view.query().map(|query| match recursive {
@@ -12793,14 +12977,14 @@ impl Lowerer {
             Some(query) => self.index.queries[query].columns,
             None => self.unknown_columns(),
         };
+        let owner =
+            ColumnListOwner::View(path.segment().map(|segment| self.intern(&segment.text())));
         let columns = match (recursive, create_view.column_list()) {
             (Some(cte), _) => {
                 let list = self.index.ctes[cte].columns;
-                self.apply_column_list(&list, &columns, ColumnListOwner::View)
+                self.apply_column_list(&list, &columns, owner)
             }
-            (None, Some(list)) => {
-                self.rename_columns(list.column_names(), &columns, ColumnListOwner::View)
-            }
+            (None, Some(list)) => self.rename_columns(list.column_names(), &columns, owner),
             (None, None) => columns,
         };
         let persistence = Persistence::from_ast(create_view.persistence().as_ref());
@@ -12837,10 +13021,21 @@ impl Lowerer {
         for column in join_columns.into_iter().flatten() {
             self.record_column_dep(Object::Table(table), column);
         }
-        if let (Some(query), Some(query_node)) = (query, create_view.query())
-            && let Some(base) = self.auto_updatable_view_base(query, &query_node, refs, calls)
-        {
-            self.view_bases.insert(table, base);
+        if let (Some(query), Some(query_node)) = (query, create_view.query()) {
+            match self.view_update(query, &query_node, refs, calls) {
+                ViewUpdate::Updatable(base) => {
+                    self.view_bases.insert(table, base);
+                }
+                ViewUpdate::NotUpdatable(reason) => {
+                    if let Some(check_option) = create_view.with_check_option() {
+                        self.push_error(
+                            check_option.syntax(),
+                            SemaError::CheckOptionNotUpdatable { reason },
+                        );
+                    }
+                }
+                ViewUpdate::Unknown => {}
+            }
         }
         self.depend_on_refs(refs, self.index.tables.range_from(start), Object::Table);
     }
@@ -12859,79 +13054,157 @@ impl Lowerer {
             })
     }
 
-    fn auto_updatable_view_base(
+    fn view_update(
         &self,
         query: QueryId,
         node: &ast::SelectVariant,
         refs: RefId,
-        calls: CallMarks,
-    ) -> Option<TableId> {
-        let ast::SelectVariant::Select(select) = node else {
-            return None;
+        calls: CallsCheckpoint,
+    ) -> ViewUpdate {
+        let select = match node {
+            ast::SelectVariant::Select(select) => select,
+            ast::SelectVariant::CompoundSelect(_) => {
+                return ViewUpdate::NotUpdatable(ViewNotUpdatable::SetOp);
+            }
+            ast::SelectVariant::Values(_) => {
+                return ViewUpdate::NotUpdatable(ViewNotUpdatable::NotSingleRelation);
+            }
+            ast::SelectVariant::ParenSelect(_)
+            | ast::SelectVariant::SelectInto(_)
+            | ast::SelectVariant::Table(_) => return ViewUpdate::Unknown,
         };
-        let select_clause = select.select_clause()?;
-        if select.with_clause().is_some()
-            || select_clause.select_quantifier().is_some_and(|quantifier| {
-                matches!(quantifier, ast::SelectQuantifier::DistinctClause(_))
-            })
-            || select.group_by_clause().is_some()
-            || select.having_clause().is_some()
-            || select.window_clause().is_some()
-            || select.tail_clauses().any(|clause| match clause {
-                ast::SelectTailClause::FetchClause(_)
-                | ast::SelectTailClause::LimitClause(_)
-                | ast::SelectTailClause::OffsetClause(_) => true,
-                ast::SelectTailClause::LockingClause(_)
-                | ast::SelectTailClause::OrderByClause(_) => false,
-            })
-            || select.from_clause().is_some_and(|from| {
-                from.items().any(|item| {
-                    matches!(
-                        item,
-                        ast::FromListItem::FromItem(ast::FromItem::RelationFromItem(relation))
-                            if relation.tablesample_clause().is_some()
-                    )
-                })
-            })
+        let Some(select_clause) = select.select_clause() else {
+            return ViewUpdate::Unknown;
+        };
+        let depth = self.scopes.depth().child();
+        let calls = self.calls.since(calls);
+        let reason = if select_clause.select_quantifier().is_some_and(|quantifier| {
+            matches!(quantifier, ast::SelectQuantifier::DistinctClause(_))
+        }) {
+            Some(ViewNotUpdatable::Distinct)
+        } else if select.group_by_clause().is_some() {
+            Some(ViewNotUpdatable::GroupBy)
+        } else if select.having_clause().is_some() {
+            Some(ViewNotUpdatable::Having)
+        } else if select.with_clause().is_some() {
+            Some(ViewNotUpdatable::With)
+        } else if select.tail_clauses().any(|clause| match clause {
+            ast::SelectTailClause::FetchClause(_)
+            | ast::SelectTailClause::LimitClause(_)
+            | ast::SelectTailClause::OffsetClause(_) => true,
+            ast::SelectTailClause::LockingClause(_) | ast::SelectTailClause::OrderByClause(_) => {
+                false
+            }
+        }) {
+            Some(ViewNotUpdatable::LimitOffset)
+        } else if calls
+            .aggregates_at(depth)
+            .any(|call| call.kind == AggregateCallKind::Aggregate)
+            || calls.outer_aggregates.contains(&depth)
         {
-            return None;
-        }
-        let depth = self.scopes.len() + 1;
-        if self.calls.aggregates[calls.aggregate..]
-            .iter()
-            .any(|call| call.depth == depth)
-            || self.calls.outer_aggregates[calls.outer_aggregate..].contains(&depth)
-            || self.calls.srfs[calls.srf..]
-                .iter()
-                .any(|call| call.depth == depth)
+            Some(ViewNotUpdatable::Aggregate)
+        } else if calls
+            .aggregates_at(depth)
+            .any(|call| call.kind == AggregateCallKind::Window)
         {
-            return None;
+            Some(ViewNotUpdatable::WindowFn)
+        } else if calls.set_returning_at(depth).next().is_some() {
+            Some(ViewNotUpdatable::SetReturning)
+        } else {
+            None
+        };
+        if let Some(reason) = reason {
+            return ViewUpdate::NotUpdatable(reason);
         }
+        let mut items = select
+            .from_clause()
+            .into_iter()
+            .flat_map(|from| from.items());
+        let relation = match (items.next(), items.next()) {
+            (
+                Some(ast::FromListItem::FromItem(ast::FromItem::RelationFromItem(relation))),
+                None,
+            ) => relation,
+            (
+                Some(
+                    ast::FromListItem::JoinExpr(_)
+                    | ast::FromListItem::FromItem(
+                        ast::FromItem::ExprFromItem(_)
+                        | ast::FromItem::FunctionFromItem(_)
+                        | ast::FromItem::GraphTableFromItem(_)
+                        | ast::FromItem::JsonTableFromItem(_)
+                        | ast::FromItem::ParenFromItem(_)
+                        | ast::FromItem::RowsFromItem(_)
+                        | ast::FromItem::XmlTableFromItem(_),
+                    ),
+                )
+                | None,
+                _,
+            )
+            | (Some(_), Some(_)) => {
+                return ViewUpdate::NotUpdatable(ViewNotUpdatable::NotSingleRelation);
+            }
+        };
         let [source] = self.index.queries[query].sources[..] else {
-            return None;
+            return ViewUpdate::Unknown;
         };
-        let SourceKind::Table(table) = self.index.sources[source].kind else {
-            return None;
+        let table = match self.index.sources[source].kind {
+            SourceKind::Table(table) => table,
+            SourceKind::Cte(_)
+            | SourceKind::Subquery(_)
+            | SourceKind::Function(_)
+            | SourceKind::Join => {
+                return ViewUpdate::NotUpdatable(ViewNotUpdatable::NotSingleRelation);
+            }
+            SourceKind::External
+            | SourceKind::UsingAlias
+            | SourceKind::Returning(_)
+            | SourceKind::Excluded(_)
+            | SourceKind::RuleRelation(_)
+            | SourceKind::ElementVariable
+            | SourceKind::Other => return ViewUpdate::Unknown,
         };
         match self.index.tables[table].kind {
             TableKind::Table | TableKind::ForeignTable | TableKind::View => {}
             TableKind::MaterializedView | TableKind::Sequence | TableKind::PropertyGraph => {
-                return None;
+                return ViewUpdate::NotUpdatable(ViewNotUpdatable::NotSingleRelation);
             }
         }
-        let has_updatable_column = select_clause
+        if relation.tablesample_clause().is_some() {
+            return ViewUpdate::NotUpdatable(ViewNotUpdatable::Tablesample);
+        }
+        if select.window_clause().is_some() {
+            return ViewUpdate::Unknown;
+        }
+        let mut maybe_column = false;
+        for target in select_clause
             .target_list()
             .into_iter()
             .flat_map(|list| list.targets())
-            .any(|target| {
-                if target.star().is_some() {
-                    return !self.index.tables[table].columns.range.is_empty();
+        {
+            if target.star().is_some() {
+                if self.index.tables[table].columns.range.is_empty() {
+                    continue;
                 }
-                target
-                    .expr()
-                    .is_some_and(|expr| self.is_source_column(refs, source, &expr))
-            });
-        has_updatable_column.then_some(table)
+                return ViewUpdate::Updatable(table);
+            }
+            let Some(expr) = target.expr() else {
+                maybe_column = true;
+                continue;
+            };
+            if self.is_source_column(refs, source, &expr) {
+                return ViewUpdate::Updatable(table);
+            }
+            maybe_column |= matches!(
+                expr.unparen(),
+                ast::Expr::NameRef(_) | ast::Expr::FieldExpr(_)
+            );
+        }
+        if maybe_column {
+            ViewUpdate::Unknown
+        } else {
+            ViewUpdate::NotUpdatable(ViewNotUpdatable::NoUpdatableColumns)
+        }
     }
 
     fn is_source_column(&self, refs: RefId, source: SourceId, expr: &ast::Expr) -> bool {
@@ -13133,9 +13406,12 @@ impl Lowerer {
             return false;
         }
         if new.range.len() < old.range.len() {
+            let error = SemaError::ViewDropColumns {
+                view: self.index.tables[view].name,
+            };
             match create_view.query() {
-                Some(query) => self.push_error(query.syntax(), SemaError::ViewDropColumns),
-                None => self.push_error(create_view.syntax(), SemaError::ViewDropColumns),
+                Some(query) => self.push_error(query.syntax(), error),
+                None => self.push_error(create_view.syntax(), error),
             }
             return true;
         }
@@ -13239,7 +13515,12 @@ impl Lowerer {
         };
         let columns = match create_view.column_list() {
             Some(list) => {
-                self.rename_columns(list.column_names(), &columns, ColumnListOwner::CreateAs)
+                let name = path.segment().map(|segment| self.intern(&segment.text()));
+                self.rename_columns(
+                    list.column_names(),
+                    &columns,
+                    ColumnListOwner::MaterializedView(name),
+                )
             }
             None => columns,
         };
@@ -13287,6 +13568,7 @@ impl Lowerer {
             Some(columns) => columns,
             None => self.unknown_columns(),
         };
+        let name = path.segment().map(|segment| self.intern(&segment.text()));
         let columns = match create_table_as.table_arg_list() {
             Some(list) => self.rename_columns(
                 list.args().filter_map(|arg| match arg {
@@ -13294,7 +13576,7 @@ impl Lowerer {
                     ast::TableArg::LikeClause(_) | ast::TableArg::TableConstraint(_) => None,
                 }),
                 &columns,
-                ColumnListOwner::CreateAs,
+                ColumnListOwner::Table(name),
             ),
             None => columns,
         };
@@ -13332,6 +13614,7 @@ impl Lowerer {
         let mut category = None;
         let mut preferred = false;
         let mut collatable = false;
+        let mut delimiter = ',';
         let mut kind = TypeKind::Type;
         match create_type.kind() {
             Some(ast::CreateTypeKind::CompositeType(composite)) => {
@@ -13461,6 +13744,7 @@ impl Lowerer {
                 category = Some(options.category);
                 preferred = options.preferred;
                 collatable = options.collatable;
+                delimiter = options.delimiter;
             }
             Some(ast::CreateTypeKind::EnumType(_)) => kind = TypeKind::Enum,
             None => kind = TypeKind::Shell,
@@ -13510,6 +13794,7 @@ impl Lowerer {
             subscript_results.slice,
         );
         types.set_category(range, category, preferred, collatable);
+        types.set_delimiter(range, delimiter);
         if let Some(multirange_name) = multirange_name {
             let multirange = self.alloc_multirange_type(range, multirange_name);
             if self.file_id != FileId::Builtins.into()
@@ -13672,6 +13957,7 @@ impl Lowerer {
                 category: None,
                 preferred: false,
                 collatable: false,
+                delimiter: ',',
                 array_name,
             },
             &self.index.columns,
@@ -13782,12 +14068,24 @@ impl Lowerer {
     }
 
     fn literal_target(&self, ty: Ty, typmod: Typmod) -> Option<LiteralTarget> {
-        let Ty::Type(id) = self.index.base_type(ty)? else {
-            return None;
+        let id = match self.index.base_type(ty)? {
+            Ty::Type(id) => id,
+            Ty::Array(element) => return self.array_literal_target(element.into(), typmod),
+            Ty::Table(_) | Ty::Cte(_) => return None,
         };
         let ty = &self.index.types[id];
         if ty.kind == TypeKind::Enum {
             return Some(LiteralTarget::Enum(id));
+        }
+        if ty.kind == TypeKind::Range {
+            return Some(LiteralTarget::Range {
+                subtype: ty.subtype,
+            });
+        }
+        if ty.kind == TypeKind::Multirange {
+            return Some(LiteralTarget::Multirange {
+                subtype: ty.range.and_then(|range| self.index.types[range].subtype),
+            });
         }
         if ty.schema != self.known.pg_catalog {
             return None;
@@ -13803,8 +14101,22 @@ impl Lowerer {
             "uuid" => Some(LiteralTarget::Uuid),
             "json" => Some(LiteralTarget::Json(JsonType::Json)),
             "jsonb" => Some(LiteralTarget::Json(JsonType::Jsonb)),
+            "bit" | "varbit" => Some(LiteralTarget::Bit),
+            "bytea" => Some(LiteralTarget::Bytea),
             _ => None,
         }
+    }
+
+    fn array_literal_target(&self, element: Ty, typmod: Typmod) -> Option<LiteralTarget> {
+        let delimiter = match self.index.base_type(element)? {
+            Ty::Type(id) => self.index.types[id].delimiter,
+            Ty::Table(_) | Ty::Cte(_) | Ty::Array(_) => ',',
+        };
+        Some(LiteralTarget::Array {
+            element,
+            typmod,
+            delimiter,
+        })
     }
 
     fn lower_typmod(&self, ty: Ty, ast_ty: &ast::Type) -> Typmod {
@@ -13833,7 +14145,15 @@ impl Lowerer {
         ast_ty: Option<ast::Type>,
         collate: Option<ast::Collate>,
     ) -> ColumnType {
-        let explicit = collate.map(|collate| self.lower_collate(&collate));
+        let explicit = collate.map(|collate| {
+            if let Some(ty) = ty
+                && self.index.is_collatable(ty) == Some(false)
+            {
+                let ty = self.index.ty_name(ty);
+                self.push_error(collate.syntax(), SemaError::CollationNotSupported { ty });
+            }
+            self.lower_collate(&collate)
+        });
         let Some(ty) = ty else {
             return ColumnType {
                 ty,
@@ -13877,12 +14197,17 @@ impl Lowerer {
     fn lower_literal_value(&mut self, target: LiteralTarget, literal: &ast::Literal) {
         match target {
             LiteralTarget::Enum(ty) => self.lower_enum_value(ty, literal),
-            LiteralTarget::Bool => self.check_bool_value(literal),
-            LiteralTarget::Int(ty) => self.check_int_value(ty, literal),
-            LiteralTarget::Float(ty) => self.check_float_value(ty, literal),
-            LiteralTarget::Numeric(typmod) => self.check_numeric_value(typmod, literal),
-            LiteralTarget::Uuid => self.check_uuid_value(literal),
-            LiteralTarget::Json(ty) => self.check_json_value(ty, literal),
+            LiteralTarget::Bool
+            | LiteralTarget::Int(_)
+            | LiteralTarget::Float(_)
+            | LiteralTarget::Numeric(_)
+            | LiteralTarget::Uuid
+            | LiteralTarget::Json(_)
+            | LiteralTarget::Bit
+            | LiteralTarget::Bytea
+            | LiteralTarget::Range { .. }
+            | LiteralTarget::Multirange { .. }
+            | LiteralTarget::Array { .. } => self.check_literal_value(target, literal),
         }
     }
 
@@ -13920,20 +14245,104 @@ impl Lowerer {
         }
     }
 
-    fn check_numeric_value(&mut self, typmod: Option<NumericTypmod>, literal: &ast::Literal) {
-        let Some(value) = literal.string_value() else {
+    fn check_literal_value(&mut self, target: LiteralTarget, literal: &ast::Literal) {
+        if !literal.is_string() {
+            return;
+        }
+        let Some(value) = literal.decoded_value() else {
             return;
         };
-        let overflow = match (pg_numeric::check_numeric(&value, typmod), typmod) {
+        let mut errors = vec![];
+        self.literal_text_errors(target, value.text(), &mut errors);
+        for LiteralError { range, error } in errors {
+            match range {
+                Some(range) => self.push_error_at(
+                    InIrFile::new(self.file_id, value.source_range(range)),
+                    error,
+                ),
+                None => self.push_error(literal.syntax(), error),
+            }
+        }
+    }
+
+    fn literal_text_errors(
+        &mut self,
+        target: LiteralTarget,
+        text: &str,
+        errors: &mut Vec<LiteralError>,
+    ) {
+        match target {
+            LiteralTarget::Enum(ty) => errors.extend(self.enum_text_error(ty, text)),
+            LiteralTarget::Bool => errors.extend(self.bool_text_error(text)),
+            LiteralTarget::Int(ty) => errors.extend(self.int_text_error(ty, text)),
+            LiteralTarget::Float(ty) => errors.extend(self.float_text_error(ty, text)),
+            LiteralTarget::Numeric(typmod) => {
+                errors.extend(self.numeric_text_error(typmod, text));
+            }
+            LiteralTarget::Uuid => errors.extend(self.uuid_text_error(text)),
+            LiteralTarget::Json(ty) => errors.extend(self.json_text_error(ty, text)),
+            LiteralTarget::Bit => errors.extend(self.bit_text_error(text)),
+            LiteralTarget::Bytea => errors.extend(self.bytea_text_error(text)),
+            LiteralTarget::Range { subtype } => {
+                let target = self.range_bound_target(subtype);
+                for event in range::parse_range(text) {
+                    self.range_event(target, event, errors);
+                }
+            }
+            LiteralTarget::Multirange { subtype } => {
+                let target = self.range_bound_target(subtype);
+                for event in range::parse_multirange(text) {
+                    self.range_event(target, event, errors);
+                }
+            }
+            LiteralTarget::Array {
+                element,
+                typmod,
+                delimiter,
+            } => {
+                let target = self.literal_target(element, typmod);
+                for event in array::parse_array(text, delimiter) {
+                    match event {
+                        ArrayEvent::Error(error) => errors.push(LiteralError::syntax(error)),
+                        ArrayEvent::Element(value) => {
+                            if let Some(target) = target {
+                                self.value_errors(target, &value, errors);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fn enum_text_error(&mut self, ty: TypeId, text: &str) -> Option<LiteralError> {
+        let value = self.intern(text);
+        if self.find_enum_label(ty, value).is_some() {
+            return None;
+        }
+        Some(LiteralError::whole(SemaError::InvalidEnumValue {
+            ty: self.index.types[ty].name,
+            value,
+            similar: None,
+        }))
+    }
+
+    fn numeric_text_error(
+        &mut self,
+        typmod: Option<NumericTypmod>,
+        text: &str,
+    ) -> Option<LiteralError> {
+        let overflow = match (numeric::check_numeric(text, typmod), typmod) {
             (Ok(()), _)
             | (Err(NumericInputError::FieldOverflow | NumericInputError::InfiniteOverflow), None) =>
             {
-                return;
+                return None;
             }
             (Err(NumericInputError::InvalidSyntax), _) => {
-                let value = self.intern(&value);
-                self.push_error(literal.syntax(), SemaError::InvalidNumericValue { value });
-                return;
+                let value = self.intern(text);
+                return Some(LiteralError::whole(SemaError::InvalidNumericValue {
+                    value,
+                }));
             }
             (Err(NumericInputError::FormatOverflow), _) => NumericOverflow::Format,
             (Err(NumericInputError::FieldOverflow), Some(typmod)) => {
@@ -13943,106 +14352,222 @@ impl Lowerer {
                 NumericOverflow::Infinite(typmod)
             }
         };
-        let value = self.intern(&value);
-        self.push_error(
-            literal.syntax(),
-            SemaError::NumericValueOutOfRange { value, overflow },
-        );
+        let value = self.intern(text);
+        Some(LiteralError::whole(SemaError::NumericValueOutOfRange {
+            value,
+            overflow,
+        }))
     }
 
-    fn check_int_value(&mut self, ty: IntType, literal: &ast::Literal) {
-        let Some(value) = literal.string_value() else {
-            return;
-        };
-        let error = match pg_int::parse_int(&value, ty) {
-            Ok(_) => return,
+    fn int_text_error(&mut self, ty: IntType, text: &str) -> Option<LiteralError> {
+        let error = match int::parse_int(text, ty) {
+            Ok(_) => return None,
             Err(IntInputError::InvalidSyntax) => SemaError::InvalidIntValue {
                 ty,
-                value: self.intern(&value),
+                value: self.intern(text),
             },
             Err(IntInputError::OutOfRange) => SemaError::IntValueOutOfRange {
                 ty,
-                value: self.intern(&value),
+                value: self.intern(text),
             },
         };
-        self.push_error(literal.syntax(), error);
+        Some(LiteralError::whole(error))
     }
 
-    fn check_float_value(&mut self, ty: FloatType, literal: &ast::Literal) {
-        let Some(value) = literal.string_value() else {
-            return;
-        };
-        let error = match pg_float::check_float(&value, ty) {
-            Ok(()) => return,
+    fn float_text_error(&mut self, ty: FloatType, text: &str) -> Option<LiteralError> {
+        let error = match float::check_float(text, ty) {
+            Ok(()) => return None,
             Err(FloatInputError::InvalidSyntax) => SemaError::InvalidFloatValue {
                 ty,
-                value: self.intern(&value),
+                value: self.intern(text),
             },
             Err(FloatInputError::OutOfRange) => SemaError::FloatValueOutOfRange {
                 ty,
-                value: self.intern(&value),
+                value: self.intern(text),
             },
         };
-        self.push_error(literal.syntax(), error);
+        Some(LiteralError::whole(error))
     }
 
-    fn check_uuid_value(&mut self, literal: &ast::Literal) {
-        let Some(value) = literal.string_value() else {
-            return;
-        };
-        if pg_uuid::is_valid_uuid(&value) {
-            return;
+    fn uuid_text_error(&mut self, text: &str) -> Option<LiteralError> {
+        if uuid::is_valid_uuid(text) {
+            return None;
         }
-        let error = SemaError::InvalidUuidValue {
-            value: self.intern(&value),
-        };
-        self.push_error(literal.syntax(), error);
+        Some(LiteralError::whole(SemaError::InvalidUuidValue {
+            value: self.intern(text),
+        }))
     }
 
-    fn check_json_value(&mut self, ty: JsonType, literal: &ast::Literal) {
-        if !literal.is_string() {
-            return;
-        }
-        let Some(value) = literal.decoded_value() else {
-            return;
-        };
-        let (range, error) = match pg_json::check_json(value.text(), ty) {
-            Ok(()) => return,
+    fn json_text_error(&mut self, ty: JsonType, text: &str) -> Option<LiteralError> {
+        let error = match json::check_json(text, ty) {
+            Ok(()) => return None,
             Err(JsonInputError::InvalidSyntax { range }) => {
-                (range, SemaError::InvalidJsonValue { ty })
+                let escape = range.map(|range| self.intern(&text[range]));
+                LiteralError {
+                    range,
+                    error: SemaError::InvalidJsonValue { ty, escape },
+                }
             }
             Err(JsonInputError::UnsupportedEscape { range }) => {
-                (Some(range), SemaError::UnsupportedJsonEscape)
+                LiteralError::at(range, SemaError::UnsupportedJsonEscape)
             }
-            Err(JsonInputError::NumericOverflow { range }) => (
-                Some(range),
+            Err(JsonInputError::NumericOverflow { range }) => LiteralError::at(
+                range,
                 SemaError::NumericValueOutOfRange {
-                    value: self.intern(&value.text()[range]),
+                    value: self.intern(&text[range]),
                     overflow: NumericOverflow::Format,
                 },
             ),
         };
-        match range {
-            Some(range) => self.push_error_at(
-                InIrFile::new(self.file_id, value.source_range(range)),
-                error,
+        Some(error)
+    }
+
+    fn bit_text_error(&mut self, text: &str) -> Option<LiteralError> {
+        let error = match bit::parse_bit(text) {
+            Ok(_) => return None,
+            Err(BitInputError::InvalidBinaryDigit { range }) => LiteralError::at(
+                range,
+                SemaError::InvalidBinaryDigit {
+                    digit: self.intern(&text[range]),
+                },
             ),
-            None => self.push_error(literal.syntax(), error),
+            Err(BitInputError::InvalidHexDigit { range }) => LiteralError::at(
+                range,
+                SemaError::InvalidHexBitDigit {
+                    digit: self.intern(&text[range]),
+                },
+            ),
+        };
+        Some(error)
+    }
+
+    fn bytea_text_error(&mut self, text: &str) -> Option<LiteralError> {
+        let error = match bytea::check_bytea(text) {
+            Ok(()) => return None,
+            Err(ByteaInputError::InvalidHexDigit { range }) => LiteralError::at(
+                range,
+                SemaError::InvalidByteaHexDigit {
+                    digit: self.intern(&text[range]),
+                },
+            ),
+            Err(ByteaInputError::OddHexDigits) => LiteralError::whole(SemaError::OddHexDigits),
+            Err(ByteaInputError::InvalidEscape { range }) => {
+                LiteralError::at(range, SemaError::InvalidByteaEscape)
+            }
+        };
+        Some(error)
+    }
+
+    fn bool_text_error(&mut self, text: &str) -> Option<LiteralError> {
+        if bool::parse_bool(text).is_some() {
+            return None;
+        }
+        Some(LiteralError::whole(SemaError::InvalidBoolValue {
+            value: self.intern(text),
+            similar: similar_bool_input(text),
+        }))
+    }
+
+    fn range_bound_target(&self, subtype: Option<Ty>) -> Option<LiteralTarget> {
+        self.literal_target(subtype?, Typmod::Unspecified)
+    }
+
+    fn range_event(
+        &mut self,
+        target: Option<LiteralTarget>,
+        event: RangeEvent<'_>,
+        errors: &mut Vec<LiteralError>,
+    ) {
+        match event {
+            RangeEvent::Error(error) => errors.push(LiteralError::syntax(error)),
+            RangeEvent::Range(Range::Empty) => {}
+            RangeEvent::Range(Range::Bounds {
+                range,
+                lower,
+                upper,
+            }) => {
+                if let Some(target) = target {
+                    self.range_bound_errors(target, range, lower.as_ref(), upper.as_ref(), errors);
+                }
+            }
         }
     }
 
-    fn check_bool_value(&mut self, literal: &ast::Literal) {
-        let Some(value) = literal.string_value() else {
-            return;
-        };
-        if pg_bool::parse_bool(&value).is_some() {
+    fn range_bound_errors(
+        &mut self,
+        target: LiteralTarget,
+        range: TextRange,
+        lower: Option<&RangeBound<'_>>,
+        upper: Option<&RangeBound<'_>>,
+        errors: &mut Vec<LiteralError>,
+    ) {
+        let before = errors.len();
+        for bound in lower.into_iter().chain(upper) {
+            self.value_errors(target, &bound.value, errors);
+        }
+        if errors.len() != before {
             return;
         }
-        let error = SemaError::InvalidBoolValue {
-            value: self.intern(&value),
-            similar: similar_bool_input(&value),
+        let LiteralTarget::Int(ty) = target else {
+            return;
         };
-        self.push_error(literal.syntax(), error);
+        let lower_value = lower.and_then(|bound| int::parse_int(&bound.value.text(), ty).ok());
+        let upper_value = upper.and_then(|bound| int::parse_int(&bound.value.text(), ty).ok());
+        if let (Some(lower), Some(upper), Some(lower_value), Some(upper_value)) =
+            (lower, upper, lower_value, upper_value)
+        {
+            if lower_value > upper_value {
+                errors.push(LiteralError::at(range, SemaError::RangeBoundsOutOfOrder));
+                return;
+            }
+            if lower_value == upper_value && !(lower.inclusive && upper.inclusive) {
+                return;
+            }
+        }
+        let max = int_type_max(ty);
+        if let Some(lower) = lower
+            && !lower.inclusive
+            && lower_value == Some(max)
+        {
+            self.push_range_bound_overflow(ty, lower, errors);
+        }
+        if let Some(upper) = upper
+            && upper.inclusive
+            && upper_value == Some(max)
+        {
+            self.push_range_bound_overflow(ty, upper, errors);
+        }
+    }
+
+    fn push_range_bound_overflow(
+        &mut self,
+        ty: IntType,
+        bound: &RangeBound<'_>,
+        errors: &mut Vec<LiteralError>,
+    ) {
+        let value = self.intern(bound.value.text().trim());
+        errors.push(LiteralError::at(
+            bound.value.range,
+            SemaError::RangeBoundOverflow { ty, value },
+        ));
+    }
+
+    fn value_errors(
+        &mut self,
+        target: LiteralTarget,
+        value: &Value<'_>,
+        errors: &mut Vec<LiteralError>,
+    ) {
+        let start = errors.len();
+        self.literal_text_errors(target, &value.text(), errors);
+        for error in &mut errors[start..] {
+            error.range = Some(
+                error
+                    .range
+                    .and_then(|range| value.source_range(range))
+                    .unwrap_or(value.range),
+            );
+        }
     }
 
     fn lower_literal_comparison(&mut self, other: Ty, expr: &ast::Expr) {
@@ -14159,7 +14684,7 @@ impl Lowerer {
             Some(ast::AlterTypeAction::AlterTypeAttributeActionList(list)) => {
                 let ty = ty.filter(|ty| self.require_composite_type(*ty, &path));
                 for action in list.actions() {
-                    self.lower_alter_type_attribute_action(ty, &action, path.syntax());
+                    self.lower_alter_type_attribute_action(ty, &action, &path);
                 }
             }
             Some(ast::AlterTypeAction::RenameAttribute(rename)) => {
@@ -14172,8 +14697,9 @@ impl Lowerer {
                     && let Some(from) = self.index.columns[column].name
                     && let Some(tables) = self.typed_tables_to_alter(
                         ty,
+                        &path,
+                        rename.syntax(),
                         rename.drop_behavior().as_ref(),
-                        path.syntax(),
                     )
                 {
                     for table in tables {
@@ -14341,7 +14867,7 @@ impl Lowerer {
         &mut self,
         ty: Option<TypeId>,
         action: &ast::AlterTypeAttributeAction,
-        node: &SyntaxNode,
+        path: &ast::PathRef,
     ) {
         match action {
             ast::AlterTypeAttributeAction::AddAttribute(add) => {
@@ -14349,8 +14875,12 @@ impl Lowerer {
                 let column_type = self.column_type(column_ty, add.ty(), add.collate());
                 if let (Some(ty), Some(field)) = (ty, add.composite_field())
                     && !self.report_type_member_of_itself(add.ty(), column_ty, ty)
-                    && let Some(tables) =
-                        self.typed_tables_to_alter(ty, add.drop_behavior().as_ref(), node)
+                    && let Some(tables) = self.typed_tables_to_alter(
+                        ty,
+                        path,
+                        add.syntax(),
+                        add.drop_behavior().as_ref(),
+                    )
                 {
                     for table in tables {
                         self.add_typed_table_column(table, &field, column_type);
@@ -14365,8 +14895,12 @@ impl Lowerer {
                     .and_then(|field| self.lower_type_attribute_ref(ty, &field, if_missing))
                     && let Some(ty) = ty
                     && let Some(name) = self.index.columns[column].name
-                    && let Some(tables) =
-                        self.typed_tables_to_alter(ty, drop.drop_behavior().as_ref(), node)
+                    && let Some(tables) = self.typed_tables_to_alter(
+                        ty,
+                        path,
+                        drop.syntax(),
+                        drop.drop_behavior().as_ref(),
+                    )
                 {
                     for table in tables {
                         self.drop_table_column(table, name);
@@ -14385,8 +14919,12 @@ impl Lowerer {
                 if let (Some(ty), Some(column)) = (ty, column)
                     && let Some(name) = self.index.columns[column].name
                     && !self.report_type_member_of_itself(alter.ty(), column_ty, ty)
-                    && let Some(tables) =
-                        self.typed_tables_to_alter(ty, alter.drop_behavior().as_ref(), node)
+                    && let Some(tables) = self.typed_tables_to_alter(
+                        ty,
+                        path,
+                        alter.syntax(),
+                        alter.drop_behavior().as_ref(),
+                    )
                 {
                     for table in tables {
                         self.set_table_column_type(table, name, column_type);
@@ -14498,16 +15036,24 @@ impl Lowerer {
     fn typed_tables_to_alter(
         &mut self,
         ty: TypeId,
+        path: &ast::PathRef,
+        action: &SyntaxNode,
         drop_behavior: Option<&ast::DropBehavior>,
-        node: &SyntaxNode,
     ) -> Option<SmallVec<[TableId; 4]>> {
         let tables: SmallVec<[TableId; 4]> = self.typed_tables(ty).collect();
-        if !tables.is_empty() && !matches!(drop_behavior, Some(ast::DropBehavior::Cascade(_))) {
-            let name = self.index.types[ty].name;
-            self.push_error(node, SemaError::TypedTableAlter { name });
-            return None;
+        if tables.is_empty() {
+            return Some(tables);
         }
-        Some(tables)
+        let cascade = match drop_behavior {
+            Some(ast::DropBehavior::Cascade(_)) => return Some(tables),
+            Some(ast::DropBehavior::Restrict(restrict)) => Some(CascadeEdit::ReplaceRestrict(
+                self.node_range(restrict.syntax()),
+            )),
+            None => Some(CascadeEdit::Insert(self.node_range(action).end())),
+        };
+        let name = self.index.types[ty].name;
+        self.push_error(path.syntax(), SemaError::TypedTableAlter { name, cascade });
+        None
     }
 
     fn set_table_of_type(&mut self, table: TableId, ty: Option<TypeId>) {
@@ -14740,6 +15286,7 @@ impl Lowerer {
         let mut category = TypeCategory::User;
         let mut preferred = false;
         let mut collatable = false;
+        let mut delimiter = ',';
         for option in options {
             let Some(name) = option.name() else {
                 continue;
@@ -14812,6 +15359,16 @@ impl Lowerer {
                         value.literal().and_then(|literal| literal.bool_value()) == Some(true)
                     });
                 }
+                "delimiter" => {
+                    if let Some(text) = value
+                        .and_then(|value| value.literal())
+                        .and_then(|literal| literal.string_value())
+                        && let mut chars = text.chars()
+                        && let (Some(c), None) = (chars.next(), chars.next())
+                    {
+                        delimiter = c;
+                    }
+                }
                 _ => {}
             }
         }
@@ -14821,6 +15378,7 @@ impl Lowerer {
             category,
             preferred,
             collatable,
+            delimiter,
         }
     }
 
@@ -15020,7 +15578,7 @@ impl Lowerer {
             alias_ptr: None,
             columns,
         });
-        self.set_visible((0..1).into());
+        self.set_visible(SourceRange::single(SourcePosition::new(0)));
         f(self);
         self.scopes.pop();
     }
@@ -15437,6 +15995,12 @@ impl Lowerer {
         }
     }
 
+    fn check_unknown_literal_as(&mut self, expr: &ast::Expr, ty: Ty) {
+        if let Some(literal) = unknown_literal(expr) {
+            self.check_unknown_literal(ty, Typmod::Unspecified, &literal);
+        }
+    }
+
     fn lower_func_type(&mut self, func_type: &ast::FuncType) -> Option<Ty> {
         self.lower_func_type_lookup(func_type, IfMissing::Error)
             .ty()
@@ -15807,10 +16371,10 @@ impl Lowerer {
         self.depend_on_refs(refs, IdxRange::single(id), Object::Function);
         if !has_body && let Some(sql_body) = sql_body {
             let range = sql_body.source_range(TextRange::up_to(TextSize::of(sql_body.text())));
-            let errors = self.index.errors.len();
+            let errors = self.index.errors.checkpoint();
             self.with_search_path(&search_path, range, |this| this.lower_sql_body(sql_body));
             if !self.check_function_bodies.current {
-                self.index.errors.truncate(errors);
+                self.index.errors.rollback(errors);
             }
         }
         self.function = outer;
@@ -16293,11 +16857,10 @@ impl Lowerer {
     }
 
     fn lower_simple_select(&mut self, select: &ast::Select) -> QueryId {
-        let in_compound = select.in_compound();
         self.lower_select(
             self.ptr(select.syntax()),
             SelectParts {
-                with_clause: select.with_clause().filter(|_| !in_compound),
+                with_clause: select.with_clause(),
                 select_clause: select.select_clause(),
                 from_clause: select.from_clause(),
                 where_clause: select.where_clause(),
@@ -16332,9 +16895,9 @@ impl Lowerer {
         paren: &ast::ParenSelect,
         recursive_cte: Option<RecursiveCte>,
     ) -> QueryId {
-        let mark = self.ctes.len();
+        let mark = self.ctes.mark();
         if let Some(with_clause) = paren.with_clause() {
-            self.lower_with(&with_clause);
+            self.lower_with(&with_clause, self.scopes.depth().child());
         }
         let id = match paren.select() {
             Some(inner) => self.lower_cte_query(inner, recursive_cte),
@@ -16346,9 +16909,9 @@ impl Lowerer {
     }
 
     fn lower_select(&mut self, ptr: InIrFile<SyntaxNodePtr>, parts: SelectParts) -> QueryId {
-        let mark = self.ctes.len();
+        let mark = self.ctes.mark();
         if let Some(with_clause) = parts.with_clause {
-            self.lower_with(&with_clause);
+            self.lower_with(&with_clause, self.scopes.depth().child());
         }
 
         let id = self.alloc_query_ptr(QueryKind::Select, ptr);
@@ -16357,21 +16920,27 @@ impl Lowerer {
         for item in parts.from_clause.iter().flat_map(|clause| clause.items()) {
             self.lower_from_list_item(item);
         }
-        self.set_visible((0..self.index.queries[id].sources.len()).into());
-        let windows_mark = self.windows.len();
-        self.scope_mut().windows = (windows_mark..windows_mark).into();
+        self.set_visible(self.index.queries[id].positions());
         if let Some(window_clause) = parts.window_clause {
             self.lower_window_clause(&window_clause);
         }
 
-        let distinct_on = parts
+        let distinct = parts
             .select_clause
             .as_ref()
             .and_then(|select_clause| select_clause.select_quantifier())
             .and_then(|quantifier| match quantifier {
-                ast::SelectQuantifier::DistinctClause(distinct) => distinct.distinct_on(),
+                ast::SelectQuantifier::DistinctClause(distinct) => Some(distinct),
                 ast::SelectQuantifier::All(_) => None,
             });
+        let distinct_on = distinct
+            .as_ref()
+            .and_then(|distinct| distinct.distinct_on());
+        let target_range = parts
+            .select_clause
+            .as_ref()
+            .and_then(|select_clause| select_clause.target_list())
+            .map(|list| list.syntax().text_range());
         let columns = self.lower_target_list(
             id,
             parts
@@ -16381,12 +16950,46 @@ impl Lowerer {
         );
         self.index.queries[id].columns = columns;
         for expr in distinct_on.iter().flat_map(ast::DistinctOn::exprs) {
-            self.lower_expr_with_outputs(&expr, &columns, OutputClause::DistinctOn);
+            if let Some(ty) =
+                self.lower_expr_with_outputs(&expr, &columns, OutputClause::DistinctOn)
+            {
+                self.check_op_support(ty, OpClause::Distinct, expr.syntax());
+            }
+        }
+        if let Some(distinct) = &distinct
+            && distinct_on.is_none()
+        {
+            for column in columns.range {
+                let Column { ty, ptr, .. } = self.index.columns[column];
+                let Some(ty) = ty else {
+                    continue;
+                };
+                let Some(error) = self.missing_op_error(ty, OpClause::Distinct) else {
+                    continue;
+                };
+                let in_targets = ptr.file_id == self.file_id
+                    && target_range
+                        .is_some_and(|range| range.contains_range(ptr.value.text_range()));
+                if in_targets {
+                    self.push_error_ptr(ptr, error);
+                } else {
+                    self.push_error(distinct.syntax(), error);
+                }
+            }
         }
 
         if let Some(expr) = parts.where_clause.and_then(|clause| clause.expr()) {
             self.lower_condition(ConditionKind::Where, &expr);
         }
+        let locking_conflict = if distinct.is_some() {
+            Some(LockingConflict::Distinct)
+        } else if parts.group_by_clause.is_some() {
+            Some(LockingConflict::GroupBy)
+        } else if parts.having_clause.is_some() {
+            Some(LockingConflict::Having)
+        } else {
+            None
+        };
         if let Some(list) = parts
             .group_by_clause
             .and_then(|clause| clause.group_by_list())
@@ -16401,11 +17004,15 @@ impl Lowerer {
             self.lower_condition(ConditionKind::Having, &expr);
         }
         for clause in parts.tail_clauses {
+            if let ast::SelectTailClause::LockingClause(locking) = &clause
+                && let Some(conflict) = locking_conflict
+            {
+                self.check_locking_conflict(locking, conflict);
+            }
             self.lower_tail_clause(clause, id, &columns);
         }
 
         self.scopes.pop();
-        self.windows.truncate(windows_mark);
         self.ctes.truncate(mark);
         id
     }
@@ -16415,16 +17022,9 @@ impl Lowerer {
         compound: &ast::CompoundSelect,
         recursive_cte: Option<RecursiveCte>,
     ) -> QueryId {
-        let mark = self.ctes.len();
-        if !compound.is_nested()
-            && let Some(with_clause) = compound.leftmost_with_clause()
-        {
-            self.lower_with(&with_clause);
-            for cte in &self.ctes[mark..] {
-                if let Some(level) = self.cte_levels.get_mut(cte) {
-                    level.scopes -= 1;
-                }
-            }
+        let mark = self.ctes.mark();
+        if let Some(with_clause) = compound.with_clause() {
+            self.lower_with(&with_clause, self.scopes.depth());
         }
         let lhs = compound.lhs().map(|lhs| self.lower_query(lhs));
         if let (Some(recursive), Some(lhs)) = (recursive_cte, lhs)
@@ -16437,6 +17037,10 @@ impl Lowerer {
                 for (column, query_column) in list.range.iter().zip(columns.range) {
                     let column_type = self.index.columns[query_column].column_type();
                     self.index.columns[column].set_type(column_type);
+                    if let Some(record) = self.column_record_columns(query_column) {
+                        self.record_columns
+                            .insert(self.index.columns[column].ptr, record);
+                    }
                 }
             } else {
                 self.index.ctes[cte].columns = columns;
@@ -16459,7 +17063,13 @@ impl Lowerer {
         }
         let mut columns = lhs.map(|lhs| self.index.queries[lhs].columns);
         if let Some(rhs) = compound.rhs() {
+            if let Some(RecursiveCte { id: cte, .. }) = recursive_cte {
+                self.recursive_ctes.push(cte);
+            }
             let rhs_query = self.lower_query(rhs.clone());
+            if recursive_cte.is_some() {
+                self.recursive_ctes.pop();
+            }
             if let Some(lhs) = lhs
                 && self.check_compound_arity(compound, lhs, rhs_query, &rhs)
                 && let Some(lhs_node) = compound.lhs()
@@ -16472,11 +17082,26 @@ impl Lowerer {
                 };
                 columns = self.compound_columns(compound, operands);
                 if let Some(RecursiveCte { id: cte, .. }) = recursive_cte
+                    && let Some(&self_refs) = self.cte_refs.get(&cte)
                     && let Some(resolved) = columns
                     && matches!(compound.op(), Some(ast::CompoundOp::Union(_)))
                 {
                     self.check_recursive_cte_types(cte, lhs, &lhs_node, resolved);
+                    if self.check_compound_equality(compound, resolved)
+                        && let Some(op) = compound.op()
+                        && let Some(error) =
+                            self.columns_missing_op(resolved, OpClause::RecursiveUnion)
+                    {
+                        self.cte_hash_errors.push(CteHashError {
+                            cte,
+                            self_refs,
+                            ptr: self.ptr(op.syntax()),
+                            error,
+                        });
+                    }
                     columns = Some(self.index.queries[lhs].columns);
+                } else if let Some(resolved) = columns {
+                    self.check_compound_equality(compound, resolved);
                 }
             }
         }
@@ -16488,6 +17113,48 @@ impl Lowerer {
         self.lower_tail_clauses_for_outputs(id, compound.tail_clauses());
         self.ctes.truncate(mark);
         id
+    }
+
+    fn check_compound_equality(
+        &mut self,
+        compound: &ast::CompoundSelect,
+        columns: Columns,
+    ) -> bool {
+        let Some(op) = compound.op() else {
+            return false;
+        };
+        let all_or_distinct = match &op {
+            ast::CompoundOp::Union(union) => union.all_or_distinct(),
+            ast::CompoundOp::Intersect(intersect) => intersect.all_or_distinct(),
+            ast::CompoundOp::Except(except) => except.all_or_distinct(),
+        };
+        if let Some(ast::AllOrDistinct::All(_)) = all_or_distinct {
+            return false;
+        }
+        let clause = OpClause::SetOp(op.clone().into());
+        if let Some(error) = self.columns_missing_op(columns, clause) {
+            self.push_error(op.syntax(), error);
+            return false;
+        }
+        true
+    }
+
+    fn columns_missing_op(&mut self, columns: Columns, clause: OpClause) -> Option<SemaError> {
+        columns.range.into_iter().find_map(|column| {
+            let ty = self.index.columns[column].ty?;
+            self.missing_op_error(ty, clause)
+        })
+    }
+
+    fn report_cte_hash_errors(&mut self) {
+        let mut errors = std::mem::take(&mut self.cte_hash_errors);
+        for pending in errors.drain(..) {
+            if self.cte_refs.get(&pending.cte).copied().unwrap_or(0) > pending.self_refs {
+                self.push_error_ptr(pending.ptr, pending.error);
+            }
+        }
+        self.cte_hash_errors = errors;
+        self.cte_refs.clear();
     }
 
     fn check_compound_arity(
@@ -16508,7 +17175,11 @@ impl Lowerer {
         if let Some(op) = compound.op() {
             self.push_error(
                 rhs_node.syntax(),
-                SemaError::CompoundColumnCount { op: op.into() },
+                SemaError::CompoundColumnCount {
+                    op: op.into(),
+                    expected: lhs.range.len(),
+                    found: rhs.range.len(),
+                },
             );
         }
         false
@@ -16525,18 +17196,36 @@ impl Lowerer {
         for (position, (column, resolved)) in
             columns.range.iter().zip(overall.range.iter()).enumerate()
         {
-            let Column { ty, ptr, .. } = self.index.columns[column];
-            let (Some(ty), Some(overall)) = (ty, self.index.columns[resolved].ty) else {
+            let Column {
+                ty, typmod, ptr, ..
+            } = self.index.columns[column];
+            let Column {
+                ty: overall,
+                typmod: overall_typmod,
+                ..
+            } = self.index.columns[resolved];
+            let (Some(ty), Some(overall)) = (ty, overall) else {
                 continue;
             };
-            if ty == overall || output_is_unknown_literal(non_recursive_node, position) {
+            let typmod_mismatch = typmod != overall_typmod
+                && typmod != Typmod::Unknown
+                && overall_typmod != Typmod::Unknown;
+            if (ty == overall && !typmod_mismatch)
+                || output_is_unknown_literal(non_recursive_node, position)
+            {
                 continue;
             }
             let error = SemaError::RecursiveCteTypeMismatch {
                 name: self.index.ctes[cte].name,
                 column: position + 1,
-                non_recursive: self.index.ty_name(ty),
-                overall: self.index.ty_name(overall),
+                non_recursive: ColumnTypeName {
+                    ty: self.index.ty_name(ty),
+                    typmod,
+                },
+                overall: ColumnTypeName {
+                    ty: self.index.ty_name(overall),
+                    typmod: overall_typmod,
+                },
             };
             match non_recursive_node.nth_output_expr(position) {
                 Some(expr) => self.push_error(expr.syntax(), error),
@@ -16610,14 +17299,14 @@ impl Lowerer {
             (_, Some(right_ty)) if left_unknown => {
                 let ty = self.index.base_type(right_ty)?;
                 if let Some(expr) = operands.lhs_node.nth_output_expr(position) {
-                    self.record_unknown_literal(&expr, ty);
+                    self.check_unknown_literal_as(&expr, ty);
                 }
                 Some(ty)
             }
             (Some(left_ty), _) if right_unknown => {
                 let ty = self.index.base_type(left_ty)?;
                 if let Some(expr) = operands.rhs_node.nth_output_expr(position) {
-                    self.record_unknown_literal(&expr, ty);
+                    self.check_unknown_literal_as(&expr, ty);
                 }
                 Some(ty)
             }
@@ -16636,7 +17325,7 @@ impl Lowerer {
         rhs_node: &ast::SelectVariant,
         position: usize,
     ) -> Ty {
-        match self.overloads().select_common_type_or_mismatch(left, right) {
+        match self.types().select_common_type_or_mismatch(left, right) {
             CommonTypeResult::Found(ty) => ty,
             CommonTypeResult::Unknown => left,
             CommonTypeResult::Mismatch => {
@@ -16655,9 +17344,9 @@ impl Lowerer {
     }
 
     fn lower_values(&mut self, values: &ast::Values) -> QueryId {
-        let mark = self.ctes.len();
+        let mark = self.ctes.mark();
         if let Some(with_clause) = values.with_clause() {
-            self.lower_with(&with_clause);
+            self.lower_with(&with_clause, self.scopes.depth().child());
         }
         let first_len = values
             .row_list()
@@ -16733,7 +17422,13 @@ impl Lowerer {
                 (Some(width), None) => row_width = Some(width),
                 (Some(width), Some(expected)) => {
                     if complete && width != expected {
-                        self.push_error(row.syntax(), SemaError::ValuesLengthMismatch);
+                        self.push_error(
+                            row.syntax(),
+                            SemaError::ValuesLengthMismatch {
+                                expected,
+                                found: width,
+                            },
+                        );
                     }
                 }
             }
@@ -16748,7 +17443,8 @@ impl Lowerer {
             UnknownOutputs::ResolveAsText | UnknownOutputs::ResolveFromContext => None,
         };
         for (column, common) in columns.iter_mut().zip(common) {
-            match common.finish(&self.overloads()) {
+            self.verify_common_type(&common, MismatchSource::Values);
+            match common.finish(&self.types()) {
                 ArgType::Known(ty) => column.ty = Some(ty),
                 ArgType::UnknownLiteral => column.ty = text.or(column.ty),
                 ArgType::Untyped => {}
@@ -16806,7 +17502,7 @@ impl Lowerer {
             });
         }
         if let Some(common) = out.common.get_mut(position) {
-            common.push(&self.overloads(), arg);
+            self.push_common_type(common, MismatchSource::Values, arg, expr.syntax());
         }
         if out.insert_source && !expr.is_default() {
             self.insert_values.push(InsertValue {
@@ -16835,7 +17531,7 @@ impl Lowerer {
                 if let Some(index) = position
                     && let Some(ty) = columns.get(index).and_then(|column| column.ty)
                 {
-                    self.record_unknown_literal(&expr, ty);
+                    self.check_unknown_literal_as(&expr, ty);
                 }
                 position = position.map(|index| index + 1);
             }
@@ -16843,9 +17539,9 @@ impl Lowerer {
     }
 
     fn lower_table_query(&mut self, table: &ast::Table) -> QueryId {
-        let mark = self.ctes.len();
+        let mark = self.ctes.mark();
         if let Some(with_clause) = table.with_clause() {
-            self.lower_with(&with_clause);
+            self.lower_with(&with_clause, self.scopes.depth().child());
         }
         let id = self.alloc_query(QueryKind::Table, table.syntax());
         if let Some(path) = table
@@ -16870,7 +17566,7 @@ impl Lowerer {
             query.columns = columns;
         }
         self.push_scope(id);
-        self.set_visible((0..self.index.queries[id].sources.len()).into());
+        self.set_visible(self.index.queries[id].positions());
         self.lower_tail_clauses_for_outputs(id, table.tail_clauses());
         self.scopes.pop();
         self.ctes.truncate(mark);
@@ -16892,14 +17588,13 @@ impl Lowerer {
     }
 
     fn lower_target_items(&mut self, items: impl Iterator<Item = ast::FromListItem>) {
-        let target_sources = Range::from(0..self.scope_sources_len());
+        let target_sources = SourceRange::up_to(self.next_source_position());
         self.push_hidden(target_sources);
         for item in items {
             self.lower_from_list_item(item);
         }
         self.pop_hidden();
-        let len = self.scope_sources_len();
-        self.set_visible((0..len).into());
+        self.set_visible(self.scope_positions());
     }
 
     fn lower_where_clause_or_current_of(&mut self, where_clause: &ast::WhereClauseOrCurrentOf) {
@@ -16928,9 +17623,9 @@ impl Lowerer {
     }
 
     fn lower_delete(&mut self, delete: &ast::Delete) -> QueryId {
-        let mark = self.ctes.len();
+        let mark = self.ctes.mark();
         if let Some(with_clause) = delete.with_clause() {
-            self.lower_with(&with_clause);
+            self.lower_with(&with_clause, self.scopes.depth().child());
         }
 
         let id = self.alloc_query(QueryKind::Delete, delete.syntax());
@@ -16964,9 +17659,9 @@ impl Lowerer {
     }
 
     fn lower_update(&mut self, update: &ast::Update) -> QueryId {
-        let mark = self.ctes.len();
+        let mark = self.ctes.mark();
         if let Some(with_clause) = update.with_clause() {
-            self.lower_with(&with_clause);
+            self.lower_with(&with_clause, self.scopes.depth().child());
         }
 
         let id = self.alloc_query(QueryKind::Update, update.syntax());
@@ -17003,9 +17698,9 @@ impl Lowerer {
     }
 
     fn lower_merge(&mut self, merge: &ast::Merge) -> QueryId {
-        let mark = self.ctes.len();
+        let mark = self.ctes.mark();
         if let Some(with_clause) = merge.with_clause() {
-            self.lower_with(&with_clause);
+            self.lower_with(&with_clause, self.scopes.depth().child());
         }
 
         let id = self.alloc_query(QueryKind::Merge, merge.syntax());
@@ -17020,7 +17715,7 @@ impl Lowerer {
                 relation_name.syntax(),
             )
         });
-        let target_sources = Range::from(0..self.scope_sources_len());
+        let target_sources = SourceRange::up_to(self.next_source_position());
         let using_on = merge.using_on_clause();
         if let Some(item) = using_on
             .as_ref()
@@ -17030,9 +17725,8 @@ impl Lowerer {
             self.lower_from_list_item(item);
             self.pop_hidden();
         }
-        let len = self.scope_sources_len();
-        let source_sources = Range::from(target_sources.end..len);
-        self.set_visible((0..len).into());
+        let source_sources = SourceRange::new(target_sources.end, self.next_source_position());
+        self.set_visible(self.scope_positions());
 
         if let Some(expr) = using_on
             .and_then(|using_on| using_on.on_clause())
@@ -17125,22 +17819,22 @@ impl Lowerer {
     }
 
     fn lower_insert(&mut self, insert: &ast::Insert) -> QueryId {
-        let mark = self.ctes.len();
+        let mark = self.ctes.mark();
         if let Some(with_clause) = insert.with_clause() {
-            self.lower_with(&with_clause);
+            self.lower_with(&with_clause, self.scopes.depth().child());
         }
 
         let id = self.alloc_query(QueryKind::Insert, insert.syntax());
         self.push_scope(id);
 
-        let values_mark = self.insert_values.len();
+        let outer_values = std::mem::take(&mut self.insert_values);
         let source = match insert.insert_source() {
             Some(ast::InsertSource::SelectVariant(query)) => {
                 Some((self.lower_query(query.clone()), query))
             }
             Some(ast::InsertSource::DefaultValues(_)) | None => None,
         };
-        let values = self.insert_values.split_off(values_mark);
+        let values = std::mem::replace(&mut self.insert_values, outer_values);
 
         let target = insert.relation_name_ref().map(|relation_name_ref| {
             let node = relation_name_ref.syntax().clone();
@@ -17158,7 +17852,7 @@ impl Lowerer {
                 .flat_map(|list| list.column_targets())
             {
                 if let Some(name) = self.duplicate_target(&mut seen, &column_target) {
-                    let error = SemaError::ColumnSpecifiedMoreThanOnce { name };
+                    let error = SemaError::DuplicateColumnInList { name };
                     self.push_error(column_target.syntax(), error);
                 }
                 self.lower_column_target(ExprContext::Insert, target, &column_target);
@@ -17173,7 +17867,7 @@ impl Lowerer {
                 self.check_insert_assignments(insert, table, *query, source, &values);
             }
         }
-        self.set_visible((0..self.index.queries[id].sources.len()).into());
+        self.set_visible(self.index.queries[id].positions());
 
         if let Some(on_conflict) = insert.on_conflict_clause() {
             self.lower_on_conflict(id, target, &on_conflict);
@@ -17410,7 +18104,7 @@ impl Lowerer {
         let element = if multidimensional { target } else { element };
         for (expr, source) in array.exprs().zip(types) {
             if is_unknown_expr(&expr) {
-                self.record_unknown_literal(&expr, element);
+                self.check_unknown_literal_as(&expr, element);
             } else if let Some(source) = source {
                 self.check_explicit_cast(source, element, expr.syntax());
             }
@@ -17433,9 +18127,7 @@ impl Lowerer {
     }
 
     fn check_explicit_cast(&mut self, source: Ty, target: Ty, node: &SyntaxNode) {
-        let coercion = self
-            .overloads()
-            .coercion(source, target, CastContext::Explicit);
+        let coercion = self.types().coercion(source, target, CastContext::Explicit);
         if coercion == Coercion::No {
             let error = SemaError::CannotCast {
                 source: self.index.ty_name(source),
@@ -17484,6 +18176,59 @@ impl Lowerer {
         })
     }
 
+    fn check_lit_len(&mut self, target: Ty, typmod: Typmod, lit: &ast::Literal) {
+        let typmod = match typmod {
+            Typmod::Unknown | Typmod::Unspecified => self.index.domain_typmod(target),
+            Typmod::Numeric(_) | Typmod::Length(_) | Typmod::Precision(_) | Typmod::Interval(_) => {
+                typmod
+            }
+        };
+        let Typmod::Length(max) = typmod else {
+            return;
+        };
+        let Ok(max) = usize::try_from(max) else {
+            return;
+        };
+        let Some(base @ Ty::Type(id)) = self.index.base_type(target) else {
+            return;
+        };
+        if self.index.types[id].schema != self.known.pg_catalog || !lit.is_string() {
+            return;
+        }
+        let Some(value) = lit.decoded_value() else {
+            return;
+        };
+        let text = value.text();
+        let error = match self.index.names.resolve(self.index.types[id].name) {
+            "varchar" | "bpchar" => {
+                if text.trim_end_matches(' ').chars().count() <= max {
+                    return;
+                }
+                LenError::TooLong {
+                    len: text.chars().count(),
+                    unit: LenUnit::Chars,
+                }
+            }
+            "bit" => match bit::parse_bit(text) {
+                Ok(len) if len != max => LenError::Mismatch { len },
+                Ok(_) | Err(_) => return,
+            },
+            "varbit" => match bit::parse_bit(text) {
+                Ok(len) if len > max => LenError::TooLong {
+                    len,
+                    unit: LenUnit::Bits,
+                },
+                Ok(_) | Err(_) => return,
+            },
+            _ => return,
+        };
+        let ty = ColumnTypeName {
+            ty: self.index.ty_name(base),
+            typmod,
+        };
+        self.push_error(lit.syntax(), SemaError::ValueLen { ty, error });
+    }
+
     fn check_assignment(&mut self, assignment: Assignment, expr: &ast::Expr) {
         let Assignment {
             column,
@@ -17502,16 +18247,19 @@ impl Lowerer {
             && let Some(literal) = unparen.as_literal()
         {
             self.check_unknown_literal(target, typmod, &literal);
+            if !default {
+                self.check_lit_len(target, typmod, &literal);
+            }
         }
         let ArgType::Known(ty) = value else {
             return;
         };
-        let overloads = self.overloads();
-        if overloads.coercion(ty, target, CastContext::Assignment) != Coercion::No {
+        let types = self.types();
+        if types.coercion(ty, target, CastContext::Assignment) != Coercion::No {
             return;
         }
         let cast =
-            (overloads.coercion(ty, target, CastContext::Explicit) == Coercion::Yes).then(|| {
+            (types.coercion(ty, target, CastContext::Explicit) == Coercion::Yes).then(|| {
                 AssignmentCast {
                     parens: !expr.binds_tighter_than_cast(),
                 }
@@ -17545,23 +18293,37 @@ impl Lowerer {
         if !(identity && !values.overriding || generated) {
             return;
         }
-        let value = match &values.rows {
+        let (value, replace) = match &values.rows {
             Some(rows) => {
-                let Some(value) = rows.rows().find_map(|row| {
+                let mut explicit = rows.rows().filter_map(|row| {
                     values_row_expr(&row, position).filter(|expr| !expr.is_default())
-                }) else {
+                });
+                let Some(value) = explicit.next() else {
                     return;
                 };
-                value.syntax().clone()
+                let replace = explicit
+                    .next()
+                    .is_none()
+                    .then(|| self.node_range(value.syntax()));
+                (value.syntax().clone(), replace)
             }
-            None if position < values.width => values.source.syntax().clone(),
+            None if position < values.width => (values.source.syntax().clone(), None),
             None => return,
         };
-        let error = SemaError::GeneratedColumnInsert { column, identity };
+        let error = SemaError::GeneratedColumnInsert {
+            column,
+            identity,
+            value: replace,
+        };
         self.push_error(node.unwrap_or(&value), error);
     }
 
-    fn check_generated_column_update(&mut self, table: TableId, column_target: &ast::ColumnTarget) {
+    fn check_generated_column_update(
+        &mut self,
+        table: TableId,
+        column_target: &ast::ColumnTarget,
+        value: Option<TextRange>,
+    ) {
         let Some(name) = column_target.name() else {
             return;
         };
@@ -17574,7 +18336,11 @@ impl Lowerer {
         if identity || generated {
             self.push_error(
                 column_target.syntax(),
-                SemaError::GeneratedColumnUpdate { column, identity },
+                SemaError::GeneratedColumnUpdate {
+                    column,
+                    identity,
+                    value,
+                },
             );
         }
     }
@@ -17617,20 +18383,48 @@ impl Lowerer {
                         && source_range.contains_range(ptr.value.text_range())
                 })
                 .unwrap_or_else(|| self.ptr(source.syntax()));
-            self.push_error_ptr(ptr, SemaError::InsertMoreExpressionsThanTargets);
+            self.push_error_ptr(
+                ptr,
+                SemaError::InsertMoreExpressionsThanTargets {
+                    expressions: source_len,
+                    targets: target_len,
+                },
+            );
         } else if source_len < target_len
             && let Some(column_target) =
                 column_targets.and_then(|list| list.column_targets().nth(source_len))
         {
-            let row_hint = source_len == 1
-                && source.nth_output_expr(0).is_some_and(|expr| {
-                    matches!(expr, ast::Expr::TupleExpr(tuple) if tuple.exprs().count() == target_len)
-                });
+            let row_parens = if source_len == 1 {
+                self.extra_row_parens(source, target_len)
+            } else {
+                None
+            };
             self.push_error(
                 column_target.syntax(),
-                SemaError::InsertMoreTargetsThanExpressions { row_hint },
+                SemaError::InsertMoreTargetsThanExpressions {
+                    expressions: source_len,
+                    targets: target_len,
+                    row_parens,
+                },
             );
         }
+    }
+
+    fn extra_row_parens(
+        &self,
+        source: &ast::SelectVariant,
+        target_len: usize,
+    ) -> Option<RowParens> {
+        let Some(ast::Expr::TupleExpr(row)) = source.nth_output_expr(0) else {
+            return None;
+        };
+        if row.exprs().count() != target_len {
+            return None;
+        }
+        Some(RowParens {
+            open: self.token_range(&row.l_paren_token()?),
+            close: self.token_range(&row.r_paren_token()?),
+        })
     }
 
     fn lower_on_conflict(
@@ -17698,7 +18492,7 @@ impl Lowerer {
         let Some(action) = on_conflict.conflict_action() else {
             return;
         };
-        let len = self.index.queries[query].sources.len();
+        let len = self.index.queries[query].next_position();
         if let Some(target) = target {
             let columns = self.index.sources[target].columns;
             let name = self.intern("excluded");
@@ -17709,16 +18503,16 @@ impl Lowerer {
                 alias_ptr: None,
                 columns,
             });
-            self.set_visible((0..len + 1).into());
+            self.set_visible(SourceRange::up_to(len.next()));
         }
         let where_clause = match action {
             ast::ConflictAction::ConflictDoNothing(_) => None,
             ast::ConflictAction::ConflictDoSelect(do_select) => {
                 if let Some(locking) = do_select.locking_clause() {
-                    self.set_visible((0..len).into());
+                    self.set_visible(SourceRange::up_to(len));
                     self.lower_locking_clause(&locking, query, len);
                     if target.is_some() {
-                        self.set_visible((0..len + 1).into());
+                        self.set_visible(SourceRange::up_to(len.next()));
                     }
                 }
                 do_select.where_clause()
@@ -17734,7 +18528,7 @@ impl Lowerer {
             self.lower_condition(ConditionKind::Where, &expr);
         }
         if target.is_some() {
-            self.push_hidden((len..len + 1).into());
+            self.push_hidden(SourceRange::single(len));
         }
     }
 
@@ -17773,11 +18567,11 @@ impl Lowerer {
                             self.lower_column_target(ExprContext::Update, target, &column_target);
                         }
                         if let Some(table) = table
-                            && single
-                                .set_expr()
-                                .is_some_and(|set_expr| set_expr.default_token().is_none())
+                            && let Some(set_expr) = single.set_expr()
+                            && set_expr.default_token().is_none()
                         {
-                            self.check_generated_column_update(table, &column_target);
+                            let value = self.node_range(set_expr.syntax());
+                            self.check_generated_column_update(table, &column_target, Some(value));
                         }
                     }
                     if let Some(expr) = single.set_expr().and_then(|set_expr| set_expr.expr()) {
@@ -17803,29 +18597,47 @@ impl Lowerer {
                         if let Some(target) = target {
                             self.lower_column_target(ExprContext::Update, target, &column_target);
                         }
-                        let default = set_exprs
-                            .next()
+                        let set_expr = set_exprs.next();
+                        let default = set_expr
+                            .as_ref()
                             .is_some_and(|set_expr| set_expr.default_token().is_some());
                         if let Some(table) = table
                             && !default
                         {
-                            self.check_generated_column_update(table, &column_target);
+                            let value = set_expr.map(|set_expr| self.node_range(set_expr.syntax()));
+                            self.check_generated_column_update(table, &column_target, value);
                         }
                     }
+                    let targets = multiple
+                        .column_target_list()
+                        .map_or(0, |list| list.column_targets().count());
                     if let Some(paren_select) = multiple.paren_select() {
-                        self.lower_query(ast::SelectVariant::ParenSelect(paren_select));
+                        let ptr = self.ptr(paren_select.syntax());
+                        let query = self.lower_query(ast::SelectVariant::ParenSelect(paren_select));
+                        let columns = self.index.queries[query].columns;
+                        if columns.complete && columns.range.len() != targets {
+                            self.push_error_ptr(
+                                ptr,
+                                SemaError::SubqueryColumnCount {
+                                    expected: targets,
+                                    found: columns.range.len(),
+                                },
+                            );
+                        }
                     }
                     let mut column_targets = multiple
                         .column_target_list()
                         .into_iter()
                         .flat_map(|list| list.column_targets());
                     let mut paired = true;
+                    let mut values = 0;
                     for set_expr in multiple
                         .set_expr_list()
                         .into_iter()
                         .flat_map(|list| list.set_exprs())
                     {
                         let Some(expr) = set_expr.expr() else {
+                            values += 1;
                             column_targets.next();
                             continue;
                         };
@@ -17839,6 +18651,7 @@ impl Lowerer {
                                 paired = false;
                                 continue;
                             };
+                            values += columns.range.len();
                             for column in columns.range {
                                 let column_target = column_targets.next();
                                 if paired
@@ -17851,6 +18664,7 @@ impl Lowerer {
                             }
                             continue;
                         }
+                        values += 1;
                         let column_target = column_targets.next();
                         let ty = self.lower_expr_in(ExprContext::Update, &expr);
                         if paired
@@ -17858,6 +18672,18 @@ impl Lowerer {
                             && let Some(column_target) = column_target
                         {
                             self.check_set_assignment(table, &column_target, &expr, ty);
+                        }
+                    }
+                    if paired && let Some(list) = multiple.set_expr_list() {
+                        let is_row_constructor = list.row_token().is_some() || values != 1;
+                        if is_row_constructor && values != targets {
+                            self.push_error(
+                                list.syntax(),
+                                SemaError::RowLengthMismatch {
+                                    expected: targets,
+                                    found: values,
+                                },
+                            );
                         }
                     }
                 }
@@ -18191,7 +19017,7 @@ impl Lowerer {
             }
             self.push_returning_source(target, returning_clause, old, "old");
             self.push_returning_source(target, returning_clause, new, "new");
-            self.set_visible((0..self.index.queries[query].sources.len()).into());
+            self.set_visible(self.index.queries[query].positions());
         }
         self.with_expr_context(ExprContext::Returning, |this| {
             this.lower_target_list(
@@ -18231,55 +19057,49 @@ impl Lowerer {
         });
     }
 
-    fn lower_with(&mut self, with_clause: &ast::WithClause) {
+    fn lower_with(&mut self, with_clause: &ast::WithClause, depth: QueryDepth) {
         self.check_duplicate_ctes(with_clause);
         if with_clause.recursive_token().is_some() {
-            self.lower_recursive_with(with_clause);
+            self.lower_recursive_with(with_clause, depth);
             return;
         }
-        let depth = self.future_ctes.len();
         self.future_ctes.push(FutureCtes {
             with_clause: with_clause.clone(),
             current: 0,
         });
         for (current, with_table) in with_clause.with_tables().enumerate() {
-            self.future_ctes[depth].current = current;
-            let Some(id) = self.alloc_cte(&with_table) else {
+            self.future_ctes.last_mut().expect("pushed above").current = current;
+            let Some(id) = self.alloc_cte(&with_table, depth) else {
                 continue;
             };
             self.lower_cte_body(id, &with_table, CteKind::NonRecursive);
             self.ctes.push(id);
         }
-        self.future_ctes.truncate(depth);
+        self.future_ctes.pop();
     }
 
-    fn lower_recursive_with(&mut self, with_clause: &ast::WithClause) {
-        let start = self.ctes.len();
+    fn lower_recursive_with(&mut self, with_clause: &ast::WithClause, depth: QueryDepth) {
+        let start = self.index.ctes.next_idx();
         for with_table in with_clause.with_tables() {
-            if let Some(id) = self.alloc_cte(&with_table) {
+            if let Some(id) = self.alloc_cte(&with_table, depth) {
                 self.ctes.push(id);
             }
         }
-        let ctes = self.ctes.len();
+        let ids = self.index.ctes.range_from(start);
+        let ctes = self.ctes.mark();
         let with_tables = with_clause
             .with_tables()
             .filter(|with_table| with_table.name().is_some());
-        for (with_table, &id) in with_tables.zip(&self.ctes[start..]) {
-            self.pending_ctes.push(PendingCte {
+        for (with_table, id) in with_tables.zip(ids) {
+            self.ctes.push_pending(PendingCte {
                 id,
                 with_table,
-                scopes: self.scopes.len(),
+                depth: self.scopes.depth(),
                 ctes,
             });
         }
-        for index in start..ctes {
-            let id = self.ctes[index];
-            if let Some(index) = self
-                .pending_ctes
-                .iter()
-                .position(|pending| pending.id == id)
-            {
-                let pending = self.pending_ctes.remove(index);
+        for id in ids {
+            if let Some(pending) = self.ctes.take_pending(id) {
                 self.lower_pending_cte(&pending);
             }
         }
@@ -18301,14 +19121,14 @@ impl Lowerer {
     }
 
     fn lower_pending_cte(&mut self, pending: &PendingCte) {
-        let scopes = self.scopes.split_off(pending.scopes);
-        let ctes = self.ctes.split_off(pending.ctes);
+        let scopes = self.scopes.detach(pending.depth);
+        let ctes = self.ctes.detach(pending.ctes);
         self.lower_cte_body(pending.id, &pending.with_table, CteKind::Recursive);
-        self.scopes.extend(scopes);
-        self.ctes.extend(ctes);
+        self.scopes.reattach(scopes);
+        self.ctes.reattach(ctes);
     }
 
-    fn alloc_cte(&mut self, with_table: &ast::WithTable) -> Option<CteId> {
+    fn alloc_cte(&mut self, with_table: &ast::WithTable, depth: QueryDepth) -> Option<CteId> {
         let cte_name = with_table.name()?;
         let name = self.intern(&cte_name.text());
         let columns = match with_table.column_list() {
@@ -18326,13 +19146,7 @@ impl Lowerer {
             .set_column_owner(columns.range, ColumnOwner::Cte(id));
         self.record_comment(with_table.syntax(), Item::Cte(id));
         self.add_item(cte_name.syntax(), Item::Cte(id));
-        self.cte_levels.insert(
-            id,
-            CteLevel {
-                scopes: self.scopes.len() + 1,
-                query_contexts: self.query_contexts.len(),
-            },
-        );
+        self.ctes.set_level(id, depth, self.query_contexts.level());
         Some(id)
     }
 
@@ -18506,14 +19320,14 @@ impl Lowerer {
                 self.lower_from_item(&from_item);
             }
             ast::FromListItem::JoinExpr(join_expr) => {
-                let start = self.scope_sources_len();
+                let start = self.next_source_position();
                 if let Some(lhs) = join_expr.from_list_item() {
                     self.lower_from_list_item(lhs);
                 }
                 let Some(join) = join_expr.join() else {
                     return;
                 };
-                let mid = self.scope_sources_len();
+                let mid = self.next_source_position();
                 let kind = match join.join_type() {
                     Some(ast::JoinType::JoinLeft(_)) => JoinKind::Left,
                     Some(ast::JoinType::JoinRight(_)) => JoinKind::Right,
@@ -18524,7 +19338,7 @@ impl Lowerer {
                 };
                 let hides_lhs = matches!(kind, JoinKind::Right | JoinKind::Full);
                 if hides_lhs {
-                    self.push_hidden((start..mid).into());
+                    self.push_hidden(SourceRange::new(start, mid));
                 }
                 if let Some(rhs) = join.from_list_item() {
                     self.lower_from_list_item(rhs);
@@ -18545,13 +19359,10 @@ impl Lowerer {
     }
 
     fn lower_tablesample_arg(&mut self, expr: &ast::Expr) {
-        let srf_calls = self.calls.srfs.len();
+        let calls = self.calls.checkpoint();
         self.lower_expr_in(ExprContext::FromFunction, expr);
-        let inner = self.contained_set_returning(srf_calls).next();
-        if let Some(inner) = inner {
-            self.push_error_ptr(inner.ptr, SemaError::TablesampleSetArgument);
-        }
-        self.calls.srfs.truncate(srf_calls);
+        self.check_contained_set_returning(calls, SetReturningConstruct::Tablesample);
+        self.calls.discard_set_returning(calls);
     }
 
     fn lower_tablesample(&mut self, tablesample: &ast::TablesampleClause) {
@@ -18630,7 +19441,7 @@ impl Lowerer {
     }
 
     fn lower_from_item(&mut self, from_item: &ast::FromItem) {
-        let mut scalar = None;
+        let mut source_row = SourceRow::Record;
         let RelationSource {
             mut name,
             kind,
@@ -18655,7 +19466,7 @@ impl Lowerer {
                     )
                 } else if let Some(paren_expr) = paren.paren_expr() {
                     if let Some(item) = paren_expr.from_list_item() {
-                        let start = self.scope_sources_len();
+                        let start = self.next_source_position();
                         match paren.alias() {
                             Some(alias) => {
                                 let alias_boundary =
@@ -18684,13 +19495,14 @@ impl Lowerer {
                 }
             }
             ast::FromItem::FunctionFromItem(function_item) => {
+                let queries = self.index.queries.next_idx();
                 let scalar_alias = scalar_alias(from_item);
                 let column_def_list = column_def_list(from_item);
                 let FunctionSource {
                     callee,
                     function,
                     columns,
-                    scalar: function_scalar,
+                    row,
                 } = match function_item.call_expr() {
                     Some(call) => {
                         let column_defs = match &column_def_list {
@@ -18699,7 +19511,7 @@ impl Lowerer {
                                     && expanded_unnest(&call).is_none() =>
                             {
                                 let fix = OrdinalityColumnDefListFix {
-                                    call_range: call.syntax().text_range(),
+                                    call_range: self.node_range(call.syntax()),
                                     alias: from_item
                                         .alias()
                                         .and_then(|alias| alias.name())
@@ -18720,15 +19532,20 @@ impl Lowerer {
                         callee: None,
                         function: None,
                         columns: self.unknown_columns(),
-                        scalar: None,
+                        row: SourceRow::Record,
                     },
                 };
-                scalar = function_scalar;
+                source_row = match row {
+                    SourceRow::Record => callee
+                        .and_then(|callee| self.call_row_type(callee.reference))
+                        .map_or(SourceRow::Record, SourceRow::Composite),
+                    SourceRow::Scalar(_) | SourceRow::Composite(_) => row,
+                };
                 let name = match callee {
                     Some(callee) => Some(callee.name),
                     None => function_item
                         .call_expr()
-                        .and_then(|call| self.inferred_name(ast::Expr::CallExpr(call))),
+                        .and_then(|call| self.inferred_name(ast::Expr::CallExpr(call), queries)),
                 };
                 RelationSource {
                     name,
@@ -18771,7 +19588,13 @@ impl Lowerer {
             }
             ast::FromItem::ExprFromItem(expr_item) => match expr_item.expr() {
                 Some(expr) => {
+                    let calls = self.calls.checkpoint();
+                    let refs = self.index.references.next_idx();
+                    let queries = self.index.queries.next_idx();
                     let ty = self.with_from_function(|this| this.lower_expr(&expr));
+                    let top = treat_node(&expr);
+                    self.check_from_set_returning(calls, top.as_ref());
+                    let record = self.expr_record_columns(&expr, ty, refs);
                     let list = column_def_list(from_item);
                     let column_defs = match &list {
                         Some(list) if from_item.with_ordinality().is_some() => {
@@ -18784,15 +19607,16 @@ impl Lowerer {
                         Some(list) => ColumnDefs::List(list),
                         None => ColumnDefs::None,
                     };
-                    self.check_expr_column_defs(&expr, ty, column_defs);
-                    let name = self.inferred_name(expr.clone());
+                    self.check_expr_column_defs(&expr, ty, record, column_defs);
+                    let name = self.inferred_name(expr.clone(), queries);
                     let value = self.value_columns(
                         name,
                         ty,
+                        record,
                         expr.syntax(),
                         scalar_alias(from_item).as_ref(),
                     );
-                    scalar = value.scalar;
+                    source_row = value.row;
                     RelationSource {
                         name,
                         kind: SourceKind::Other,
@@ -18815,13 +19639,35 @@ impl Lowerer {
                 }
             }
             ast::FromItem::RowsFromItem(rows_from_item) => {
-                let FunctionColumns {
-                    columns,
-                    scalar: rows_from_scalar,
-                } = self.lower_rows_from_columns(rows_from_item, from_item);
-                scalar = rows_from_scalar;
+                let refs = self.index.references.next_idx();
+                let queries = self.index.queries.next_idx();
+                let FunctionColumns { columns, row } =
+                    self.lower_rows_from_columns(rows_from_item, from_item);
+                source_row = match row {
+                    SourceRow::Record => {
+                        let mut args = rows_from_item.rows_from_args();
+                        if let (Some(arg), None) = (args.next(), args.next())
+                            && arg.column_def_list().is_none()
+                            && let Some(call) = arg.call_expr()
+                            && let Some(expr) = call.expr()
+                            && let Some(reference) =
+                                self.callee_reference(expr.syntax().text_range(), refs)
+                            && let Some(ty) = self.call_row_type(reference)
+                        {
+                            SourceRow::Composite(ty)
+                        } else {
+                            SourceRow::Record
+                        }
+                    }
+                    SourceRow::Scalar(_) | SourceRow::Composite(_) => row,
+                };
+                let name = rows_from_item
+                    .rows_from_args()
+                    .next()
+                    .and_then(|arg| arg.expr())
+                    .and_then(|expr| self.inferred_name(expr, queries));
                 RelationSource {
-                    name: None,
+                    name,
                     kind: SourceKind::Other,
                     columns,
                 }
@@ -18843,7 +19689,7 @@ impl Lowerer {
 
         if let Some(with_ordinality) = from_item.with_ordinality() {
             columns = self.with_ordinality_column(&columns, &with_ordinality);
-            scalar = None;
+            source_row = SourceRow::Record;
         }
 
         let mut alias_ptr = None;
@@ -18875,24 +19721,25 @@ impl Lowerer {
             alias_ptr,
             columns,
         });
-        if let Some(ty) = scalar {
-            self.scalar_sources.insert(source, ty);
-        } else if let SourceKind::Function(function) = kind
-            && from_item.with_ordinality().is_none()
-            && column_def_list(from_item).is_none()
-            && let Some(ty) = self.function_row_type(function)
-        {
-            self.row_sources.insert(source, ty);
+        match source_row {
+            SourceRow::Scalar(ty) => {
+                self.scalar_sources.insert(source, ty);
+            }
+            SourceRow::Composite(ty) if column_def_list(from_item).is_none() => {
+                self.row_sources.insert(source, ty);
+            }
+            SourceRow::Composite(_) | SourceRow::Record => {}
         }
     }
 
-    fn function_row_type(&self, function: FunctionId) -> Option<Ty> {
-        let function = &self.index.functions[function];
-        if function.columns.is_some() {
-            return None;
-        }
-        let ret = function.ret?;
-        (!self.overloads().is_pseudo(ret) && self.ty_columns(ret).is_some()).then_some(ret)
+    fn call_row_type(&self, reference: RefId) -> Option<Ty> {
+        self.index
+            .call_types
+            .get(&reference)
+            .copied()
+            .flatten()
+            .or_else(|| self.resolution_type(self.index.references[reference].resolution))
+            .filter(|ty| self.ty_columns(*ty).is_some())
     }
 
     fn check_duplicate_source(
@@ -18907,11 +19754,11 @@ impl Lowerer {
         };
         let scope = self.scope();
         let query = &self.index.queries[scope.query];
-        let duplicate = query.sources.iter().enumerate().any(|(index, id)| {
-            if index < scope.alias_boundary || query.is_aliased(index) {
+        let duplicate = query.positions().iter().any(|pos| {
+            if pos < scope.alias_boundary || query.is_aliased(pos) {
                 return false;
             }
-            let prev = &self.index.sources[*id];
+            let prev = &self.index.sources[query.source_at(pos)];
             if prev.name != Some(name) || prev.kind.is_qualified_only() {
                 return false;
             }
@@ -18944,9 +19791,9 @@ impl Lowerer {
             });
         }
         self.from_subqueries.push(FromSubquery {
-            scope: self.scopes.len() - 1,
-            sources: self.scope_sources_len(),
-            lateral_at: paren.syntax().text_range().start(),
+            depth: self.scopes.depth(),
+            sources: self.next_source_position(),
+            lateral_at: self.node_range(paren.syntax()).start(),
         });
         let query = self.lower_query(query);
         self.from_subqueries.pop();
@@ -18957,11 +19804,11 @@ impl Lowerer {
         &mut self,
         from_item: &ast::FromItem,
         alias: &ast::FromAlias,
-        start: usize,
+        start: SourcePosition,
     ) {
         let scope = self
             .scopes
-            .last_mut()
+            .current_mut()
             .expect("from items are lowered inside a select scope");
         let index = &mut self.index;
         let query = &index.queries[scope.query];
@@ -18976,11 +19823,12 @@ impl Lowerer {
         .expand_from(start, |column_arena, id| {
             column_arena.alloc(column_arena[id]);
         });
-        let end = query.sources.len();
-        let complete = (start..end)
+        let aliased = query.positions_from(start);
+        let complete = aliased
+            .iter()
             .filter(|&position| !query.is_aliased(position))
-            .all(|position| index.sources[query.sources[position]].columns.complete);
-        index.queries[scope.query].aliased.push((start..end).into());
+            .all(|pos| index.sources[query.source_at(pos)].columns.complete);
+        index.queries[scope.query].aliased.push(aliased);
         let aliased = index.queries[scope.query].aliased.len();
         self.update_scope(|scope| scope.aliased = aliased);
         self.scope_mut()
@@ -19044,42 +19892,39 @@ impl Lowerer {
     }
 
     fn is_nested_cte_ref(&self, cte: CteId) -> bool {
-        self.cte_levels.get(&cte).is_some_and(|level| {
-            self.scopes.len() > level.scopes || self.query_contexts.len() > level.query_contexts
-        })
+        self.ctes
+            .is_nested(cte, self.scopes.depth(), self.query_contexts.level())
     }
 
     fn push_scope(&mut self, query: QueryId) {
         let scope = self.index.scopes.alloc(Scope {
             query,
-            parent: self.scopes.last().map(|scope| scope.scope),
-            visible: Range::default(),
+            parent: self.scopes.current().map(|scope| scope.scope),
+            visible: SourceRange::default(),
             hidden: vec![],
             aliased: 0,
         });
-        self.scopes.push(QueryScope {
-            query,
-            scope,
-            merges: vec![],
-            windows: Range::default(),
-            alias_boundary: 0,
-        });
+        self.scopes.push(query, scope);
     }
 
     fn scope(&self) -> &QueryScope {
         self.scopes
-            .last()
+            .current()
             .expect("from items are lowered inside a select scope")
     }
 
     fn scope_mut(&mut self) -> &mut QueryScope {
         self.scopes
-            .last_mut()
+            .current_mut()
             .expect("from items are lowered inside a select scope")
     }
 
-    fn scope_sources_len(&self) -> usize {
-        self.index.queries[self.scope().query].sources.len()
+    fn next_source_position(&self) -> SourcePosition {
+        self.index.queries[self.scope().query].next_position()
+    }
+
+    fn scope_positions(&self) -> SourceRange {
+        self.index.queries[self.scope().query].positions()
     }
 
     fn with_from_function<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
@@ -19087,13 +19932,12 @@ impl Lowerer {
     }
 
     fn with_lateral_sources<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
-        let len = self.scope_sources_len();
-        self.with_visible_sources((0..len).into(), f)
+        self.with_visible_sources(self.scope_positions(), f)
     }
 
     fn with_visible_sources<R>(
         &mut self,
-        visible: Range<usize>,
+        visible: SourceRange,
         f: impl FnOnce(&mut Self) -> R,
     ) -> R {
         let previous = self.scope().scope;
@@ -19109,11 +19953,11 @@ impl Lowerer {
         self.scope_mut().scope = self.index.scopes.alloc(scope);
     }
 
-    fn set_visible(&mut self, visible: Range<usize>) {
+    fn set_visible(&mut self, visible: SourceRange) {
         self.update_scope(|scope| scope.visible = visible);
     }
 
-    fn push_hidden(&mut self, hidden: Range<usize>) {
+    fn push_hidden(&mut self, hidden: SourceRange) {
         self.update_scope(|scope| scope.hidden.push(hidden));
     }
 
@@ -19125,9 +19969,7 @@ impl Lowerer {
 
     fn visible_sources(&self, scope: &QueryScope) -> impl Iterator<Item = SourceId> + Clone + '_ {
         let query = &self.index.queries[scope.query];
-        self.index.scopes[scope.scope]
-            .visible_indices(query)
-            .map(|index| query.sources[index])
+        self.index.scopes[scope.scope].visible_sources(query)
     }
 
     fn json_table_columns(&mut self, list: &ast::JsonTableColumnList, columns: &mut Vec<Column>) {
@@ -19238,13 +20080,6 @@ impl Lowerer {
         for column_def in list.column_defs() {
             let ty = column_def.ty().and_then(|ty| self.lower_type(&ty));
             let column_type = self.column_type(ty, column_def.ty(), column_def.collate());
-            if let Some(collate) = column_def.collate()
-                && let Some(ty) = ty
-                && self.index.is_collatable(ty) == Some(false)
-            {
-                let ty = self.index.ty_name(ty);
-                self.push_error(collate.syntax(), SemaError::CollationNotSupported { ty });
-            }
             let Some(column_name) = column_def.name() else {
                 continue;
             };
@@ -19261,7 +20096,7 @@ impl Lowerer {
                     );
                 }
                 if seen.contains(&name) {
-                    let error = SemaError::ColumnSpecifiedMoreThanOnce { name };
+                    let error = SemaError::DuplicateColumnInList { name };
                     self.push_error(column_name.syntax(), error);
                 } else {
                     seen.push(name);
@@ -19294,9 +20129,14 @@ impl Lowerer {
             ColumnListOwner::Cte(name) => too_long(ColumnListKind::Cte, name),
             ColumnListOwner::Table(Some(name)) => too_long(ColumnListKind::Table, name),
             ColumnListOwner::Join(Some(name)) => too_long(ColumnListKind::Join, name),
-            ColumnListOwner::Table(None) | ColumnListOwner::Join(None) => return,
-            ColumnListOwner::View => SemaError::ViewTooManyColumnNames,
-            ColumnListOwner::CreateAs => SemaError::CreateAsTooManyColumnNames,
+            ColumnListOwner::View(Some(name)) => too_long(ColumnListKind::View, name),
+            ColumnListOwner::MaterializedView(Some(name)) => {
+                too_long(ColumnListKind::MaterializedView, name)
+            }
+            ColumnListOwner::Table(None)
+            | ColumnListOwner::Join(None)
+            | ColumnListOwner::View(None)
+            | ColumnListOwner::MaterializedView(None) => return,
         };
         let ptr = self.index.columns[extra].ptr;
         self.push_error_ptr(ptr, error);
@@ -19360,15 +20200,12 @@ impl Lowerer {
             .then(|| self.find_cte(name))
             .flatten();
         if let Some(cte) = cte
-            && let Some(index) = self
-                .pending_ctes
-                .iter()
-                .position(|pending| pending.id == cte)
+            && let Some(pending) = self.ctes.take_pending(cte)
         {
-            let pending = self.pending_ctes.remove(index);
             self.lower_pending_cte(&pending);
         }
         let (kind, resolution, columns) = if let Some(cte) = cte {
+            *self.cte_refs.entry(cte).or_default() += 1;
             (
                 SourceKind::Cte(cte),
                 Resolution::Cte(cte),
@@ -19437,10 +20274,10 @@ impl Lowerer {
                     if let ColumnDefs::List(outer) = outer_column_defs {
                         self.push_error(outer.syntax(), SemaError::DuplicateColumnDefList);
                     }
-                    let srf_calls = self.calls.srfs.len();
+                    let calls = self.calls.checkpoint();
                     let LoweredCall { args, callee, ty } =
                         self.with_from_function(|this| this.lower_call_with_args(&call));
-                    self.check_from_set_returning(srf_calls, Some(&call));
+                    self.check_from_set_returning(calls, Some(call.syntax()));
                     if let Some(Callee {
                         resolution: Resolution::Function(function),
                         ..
@@ -19457,33 +20294,38 @@ impl Lowerer {
                     }
                     FunctionColumns {
                         columns: self.column_def_list_columns(&list),
-                        scalar: None,
+                        row: SourceRow::Record,
                     }
                 }
                 (Some(call), None) => {
-                    let FunctionSource {
-                        columns, scalar, ..
-                    } = self.lower_function_source(&call, None, outer_column_defs);
-                    FunctionColumns { columns, scalar }
+                    let FunctionSource { columns, row, .. } =
+                        self.lower_function_source(&call, None, outer_column_defs);
+                    FunctionColumns { columns, row }
                 }
                 (None, list) => {
                     let item_defs = list.as_ref().map_or(outer_column_defs, ColumnDefs::List);
                     let value = match arg.expr() {
                         Some(expr) => {
+                            let calls = self.calls.checkpoint();
+                            let refs = self.index.references.next_idx();
+                            let queries = self.index.queries.next_idx();
                             let ty = self.with_from_function(|this| this.lower_expr(&expr));
-                            self.check_expr_column_defs(&expr, ty, item_defs);
-                            let name = self.inferred_name(expr.clone());
-                            self.value_columns(name, ty, expr.syntax(), None)
+                            let top = treat_node(&expr);
+                            self.check_from_set_returning(calls, top.as_ref());
+                            let record = self.expr_record_columns(&expr, ty, refs);
+                            self.check_expr_column_defs(&expr, ty, record, item_defs);
+                            let name = self.inferred_name(expr.clone(), queries);
+                            self.value_columns(name, ty, record, expr.syntax(), None)
                         }
                         None => FunctionColumns {
                             columns: self.unknown_columns(),
-                            scalar: None,
+                            row: SourceRow::Record,
                         },
                     };
                     match list {
                         Some(list) => FunctionColumns {
                             columns: self.column_def_list_columns(&list),
-                            scalar: None,
+                            row: SourceRow::Record,
                         },
                         None => value,
                     }
@@ -19495,9 +20337,9 @@ impl Lowerer {
     }
 
     fn combine_function_columns(&mut self, items: &[FunctionColumns]) -> FunctionColumns {
-        let scalar = match items {
-            [item] => item.scalar,
-            _ => None,
+        let row = match items {
+            [item] => item.row,
+            _ => SourceRow::Record,
         };
         let columns = Columns {
             range: self
@@ -19506,7 +20348,7 @@ impl Lowerer {
                 .alloc_copies(items.iter().flat_map(|item| item.columns.range)),
             complete: items.iter().all(|item| item.columns.complete),
         };
-        FunctionColumns { columns, scalar }
+        FunctionColumns { columns, row }
     }
 
     fn lower_function_source(
@@ -19521,10 +20363,11 @@ impl Lowerer {
             }
             return self.lower_expanded_unnest(call, &name_ref);
         }
-        let srf_calls = self.calls.srfs.len();
+        let calls = self.calls.checkpoint();
+        let queries = self.index.queries.next_idx();
         let LoweredCall { args, callee, ty } =
             self.with_from_function(|this| this.lower_call_with_args(call));
-        self.check_from_set_returning(srf_calls, Some(call));
+        self.check_from_set_returning(calls, Some(call.syntax()));
         let value_ty = match call.function_like_keyword() {
             Some(keyword) => Some(self.keyword_call_type(call, keyword, &args)),
             None => ty.map(Some),
@@ -19533,14 +20376,14 @@ impl Lowerer {
             if !is_json_aggregate(call) {
                 self.check_value_column_defs(call.syntax(), ty, column_defs);
             }
-            let name = self.inferred_name(ast::Expr::CallExpr(call.clone()));
-            let FunctionColumns { columns, scalar } =
-                self.value_columns(name, ty, call.syntax(), scalar_alias);
+            let name = self.inferred_name(ast::Expr::CallExpr(call.clone()), queries);
+            let FunctionColumns { columns, row } =
+                self.value_columns(name, ty, None, call.syntax(), scalar_alias);
             return FunctionSource {
                 callee,
                 function: None,
                 columns,
-                scalar,
+                row,
             };
         }
         let Some(Callee {
@@ -19553,7 +20396,7 @@ impl Lowerer {
                 callee,
                 function: None,
                 columns: self.unknown_columns(),
-                scalar: None,
+                row: SourceRow::Record,
             };
         };
         self.record_call(reference, function, &args);
@@ -19567,7 +20410,7 @@ impl Lowerer {
                 callee,
                 function: Some(function),
                 columns: self.unknown_columns(),
-                scalar: None,
+                row: SourceRow::Record,
             };
         }
         match column_defs {
@@ -19583,13 +20426,13 @@ impl Lowerer {
             }
             ColumnDefs::Rejected => {}
         }
-        let FunctionColumns { columns, scalar } =
+        let FunctionColumns { columns, row } =
             self.function_columns(function, &args, call, scalar_alias);
         FunctionSource {
             callee,
             function: Some(function),
             columns,
-            scalar,
+            row,
         }
     }
 
@@ -19601,10 +20444,14 @@ impl Lowerer {
         scalar_alias: Option<&ast::TableAlias>,
     ) -> FunctionColumns {
         match self.function_row_columns(function, args) {
-            Some(columns) => FunctionColumns {
-                columns,
-                scalar: None,
-            },
+            Some(columns) => {
+                let row = match self.call_type(function, args) {
+                    Some(ty) if self.is_not_composite(ty) => SourceRow::Scalar(ty),
+                    Some(ty) if self.ty_columns(ty).is_some() => SourceRow::Composite(ty),
+                    Some(_) | None => SourceRow::Record,
+                };
+                FunctionColumns { columns, row }
+            }
             None => self.scalar_function_columns(function, args, call, scalar_alias),
         }
     }
@@ -19614,10 +20461,10 @@ impl Lowerer {
         call: &ast::CallExpr,
         name_ref: &ast::NameRef,
     ) -> FunctionSource {
-        let srf_calls = self.calls.srfs.len();
+        let calls = self.calls.checkpoint();
         let CallArgs { args, .. } =
             self.with_from_function(|this| this.lower_call_args(call.arg_list()));
-        self.check_from_set_returning(srf_calls, None);
+        self.check_from_set_returning(calls, None);
         let name = self.intern(BuiltinFn::Unnest.name());
         let mut resolutions: SmallVec<[Resolution; 4]> = smallvec![];
         let mut items: SmallVec<[FunctionColumns; 4]> = smallvec![];
@@ -19638,7 +20485,7 @@ impl Lowerer {
                 }
                 _ => FunctionColumns {
                     columns: self.unknown_columns(),
-                    scalar: None,
+                    row: SourceRow::Record,
                 },
             };
             resolutions.push(resolution);
@@ -19657,7 +20504,7 @@ impl Lowerer {
             resolution,
         );
         self.index.call_types.insert(reference, None);
-        let FunctionColumns { columns, scalar } = self.combine_function_columns(&items);
+        let FunctionColumns { columns, row } = self.combine_function_columns(&items);
         FunctionSource {
             callee: Some(Callee {
                 name,
@@ -19667,7 +20514,7 @@ impl Lowerer {
             }),
             function: None,
             columns,
-            scalar,
+            row,
         }
     }
 
@@ -19682,7 +20529,7 @@ impl Lowerer {
         if self.index.functions[function].ret.is_none() || self.is_record(ty) {
             return FunctionColumns {
                 columns: self.unknown_columns(),
-                scalar: None,
+                row: SourceRow::Record,
             };
         }
         let (name, ptr) = match (scalar_alias, call.expr()) {
@@ -19703,7 +20550,7 @@ impl Lowerer {
                 range,
                 complete: true,
             },
-            scalar: ty,
+            row: ty.map_or(SourceRow::Record, SourceRow::Scalar),
         }
     }
 
@@ -19743,45 +20590,61 @@ impl Lowerer {
         &mut self,
         expr: &ast::Expr,
         ty: Option<Ty>,
+        record: Option<RecordColumns>,
         column_defs: ColumnDefs<'_>,
     ) {
-        if self.is_record(ty) && is_row_constructor(expr) {
-            if let ColumnDefs::List(list) = column_defs {
-                let reason = ColumnDefListReason::RowConstructor;
-                self.push_error(list.syntax(), SemaError::UnexpectedColumnDefList { reason });
+        if self.is_record(ty) {
+            if is_row_constructor(expr) {
+                if let ColumnDefs::List(list) = column_defs {
+                    let reason = ColumnDefListReason::RowConstructor;
+                    self.push_error(list.syntax(), SemaError::UnexpectedColumnDefList { reason });
+                }
+                return;
             }
-            return;
+            if matches!(record, Some(RecordColumns::Known(_))) {
+                if let ColumnDefs::List(list) = column_defs {
+                    let reason = ColumnDefListReason::OutParams;
+                    self.push_error(list.syntax(), SemaError::UnexpectedColumnDefList { reason });
+                }
+                return;
+            }
         }
         self.check_value_column_defs(expr.syntax(), ty, column_defs);
     }
 
-    fn inferred_name(&mut self, expr: ast::Expr) -> Option<Name> {
-        let name = ColumnName::inferred_from_expr(expr)?;
-        let text = name.text()?;
-        Some(self.intern(&text))
+    fn inferred_name(&mut self, expr: ast::Expr, queries: QueryId) -> Option<Name> {
+        let (column, node) = ColumnName::inferred_from_expr(expr)?;
+        self.output_column_name(&column, &node, queries)
     }
 
     fn value_columns(
         &mut self,
         name: Option<Name>,
         ty: Option<Ty>,
+        record: Option<RecordColumns>,
         node: &SyntaxNode,
         alias: Option<&ast::TableAlias>,
     ) -> FunctionColumns {
         let unknown = FunctionColumns {
             columns: self.unknown_columns(),
-            scalar: None,
+            row: SourceRow::Record,
         };
         let Some(ty) = ty else {
             return unknown;
         };
         if self.is_record(Some(ty)) {
-            return unknown;
+            return match record {
+                Some(RecordColumns::Known(columns)) => FunctionColumns {
+                    columns,
+                    row: SourceRow::Record,
+                },
+                Some(RecordColumns::Opaque) | None => unknown,
+            };
         }
         if let Some(columns) = self.ty_columns(ty) {
             return FunctionColumns {
                 columns: *columns,
-                scalar: None,
+                row: SourceRow::Composite(ty),
             };
         }
         let (name, ptr) = match alias {
@@ -19801,7 +20664,7 @@ impl Lowerer {
                 range: IdxRange::single(column),
                 complete: name.is_some(),
             },
-            scalar: Some(ty),
+            row: SourceRow::Scalar(ty),
         }
     }
 
@@ -19811,7 +20674,7 @@ impl Lowerer {
         args: &[CallArg],
     ) -> Option<ColumnDefListReason> {
         let record = self.builtin_ty(BuiltinTy::Record);
-        if self.index.functions[function].columns.is_some()
+        if self.function_record_columns(function).is_some()
             && self.index.functions[function].ret == record
         {
             return Some(ColumnDefListReason::OutParams);
@@ -19853,42 +20716,56 @@ impl Lowerer {
 
     fn call_returns_anonymous_record(&mut self, function: FunctionId, args: &[CallArg]) -> bool {
         let ty = self.call_type(function, args);
-        self.index.functions[function].columns.is_none() && self.is_record(ty)
+        self.function_record_columns(function).is_none() && self.is_record(ty)
     }
 
-    fn returns_anonymous_record(&mut self, function: FunctionId) -> bool {
-        let record = self.builtin_ty(BuiltinTy::Record);
+    fn function_record_columns(&self, function: FunctionId) -> Option<Columns> {
         let function = &self.index.functions[function];
-        function.columns.is_none() && function.ret.is_some() && function.ret == record
+        function
+            .columns
+            .filter(|columns| columns.range.len() > 1 || function.kind == FunctionKind::Procedure)
     }
 
     fn function_row_columns(&mut self, function: FunctionId, args: &[CallArg]) -> Option<Columns> {
-        let Some(columns) = self.index.functions[function].columns else {
-            return self
-                .call_type(function, args)
-                .and_then(|ty| self.ty_columns(ty).copied());
+        let ty = self.call_type(function, args);
+        if let Some(columns) = ty.and_then(|ty| self.ty_columns(ty)) {
+            return Some(*columns);
+        }
+        let columns = if self.is_record(ty) {
+            self.function_record_columns(function)?
+        } else {
+            self.index.functions[function].columns?
         };
-        let overloads = self.overloads();
+        let types = self.types();
         if !columns.range.iter().any(|id| {
             self.index.columns[id]
                 .ty
-                .is_some_and(|ty| overloads.is_pseudo(ty))
+                .is_some_and(|ty| types.is_pseudo(ty))
         }) {
             return Some(columns);
         }
-        let substitutions = overloads.substitutions(&self.index.functions[function], args);
+        let substitutions = types.substitutions(&self.index.functions[function], args);
+        Some(self.substitute_columns(function, columns, substitutions))
+    }
+
+    fn substitute_columns(
+        &mut self,
+        function: FunctionId,
+        columns: Columns,
+        substitutions: SmallVec<[Substitution; 2]>,
+    ) -> Columns {
         if substitutions.is_empty() {
-            return Some(columns);
+            return columns;
         }
         let key = SubstitutedColumnsKey {
             function,
             substitutions,
         };
         if let Some(&range) = self.substituted_columns.get(&key) {
-            return Some(Columns {
+            return Columns {
                 range,
                 complete: columns.complete,
-            });
+            };
         }
         let range = self
             .index
@@ -19905,10 +20782,10 @@ impl Lowerer {
         let owner = self.index.column_owner(columns.range.start());
         self.index.set_column_owner(range, owner);
         self.substituted_columns.insert(key, range);
-        Some(Columns {
+        Columns {
             range,
             complete: columns.complete,
-        })
+        }
     }
 
     fn with_ordinality_column(
@@ -20009,6 +20886,29 @@ impl Lowerer {
             return None;
         }
         Some(table)
+    }
+
+    fn cascade_edit(
+        &self,
+        node: &SyntaxNode,
+        drop_behavior: Option<&ast::DropBehavior>,
+    ) -> Option<CascadeEdit> {
+        match drop_behavior {
+            Some(ast::DropBehavior::Cascade(_)) => None,
+            Some(ast::DropBehavior::Restrict(restrict)) => Some(CascadeEdit::ReplaceRestrict(
+                self.node_range(restrict.syntax()),
+            )),
+            None => {
+                let stmt = node.ancestors().find_map(ast::Stmt::cast)?;
+                let last =
+                    std::iter::successors(stmt.syntax().last_token(), |token| token.prev_token())
+                        .find(|token| {
+                        !token.kind().is_trivia() && token.kind() != SyntaxKind::SEMICOLON
+                    })?;
+                let range = InIrFile::new(self.file_id, last.text_range());
+                Some(CascadeEdit::Insert(self.index.range(range).value.end()))
+            }
+        }
     }
 
     fn report_wrong_relation_kind(
@@ -20219,11 +21119,19 @@ impl Lowerer {
             });
             if let Some(column) = column
                 && let Some(new_name) = rename.column_name()
-                && self
-                    .typed_tables_to_alter(ty, None, path.syntax())
-                    .is_some()
             {
-                self.rename_type_attribute(ty, column, &new_name);
+                if self.typed_tables(ty).next().is_some() {
+                    let name = self.index.types[ty].name;
+                    self.push_error(
+                        path.syntax(),
+                        SemaError::TypedTableAlter {
+                            name,
+                            cascade: None,
+                        },
+                    );
+                } else {
+                    self.rename_type_attribute(ty, column, &new_name);
+                }
             }
         }
         true
@@ -21042,11 +21950,11 @@ impl Lowerer {
         else {
             return false;
         };
-        let overloads = self.overloads();
-        if overloads.coercion(current, ty, CastContext::Assignment) != Coercion::No {
+        let types = self.types();
+        if types.coercion(current, ty, CastContext::Assignment) != Coercion::No {
             return false;
         }
-        let explicit = overloads.coercion(current, ty, CastContext::Explicit) == Coercion::Yes;
+        let explicit = types.coercion(current, ty, CastContext::Explicit) == Coercion::Yes;
         let error = SemaError::AlterColumnTypeWithoutUsing {
             column,
             ty: self.index.ty_name(ty),
@@ -21331,7 +22239,7 @@ impl Lowerer {
             }
         });
         let table = table.flatten();
-        self.set_visible((0..self.scope_sources_len()).into());
+        self.set_visible(self.scope_positions());
         let include = create_index
             .index_include_clause()
             .and_then(|include| include.partition_item_list());
@@ -21384,7 +22292,7 @@ impl Lowerer {
         }
         let key = create_index
             .partition_item_list()
-            .and_then(|items| self.lower_index_key(&items));
+            .map(|items| self.lower_index_key(&items));
         let unique = create_index.unique_token().is_some();
         let partial = create_index.where_clause().is_some();
         if unique
@@ -21521,8 +22429,32 @@ impl Lowerer {
         self.push_error(node, error);
     }
 
-    fn lower_index_key(&mut self, items: &ast::PartitionItemList) -> Option<IdxRange<Name>> {
-        let key: Option<SmallVec<[Name; 4]>> = items
+    fn check_index_column_statistics(
+        &mut self,
+        index: IndexId,
+        set_statistics: &ast::AlterSetStatistics,
+    ) {
+        let Some(literal) = set_statistics.literal() else {
+            return;
+        };
+        let Some(position) = literal
+            .integer_value_u64()
+            .and_then(|number| usize::try_from(number).ok())
+            .and_then(|number| number.checked_sub(1))
+        else {
+            return;
+        };
+        if let Some(column) = self.index.indexes.key_column(index, position) {
+            let index = self.index.indexes[index].name;
+            self.push_error(
+                literal.syntax(),
+                SemaError::IndexColumnStatistics { column, index },
+            );
+        }
+    }
+
+    fn lower_index_key(&mut self, items: &ast::PartitionItemList) -> IndexKey {
+        let key: SmallVec<[Option<Name>; 4]> = items
             .partition_items()
             .map(|item| {
                 let mut expr = item.expr()?.unparen();
@@ -21535,16 +22467,25 @@ impl Lowerer {
                 self.name_ref_name(&name_ref)
             })
             .collect();
-        Some(self.index.indexes.alloc_key(key?))
+        if key.iter().all(Option::is_some) {
+            IndexKey::Columns(self.index.indexes.alloc_key(key.into_iter().flatten()))
+        } else {
+            IndexKey::WithExprs(self.index.indexes.alloc_expr_key(key))
+        }
     }
 
     fn lower_trigger_function(&mut self, callee: &ast::Expr, kind: TriggerFunctionKind) {
-        if let Some(Callee {
-            name,
+        let Some(CalleeName { schema, name, node }) = self.lower_callee_name(callee) else {
+            return;
+        };
+        let Callee {
             resolution: Resolution::Function(function),
             ..
-        }) = self.lower_callee(callee, &[], None, CalleeKind::Plain, None)
-            && let Some(ret) = self.index.functions[function].ret
+        } = self.lower_function_name(schema, name, &[], &node)
+        else {
+            return;
+        };
+        if let Some(ret) = self.index.functions[function].ret
             && let Some(expected) = self.builtin_ty(kind.return_type())
             && ret != expected
         {
@@ -21599,7 +22540,7 @@ impl Lowerer {
                 }
             }
         }
-        self.set_visible((0..self.scope_sources_len()).into());
+        self.set_visible(self.scope_positions());
         if let Some(expr) = create_trigger
             .when_condition()
             .and_then(|condition| condition.expr())
@@ -21668,7 +22609,7 @@ impl Lowerer {
                     self.report_duplicate_trigger(name_node.syntax(), name, table);
                 }
                 IfExists::Replace if self.index.triggers[existing].constraint => {
-                    let error = SemaError::ConstraintTrigger {
+                    let error = SemaError::ReplaceConstraintTrigger {
                         name,
                         relation: self.index.tables[table].name,
                     };
@@ -21874,7 +22815,7 @@ impl Lowerer {
                 self.lower_condition(ConditionKind::Where, &expr);
             }
             for (index, name) in names.into_iter().enumerate() {
-                let target = self.index.queries[query].sources[index];
+                let target = self.index.queries[query].source_at(SourcePosition::new(index));
                 self.push_source(Source {
                     name: Some(name),
                     kind: SourceKind::RuleRelation(target),
@@ -21883,7 +22824,10 @@ impl Lowerer {
                     columns,
                 });
             }
-            self.set_visible((2..4).into());
+            self.set_visible(SourceRange::new(
+                SourcePosition::new(2),
+                SourcePosition::new(4),
+            ));
         }
         match create_rule
             .rule_do()
@@ -22172,8 +23116,12 @@ impl Lowerer {
                         self.rename_index(index, &path, alter_index.syntax());
                     }
                 }
-                ast::AlterIndexAction::AlterSetStatistics(_)
-                | ast::AlterIndexAction::OwnerTo(_)
+                ast::AlterIndexAction::AlterSetStatistics(set_statistics) => {
+                    if let Some(index) = index {
+                        self.check_index_column_statistics(index, &set_statistics);
+                    }
+                }
+                ast::AlterIndexAction::OwnerTo(_)
                 | ast::AlterIndexAction::ResetOptions(_)
                 | ast::AlterIndexAction::SetOptions(_) => {}
             }
@@ -22211,10 +23159,34 @@ impl Lowerer {
     fn lower_drop_index(&mut self, drop_index: &ast::DropIndex) {
         let if_missing = IfMissing::from_if_exists(drop_index.if_exists().as_ref());
         for path in drop_index.index_refs().filter_map(|index| index.path_ref()) {
-            if let Some(index) = self.lower_index_ref(&path, if_missing) {
-                self.drop_index(index);
+            let Some(index) = self.lower_index_ref(&path, if_missing) else {
+                continue;
+            };
+            if let Some(owner) = self.index_owner(index) {
+                let index = self.index.indexes[index].name;
+                self.push_error(path.syntax(), SemaError::IndexRequiredBy { index, owner });
+                continue;
             }
+            self.drop_index(index);
         }
+    }
+
+    fn index_owner(&self, index: IndexId) -> Option<IndexOwner> {
+        if let Some(constraint) = self.index_constraint(index) {
+            let constraint = &self.index.constraints[constraint];
+            return match constraint.owner {
+                ConstraintOwner::Table(table) => Some(IndexOwner::Constraint {
+                    name: constraint.name,
+                    table: self.index.tables[table].name,
+                }),
+                ConstraintOwner::Domain(_) => None,
+            };
+        }
+        let parent = self.index.indexes[index].parent?;
+        if self.dropped.indexes.contains(&parent) {
+            return None;
+        }
+        Some(IndexOwner::Index(self.index.indexes[parent].name))
     }
 
     fn lower_reindex(&mut self, reindex: &ast::Reindex) {
@@ -22965,12 +23937,12 @@ impl Lowerer {
                     SemaError::TruncateOnlyPartitioned {
                         name: self.index.tables[table].name,
                         only_range: TextRange::new(
-                            only.text_range().start(),
-                            name_ref.syntax().text_range().start(),
+                            self.token_range(&only).start(),
+                            self.node_range(name_ref.syntax()).start(),
                         ),
                         r_paren_range: relation_name
                             .r_paren_token()
-                            .map(|token| token.text_range()),
+                            .map(|token| self.token_range(&token)),
                     },
                 );
                 return;
@@ -22979,17 +23951,17 @@ impl Lowerer {
         let cascade = match truncate.drop_behavior() {
             Some(ast::DropBehavior::Cascade(_)) => return,
             Some(ast::DropBehavior::Restrict(restrict)) => {
-                TruncateCascade::ReplaceRestrict(restrict.syntax().text_range())
+                TruncateCascade::ReplaceRestrict(self.node_range(restrict.syntax()))
             }
             None => {
                 let Some(end) = truncate
                     .identity_actions()
                     .last()
-                    .map(|action| action.syntax().text_range().end())
+                    .map(|action| self.node_range(action.syntax()).end())
                     .or_else(|| {
                         truncate
                             .table_list()
-                            .map(|list| list.syntax().text_range().end())
+                            .map(|list| self.node_range(list.syntax()).end())
                     })
                 else {
                     return;
@@ -23302,6 +24274,10 @@ impl Lowerer {
         }
     }
 
+    fn rejects_collation(&self, ty: Ty) -> bool {
+        self.index.is_collatable(ty) == Some(false) && !self.types().is_polymorphic(ty)
+    }
+
     fn lower_collate(&mut self, collate: &ast::Collate) -> ColumnCollation {
         collate
             .collation_ref()
@@ -23382,7 +24358,7 @@ impl Lowerer {
             alias_ptr: None,
             columns,
         });
-        self.set_visible((0..1).into());
+        self.set_visible(SourceRange::single(SourcePosition::new(0)));
         f(self);
         self.scopes.pop();
     }
@@ -23698,7 +24674,7 @@ impl Lowerer {
 
     fn copy_primary_key(&mut self, table: TableId) -> Option<IdxRange<Name>> {
         let index = self.index.constraints[self.inherited_primary_key(table)?].index?;
-        let key = self.index.indexes[index].key?;
+        let key = self.index.indexes.column_key(index)?;
         Some(self.index.indexes.alloc_key_copies(key))
     }
 
@@ -23997,9 +24973,28 @@ impl Lowerer {
         }
     }
 
+    fn check_anon_record_literal(&mut self, expr: &ast::Expr, declared: Ty) -> bool {
+        if !self.types().is_record_pseudo(declared) {
+            return false;
+        }
+        let Some(literal) = unknown_literal(expr) else {
+            return false;
+        };
+        if let Some(ast::LitKind::Null(_)) = literal.kind() {
+            return false;
+        }
+        self.push_error(literal.syntax(), SemaError::AnonRecordLiteral);
+        true
+    }
+
     fn check_row_length(&mut self, lhs: &ast::TupleExpr, rhs: &ast::TupleExpr) {
-        if lhs.exprs().count() != rhs.exprs().count() {
-            self.push_error(rhs.syntax(), SemaError::RowLengthMismatch);
+        let expected = lhs.exprs().count();
+        let found = rhs.exprs().count();
+        if expected != found {
+            self.push_error(
+                rhs.syntax(),
+                SemaError::RowLengthMismatch { expected, found },
+            );
         }
     }
 
@@ -24019,14 +25014,17 @@ impl Lowerer {
         for expr in list.exprs() {
             let ty = self.lower_expr(&expr);
             let arg = expr_arg_type(Some(&expr), ty);
-            common.push(&self.overloads(), arg);
+            common.push(&self.types(), arg, None);
             elements.push(arg);
         }
-        let common = common.finish(&self.overloads());
+        let common = common.finish(&self.types());
+        let per_element = elements.len() <= 1 || common == ArgType::Untyped;
         match common {
             ArgType::Known(ty) if elements.len() > 1 => self.lower_literal_comparison(ty, rhs),
             ArgType::Known(_) | ArgType::UnknownLiteral | ArgType::Untyped => {
-                if let Some(lhs_ty) = lhs_ty {
+                if let Some(lhs_ty) = lhs_ty
+                    && !per_element
+                {
                     self.lower_literal_comparison(lhs_ty, rhs);
                 }
             }
@@ -24046,19 +25044,29 @@ impl Lowerer {
             }
             return self.builtin_ty(BuiltinTy::Bool);
         }
+        let name = self.intern(operator);
         for (expr, right) in list.exprs().zip(elements) {
-            let Some(OperatorRef {
-                operator,
-                reference,
-            }) = self.add_expr_operator_ref_at(
-                op_range,
-                expr.syntax().text_range(),
-                None,
-                operator,
-                Some(left),
-                Some(right),
-            )
-            else {
+            let resolution = match self.resolve_operator(None, name, Some(left), Some(right)) {
+                Ok(resolution) => resolution,
+                Err(error) => {
+                    self.push_error(expr.syntax(), error);
+                    Resolution::Unknown
+                }
+            };
+            let reference = self.add_ref_at(name, ReferenceKind::Operator, op_range, resolution);
+            let anonymous = if let Resolution::Operator(operator) = resolution
+                && let Operand::Ty(ty) = self.index.operators[operator].right
+            {
+                self.check_anon_record_literal(&expr, ty)
+            } else {
+                false
+            };
+            if let Some(lhs_ty) = lhs_ty
+                && !anonymous
+            {
+                self.lower_literal_comparison(lhs_ty, &expr);
+            }
+            let Resolution::Operator(operator) = resolution else {
                 continue;
             };
             let found = self.record_operator_call(reference, operator, Some(left), Some(right));
@@ -24081,7 +25089,7 @@ impl Lowerer {
         for expr in tuple.exprs() {
             self.lower_common_expr(&mut common, &expr);
         }
-        common.finish(&self.overloads())
+        common.finish(&self.types())
     }
 
     fn keyword_call_type(
@@ -24091,19 +25099,19 @@ impl Lowerer {
         args: &[CallArg],
     ) -> Option<Ty> {
         match keyword {
-            ast::FunctionLikeKeyword::Coalesce
-            | ast::FunctionLikeKeyword::Greatest
-            | ast::FunctionLikeKeyword::Least => {
-                let ty = self.common_args_type(args);
-                if let Some(ty) = ty {
-                    self.record_unknown_literal_args(call, ty);
-                }
-                ty
+            ast::FunctionLikeKeyword::Coalesce => {
+                self.common_args_type(call, MismatchSource::Coalesce, args)
+            }
+            ast::FunctionLikeKeyword::Greatest => {
+                self.common_args_type(call, MismatchSource::Greatest, args)
+            }
+            ast::FunctionLikeKeyword::Least => {
+                self.common_args_type(call, MismatchSource::Least, args)
             }
             ast::FunctionLikeKeyword::Nullif => {
                 let ty = self.nullif_type(args);
                 if let Some(ty) = ty {
-                    self.record_unknown_literal_args(call, ty);
+                    self.check_unknown_literal_args(call, ty);
                 }
                 ty
             }
@@ -24113,14 +25121,14 @@ impl Lowerer {
         }
     }
 
-    fn record_unknown_literal_args(&mut self, call: &ast::CallExpr, ty: Ty) {
+    fn check_unknown_literal_args(&mut self, call: &ast::CallExpr, ty: Ty) {
         for expr in call
             .arg_list()
             .into_iter()
             .flat_map(|list| list.args())
             .filter_map(|arg| arg.expr())
         {
-            self.record_unknown_literal(&expr, ty);
+            self.check_unknown_literal_as(&expr, ty);
         }
     }
 
@@ -24131,9 +25139,9 @@ impl Lowerer {
             .zip(call.arg_list().into_iter().flat_map(|list| list.args()))
         {
             if let ArgType::Known(found) = arg.ty
-                && self.overloads().rejects_arg(arg.ty, xml)
+                && self.types().rejects_arg(arg.ty, xml)
             {
-                let error = SemaError::KeywordArgType {
+                let error = SemaError::KeywordArgTypeMismatch {
                     keyword: ArgKeyword::Xmlconcat,
                     expected: self.index.ty_name(xml),
                     found: self.index.ty_name(found),
@@ -24148,9 +25156,9 @@ impl Lowerer {
         let arg = expr_arg_type(Some(expr), self.lower_expr(expr));
         if let ArgType::Known(found) = arg
             && let Some(xml) = self.builtin_ty(BuiltinTy::Xml)
-            && self.overloads().rejects_arg(arg, xml)
+            && self.types().rejects_arg(arg, xml)
         {
-            let error = SemaError::KeywordArgType {
+            let error = SemaError::KeywordArgTypeMismatch {
                 keyword: ArgKeyword::Document(test),
                 expected: self.index.ty_name(xml),
                 found: self.index.ty_name(found),
@@ -24180,8 +25188,8 @@ impl Lowerer {
             return fallback;
         };
         match self.index.operators[operator].left {
-            Operand::Ty(ty) if self.overloads().is_record_pseudo(ty) => known,
-            Operand::Ty(ty) if self.overloads().is_pseudo(ty) => {
+            Operand::Ty(ty) if self.types().is_record_pseudo(ty) => known,
+            Operand::Ty(ty) if self.types().is_pseudo(ty) => {
                 known.and_then(|ty| self.index.base_type(ty))
             }
             Operand::Ty(ty) => Some(ty),
@@ -24189,17 +25197,72 @@ impl Lowerer {
         }
     }
 
-    fn common_args_type(&self, args: &[CallArg]) -> Option<Ty> {
+    fn common_args_type(
+        &mut self,
+        call: &ast::CallExpr,
+        source: MismatchSource,
+        args: &[CallArg],
+    ) -> Option<Ty> {
         let mut common = CommonType::empty();
-        for arg in args {
-            common.push(&self.overloads(), arg.ty);
+        for (arg, node) in args
+            .iter()
+            .zip(call.arg_list().into_iter().flat_map(|list| list.args()))
+        {
+            self.push_common_type(&mut common, source, arg.ty, node.syntax());
         }
-        common.resolve(&self.overloads())
+        self.verify_common_type(&common, source);
+        let ty = common.resolve(&self.types());
+        if let Some(ty) = ty {
+            self.check_unknown_literal_args(call, ty);
+        }
+        ty
+    }
+
+    fn push_common_type(
+        &mut self,
+        common: &mut CommonType,
+        source: MismatchSource,
+        arg: ArgType,
+        node: &SyntaxNode,
+    ) {
+        let range = self.node_range(node);
+        if let Some(mismatch) = common.push(&self.types(), arg, Some(range)) {
+            self.push_common_type_mismatch(source, mismatch, node);
+        }
+    }
+
+    fn verify_common_type(&mut self, common: &CommonType, source: MismatchSource) {
+        if let Some(CommonMismatch {
+            mismatch: TypeMismatch { left, right },
+            range: Some(range),
+        }) = common.verify(&self.types())
+        {
+            let error = SemaError::CommonTypeMismatch {
+                source,
+                left: self.index.ty_name(left),
+                right: self.index.ty_name(right),
+            };
+            self.push_error_at(InIrFile::new(self.file_id, range), error);
+        }
+    }
+
+    fn push_common_type_mismatch(
+        &mut self,
+        source: MismatchSource,
+        TypeMismatch { left, right }: TypeMismatch,
+        node: &SyntaxNode,
+    ) {
+        let error = SemaError::CommonTypeMismatch {
+            source,
+            left: self.index.ty_name(left),
+            right: self.index.ty_name(right),
+        };
+        self.push_error(node, error);
     }
 
     fn lower_common_expr(&mut self, common: &mut CommonType, expr: &ast::Expr) {
         let ty = self.lower_expr(expr);
-        common.push(&self.overloads(), expr_arg_type(Some(expr), ty));
+        common.push(&self.types(), expr_arg_type(Some(expr), ty), None);
     }
 
     fn lower_quantified_operand(
@@ -24243,8 +25306,8 @@ impl Lowerer {
         if let Some(element) = self.index.element_type(base) {
             return Some(ArgType::Known(element));
         }
-        if !self.overloads().is_pseudo(base) {
-            let error = SemaError::QuantifiedNonArray {
+        if !self.types().is_pseudo(base) {
+            let error = SemaError::QuantifiedArgTypeMismatch {
                 quantifier,
                 found: self.index.ty_name(base),
             };
@@ -24311,11 +25374,16 @@ impl Lowerer {
         left: Option<ArgType>,
         right: Option<ArgType>,
     ) -> LoweredOperator {
-        let Some(OperatorRef {
-            operator,
-            reference,
-        }) = self.add_expr_operator_ref_at(range, range, schema, text, left, right)
-        else {
+        let name = self.intern(text);
+        let resolution = match self.resolve_operator(schema, name, left, right) {
+            Ok(resolution) => resolution,
+            Err(error) => {
+                self.push_error_at(InIrFile::new(self.file_id, range), error);
+                Resolution::Unknown
+            }
+        };
+        let reference = self.add_ref_at(name, ReferenceKind::Operator, range, resolution);
+        let Resolution::Operator(operator) = resolution else {
             return LoweredOperator::default();
         };
         LoweredOperator {
@@ -24324,42 +25392,56 @@ impl Lowerer {
         }
     }
 
-    fn add_expr_operator_ref_at(
+    fn resolve_operator(
         &mut self,
-        range: TextRange,
-        error_range: TextRange,
         schema: Option<Name>,
-        text: &str,
+        name: Name,
         left: Option<ArgType>,
         right: Option<ArgType>,
-    ) -> Option<OperatorRef> {
-        let name = self.intern(text);
-        let mut resolution = self.select_operator(schema, name, left, right);
+    ) -> Result<Resolution, SemaError> {
+        let resolution = self.select_operator(schema, name, left, right);
         if matches!(resolution, Resolution::Unresolved | Resolution::Ambiguous)
             && let Some(left_name) =
                 left.map_or(Some(None), |left| self.operand_name(left).map(Some))
             && let Some(right_name) = right.and_then(|right| self.operand_name(right))
         {
+            let ambiguous = matches!(resolution, Resolution::Ambiguous);
+            let typed = [left, right]
+                .into_iter()
+                .flatten()
+                .any(|arg| !matches!(arg, ArgType::UnknownLiteral));
+            let candidates = if ambiguous && typed {
+                self.tied_operators(schema, name, left, right)
+            } else {
+                None
+            };
             let error = SemaError::UnresolvedOperator {
                 schema,
                 name,
                 left: left_name,
                 right: right_name,
                 lookup: LookupKind::Call,
-                ambiguous: matches!(resolution, Resolution::Ambiguous),
-                replacement: self.operator_replacement(schema, text, left, right),
+                ambiguous,
+                candidates,
+                replacement: self.op_replacement(schema, name, left, right),
             };
-            self.push_error_at(InIrFile::new(self.file_id, error_range), error);
-            resolution = Resolution::Unknown;
+            return Err(error);
         }
-        let reference = self.add_ref_at(name, ReferenceKind::Operator, range, resolution);
-        let Resolution::Operator(operator) = resolution else {
-            return None;
+        Ok(resolution)
+    }
+
+    fn check_case_operand_comparison(&mut self, operand: Ty, condition: Ty, expr: &ast::Expr) {
+        let Some(name) = self.index.names.lookup("=") else {
+            return;
         };
-        Some(OperatorRef {
-            operator,
-            reference,
-        })
+        if let Err(error) = self.resolve_operator(
+            None,
+            name,
+            Some(ArgType::Known(operand)),
+            Some(ArgType::Known(condition)),
+        ) {
+            self.push_error(expr.syntax(), error);
+        }
     }
 
     fn operator_result_type(
@@ -24393,6 +25475,18 @@ impl Lowerer {
         arg_list: Option<&ast::ArgList>,
         node: &SyntaxNode,
     ) -> Resolution {
+        if resolution == Resolution::Ambiguous {
+            let candidates = self.tied_routines(kind, schema, name, args);
+            self.push_error(
+                node,
+                SemaError::AmbiguousReference {
+                    kind: ReferenceKind::Function(kind),
+                    name,
+                    candidates: candidates.map(AmbiguousCandidates::Routines),
+                },
+            );
+            return Resolution::Unknown;
+        }
         if !matches!(resolution, Resolution::Unresolved) {
             return resolution;
         }
@@ -24411,7 +25505,11 @@ impl Lowerer {
             self.index.errors.args.alloc(ErrorArg {
                 name: arg.name,
                 ty,
-                variadic: arg.variadic,
+                mode: if arg.variadic {
+                    ParamMode::Variadic
+                } else {
+                    ParamMode::In
+                },
             });
         }
         let error_args = ErrorArgs::List(self.index.errors.args.range_from(start));
@@ -24531,25 +25629,25 @@ impl Lowerer {
             .value
     }
 
-    fn operator_replacement(
+    fn op_replacement(
         &self,
         schema: Option<Name>,
-        text: &str,
+        name: Name,
         left: Option<ArgType>,
         right: Option<ArgType>,
-    ) -> Option<OperatorReplacement> {
+    ) -> Option<OpReplacement> {
         let (None, Some(left), Some(right)) = (schema, left, right) else {
             return None;
         };
-        let replacement = match text {
+        let replacement = match self.index.names.resolve(name) {
             "+" => {
-                let overloads = self.overloads();
-                if !overloads.is_string(left) && !overloads.is_string(right) {
+                let types = self.types();
+                if !types.is_string(left) && !types.is_string(right) {
                     return None;
                 }
-                OperatorReplacement::Concat
+                OpReplacement::Concat
             }
-            "==" => OperatorReplacement::Equals,
+            "==" => OpReplacement::Equals,
             _ => return None,
         };
         let name = self.index.names.lookup(replacement.text())?;
@@ -24925,7 +26023,7 @@ impl Lowerer {
                     if self.index.indexes[index].deferrable {
                         SemaError::DeferrablePrimaryKeyForReferencedTable { table: name }
                     } else {
-                        let Some(key) = self.index.indexes[index].key else {
+                        let Some(key) = self.index.indexes.column_key(index) else {
                             return;
                         };
                         for column in key {
@@ -25063,7 +26161,7 @@ impl Lowerer {
         else {
             return true;
         };
-        if self.overloads().is_pseudo(input) {
+        if self.types().is_pseudo(input) {
             return false;
         }
         if let Some(family) = family
@@ -25072,9 +26170,9 @@ impl Lowerer {
         {
             return true;
         }
-        let overloads = self.overloads();
-        !overloads.rejects_arg(ArgType::Known(referenced_ty), input)
-            && !overloads.rejects_arg(ArgType::Known(ty), input)
+        let types = self.types();
+        !types.rejects_arg(ArgType::Known(referenced_ty), input)
+            && !types.rejects_arg(ArgType::Known(ty), input)
     }
 
     fn check_default_operator_class(
@@ -25124,7 +26222,7 @@ impl Lowerer {
         let Some(ty) = self.index.base_type(ty) else {
             return DefaultClass::Unknown;
         };
-        let overloads = self.overloads();
+        let types = self.types();
         let mut exact = DefaultMatches::default();
         let mut preferred = DefaultMatches::default();
         let mut compatible = DefaultMatches::default();
@@ -25140,13 +26238,16 @@ impl Lowerer {
             };
             if input == ty {
                 exact.push(id);
-            } else if exact.count == 0 && overloads.binary_coercible(ty, input) {
-                if overloads.is_preferred_in_category(input, ty) {
+            } else if exact.count == 0 && types.binary_coercible(ty, input) {
+                if types.is_preferred_in_category(input, ty) {
                     preferred.push(id);
                 } else {
                     compatible.push(id);
                 }
             }
+        }
+        if exact.count > 1 {
+            return DefaultClass::Unknown;
         }
         for matches in [exact, preferred, compatible] {
             match matches.count {
@@ -25156,13 +26257,23 @@ impl Lowerer {
                         return DefaultClass::Found(class);
                     }
                 }
-                _ => return DefaultClass::Unknown,
+                _ => return DefaultClass::Missing,
             }
         }
         DefaultClass::Missing
     }
 
     fn family_has_equality(&self, family: OperatorFamilyId, left: Ty, right: Ty) -> bool {
+        self.family_has_operator(family, OpStrategy::BtreeEqual, left, right)
+    }
+
+    fn family_has_operator(
+        &self,
+        family: OperatorFamilyId,
+        strategy: OpStrategy,
+        left: Ty,
+        right: Ty,
+    ) -> bool {
         let classes = self
             .index
             .operator_classes
@@ -25176,8 +26287,9 @@ impl Lowerer {
             .any(|owner| {
                 self.index.operator_family_members.get(owner).any(|id| {
                     let member = &self.index.operator_family_members[id];
-                    member.kind == MemberKind::Operator
-                        && member.number == Some(3)
+                    !self.dropped.operator_family_members.contains(&id)
+                        && member.kind == MemberKind::Operator
+                        && member.number == Some(strategy.number())
                         && member.operands.left == Operand::Ty(left)
                         && member.operands.right == Operand::Ty(right)
                 })
@@ -25426,7 +26538,7 @@ impl Lowerer {
         self.push_error_at(
             InIrFile::new(self.file_id, range),
             SemaError::DoSelectWithoutReturning {
-                returning_at: on_conflict.syntax().text_range().end(),
+                returning_at: self.node_range(on_conflict.syntax()).end(),
             },
         );
     }
@@ -25445,11 +26557,13 @@ impl Lowerer {
         else {
             return;
         };
-        let insert_at = conflict.text_range().end();
         let key = table
             .and_then(|table| self.conflict_target_key(table))
-            .map(|columns| ConflictTargetKey { columns, insert_at });
-        let range = TextRange::new(on.text_range().start(), insert_at);
+            .map(|columns| ConflictTargetKey {
+                columns,
+                insert_at: self.token_range(&conflict).end(),
+            });
+        let range = TextRange::new(on.text_range().start(), conflict.text_range().end());
         self.push_error_at(
             InIrFile::new(self.file_id, range),
             SemaError::MissingConflictTarget { action, key },
@@ -25466,7 +26580,7 @@ impl Lowerer {
             if !index.unique
                 || index.deferrable
                 || index.partial
-                || index.key.is_none()
+                || self.index.indexes.column_key(id).is_none()
                 || self.dropped.indexes.contains(&id)
             {
                 continue;
@@ -25916,11 +27030,11 @@ impl Lowerer {
     fn lower_join_condition(
         &mut self,
         condition: ast::JoinCondition,
-        start: usize,
-        mid: usize,
+        start: SourcePosition,
+        mid: SourcePosition,
         kind: JoinKind,
     ) {
-        let visible = (start..self.scope_sources_len()).into();
+        let visible = SourceRange::new(start, self.next_source_position());
         self.with_visible_sources(visible, |this| match condition {
             ast::JoinCondition::OnClause(on_clause) => {
                 if let Some(expr) = on_clause.expr() {
@@ -25936,8 +27050,8 @@ impl Lowerer {
     fn lower_join_using(
         &mut self,
         using_clause: &ast::JoinUsingClause,
-        start: usize,
-        mid: usize,
+        start: SourcePosition,
+        mid: SourcePosition,
         kind: JoinKind,
     ) {
         let alias = using_clause.alias().and_then(|alias| alias.name());
@@ -26031,12 +27145,14 @@ impl Lowerer {
         self.push_source(source);
     }
 
-    fn lower_natural_join(&mut self, start: usize, mid: usize, kind: JoinKind) {
+    fn lower_natural_join(&mut self, start: SourcePosition, mid: SourcePosition, kind: JoinKind) {
         let query = &self.index.queries[self.scope().query];
         let right_sources = || {
-            (mid..query.sources.len())
-                .filter(|&index| !query.is_aliased(index))
-                .map(|index| &self.index.sources[query.sources[index]])
+            query
+                .positions_from(mid)
+                .iter()
+                .filter(|&pos| !query.is_aliased(pos))
+                .map(|pos| &self.index.sources[query.source_at(pos)])
                 .filter(|source| source.kind != SourceKind::UsingAlias)
         };
         let len = right_sources()
@@ -26048,12 +27164,12 @@ impl Lowerer {
                 .flat_map(|source| source.columns.range)
                 .filter_map(|column| self.index.columns[column].name),
         );
-        for index in start..mid {
+        for pos in SourceRange::new(start, mid).iter() {
             let query = &self.index.queries[self.scope().query];
-            if query.is_aliased(index) {
+            if query.is_aliased(pos) {
                 continue;
             }
-            let source = &self.index.sources[query.sources[index]];
+            let source = &self.index.sources[query.source_at(pos)];
             if source.kind == SourceKind::UsingAlias {
                 continue;
             }
@@ -26122,20 +27238,24 @@ impl Lowerer {
     fn merge_column(
         &mut self,
         name: Name,
-        start: usize,
-        mid: usize,
+        start: SourcePosition,
+        mid: SourcePosition,
         kind: JoinKind,
     ) -> MergedColumn {
-        let end = self.scope_sources_len();
+        let end = self.next_source_position();
         let query = &self.index.queries[self.scope().query];
         let left = self.lookup_column(
             self.scope(),
-            (start..mid).filter(|&index| !query.is_aliased(index)),
+            SourceRange::new(start, mid)
+                .iter()
+                .filter(|&pos| !query.is_aliased(pos)),
             name,
         );
         let right = self.lookup_column(
             self.scope(),
-            (mid..end).filter(|&index| !query.is_aliased(index)),
+            SourceRange::new(mid, end)
+                .iter()
+                .filter(|&pos| !query.is_aliased(pos)),
             name,
         );
         match (left, right) {
@@ -26150,7 +27270,7 @@ impl Lowerer {
                 let right_ty = self.index.columns[right].ty;
                 let ty = match (left_ty, right_ty) {
                     (Some(left_ty), Some(right_ty)) => self
-                        .overloads()
+                        .types()
                         .select_common_type(left_ty, right_ty)
                         .or(Some(left_ty)),
                     (left_ty, right_ty) => left_ty.or(right_ty),
@@ -26194,7 +27314,7 @@ impl Lowerer {
                 self.scope_mut().merges.push(ScopeMerge {
                     name,
                     column,
-                    sources: (start..end).into(),
+                    sources: SourceRange::new(start, end),
                 });
                 MergedColumn {
                     resolution: Resolution::Column {
@@ -26245,14 +27365,13 @@ impl Lowerer {
             ),
             UnknownOutputs::ResolveFromContext => (None, None),
         };
-        let mut columns: SmallVec<[Column; 8]> =
+        let mut columns: SmallVec<[SelectTarget; 8]> =
             SmallVec::with_capacity(list.as_ref().map_or(0, |list| list.targets().count()));
-        let mut explicit: SmallVec<[usize; 8]> = SmallVec::new();
         let mut complete = true;
         for target in list.into_iter().flat_map(|list| list.targets()) {
             if let Some(star) = target.star_token() {
                 let start = self.index.star_columns.next_idx();
-                let join_merges = match self.scopes.last() {
+                let join_merges = match self.scopes.current() {
                     Some(scope) if scope.query == query => &scope.merges[..],
                     Some(_) | None => &[],
                 };
@@ -26265,26 +27384,27 @@ impl Lowerer {
                     column_arena: &mut index.columns,
                     unexpanded: &self.unexpanded_columns,
                 }
-                .expand_from(0, |column_arena, id| {
-                    columns.push(column_arena[id]);
+                .expand_from(SourcePosition::new(0), |column_arena, id| {
+                    columns.push(SelectTarget {
+                        column: column_arena[id],
+                        label_kind: TargetLabelKind::Inferred,
+                        aggregate_kind: None,
+                    });
                     index.star_columns.alloc(id);
                 });
-                complete &= from_query
-                    .sources
-                    .iter()
-                    .enumerate()
-                    .all(|(position, &id)| {
-                        let source = &index.sources[id];
-                        from_query.is_aliased(position)
-                            || source.kind.is_qualified_only()
-                            || source.columns.complete
-                    });
+                complete &= from_query.positions().iter().all(|pos| {
+                    let source = &index.sources[from_query.source_at(pos)];
+                    from_query.is_aliased(pos)
+                        || source.kind.is_qualified_only()
+                        || source.columns.complete
+                });
                 self.add_star(&star, start);
                 continue;
             }
             let Some(expr) = target.expr() else {
                 continue;
             };
+            let calls = self.calls.checkpoint();
             if let ast::Expr::FieldExpr(field_expr) = &expr
                 && let Some(star) = field_expr.star_token()
             {
@@ -26292,32 +27412,34 @@ impl Lowerer {
                     complete = false;
                     continue;
                 };
-                columns.extend(expanded.range.iter().map(|id| self.index.columns[id]));
+                let aggregate_kind = self
+                    .calls
+                    .since(calls)
+                    .output_aggregate(self.scopes.depth());
+                columns.extend(expanded.range.iter().map(|id| SelectTarget {
+                    column: self.index.columns[id],
+                    label_kind: TargetLabelKind::Inferred,
+                    aggregate_kind,
+                }));
                 complete &= expanded.complete;
                 continue;
             }
             let refs = self.index.references.next_idx();
-            let (ty, record) = if let ast::Expr::TupleExpr(tuple) = expr.unparen() {
-                let columns = self.lower_row_columns(&tuple);
-                (
-                    self.builtin_ty(BuiltinTy::Record),
-                    Some(RecordColumns::Known(columns)),
-                )
-            } else {
-                let ty = self.lower_expr(&expr);
-                (ty, self.expr_record_columns(&expr, ty, refs))
-            };
+            let queries = self.index.queries.next_idx();
+            let ty = self.lower_expr(&expr);
+            let record = self.expr_record_columns(&expr, ty, refs);
             let Some((column_name, node)) = ColumnName::from_target(&target) else {
                 continue;
             };
+            let aggregate_kind = self
+                .calls
+                .since(calls)
+                .output_aggregate(self.scopes.depth());
             if let Some(record) = record {
                 let ptr = self.ptr(&node);
                 self.record_columns.insert(ptr, record);
             }
-            let name = column_name.text().map(|name| self.intern(&name));
-            if target.as_name().is_some() {
-                explicit.push(columns.len());
-            }
+            let name = self.output_column_name(&column_name, &node, queries);
             let ColumnType {
                 mut ty,
                 typmod,
@@ -26329,23 +27451,65 @@ impl Lowerer {
                 self.record_unknown_literal(&expr, text);
                 ty = Some(text);
             }
-            columns.push(Column {
-                name,
-                ptr: self.ptr(&node),
-                ty,
-                typmod,
-                collation,
-                merge: None,
+            columns.push(SelectTarget {
+                column: Column {
+                    name,
+                    ptr: self.ptr(&node),
+                    ty,
+                    typmod,
+                    collation,
+                    merge: None,
+                },
+                label_kind: if target.as_name().is_some() {
+                    TargetLabelKind::Explicit
+                } else {
+                    TargetLabelKind::Inferred
+                },
+                aggregate_kind,
             });
         }
-        let range = self.index.columns.alloc_many(columns);
-        let start = range.start().into_raw().into_u32() as usize;
-        for offset in explicit {
-            let id = nth_idx(start + offset);
-            let ptr = self.index.columns[id].ptr;
-            self.add_item_range(ptr.file_range(), Item::Column(id));
+        let range = self
+            .index
+            .columns
+            .alloc_many(columns.iter().map(|target| target.column));
+        for (id, target) in range.iter().zip(columns) {
+            if let TargetLabelKind::Explicit = target.label_kind {
+                self.add_item_range(target.column.ptr.file_range(), Item::Column(id));
+            }
+            if let Some(kind) = target.aggregate_kind {
+                self.stmt.output_aggregates.insert(id, kind);
+            }
         }
         Columns { range, complete }
+    }
+
+    fn output_column_name(
+        &mut self,
+        column: &ColumnName,
+        node: &SyntaxNode,
+        queries: QueryId,
+    ) -> Option<Name> {
+        match column {
+            ColumnName::Star => node
+                .ancestors()
+                .find_map(ast::SelectVariant::cast)
+                .and_then(|select| self.subquery_column_name(&select, queries)),
+            ColumnName::Column(_) | ColumnName::UnknownColumn(_) => {
+                column.text().map(|name| self.intern(&name))
+            }
+        }
+    }
+
+    fn subquery_column_name(&self, select: &ast::SelectVariant, queries: QueryId) -> Option<Name> {
+        let ptr = self.ptr(select.syntax());
+        let query = self
+            .index
+            .queries
+            .range_from(queries)
+            .iter()
+            .find(|&query| self.index.queries[query].ptr == ptr)?;
+        let column = self.index.queries[query].columns.range.iter().next()?;
+        self.index.columns[column].name
     }
 
     fn expr_record_columns(
@@ -26356,52 +27520,125 @@ impl Lowerer {
     ) -> Option<RecordColumns> {
         let expr = expr.unparen();
         let is_record = self.is_record(ty);
-        let may_be_row = ty.is_none() && expr.is_name_path();
+        let may_be_row = ty.is_none() && is_record_path(&expr);
         if !is_record && !may_be_row {
             return None;
+        }
+        if let Some(&columns) = self.record_columns.get(&self.ptr(expr.syntax())) {
+            return Some(columns);
+        }
+        if let ast::Expr::CastExpr(cast) = &expr
+            && cast.kind() != Some(ast::CastKind::Treat)
+            && let Some(expr) = cast.expr()
+        {
+            return self.expr_record_columns(&expr, ty, refs).or_else(|| {
+                (is_unknown_expr(&expr) || is_opaque_record(&expr)).then_some(RecordColumns::Opaque)
+            });
+        }
+        let called = if let ast::Expr::CallExpr(call) = &expr {
+            self.called_function(call, refs)
+        } else if let ast::Expr::FieldExpr(field) = &expr {
+            field
+                .field()
+                .and_then(|field| self.function_reference(field.syntax().text_range(), refs))
+        } else if let ast::Expr::CastExpr(cast) = &expr
+            && cast.kind() == Some(ast::CastKind::Treat)
+        {
+            cast.ty()
+                .and_then(|ty| self.function_reference(ty.syntax().text_range(), refs))
+        } else {
+            None
+        };
+        if let Some(CalledFunction {
+            reference,
+            function,
+        }) = called
+        {
+            return Some(match self.function_record_columns(function) {
+                Some(columns) => {
+                    let substitutions = self
+                        .index
+                        .call_substitutions
+                        .get(&reference)
+                        .map(|range| {
+                            range
+                                .iter()
+                                .map(|id| self.index.substitutions[id])
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    RecordColumns::Known(self.substitute_columns(function, columns, substitutions))
+                }
+                None => RecordColumns::Opaque,
+            });
+        }
+        if let ast::Expr::CallExpr(call) = &expr
+            && let Some(callee_expr) = call.expr()
+            && let Some(reference) = self.callee_reference(callee_expr.syntax().text_range(), refs)
+            && let Resolution::Column { source, column } =
+                self.index.references[reference].resolution
+        {
+            return match source {
+                Some(_) => self.source_column_record_columns(source, column),
+                None => is_record.then_some(RecordColumns::Opaque),
+            };
         }
         if is_opaque_record(&expr) {
             return Some(RecordColumns::Opaque);
         }
-        if let ast::Expr::CallExpr(call) = &expr {
-            let function = self.called_function(call, refs)?;
-            return Some(match self.index.functions[function].columns {
-                Some(columns) => RecordColumns::Known(columns),
-                None => RecordColumns::Opaque,
-            });
-        }
-        if !expr.is_name_path() {
+        if !is_record_path(&expr) {
             return None;
         }
         let reference = self.index.references.range_from(refs).iter().next_back()?;
         let resolution = self.index.references[reference].resolution;
-        if let Resolution::Column { column, .. } = resolution {
-            return self.column_record_columns(column);
+        if let Resolution::Column { source, column } = resolution {
+            return self.source_column_record_columns(source, column);
+        }
+        if let Resolution::Param(_) = resolution {
+            return is_record.then_some(RecordColumns::Opaque);
         }
         if let Resolution::Source(source) = resolution {
-            let Source { kind, columns, .. } = self.index.sources[source];
-            let is_row = match kind {
-                SourceKind::Subquery(_) | SourceKind::Join => true,
-                SourceKind::Function(function) => {
-                    is_record || columns.range.len() > 1 || self.returns_anonymous_record(function)
-                }
-                SourceKind::Other => is_record || columns.range.len() > 1,
-                SourceKind::Table(_)
-                | SourceKind::Cte(_)
-                | SourceKind::External
-                | SourceKind::UsingAlias
-                | SourceKind::Returning(_)
-                | SourceKind::Excluded(_)
-                | SourceKind::RuleRelation(_)
-                | SourceKind::ElementVariable => is_record,
-            };
+            let columns = self.index.sources[source].columns;
+            let is_row = is_record || self.source_is_anonymous_record(source);
             return (is_row && columns.complete).then_some(RecordColumns::Known(columns));
         }
         None
     }
 
-    fn column_record_columns(&self, column: ColumnId) -> Option<RecordColumns> {
-        let Column { ptr, merge, .. } = self.index.columns[column];
+    fn source_is_anonymous_record(&self, source: SourceId) -> bool {
+        match self.index.sources[source].kind {
+            SourceKind::Subquery(_) | SourceKind::Join | SourceKind::UsingAlias => true,
+            SourceKind::Function(_) | SourceKind::Other => {
+                !self.scalar_sources.contains_key(&source)
+                    && !self.row_sources.contains_key(&source)
+            }
+            SourceKind::Table(_)
+            | SourceKind::Cte(_)
+            | SourceKind::External
+            | SourceKind::Returning(_)
+            | SourceKind::Excluded(_)
+            | SourceKind::RuleRelation(_)
+            | SourceKind::ElementVariable => false,
+        }
+    }
+
+    fn source_column_record_columns(
+        &mut self,
+        source: Option<SourceId>,
+        column: ColumnId,
+    ) -> Option<RecordColumns> {
+        if let Some(source) = source
+            && let SourceKind::Cte(cte) = self.index.sources[source].kind
+            && self.recursive_ctes.contains(&cte)
+            && self.is_record(self.index.columns[column].ty)
+        {
+            return Some(RecordColumns::Opaque);
+        }
+        self.column_record_columns(column)
+    }
+
+    fn column_record_columns(&mut self, column: ColumnId) -> Option<RecordColumns> {
+        let Column { ptr, merge, ty, .. } = self.index.columns[column];
         let ptr = match merge {
             Some(merge) => {
                 let inputs = self.index.merges[merge].columns;
@@ -26411,6 +27648,7 @@ impl Lowerer {
                         .any(|input| {
                             self.record_columns
                                 .contains_key(&self.index.columns[input].ptr)
+                                || self.is_record(self.index.columns[input].ty)
                         })
                         .then_some(RecordColumns::Opaque);
                 }
@@ -26418,7 +27656,10 @@ impl Lowerer {
             }
             None => ptr,
         };
-        self.record_columns.get(&ptr).copied()
+        self.record_columns
+            .get(&ptr)
+            .copied()
+            .or_else(|| self.is_record(ty).then_some(RecordColumns::Opaque))
     }
 
     fn record_field_base(&mut self, ty: Option<Ty>, record: Option<RecordColumns>) -> FieldBase {
@@ -26590,21 +27831,32 @@ impl Lowerer {
         Some(self.index.references[reference].resolution)
     }
 
-    fn called_function(&self, call: &ast::CallExpr, refs: RefId) -> Option<FunctionId> {
-        let end = call.expr()?.syntax().text_range().end();
+    fn called_function(&self, call: &ast::CallExpr, refs: RefId) -> Option<CalledFunction> {
+        self.function_reference(call.expr()?.syntax().text_range(), refs)
+    }
+
+    fn function_reference(&self, range: TextRange, refs: RefId) -> Option<CalledFunction> {
+        let reference = self.callee_reference(range, refs)?;
+        if let Resolution::Function(function) = self.index.references[reference].resolution {
+            Some(CalledFunction {
+                reference,
+                function,
+            })
+        } else {
+            None
+        }
+    }
+
+    fn callee_reference(&self, range: TextRange, refs: RefId) -> Option<RefId> {
         self.index
             .references
             .range_from(refs)
             .iter()
-            .find_map(|reference| {
-                let reference = &self.index.references[reference];
-                if let Resolution::Function(function) = reference.resolution
-                    && reference.range.value.end() == end
-                {
-                    Some(function)
-                } else {
-                    None
-                }
+            .find(|&reference| {
+                matches!(
+                    self.index.references[reference].resolution,
+                    Resolution::Function(_) | Resolution::Column { .. }
+                ) && range.contains_range(self.index.references[reference].range.value)
             })
     }
 
@@ -26619,7 +27871,7 @@ impl Lowerer {
         star: &SyntaxToken,
     ) -> Option<FieldBase> {
         let base = self.lower_field_base(field_expr);
-        if let Some(FieldBase::Scalar(ty)) = base {
+        if let Some(FieldBase::Scalar(ty) | FieldBase::UnknownLiteral(Some(ty))) = base {
             let range = InIrFile::new(self.file_id, star.text_range());
             let error = SemaError::StarNotComposite {
                 ty: self.index.ty_name(ty),
@@ -26643,8 +27895,14 @@ impl Lowerer {
             Some(FieldBase::Source(Some(source))) => {
                 let columns = self.index.sources[*source].columns;
                 let unexpanded = self.unexpanded_columns.get(source).copied().unwrap_or(0);
+                let ty = self
+                    .scalar_sources
+                    .get(source)
+                    .or_else(|| self.row_sources.get(source))
+                    .copied()
+                    .or_else(|| self.index.source_type(*source));
                 (
-                    self.index.source_type(*source),
+                    ty,
                     Some(Columns {
                         range: columns.range.without_last(unexpanded),
                         ..columns
@@ -26652,6 +27910,7 @@ impl Lowerer {
                 )
             }
             Some(FieldBase::Scalar(ty)) => (Some(*ty), None),
+            Some(FieldBase::UnknownLiteral(ty)) => (*ty, None),
             Some(FieldBase::OpaqueRecord(ty)) => (*ty, None),
             Some(FieldBase::Expr(Some(ty))) => (Some(*ty), self.ty_columns(*ty).copied()),
             Some(FieldBase::Columns { columns, ty }) => (*ty, Some(*columns)),
@@ -26691,34 +27950,50 @@ impl Lowerer {
                     .flat_map(|list| list.sort_bys())
                 {
                     if let Some(expr) = sort_by.expr() {
-                        self.lower_expr_with_outputs(&expr, outputs, OutputClause::OrderBy);
+                        let ty =
+                            self.lower_expr_with_outputs(&expr, outputs, OutputClause::OrderBy);
+                        self.check_sort_by(&sort_by, &expr, ty);
                     }
                 }
             }
             ast::SelectTailClause::LimitClause(limit) => {
                 if let Some(ast::LimitValue::Expr(expr)) = limit.limit_value() {
-                    self.lower_limit_expr(ExprContext::Limit, &expr);
+                    self.lower_limit_expr(ExprContext::Limit, &expr, query);
                 }
             }
             ast::SelectTailClause::OffsetClause(offset) => {
                 if let Some(expr) = offset.expr() {
-                    self.lower_limit_expr(ExprContext::Offset, &expr);
+                    self.lower_limit_expr(ExprContext::Offset, &expr, query);
                 }
             }
             ast::SelectTailClause::FetchClause(fetch) => {
                 if let Some(expr) = fetch.expr() {
-                    self.lower_limit_expr(ExprContext::Limit, &expr);
+                    self.lower_limit_expr(ExprContext::Limit, &expr, query);
                 }
             }
             ast::SelectTailClause::LockingClause(locking) => {
-                let len = self.index.queries[query].sources.len();
-                self.lower_locking_clause(&locking, query, len);
+                let end = self.index.queries[query].next_position();
+                self.lower_locking_clause(&locking, query, end);
             }
         }
     }
 
-    fn lower_limit_expr(&mut self, context: ExprContext, expr: &ast::Expr) {
+    fn lower_limit_expr(&mut self, context: ExprContext, expr: &ast::Expr, query: QueryId) {
+        let refs = self.index.references.next_idx();
         self.lower_expr_in(context, expr);
+        let column = self
+            .index
+            .references
+            .range_from(refs)
+            .iter()
+            .map(|id| &self.index.references[id])
+            .find(|reference| {
+                reference.kind == ReferenceKind::Column && self.is_query_ref(query, reference)
+            })
+            .map(|reference| reference.range);
+        if let Some(range) = column {
+            self.push_error_at(range, SemaError::MisplacedColumnReference { context });
+        }
         if let Some(ty) = self.builtin_ty(BuiltinTy::Int8) {
             self.record_unknown_literal(expr, ty);
         }
@@ -26731,14 +28006,46 @@ impl Lowerer {
         }
     }
 
-    fn lower_locking_clause(&mut self, locking: &ast::LockingClause, query: QueryId, len: usize) {
-        let strength = locking.lock_strength().and_then(|strength| match strength {
-            ast::LockStrength::ForUpdate(_) => Some(LockStrength::Update),
-            ast::LockStrength::ForNoKeyUpdate(_) => Some(LockStrength::NoKeyUpdate),
-            ast::LockStrength::ForShare(_) => Some(LockStrength::Share),
-            ast::LockStrength::ForKeyShare(_) => Some(LockStrength::KeyShare),
-            ast::LockStrength::ReadOnly(_) => None,
-        });
+    fn is_query_ref(&self, query: QueryId, reference: &Reference) -> bool {
+        if let Resolution::Column {
+            source: Some(source),
+            ..
+        }
+        | Resolution::SystemColumn { source, .. }
+        | Resolution::Source(source) = reference.resolution
+        {
+            return self.index.queries[query].sources.contains(&source);
+        }
+        if let Resolution::Column {
+            source: None,
+            column,
+        } = reference.resolution
+        {
+            return self.scopes.current().is_some_and(|scope| {
+                scope.query == query && scope.merges.iter().any(|merge| merge.column == column)
+            });
+        }
+        false
+    }
+
+    fn check_locking_conflict(&mut self, locking: &ast::LockingClause, conflict: LockingConflict) {
+        if let Some(node) = locking.lock_strength()
+            && let Some(strength) = lock_strength(&node)
+        {
+            self.push_error(
+                node.syntax(),
+                SemaError::LockingConflict { strength, conflict },
+            );
+        }
+    }
+
+    fn lower_locking_clause(
+        &mut self,
+        locking: &ast::LockingClause,
+        query: QueryId,
+        end: SourcePosition,
+    ) {
+        let strength = locking.lock_strength().as_ref().and_then(lock_strength);
         for expr in locking
             .locking_of()
             .into_iter()
@@ -26751,7 +28058,7 @@ impl Lowerer {
             let Some(name) = self.name_ref_name(&name_ref) else {
                 continue;
             };
-            let source = self.find_query_source(query, len, name);
+            let source = self.find_query_source(query, end, name);
             if let Some(source) = source
                 && let Some(strength) = strength
                 && let Some(locked) = locked_source(self.index.sources[source].kind)
@@ -26772,20 +28079,26 @@ impl Lowerer {
         expr: &ast::Expr,
         outputs: &Columns,
         clause: OutputClause,
-    ) {
+    ) -> Option<Ty> {
         if let ast::Expr::NameRef(name_ref) = expr {
-            self.lower_output_name(name_ref, outputs, clause);
+            self.lower_output_name(name_ref, outputs, clause)
         } else if let ast::Expr::Literal(literal) = expr
             && let Some(ast::LitKind::IntNumber(token)) = literal.kind()
         {
-            self.lower_output_ordinal(literal, &token, outputs, clause);
+            self.lower_output_ordinal(literal, &token, outputs, clause)
+        } else if let ast::Expr::Literal(literal) = expr
+            && is_non_integer_constant(literal)
+        {
+            self.push_error(literal.syntax(), SemaError::NonIntegerConstant { clause });
+            self.lower_expr(expr);
+            None
         } else if let ast::Expr::ParenExpr(paren) = expr
             && paren.select_variant().is_none()
             && let Some(inner) = paren.expr()
         {
-            self.lower_expr_with_outputs(&inner, outputs, clause);
+            self.lower_expr_with_outputs(&inner, outputs, clause)
         } else {
-            self.lower_expr(expr);
+            self.lower_expr(expr)
         }
     }
 
@@ -26795,23 +28108,24 @@ impl Lowerer {
         token: &SyntaxToken,
         outputs: &Columns,
         clause: OutputClause,
-    ) {
-        let Some(position) = literal
+    ) -> Option<Ty> {
+        let position = literal
             .integer_value_u64()
-            .and_then(|value| usize::try_from(value).ok())
-        else {
-            return;
-        };
+            .and_then(|value| usize::try_from(value).ok())?;
         if !outputs.complete {
-            return;
+            return None;
         }
         let Some(column) = position
             .checked_sub(1)
             .and_then(|index| outputs.range.iter().nth(index))
         else {
-            let error = SemaError::InvalidOrdinal { clause, position };
+            let error = SemaError::InvalidOrdinal {
+                clause,
+                position,
+                available: outputs.range.len(),
+            };
             self.push_error(literal.syntax(), error);
-            return;
+            return None;
         };
         let name = self.intern(token.text());
         self.add_ref(
@@ -26823,6 +28137,10 @@ impl Lowerer {
                 column,
             },
         );
+        if clause == OutputClause::GroupBy {
+            self.check_grouping_output(column, literal.syntax());
+        }
+        self.index.columns[column].ty
     }
 
     fn lower_output_name(
@@ -26830,10 +28148,8 @@ impl Lowerer {
         name_ref: &ast::NameRef,
         outputs: &Columns,
         clause: OutputClause,
-    ) {
-        let Some(name) = self.name_ref_name(name_ref) else {
-            return;
-        };
+    ) -> Option<Ty> {
+        let name = self.name_ref_name(name_ref)?;
         let output = self
             .find_column_in(outputs.range, name)
             .map(|column| Resolution::Column {
@@ -26849,15 +28165,31 @@ impl Lowerer {
                 } => output,
                 NameResolution { kind, resolution } => {
                     self.add_ref(name, kind, name_ref.syntax(), resolution);
-                    return;
+                    return self.resolution_type(resolution);
                 }
             },
             (_, None) => {
-                self.add_name_ref(name, name_ref.syntax());
-                return;
+                let resolution = self.add_name_ref(name, name_ref.syntax());
+                return self.resolution_type(resolution);
             }
         };
         self.add_ref(name, ReferenceKind::Column, name_ref.syntax(), resolution);
+        if clause == OutputClause::GroupBy
+            && let Resolution::Column { column, .. } = resolution
+        {
+            self.check_grouping_output(column, name_ref.syntax());
+        }
+        self.resolution_type(resolution)
+    }
+
+    fn check_grouping_output(&mut self, column: ColumnId, node: &SyntaxNode) {
+        let context = ExprContext::GroupBy;
+        let error = match self.stmt.output_aggregates.get(&column) {
+            Some(AggregateCallKind::Aggregate) => SemaError::MisplacedAggregate { context },
+            Some(AggregateCallKind::Window) => SemaError::MisplacedWindow { context },
+            None => return,
+        };
+        self.push_error(node, error);
     }
 
     fn lower_sql_value_function(
@@ -26938,10 +28270,16 @@ impl Lowerer {
                     }
                     let ty = self.lower_expr(&expr);
                     self.array_cast = ArrayCast::None;
-                    common.push(&self.overloads(), expr_arg_type(Some(&expr), ty));
+                    self.push_common_type(
+                        &mut common,
+                        MismatchSource::Array,
+                        expr_arg_type(Some(&expr), ty),
+                        expr.syntax(),
+                    );
                     element = element.or(ty);
                 }
-                let common = match common.finish(&self.overloads()) {
+                self.verify_common_type(&common, MismatchSource::Array);
+                let common = match common.finish(&self.types()) {
                     ArgType::Known(ty) => Some(ty),
                     ArgType::UnknownLiteral if array.exprs().next().is_some() => {
                         self.builtin_ty(BuiltinTy::Text)
@@ -26951,7 +28289,7 @@ impl Lowerer {
                 if let Some(ty) = common {
                     element = Some(ty);
                     for expr in array.exprs() {
-                        self.record_unknown_literal(&expr, ty);
+                        self.check_unknown_literal_as(&expr, ty);
                     }
                 }
                 if let Some(query) = array.select_variant() {
@@ -26966,7 +28304,7 @@ impl Lowerer {
                     });
                 }
                 let element = element?;
-                if let Some(name) = self.overloads().polymorphic_array_name(element) {
+                if let Some(name) = self.types().polymorphic_array_name(element) {
                     let name = self.intern(name);
                     return self.find_type_in(self.known.pg_catalog, name).map(Ty::Type);
                 }
@@ -26980,12 +28318,12 @@ impl Lowerer {
                 {
                     self.lower_common_expr(&mut common, &expr);
                 }
-                if let ArgType::Known(ty) = common.finish(&self.overloads()) {
+                if let ArgType::Known(ty) = common.finish(&self.types()) {
                     for expr in [between.target(), between.start(), between.end()]
                         .into_iter()
                         .flatten()
                     {
-                        self.record_unknown_literal(&expr, ty);
+                        self.check_unknown_literal_as(&expr, ty);
                     }
                 }
                 if let Some(ast::Expr::TupleExpr(target)) = between.target() {
@@ -27073,32 +28411,44 @@ impl Lowerer {
                     .as_ref()
                     .map(|op| self.lower_bin_operator(op, left, right))
                     .unwrap_or_default();
+                let comparison = op.as_ref().is_some_and(|op| op.is_comparison());
+                let mut anonymous_left = false;
+                let mut anonymous_right = false;
                 if let Some(operator) = operator {
                     let operator = &self.index.operators[operator];
                     let operands = Operands {
                         left: operator.left,
                         right: operator.right,
                     };
-                    for (expr, operand) in [
-                        (lhs.as_ref(), operands.left),
-                        (rhs.as_ref(), operands.right),
+                    for (expr, operand, anonymous) in [
+                        (lhs.as_ref(), operands.left, &mut anonymous_left),
+                        (rhs.as_ref(), operands.right, &mut anonymous_right),
                     ] {
-                        if let Some(expr) = expr
-                            && let Some(literal) = expr.as_literal()
-                            && let Operand::Ty(ty) = operand
-                        {
+                        let Some(expr) = expr else {
+                            continue;
+                        };
+                        let Operand::Ty(ty) = operand else {
+                            continue;
+                        };
+                        if self.check_anon_record_literal(expr, ty) {
+                            *anonymous = true;
+                        } else if !comparison && let Some(literal) = unknown_literal(expr) {
+                            self.check_unknown_literal(ty, Typmod::Unspecified, &literal);
+                        } else if let Some(literal) = expr.as_literal() {
                             self.record_literal_type(&literal, ty);
                         }
                     }
                 }
-                if op.is_some_and(|op| op.is_comparison()) {
+                if comparison {
                     if let Some(rhs) = &rhs
                         && let Some(lhs_ty) = lhs_ty
+                        && !anonymous_right
                     {
                         self.lower_literal_comparison(lhs_ty, rhs);
                     }
                     if let Some(lhs) = &lhs
                         && let Some(rhs_ty) = rhs_ty
+                        && !anonymous_left
                     {
                         self.lower_literal_comparison(rhs_ty, lhs);
                     }
@@ -27106,16 +28456,21 @@ impl Lowerer {
                 return ty;
             }
             ast::Expr::CaseExpr(case) => {
-                let srf_calls = self.calls.srfs.len();
+                let calls = self.calls.checkpoint();
                 self.lower_case_keywords(case);
                 let operand = case.expr();
                 let operand_ty = match &operand {
-                    Some(operand) => self
-                        .lower_expr(operand)
-                        .filter(|_| !is_unknown_expr(operand)),
+                    Some(operand) => {
+                        let ty = self.lower_expr(operand);
+                        if is_unknown_expr(operand) {
+                            self.builtin_ty(BuiltinTy::Text)
+                        } else {
+                            ty
+                        }
+                    }
                     None => None,
                 };
-                let mut results: SmallVec<[ArgType; 4]> = SmallVec::new();
+                let mut results: SmallVec<[CaseResult; 4]> = smallvec![];
                 for when in case
                     .when_clause_list()
                     .into_iter()
@@ -27123,9 +28478,14 @@ impl Lowerer {
                 {
                     if let Some(condition) = when.condition() {
                         if operand.is_some() {
-                            self.lower_expr(&condition);
+                            let ty = self.lower_expr(&condition);
                             if let Some(operand_ty) = operand_ty {
                                 self.lower_literal_comparison(operand_ty, &condition);
+                                if let Some(ty) = ty
+                                    && !is_unknown_expr(&condition)
+                                {
+                                    self.check_case_operand_comparison(operand_ty, ty, &condition);
+                                }
                             }
                         } else {
                             self.lower_condition(ConditionKind::CaseWhen, &condition);
@@ -27133,23 +28493,56 @@ impl Lowerer {
                     }
                     if let Some(then) = when.then() {
                         let ty = self.lower_expr(&then);
-                        results.push(expr_arg_type(Some(&then), ty));
+                        results.push(CaseResult {
+                            ty: expr_arg_type(Some(&then), ty),
+                            expr: then,
+                        });
                     }
                 }
-                let else_result = match case.else_clause().and_then(|clause| clause.expr()) {
+                let else_expr = case.else_clause().and_then(|clause| clause.expr());
+                let else_result = match &else_expr {
                     Some(expr) => {
-                        let ty = self.lower_expr(&expr);
-                        expr_arg_type(Some(&expr), ty)
+                        let ty = self.lower_expr(expr);
+                        expr_arg_type(Some(expr), ty)
                     }
                     None => ArgType::UnknownLiteral,
                 };
                 let mut common = CommonType::empty();
-                common.push(&self.overloads(), else_result);
-                for result in results {
-                    common.push(&self.overloads(), result);
+                let else_range = else_expr
+                    .as_ref()
+                    .map(|expr| self.node_range(expr.syntax()));
+                common.push(&self.types(), else_result, else_range);
+                let mut only_else = matches!(else_result, ArgType::Known(_));
+                for CaseResult {
+                    ty: result,
+                    expr: then,
+                } in results
+                {
+                    let range = self.node_range(then.syntax());
+                    if let Some(TypeMismatch { left, right }) =
+                        common.push(&self.types(), result, Some(range))
+                    {
+                        match &else_expr {
+                            Some(else_expr) if only_else => self.push_common_type_mismatch(
+                                MismatchSource::Case,
+                                TypeMismatch {
+                                    left: right,
+                                    right: left,
+                                },
+                                else_expr.syntax(),
+                            ),
+                            Some(_) | None => self.push_common_type_mismatch(
+                                MismatchSource::Case,
+                                TypeMismatch { left, right },
+                                then.syntax(),
+                            ),
+                        }
+                    }
+                    only_else &= !matches!(result, ArgType::Known(_));
                 }
-                self.check_contained_set_returning(srf_calls, SetReturningConstruct::Case);
-                let ty = common.resolve(&self.overloads());
+                self.verify_common_type(&common, MismatchSource::Case);
+                self.check_contained_set_returning(calls, SetReturningConstruct::Case);
+                let ty = common.resolve(&self.types());
                 if let Some(ty) = ty {
                     for expr in case
                         .when_clause_list()
@@ -27158,7 +28551,7 @@ impl Lowerer {
                         .filter_map(|when| when.then())
                         .chain(case.else_clause().and_then(|clause| clause.expr()))
                     {
-                        self.record_unknown_literal(&expr, ty);
+                        self.check_unknown_literal_as(&expr, ty);
                     }
                 }
                 return ty;
@@ -27168,7 +28561,7 @@ impl Lowerer {
                     return self.lower_treat(cast);
                 }
                 let ty = cast.ty().and_then(|ty| self.lower_type(&ty));
-                if let Some(expr) = cast.expr() {
+                let source = if let Some(expr) = cast.expr() {
                     if is_array_literal(&expr) {
                         self.array_cast = self.array_cast_target(ty);
                     }
@@ -27180,7 +28573,10 @@ impl Lowerer {
                     {
                         self.check_explicit_cast(source, target, cast.syntax());
                     }
-                }
+                    source
+                } else {
+                    None
+                };
                 self.lower_exprs(cast.literal().map(ast::Expr::Literal));
                 let literal = cast
                     .literal()
@@ -27198,11 +28594,41 @@ impl Lowerer {
                         self.check_row_literals(ty, &tuple);
                     }
                 }
+                if self.is_record(ty) && source.is_some_and(|ty| self.ty_columns(ty).is_some()) {
+                    return source;
+                }
+                if let Some(target) = ty
+                    && self
+                        .index
+                        .element_type(target)
+                        .is_some_and(|element| self.is_record(Some(element)))
+                    && let Some(source) = source
+                    && self
+                        .index
+                        .element_type(source)
+                        .is_some_and(|element| self.ty_columns(element).is_some())
+                {
+                    return Some(source);
+                }
                 return ty;
             }
             ast::Expr::Collate(collate) => {
                 let ty = collate.expr().and_then(|expr| self.lower_expr(&expr));
                 self.lower_collate(collate);
+                if let Some(ty) = ty
+                    && self.rejects_collation(ty)
+                    && let Some(token) = collate.collate_token()
+                {
+                    let range = TextRange::new(
+                        token.text_range().start(),
+                        collate.syntax().text_range().end(),
+                    );
+                    let ty = self.index.ty_name(ty);
+                    self.push_error_at(
+                        InIrFile::new(self.file_id, range),
+                        SemaError::CollationNotSupported { ty },
+                    );
+                }
                 return ty;
             }
             ast::Expr::IndexExpr(_) => return self.lower_subscripts(expr),
@@ -27286,7 +28712,7 @@ impl Lowerer {
             }
             ast::Expr::SliceExpr(_) => return self.lower_subscripts(expr),
             ast::Expr::TupleExpr(tuple) => {
-                self.lower_exprs(tuple.exprs());
+                self.lower_row_columns(tuple);
                 return self.builtin_ty(BuiltinTy::Record);
             }
         }
@@ -27396,7 +28822,166 @@ impl Lowerer {
             .into_iter()
             .flat_map(|list| list.sort_bys())
         {
-            self.lower_exprs(sort_by.expr());
+            self.lower_sort_by(&sort_by);
+        }
+    }
+
+    fn op_support(&self, ty: Ty, need: OpNeed) -> OpSupport {
+        self.op_support_inner(ty, need, &mut SmallVec::new())
+    }
+
+    fn op_support_inner(
+        &self,
+        ty: Ty,
+        need: OpNeed,
+        visiting: &mut SmallVec<[Ty; 8]>,
+    ) -> OpSupport {
+        let Some(ty) = self.index.base_type(ty) else {
+            return OpSupport::Unknown;
+        };
+        if visiting.contains(&ty) {
+            return OpSupport::Unknown;
+        }
+        visiting.push(ty);
+        let support = self.type_op_support(ty, need, visiting);
+        visiting.pop();
+        support
+    }
+
+    fn type_op_support(&self, ty: Ty, need: OpNeed, visiting: &mut SmallVec<[Ty; 8]>) -> OpSupport {
+        let mut support = OpSupport::Missing(MissingSupport { ty, field: None });
+        for &strategy in OpStrategy::for_need(need) {
+            let Some(access_method) = self.builtin_am(strategy.access_method()) else {
+                support = OpSupport::Unknown;
+                continue;
+            };
+            match self.default_operator_class(access_method, ty) {
+                DefaultClass::Found(class) => {
+                    let class = &self.index.operator_classes[class];
+                    let (Some(input), Some(family)) = (class.ty, class.family) else {
+                        support = OpSupport::Unknown;
+                        continue;
+                    };
+                    if self.family_has_operator(family, strategy, input, input) {
+                        if self.types().is_pseudo(input)
+                            && let Some(element) = self.index.element_type(ty)
+                        {
+                            return self.op_support_inner(element, need, visiting);
+                        }
+                        if self.types().is_record_pseudo(input)
+                            && let Some(columns) = self.ty_columns(ty)
+                        {
+                            return self.columns_op_support(ty, columns, need, visiting);
+                        }
+                        if self.types().is_range_pseudo(input)
+                            && let Ty::Type(id) = ty
+                            && let Some(subtype) = self.index.types[id].subtype
+                        {
+                            return self.op_support_inner(subtype, need, visiting);
+                        }
+                        if self.types().is_multirange_pseudo(input)
+                            && let Ty::Type(id) = ty
+                            && let Some(range) = self.index.types[id].range
+                        {
+                            return self.op_support_inner(Ty::Type(range), need, visiting);
+                        }
+                        return OpSupport::Supported;
+                    }
+                }
+                DefaultClass::Unknown => support = OpSupport::Unknown,
+                DefaultClass::Missing => {}
+            }
+        }
+        support
+    }
+
+    fn columns_op_support(
+        &self,
+        owner: Ty,
+        columns: &Columns,
+        need: OpNeed,
+        visiting: &mut SmallVec<[Ty; 8]>,
+    ) -> OpSupport {
+        let mut support = if columns.complete {
+            OpSupport::Supported
+        } else {
+            OpSupport::Unknown
+        };
+        for column in columns.range {
+            let column = &self.index.columns[column];
+            let Some(ty) = column.ty else {
+                support = OpSupport::Unknown;
+                continue;
+            };
+            match self.op_support_inner(ty, need, visiting) {
+                OpSupport::Missing(MissingSupport { ty, field: None }) => {
+                    return OpSupport::Missing(MissingSupport {
+                        ty,
+                        field: column.name.map(|name| MissingSupportField { name, owner }),
+                    });
+                }
+                missing @ OpSupport::Missing(_) => return missing,
+                OpSupport::Unknown => support = OpSupport::Unknown,
+                OpSupport::Supported => {}
+            }
+        }
+        support
+    }
+
+    fn missing_op_error(&mut self, ty: Ty, clause: OpClause) -> Option<SemaError> {
+        if Some(ty) == self.builtin_ty(BuiltinTy::Unknown) {
+            return None;
+        }
+        let OpSupport::Missing(MissingSupport { ty: missing, field }) =
+            self.op_support(ty, clause.need())
+        else {
+            return None;
+        };
+        Some(SemaError::MissingOp {
+            clause,
+            ty: self.index.ty_name(ty),
+            missing: MissingOpType {
+                ty: self.index.ty_name(missing),
+                field: field.map(|MissingSupportField { name, owner }| MissingOpField {
+                    name,
+                    owner: self.index.ty_name(owner),
+                }),
+            },
+        })
+    }
+
+    fn check_op_support(&mut self, ty: Ty, clause: OpClause, node: &SyntaxNode) {
+        if let Some(error) = self.missing_op_error(ty, clause) {
+            self.push_error(node, error);
+        }
+    }
+
+    fn lower_grouping_expr(&mut self, expr: &ast::Expr, outputs: &Columns) {
+        if let ast::Expr::TupleExpr(tuple) = expr.unparen()
+            && tuple.row_token().is_none()
+        {
+            for expr in tuple.exprs() {
+                self.lower_grouping_expr(&expr, outputs);
+            }
+            return;
+        }
+        if let Some(ty) = self.lower_expr_with_outputs(expr, outputs, OutputClause::GroupBy) {
+            self.check_op_support(ty, OpClause::GroupBy, expr.syntax());
+        }
+    }
+
+    fn lower_sort_by(&mut self, sort_by: &ast::SortBy) -> Option<Ty> {
+        let expr = sort_by.expr()?;
+        let ty = self.lower_expr(&expr);
+        self.check_sort_by(sort_by, &expr, ty);
+        ty
+    }
+
+    fn check_sort_by(&mut self, sort_by: &ast::SortBy, expr: &ast::Expr, ty: Option<Ty>) {
+        if let Some(ty) = ty
+            && !matches!(sort_by.sort_order(), Some(ast::SortOrder::SortUsing(_)))
+        {
+            self.check_op_support(ty, OpClause::OrderBy, expr.syntax());
         }
     }
 
@@ -27404,17 +28989,17 @@ impl Lowerer {
         match group_by {
             ast::GroupBy::GroupingExpr(grouping) => {
                 if let Some(expr) = grouping.expr() {
-                    self.lower_expr_with_outputs(&expr, outputs, OutputClause::GroupBy);
+                    self.lower_grouping_expr(&expr, outputs);
                 }
             }
             ast::GroupBy::GroupingRollup(rollup) => {
                 for expr in rollup.exprs() {
-                    self.lower_expr_with_outputs(&expr, outputs, OutputClause::GroupBy);
+                    self.lower_grouping_expr(&expr, outputs);
                 }
             }
             ast::GroupBy::GroupingCube(cube) => {
                 for expr in cube.exprs() {
-                    self.lower_expr_with_outputs(&expr, outputs, OutputClause::GroupBy);
+                    self.lower_grouping_expr(&expr, outputs);
                 }
             }
             ast::GroupBy::GroupingSets(sets) => {
@@ -27448,14 +29033,14 @@ impl Lowerer {
             });
             self.record_comment(window_def.syntax(), Item::Window(id));
             self.add_item(window.syntax(), Item::Window(id));
-            self.windows.push(id);
-            self.scope_mut().windows.end = self.windows.len();
+            self.scope_mut().push_window(id);
         }
     }
 
     fn find_window(&self, name: Name) -> Option<WindowId> {
-        let scope = self.scopes.last()?;
-        self.windows[scope.windows]
+        let scope = self.scopes.current()?;
+        scope
+            .windows()
             .iter()
             .copied()
             .find(|&window| self.index.windows[window].name == name)
@@ -27487,6 +29072,24 @@ impl Lowerer {
         )
     }
 
+    fn aliased_table(&self, name: Name) -> Option<Name> {
+        let mut aliases = self
+            .scopes
+            .iter()
+            .rev()
+            .flat_map(|scope| self.visible_sources(scope))
+            .filter_map(|source| {
+                let source = &self.index.sources[source];
+                let SourceKind::Table(table) = source.kind else {
+                    return None;
+                };
+                let alias = source.name?;
+                (alias != name && self.index.tables[table].name == name).then_some(alias)
+            });
+        let alias = aliases.next()?;
+        aliases.next().is_none().then_some(alias)
+    }
+
     fn is_shadowed_in_from(&self, name: Name) -> bool {
         self.scopes.iter().any(|scope| {
             self.index.queries[scope.query]
@@ -27514,8 +29117,9 @@ impl Lowerer {
     }
 
     fn similar_window(&self, name: Name) -> Option<Name> {
-        let scope = self.scopes.last()?;
-        let candidates = self.windows[scope.windows]
+        let scope = self.scopes.current()?;
+        let candidates = scope
+            .windows()
             .iter()
             .map(|&window| self.index.windows[window].name);
         find_best_match_for_name_with_substrings(
@@ -27529,7 +29133,7 @@ impl Lowerer {
     fn lower_window_spec(
         &mut self,
         window_spec: &ast::WindowSpec,
-        kind: WindowSpecKind,
+        kind: WindowSpecKind<'_>,
     ) -> WindowClauses {
         let mut clauses = WindowClauses {
             partition_by: window_spec.partition_by_clause().is_some(),
@@ -27544,21 +29148,34 @@ impl Lowerer {
                 clauses: base_clauses,
                 ..
             } = self.index.windows[base];
-            let error = if clauses.partition_by {
+            let error = if let Some(partition_by) = window_spec.partition_by_clause() {
                 Some(SemaError::WindowOverride {
                     name,
                     clause: WindowClause::PartitionBy,
+                    removal: TextRange::new(
+                        self.node_range(window_ref.syntax()).end(),
+                        self.node_range(partition_by.syntax()).end(),
+                    ),
                 })
-            } else if clauses.order_by && base_clauses.order_by {
+            } else if let Some(order_by) = window_spec.order_by_clause()
+                && base_clauses.order_by
+            {
                 Some(SemaError::WindowOverride {
                     name,
                     clause: WindowClause::OrderBy,
+                    removal: TextRange::new(
+                        self.node_range(window_ref.syntax()).end(),
+                        self.node_range(order_by.syntax()).end(),
+                    ),
                 })
             } else if base_clauses.frame {
-                Some(SemaError::WindowFrameCopy {
-                    name,
-                    hint: kind == WindowSpecKind::OverClause && !clauses.order_by && !clauses.frame,
-                })
+                let over_range = match kind {
+                    WindowSpecKind::OverClause(over) if !clauses.order_by && !clauses.frame => {
+                        Some(self.node_range(over.syntax()))
+                    }
+                    WindowSpecKind::OverClause(_) | WindowSpecKind::WindowClause => None,
+                };
+                Some(SemaError::WindowFrameCopy { name, over_range })
             } else {
                 None
             };
@@ -27569,8 +29186,14 @@ impl Lowerer {
             clauses.order_by |= base_clauses.order_by;
         }
         let order_by_ty = self.with_expr_context(ExprContext::WindowDefinition, |this| {
-            if let Some(partition_by) = window_spec.partition_by_clause() {
-                this.lower_exprs(partition_by.exprs());
+            for expr in window_spec
+                .partition_by_clause()
+                .iter()
+                .flat_map(|partition_by| partition_by.exprs())
+            {
+                if let Some(ty) = this.lower_expr(&expr) {
+                    this.check_op_support(ty, OpClause::PartitionBy, expr.syntax());
+                }
             }
             this.lower_window_order_by(window_spec.order_by_clause())
         });
@@ -27612,11 +29235,11 @@ impl Lowerer {
             .into_iter()
             .flat_map(|list| list.sort_bys());
         let first = sort_bys.next()?;
-        let ty = first.expr().and_then(|expr| self.lower_expr(&expr));
+        let ty = self.lower_sort_by(&first);
         let mut single = true;
         for sort_by in sort_bys {
             single = false;
-            self.lower_exprs(sort_by.expr());
+            self.lower_sort_by(&sort_by);
         }
         ty.filter(|_| single)
     }
@@ -27629,7 +29252,12 @@ impl Lowerer {
             LiteralTarget::Enum(_)
             | LiteralTarget::Bool
             | LiteralTarget::Uuid
-            | LiteralTarget::Json(_) => None,
+            | LiteralTarget::Json(_)
+            | LiteralTarget::Bit
+            | LiteralTarget::Bytea
+            | LiteralTarget::Range { .. }
+            | LiteralTarget::Multirange { .. }
+            | LiteralTarget::Array { .. } => None,
         }
     }
 
@@ -27939,8 +29567,13 @@ impl Lowerer {
         }
         if let Some(json_serialize) = call.json_serialize_fn() {
             self.lower_exprs(json_serialize.expr());
-            let ty =
-                self.lower_json_returning(json_serialize.json_returning_clause(), BuiltinTy::Text);
+            let returning = json_serialize.json_returning_clause();
+            let ty = self.lower_json_returning(returning.clone(), BuiltinTy::Text);
+            if let Some(returning) = returning
+                && let Some(ty) = ty
+            {
+                self.check_json_serialize_returning(&returning, ty);
+            }
             return Some(LoweredCall::typed(ty));
         }
         if let Some(xml_element) = call.xml_element_fn() {
@@ -28006,8 +29639,43 @@ impl Lowerer {
         default: BuiltinTy,
     ) -> Option<Ty> {
         match returning {
-            Some(returning) => self.lower_type(&returning.ty()?),
+            Some(returning) => {
+                let ty = self.lower_type(&returning.ty()?)?;
+                if let Some(format) = returning.json_format_clause() {
+                    self.check_json_output_format(&format, ty);
+                }
+                Some(ty)
+            }
             None => self.builtin_ty(default),
+        }
+    }
+
+    fn check_json_output_format(&mut self, format: &ast::JsonFormatClause, ty: Ty) {
+        let Some(clause) = format.json_encoding_clause() else {
+            return;
+        };
+        if self.builtin_ty(BuiltinTy::Bytea) != Some(ty) {
+            let ty = self.index.ty_name(ty);
+            self.push_error(clause.syntax(), SemaError::JsonEncodingNonBytea { ty });
+        } else if let Some(encoding) = clause.json_encoding()
+            && matches!(
+                ast::normalize_name_node(encoding.syntax()).as_ref(),
+                "utf16" | "utf32"
+            )
+        {
+            self.push_error(encoding.syntax(), SemaError::UnsupportedJsonEncoding);
+        }
+    }
+
+    fn check_json_serialize_returning(&mut self, returning: &ast::JsonReturningClause, ty: Ty) {
+        if self.builtin_ty(BuiltinTy::Bytea) == Some(ty)
+            || self.types().is_string(ArgType::Known(ty))
+        {
+            return;
+        }
+        if let Some(node) = returning.ty() {
+            let ty = self.index.ty_name(ty);
+            self.push_error(node.syntax(), SemaError::JsonSerializeReturningType { ty });
         }
     }
 
@@ -28022,7 +29690,13 @@ impl Lowerer {
         let query = self.lower_sublink(query);
         let columns = self.index.queries[query].columns;
         if columns.complete && columns.range.len() != 1 {
-            self.push_error_ptr(ptr, SemaError::SubqueryNotSingleColumn);
+            self.push_error_ptr(
+                ptr,
+                SemaError::SubqueryColumnCount {
+                    expected: 1,
+                    found: columns.range.len(),
+                },
+            );
         }
         query
     }
@@ -28031,23 +29705,21 @@ impl Lowerer {
         let ptr = self.ptr(query.syntax());
         let query = self.lower_sublink(query);
         let columns = self.index.queries[query].columns;
-        if !columns.complete {
-            return query;
-        }
-        let error = match columns.range.len().cmp(&width) {
-            Ordering::Greater => Some(SemaError::SubqueryTooManyColumns),
-            Ordering::Less => Some(SemaError::SubqueryTooFewColumns),
-            Ordering::Equal => None,
-        };
-        if let Some(error) = error {
-            self.push_error_ptr(ptr, error);
+        if columns.complete && columns.range.len() != width {
+            self.push_error_ptr(
+                ptr,
+                SemaError::SubqueryColumnCount {
+                    expected: width,
+                    found: columns.range.len(),
+                },
+            );
         }
         query
     }
 
     fn lower_sublink(&mut self, query: ast::SelectVariant) -> QueryId {
         let context = self.expr_context;
-        if context.subquery_label().is_some() {
+        if context.disallows_subqueries() {
             self.push_error(query.syntax(), SemaError::MisplacedSubquery { context });
         }
         self.lower_query(query)
@@ -28151,14 +29823,20 @@ impl Lowerer {
 
     fn lower_call_with_args(&mut self, call: &ast::CallExpr) -> LoweredCall {
         let refs = self.index.references.next_idx();
-        let aggregate_calls = self.calls.aggregates.len();
-        let srf_calls = self.calls.srfs.len();
+        let calls = self.calls.checkpoint();
         let callee = call.expr();
-        let row_source = self.row_source_arg(call);
+        let projection = self.call_projection(call);
         let CallArgs {
             mut args,
             named: named_args,
         } = self.lower_call_args(call.arg_list());
+        if let CallProjection::RowSource(source) = projection
+            && let [arg] = args.as_mut_slice()
+            && arg.ty == ArgType::Untyped
+            && let Some(row_ty) = self.source_row_type(source)
+        {
+            arg.ty = ArgType::Known(row_ty);
+        }
         let within = call.within_clause();
         let direct_args = args.len();
         for sort_by in within
@@ -28185,15 +29863,7 @@ impl Lowerer {
                 variadic: false,
             });
         }
-        let kind = if within.is_some() {
-            CalleeKind::OrderedSet
-        } else {
-            CalleeKind::Plain
-        };
-        let arg_list = call.arg_list();
-        let target = callee.as_ref().and_then(|callee| {
-            self.lower_callee(callee, &args, row_source, kind, arg_list.as_ref())
-        });
+        let target = self.lower_callee(call, &args, projection, refs);
         let function = match target.map(|target| target.resolution) {
             Some(Resolution::Function(function)) => Some(function),
             Some(
@@ -28261,32 +29931,6 @@ impl Lowerer {
         }
         if let Some(function) = function
             && let Some(callee) = &callee
-            && let Some(element) = self
-                .overloads()
-                .missing_array_type(&self.index.functions[function], &args[..direct_args])
-        {
-            let ty = self.index.ty_name(element);
-            self.push_error(callee.syntax(), SemaError::MissingArrayType { ty });
-        }
-        if let Some(function) = function
-            && let Some(callee) = &callee
-            && let Some(conflict) = self
-                .overloads()
-                .default_conflict(&self.index.functions[function], &args)
-        {
-            let error = SemaError::PolymorphicDefaultConflict {
-                pseudo: self.index.ty_name(conflict.param),
-                resolved: self.index.ty_name(conflict.resolved),
-                default: self.index.ty_name(conflict.default),
-                param: ErrorParam {
-                    name: conflict.name,
-                    position: conflict.position,
-                },
-            };
-            self.push_error(callee.syntax(), error);
-        }
-        if let Some(function) = function
-            && let Some(callee) = &callee
             && within.is_none()
             && let Function {
                 kind: FunctionKind::Aggregate,
@@ -28327,13 +29971,13 @@ impl Lowerer {
             self.push_error(call.syntax(), SemaError::MisplacedMergeAction);
         }
         let json_aggregate = is_json_aggregate(call).then(|| self.lower_special_fn(call));
-        self.check_set_returning_call(call, function, srf_calls);
+        self.check_set_returning_call(call, function, calls);
         if let Some(expr) = call.filter_clause().and_then(|clause| clause.expr()) {
-            let filter_calls = self.calls.aggregates.len();
+            let filter_calls = self.calls.checkpoint();
             self.lower_condition(ConditionKind::Filter, &expr);
-            self.calls.aggregates.truncate(filter_calls);
+            self.calls.discard_aggregates(filter_calls);
         }
-        self.check_aggregate_call(call, function, refs, aggregate_calls);
+        self.check_aggregate_call(call, function, refs, calls);
         if call.over_clause().is_some()
             && let Some(arg_list) = call.arg_list()
         {
@@ -28346,7 +29990,7 @@ impl Lowerer {
         match call.over_clause().and_then(|clause| clause.over_target()) {
             Some(ast::OverTarget::OverWindowSpec(spec)) => {
                 if let Some(window_spec) = spec.window_spec() {
-                    self.lower_window_spec(&window_spec, WindowSpecKind::OverClause);
+                    self.lower_window_spec(&window_spec, WindowSpecKind::OverClause(&spec));
                 }
             }
             Some(ast::OverTarget::WindowRef(window_ref)) => {
@@ -28477,7 +30121,7 @@ impl Lowerer {
 
     fn check_literal_args(&mut self, function: FunctionId, call: &ast::CallExpr, args: &[CallArg]) {
         let Some(params) = self
-            .overloads()
+            .types()
             .arg_types(&self.index.functions[function], args)
         else {
             return;
@@ -28512,7 +30156,7 @@ impl Lowerer {
         &mut self,
         call: &ast::CallExpr,
         function: Option<FunctionId>,
-        srf_calls: usize,
+        calls: CallsCheckpoint,
     ) {
         let construct = if call.over_clause().is_some() {
             Some(SetReturningConstruct::Window)
@@ -28524,57 +30168,68 @@ impl Lowerer {
             None
         };
         if let Some(construct) = construct {
-            self.check_contained_set_returning(srf_calls, construct);
+            self.check_contained_set_returning(calls, construct);
         }
-        if !function
-            .is_some_and(|function| self.index.functions[function].returns == ReturnKind::Set)
-        {
+        if let Some(function) = function {
+            self.check_set_returning_function(call.syntax(), function);
+        }
+    }
+
+    fn check_set_returning_function(&mut self, node: &SyntaxNode, function: FunctionId) {
+        if self.index.functions[function].returns != ReturnKind::Set {
             return;
         }
         let context = self.expr_context;
         if context.allows_set_returning() {
-            let ptr = self.ptr(call.syntax());
-            let depth = self.scopes.len();
-            self.calls.srfs.push(SrfCall { depth, ptr });
+            let ptr = self.ptr(node);
+            let depth = self.scopes.depth();
+            self.calls
+                .set_returning
+                .push(SetReturningCall { depth, ptr });
         } else {
-            self.push_error(
-                call.syntax(),
-                SemaError::MisplacedSetReturningFunction { context },
-            );
+            self.push_error(node, SemaError::MisplacedSetReturningFunction { context });
         }
     }
 
-    fn contained_set_returning(&self, start: usize) -> impl Iterator<Item = SrfCall> + '_ {
-        let depth = self.scopes.len();
-        self.calls.srfs[start..]
-            .iter()
+    fn contained_set_returning(
+        &self,
+        calls: CallsCheckpoint,
+    ) -> impl Iterator<Item = SetReturningCall> + '_ {
+        self.calls
+            .since(calls)
+            .set_returning_at(self.scopes.depth())
             .copied()
-            .filter(move |call| call.depth == depth)
     }
 
-    fn check_contained_set_returning(&mut self, start: usize, construct: SetReturningConstruct) {
+    fn check_contained_set_returning(
+        &mut self,
+        calls: CallsCheckpoint,
+        construct: SetReturningConstruct,
+    ) {
         let inner = match construct {
-            SetReturningConstruct::Aggregate => self.contained_set_returning(start).next(),
+            SetReturningConstruct::Aggregate | SetReturningConstruct::Tablesample => {
+                self.contained_set_returning(calls).next()
+            }
             SetReturningConstruct::Window
             | SetReturningConstruct::Case
-            | SetReturningConstruct::Coalesce => self.contained_set_returning(start).last(),
+            | SetReturningConstruct::Coalesce => self.contained_set_returning(calls).last(),
         };
         if let Some(inner) = inner {
             self.push_error_ptr(inner.ptr, SemaError::SetReturningFunctionIn { construct });
-            self.calls.srfs.truncate(start);
+            self.calls.discard_set_returning(calls);
         }
     }
 
-    fn check_from_set_returning(&mut self, start: usize, top: Option<&ast::CallExpr>) {
-        let top = top.map(|call| self.ptr(call.syntax()));
+    fn check_from_set_returning(&mut self, calls: CallsCheckpoint, top: Option<&SyntaxNode>) {
+        let top = top.map(|node| self.ptr(node));
         let inner = self
-            .contained_set_returning(start)
+            .contained_set_returning(calls)
             .filter(|call| Some(call.ptr) != top)
             .last();
         if let Some(inner) = inner {
             self.push_error_ptr(inner.ptr, SemaError::SetReturningFunctionNotTopLevel);
         }
-        self.calls.srfs.truncate(start);
+        self.calls.discard_set_returning(calls);
     }
 
     fn is_aggregate_call(&self, call: &ast::CallExpr, function: Option<FunctionId>) -> bool {
@@ -28589,18 +30244,15 @@ impl Lowerer {
         call: &ast::CallExpr,
         function: Option<FunctionId>,
         refs: RefId,
-        aggregate_calls: usize,
+        calls: CallsCheckpoint,
     ) {
         if call.over_clause().is_none()
             && let Some(function) = function
-            && let Function {
-                window: true, name, ..
-            } = self.index.functions[function]
         {
-            let over_at = self.node_range(call.syntax()).end();
-            self.push_error(
+            self.check_window_without_over(
                 call.syntax(),
-                SemaError::WindowWithoutOver { name, over_at },
+                function,
+                Some(self.node_range(call.syntax()).end()),
             );
         }
         let kind = if call.over_clause().is_some() {
@@ -28610,21 +30262,73 @@ impl Lowerer {
         } else {
             return;
         };
+        self.check_aggregate(call.syntax(), kind, refs, calls);
+    }
+
+    fn check_window_without_over(
+        &mut self,
+        node: &SyntaxNode,
+        function: FunctionId,
+        over_at: Option<TextSize>,
+    ) {
+        if let Function {
+            window: true, name, ..
+        } = self.index.functions[function]
+        {
+            self.push_error(node, SemaError::WindowWithoutOver { name, over_at });
+        }
+    }
+
+    fn check_plain_call(
+        &mut self,
+        node: &SyntaxNode,
+        function: FunctionId,
+        refs: RefId,
+        calls: CallsCheckpoint,
+    ) {
+        let aggregate = self.index.functions[function].kind == FunctionKind::Aggregate;
+        if aggregate {
+            self.check_contained_set_returning(calls, SetReturningConstruct::Aggregate);
+        }
+        self.check_set_returning_function(node, function);
+        self.check_window_without_over(node, function, None);
+        if self.index.functions[function].aggregate_kind.is_some() {
+            let name = self.index.functions[function].name;
+            self.push_error(
+                node,
+                SemaError::MissingWithinGroup {
+                    name,
+                    within_at: None,
+                },
+            );
+        }
+        if aggregate {
+            self.check_aggregate(node, AggregateCallKind::Aggregate, refs, calls);
+        }
+    }
+
+    fn check_aggregate(
+        &mut self,
+        node: &SyntaxNode,
+        kind: AggregateCallKind,
+        refs: RefId,
+        calls: CallsCheckpoint,
+    ) {
         let owner = match kind {
             AggregateCallKind::Aggregate => self.aggregate_owner(refs),
             AggregateCallKind::Window => AggregateOwner {
-                depth: self.scopes.len(),
+                depth: self.scopes.depth(),
                 certainty: Certainty::Certain,
             },
         };
         let depth = owner.depth;
-        if depth != self.scopes.len() {
+        if depth != self.scopes.depth() {
             self.calls.outer_aggregates.push(depth);
             if owner.certainty == Certainty::Uncertain {
                 return;
             }
         }
-        let ptr = self.ptr(call.syntax());
+        let ptr = self.ptr(node);
         let context = self.owner_context(depth);
         let misplaced = match kind {
             AggregateCallKind::Aggregate if context.allows_aggregates() => None,
@@ -28636,41 +30340,44 @@ impl Lowerer {
         if let Some(error) = misplaced {
             self.push_error_ptr(ptr, error);
         } else {
-            for index in aggregate_calls..self.calls.aggregates.len() {
-                let inner = self.calls.aggregates[index];
-                if inner.depth != depth {
-                    continue;
-                }
-                let error = match (kind, inner.kind) {
-                    (AggregateCallKind::Aggregate, AggregateCallKind::Aggregate) => {
-                        SemaError::NestedAggregate
-                    }
-                    (AggregateCallKind::Aggregate, AggregateCallKind::Window) => {
-                        SemaError::AggregateContainsWindow
-                    }
-                    (AggregateCallKind::Window, AggregateCallKind::Window) => {
-                        SemaError::NestedWindow
-                    }
-                    (AggregateCallKind::Window, AggregateCallKind::Aggregate) => continue,
-                };
-                self.push_error_ptr(inner.ptr, error);
-                self.calls.aggregates.truncate(aggregate_calls);
+            let nested = self
+                .calls
+                .since(calls)
+                .aggregates_at(depth)
+                .find_map(|inner| {
+                    let error = match (kind, inner.kind) {
+                        (AggregateCallKind::Aggregate, AggregateCallKind::Aggregate) => {
+                            SemaError::NestedAggregate
+                        }
+                        (AggregateCallKind::Aggregate, AggregateCallKind::Window) => {
+                            SemaError::AggregateContainsWindow
+                        }
+                        (AggregateCallKind::Window, AggregateCallKind::Window) => {
+                            SemaError::NestedWindow
+                        }
+                        (AggregateCallKind::Window, AggregateCallKind::Aggregate) => return None,
+                    };
+                    Some((inner.ptr, error))
+                });
+            if let Some((inner, error)) = nested {
+                self.push_error_ptr(inner, error);
+                self.calls.discard_aggregates(calls);
                 return;
             }
         }
-        self.calls.aggregates.truncate(aggregate_calls);
+        self.calls.discard_aggregates(calls);
         self.calls
             .aggregates
             .push(AggregateCall { kind, depth, ptr });
     }
 
     fn aggregate_owner(&self, refs: RefId) -> AggregateOwner {
-        let depth = self.scopes.len();
+        let depth = self.scopes.depth();
         let own = AggregateOwner {
             depth,
             certainty: Certainty::Certain,
         };
-        let Some(scope) = self.scopes.last() else {
+        let Some(scope) = self.scopes.current() else {
             return own;
         };
         let sources = &self.index.queries[scope.query].sources;
@@ -28690,24 +30397,27 @@ impl Lowerer {
                     if sources.contains(&source) {
                         return own;
                     }
-                    let position = self.scopes[..depth - 1].iter().rposition(|scope| {
-                        self.index.queries[scope.query].sources.contains(&source)
-                    });
-                    if position.is_none() {
+                    let outer = self
+                        .scopes
+                        .find_ancestor(|scope| {
+                            self.index.queries[scope.query].sources.contains(&source)
+                        })
+                        .map(QueryScope::depth);
+                    if outer.is_none() {
                         certainty = Certainty::Uncertain;
                     }
-                    position.map_or(depth - 1, |position| position + 1)
+                    outer.unwrap_or(depth.parent())
                 }
                 Resolution::Column {
                     source: None,
                     column,
                 } => {
-                    let position = self
+                    let merged = self
                         .scopes
-                        .iter()
-                        .rposition(|scope| scope.merges.iter().any(|merge| merge.column == column));
-                    match position {
-                        Some(position) if position + 1 < depth => position + 1,
+                        .find(|scope| scope.merges.iter().any(|merge| merge.column == column))
+                        .map(QueryScope::depth);
+                    match merged {
+                        Some(merged) if merged < depth => merged,
                         Some(_) => return own,
                         None => {
                             return AggregateOwner {
@@ -28721,7 +30431,7 @@ impl Lowerer {
                     if reference.kind == ReferenceKind::Column =>
                 {
                     certainty = Certainty::Uncertain;
-                    depth - 1
+                    depth.parent()
                 }
                 _ => continue,
             };
@@ -28731,23 +30441,20 @@ impl Lowerer {
     }
 
     fn with_query_context<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
-        self.query_contexts.push(QueryContext {
-            depth: self.scopes.len(),
-            context: self.expr_context,
-        });
+        self.query_contexts
+            .push(self.scopes.depth(), self.expr_context);
         let result = self.with_expr_context(ExprContext::Unrestricted, f);
         self.query_contexts.pop();
         result
     }
 
-    fn owner_context(&self, depth: usize) -> ExprContext {
-        if depth == self.scopes.len() {
+    fn owner_context(&self, depth: QueryDepth) -> ExprContext {
+        if depth == self.scopes.depth() {
             return self.expr_context;
         }
         self.query_contexts
-            .iter()
-            .find(|query| query.depth == depth)
-            .map_or(ExprContext::Unrestricted, |query| query.context)
+            .context_at(depth)
+            .unwrap_or(ExprContext::Unrestricted)
     }
 
     fn with_expr_context<T>(&mut self, context: ExprContext, f: impl FnOnce(&mut Self) -> T) -> T {
@@ -28779,9 +30486,9 @@ impl Lowerer {
     ) {
         if let Some(found) = found
             && let Some(bool) = self.builtin_ty(BuiltinTy::Bool)
-            && self.overloads().rejects_arg(ArgType::Known(found), bool)
+            && self.types().rejects_arg(ArgType::Known(found), bool)
         {
-            let error = SemaError::NonBoolComparison {
+            let error = SemaError::ComparisonTypeMismatch {
                 comparison,
                 left: self.index.ty_name(left),
                 right: self.index.ty_name(right),
@@ -28794,15 +30501,15 @@ impl Lowerer {
     fn check_condition(&mut self, condition: ConditionKind, expr: &ast::Expr, found: Option<Ty>) {
         if is_unknown_expr(expr) {
             if let Some(literal) = unknown_literal(expr) {
-                self.check_bool_value(&literal);
+                self.check_literal_value(LiteralTarget::Bool, &literal);
             }
             return;
         }
         if let Some(found) = found
             && let Some(bool) = self.builtin_ty(BuiltinTy::Bool)
-            && self.overloads().rejects_arg(ArgType::Known(found), bool)
+            && self.types().rejects_arg(ArgType::Known(found), bool)
         {
-            let error = SemaError::KeywordArgType {
+            let error = SemaError::KeywordArgTypeMismatch {
                 keyword: ArgKeyword::Condition(condition),
                 expected: self.index.ty_name(bool),
                 found: self.index.ty_name(found),
@@ -28872,14 +30579,7 @@ impl Lowerer {
         }
     }
 
-    fn lower_callee(
-        &mut self,
-        callee: &ast::Expr,
-        args: &[CallArg],
-        row_source: Option<SourceId>,
-        kind: CalleeKind,
-        arg_list: Option<&ast::ArgList>,
-    ) -> Option<Callee> {
+    fn lower_callee_name(&mut self, callee: &ast::Expr) -> Option<CalleeName> {
         let (schema, name_ref) = match callee {
             ast::Expr::NameRef(name_ref) => (None, name_ref.clone()),
             ast::Expr::FieldExpr(field_expr) => match (field_expr.base(), field_expr.field()) {
@@ -28936,64 +30636,80 @@ impl Lowerer {
         let schema = schema
             .filter(|schema| schema.sql_value_function().is_none() && !schema.text().is_empty())
             .map(|schema| self.lower_schema_ref(schema.syntax(), &schema.text()));
-        let row_source = row_source.filter(|_| schema.is_none());
-        let row_function = row_source.and_then(|source| self.find_row_function(source, name));
-        let row_column = row_source.and_then(|source| self.find_source_column(source, name));
-        let (kind, resolution) = match (row_function, row_column) {
-            (Some(function), _) => (
-                ReferenceKind::Function(RoutineKind::Function),
-                Resolution::Function(function),
-            ),
-            (None, Some(column)) => (
-                ReferenceKind::Column,
-                Resolution::Column {
-                    source: row_source,
-                    column,
-                },
-            ),
-            (None, None) => {
-                if schema.is_none()
-                    && row_source.is_none()
-                    && kind == CalleeKind::Plain
-                    && let [
-                        CallArg {
-                            ty: ArgType::Known(arg),
-                            name: None,
-                            variadic: false,
-                        },
-                    ] = args
-                    && let Some(column) = self
-                        .ty_columns(*arg)
-                        .and_then(|columns| self.find_column_in(columns.range, name))
-                    && self.find_field_function(*arg, name).is_none()
-                {
-                    let resolution = Resolution::Column {
-                        source: None,
-                        column,
-                    };
-                    let reference =
-                        self.add_ref(name, ReferenceKind::Column, name_ref.syntax(), resolution);
-                    return Some(Callee {
-                        name,
-                        reference,
-                        resolution,
-                        ty: None,
-                    });
-                }
-                let incomplete_row =
-                    row_source.is_some_and(|source| !self.index.sources[source].columns.complete);
-                return Some(self.lower_function_name(
-                    schema,
-                    name,
-                    args,
-                    kind,
-                    incomplete_row,
-                    arg_list,
-                    name_ref.syntax(),
-                ));
-            }
+        Some(CalleeName {
+            schema,
+            name,
+            node: name_ref.syntax().clone(),
+        })
+    }
+
+    fn lower_callee(
+        &mut self,
+        call: &ast::CallExpr,
+        args: &[CallArg],
+        projection: CallProjection,
+        refs: RefId,
+    ) -> Option<Callee> {
+        let CalleeName { schema, name, node } = self.lower_callee_name(&call.expr()?)?;
+        let projection = match schema {
+            Some(_) => CallProjection::Disallowed,
+            None => projection,
         };
-        let reference = self.add_ref(name, kind, name_ref.syntax(), resolution);
+        if call.within_clause().is_none()
+            && let Some(FunctionStyleCast { resolution, ty }) =
+                self.function_style_cast(schema, name, args)
+        {
+            let reference = self.add_ref_from(
+                name,
+                &node,
+                resolution,
+                RefSource::Type {
+                    schema,
+                    candidates: TypeCandidates::TypeName,
+                },
+            );
+            return Some(Callee {
+                name,
+                reference,
+                resolution,
+                ty: Some(ty),
+            });
+        }
+        let resolution = self.find_routine(schema, name, args, FunctionKind::Function);
+        if resolution == Resolution::Unresolved
+            && let Some(resolution) = self.functional_projection(projection, call, name, args, refs)
+        {
+            let reference = self.add_ref(name, ReferenceKind::Column, &node, resolution);
+            return Some(Callee {
+                name,
+                reference,
+                resolution,
+                ty: self.resolution_type(resolution),
+            });
+        }
+        let incomplete_row = match projection {
+            CallProjection::RowSource(source) => !self.index.sources[source].columns.complete,
+            CallProjection::Disallowed | CallProjection::Expr => false,
+        };
+        let arg_list = call.arg_list();
+        let resolution = match resolution {
+            Resolution::Unresolved if incomplete_row => Resolution::Unknown,
+            resolution => self.report_unresolved_routine(
+                resolution,
+                RoutineKind::Function,
+                schema,
+                name,
+                args,
+                arg_list.as_ref(),
+                &node,
+            ),
+        };
+        let reference = self.add_ref(
+            name,
+            ReferenceKind::Function(RoutineKind::Function),
+            &node,
+            resolution,
+        );
         Some(Callee {
             name,
             reference,
@@ -29002,19 +30718,70 @@ impl Lowerer {
         })
     }
 
+    fn functional_projection(
+        &mut self,
+        projection: CallProjection,
+        call: &ast::CallExpr,
+        name: Name,
+        args: &[CallArg],
+        refs: RefId,
+    ) -> Option<Resolution> {
+        match projection {
+            CallProjection::Disallowed => None,
+            CallProjection::RowSource(source) => match self.find_source_column(source, name) {
+                Some(_)
+                    if self
+                        .has_duplicate_column(self.index.sources[source].columns.range, name) =>
+                {
+                    Some(Resolution::Ambiguous)
+                }
+                Some(column) => Some(Resolution::Column {
+                    source: Some(source),
+                    column,
+                }),
+                None => self
+                    .source_system_column(source, name)
+                    .map(|column| Resolution::SystemColumn { source, column }),
+            },
+            CallProjection::Expr => {
+                let [
+                    CallArg {
+                        ty: ArgType::Known(arg),
+                        name: None,
+                        variadic: false,
+                    },
+                ] = args
+                else {
+                    return None;
+                };
+                let column = self
+                    .ty_columns(*arg)
+                    .copied()
+                    .or_else(|| {
+                        let expr = call.arg_list()?.args().next()?.expr()?;
+                        match self.expr_record_columns(&expr, Some(*arg), refs)? {
+                            RecordColumns::Known(columns) => Some(columns),
+                            RecordColumns::Opaque => None,
+                        }
+                    })
+                    .and_then(|columns| self.find_column_in(columns.range, name))?;
+                Some(Resolution::Column {
+                    source: None,
+                    column,
+                })
+            }
+        }
+    }
+
     fn lower_function_name(
         &mut self,
         schema: Option<Name>,
         name: Name,
         args: &[CallArg],
-        kind: CalleeKind,
-        incomplete_row: bool,
-        arg_list: Option<&ast::ArgList>,
         node: &SyntaxNode,
     ) -> Callee {
-        if kind == CalleeKind::Plain
-            && let Some(FunctionStyleCast { resolution, ty }) =
-                self.function_style_cast(schema, name, args)
+        if let Some(FunctionStyleCast { resolution, ty }) =
+            self.function_style_cast(schema, name, args)
         {
             let reference = self.add_ref_from(
                 name,
@@ -29032,18 +30799,16 @@ impl Lowerer {
                 ty: Some(ty),
             };
         }
-        let resolution = match self.find_routine(schema, name, args, FunctionKind::Function) {
-            Resolution::Unresolved if incomplete_row => Resolution::Unknown,
-            resolution => self.report_unresolved_routine(
-                resolution,
-                RoutineKind::Function,
-                schema,
-                name,
-                args,
-                arg_list,
-                node,
-            ),
-        };
+        let resolution = self.find_routine(schema, name, args, FunctionKind::Function);
+        let resolution = self.report_unresolved_routine(
+            resolution,
+            RoutineKind::Function,
+            schema,
+            name,
+            args,
+            None,
+            node,
+        );
         let reference = self.add_ref(
             name,
             ReferenceKind::Function(RoutineKind::Function),
@@ -29070,8 +30835,8 @@ impl Lowerer {
         if arg.name.is_some() || arg.variadic {
             return None;
         }
-        let overloads = self.overloads();
-        if overloads.has_exact_match(
+        let types = self.types();
+        if types.has_exact_match(
             self.routine_candidates(schema, name, FunctionKind::Function),
             args,
         ) {
@@ -29081,17 +30846,71 @@ impl Lowerer {
             TypeMatch::Named(resolution) => (resolution, false),
             TypeMatch::Array(owner) => (owner.resolution(), true),
         };
-        let ty = if let Resolution::Type(ty) = resolution {
-            Ty::Type(ty)
-        } else if let Resolution::Table(table) = resolution {
-            Ty::Table(table)
-        } else {
-            return None;
+        let ty = match resolution {
+            Resolution::Type(id) => {
+                let ty = &self.index.types[id];
+                if ty.kind == TypeKind::Shell || (!array && ty.columns.is_some()) {
+                    return None;
+                }
+                Ty::Type(id)
+            }
+            Resolution::Table(table) if array => Ty::Table(table),
+            Resolution::Table(_)
+            | Resolution::Column { .. }
+            | Resolution::SystemColumn { .. }
+            | Resolution::Source(_)
+            | Resolution::Cte(_)
+            | Resolution::Function(_)
+            | Resolution::Param(_)
+            | Resolution::Window(_)
+            | Resolution::JsonPath(_)
+            | Resolution::Savepoint(_)
+            | Resolution::Cursor(_)
+            | Resolution::PreparedTransaction(_)
+            | Resolution::PreparedStatement(_)
+            | Resolution::Channel(_)
+            | Resolution::Index(_)
+            | Resolution::Constraint(_)
+            | Resolution::Trigger(_)
+            | Resolution::Rule(_)
+            | Resolution::Role(_)
+            | Resolution::Policy(_)
+            | Resolution::AccessMethod(_)
+            | Resolution::EventTrigger(_)
+            | Resolution::Language(_)
+            | Resolution::ForeignDataWrapper(_)
+            | Resolution::Server(_)
+            | Resolution::Conversion(_)
+            | Resolution::OperatorFamily(_)
+            | Resolution::OperatorClass(_)
+            | Resolution::Statistics(_)
+            | Resolution::TextSearch(_)
+            | Resolution::Publication(_)
+            | Resolution::Subscription(_)
+            | Resolution::GraphElement(_)
+            | Resolution::GraphLabel(_)
+            | Resolution::EnumLabel(_)
+            | Resolution::GraphProperty(_)
+            | Resolution::Collation(_)
+            | Resolution::Schema(_)
+            | Resolution::Tablespace(_)
+            | Resolution::Database(_)
+            | Resolution::Extension(_)
+            | Resolution::Operator(_)
+            | Resolution::Unknown
+            | Resolution::Unresolved
+            | Resolution::Ambiguous => return None,
         };
         let ty = if array { ty.array() } else { ty };
         let coercion = match arg.ty {
-            ArgType::Known(source) => overloads.function_style_cast(source, ty),
-            ArgType::UnknownLiteral => Coercion::Yes,
+            ArgType::Known(source) => types.function_style_cast(source, ty),
+            ArgType::UnknownLiteral => {
+                if types.is_pseudo(ty) {
+                    Coercion::No
+                } else {
+                    Coercion::Yes
+                }
+            }
             ArgType::Untyped => Coercion::Unknown,
         };
         match coercion {
@@ -29133,6 +30952,8 @@ impl Lowerer {
     }
 
     fn lower_treat(&mut self, cast: &ast::CastExpr) -> Option<Ty> {
+        let refs = self.index.references.next_idx();
+        let calls = self.calls.checkpoint();
         let ty = match cast.expr() {
             Some(expr) => {
                 let ty = self.lower_expr(&expr);
@@ -29151,20 +30972,15 @@ impl Lowerer {
             ty,
             variadic: false,
         }];
-        let callee = self.lower_function_name(
-            Some(self.known.pg_catalog),
-            name,
-            &args,
-            CalleeKind::Plain,
-            false,
-            None,
-            &node,
-        );
+        let callee = self.lower_function_name(Some(self.known.pg_catalog), name, &args, &node);
         if callee.ty.is_some() {
             return callee.ty;
         }
         match callee.resolution {
-            Resolution::Function(function) => self.record_call(callee.reference, function, &args),
+            Resolution::Function(function) => {
+                self.check_plain_call(cast.syntax(), function, refs, calls);
+                self.record_call(callee.reference, function, &args)
+            }
             resolution => self.resolution_type(resolution),
         }
     }
@@ -29178,6 +30994,16 @@ impl Lowerer {
             .is_some_and(|list| list.sort_bys().nth(1).is_some())
     }
 
+    fn call_projection(&mut self, call: &ast::CallExpr) -> CallProjection {
+        if !call_allows_projection(call) {
+            return CallProjection::Disallowed;
+        }
+        match self.row_source_arg(call) {
+            Some(source) => CallProjection::RowSource(source),
+            None => CallProjection::Expr,
+        }
+    }
+
     fn row_source_arg(&mut self, call: &ast::CallExpr) -> Option<SourceId> {
         let mut args = call.arg_list()?.args();
         let (Some(arg), None) = (args.next(), args.next()) else {
@@ -29185,9 +31011,9 @@ impl Lowerer {
         };
         let name_ref = arg.expr()?.as_name_ref()?;
         let name = self.name_ref_name(&name_ref)?;
-        match self.resolve_column(name) {
+        let source = match self.resolve_column(name) {
             Resolution::Column { .. } | Resolution::SystemColumn { .. } | Resolution::Ambiguous => {
-                None
+                return None;
             }
             Resolution::Source(_)
             | Resolution::Cte(_)
@@ -29231,8 +31057,9 @@ impl Lowerer {
             | Resolution::Extension(_)
             | Resolution::Operator(_)
             | Resolution::Unknown
-            | Resolution::Unresolved => self.resolve_source(name),
-        }
+            | Resolution::Unresolved => self.resolve_source(name)?,
+        };
+        (!self.scalar_sources.contains_key(&source)).then_some(source)
     }
 
     fn lower_func_arg_exprs(
@@ -29324,10 +31151,60 @@ impl Lowerer {
         function: FunctionId,
         args: &[CallArg],
     ) -> Option<Ty> {
+        if let Some(conflict) = self
+            .types()
+            .default_conflict(&self.index.functions[function], args)
+        {
+            let error = SemaError::PolymorphicDefaultTypeMismatch {
+                pseudo: self.index.ty_name(conflict.param),
+                resolved: self.index.ty_name(conflict.resolved),
+                default: self.index.ty_name(conflict.default),
+                param: ErrorParam {
+                    name: conflict.name,
+                    position: conflict.position,
+                },
+            };
+            self.push_error_at(self.index.references[reference].range, error);
+        }
+        if let Some(constraint) = self
+            .types()
+            .polymorphic_constraint(&self.index.functions[function], args)
+        {
+            let error = match constraint {
+                PolymorphicConstraint::ExpectedNonArray { pseudo, ty } => {
+                    SemaError::PolymorphicExpectedNonArray {
+                        pseudo: self.index.ty_name(pseudo),
+                        ty: self.index.ty_name(ty),
+                    }
+                }
+                PolymorphicConstraint::ExpectedEnum { pseudo, ty } => {
+                    SemaError::PolymorphicExpectedEnum {
+                        pseudo: self.index.ty_name(pseudo),
+                        ty: self.index.ty_name(ty),
+                    }
+                }
+                PolymorphicConstraint::Undetermined { pseudo } => {
+                    SemaError::UndeterminedPolymorphicType {
+                        pseudo: self.index.ty_name(pseudo),
+                    }
+                }
+            };
+            self.push_error_at(self.index.references[reference].range, error);
+        }
+        if let Some(element) = self
+            .types()
+            .missing_array_type(&self.index.functions[function], args)
+        {
+            let ty = self.index.ty_name(element);
+            self.push_error_at(
+                self.index.references[reference].range,
+                SemaError::MissingArrayType { ty },
+            );
+        }
         let ty = self.call_type(function, args);
         self.index.call_types.insert(reference, ty);
         let substitutions = self
-            .overloads()
+            .types()
             .substitutions(&self.index.functions[function], args);
         if !substitutions.is_empty() {
             let substitutions = self.index.substitutions.alloc_many(substitutions);
@@ -29399,7 +31276,7 @@ impl Lowerer {
         args: &[CallArg],
         kind: FunctionKind,
     ) -> Resolution {
-        self.overloads()
+        self.types()
             .select(self.routine_candidates(schema, name, kind), args)
     }
 
@@ -29450,17 +31327,48 @@ impl Lowerer {
         })
     }
 
+    fn tied_routines(
+        &mut self,
+        kind: RoutineKind,
+        schema: Option<Name>,
+        name: Name,
+        args: &[CallArg],
+    ) -> Option<ErrorCandidates> {
+        let types = self.types();
+        let mut tied =
+            types.tied_functions(self.routine_candidates(schema, name, call_kind(kind)), args);
+        let mut shown: SmallVec<[FunctionId; MAX_CANDIDATES]> =
+            tied.by_ref().take(MAX_CANDIDATES).collect();
+        let total = shown.len() + tied.count();
+        if total < 2 {
+            return None;
+        }
+        shown.sort_unstable();
+        let start = self.index.errors.candidates.next_idx();
+        for function in shown {
+            let args = self.candidate_args(function);
+            self.index
+                .errors
+                .candidates
+                .alloc(ErrorCandidate { args, reason: None });
+        }
+        Some(ErrorCandidates {
+            shown: self.index.errors.candidates.range_from(start),
+            total,
+        })
+    }
+
     fn candidate_reason(&self, function: FunctionId, args: &[CallArg]) -> Option<CandidateReason> {
         if args.iter().any(|arg| arg.name.is_some() || arg.variadic) {
             return None;
         }
-        let overloads = self.overloads();
-        match overloads.mismatch(&self.index.functions[function], args)? {
+        let types = self.types();
+        match types.mismatch(&self.index.functions[function], args)? {
             CallMismatch::ArgType(ArgMismatch {
                 position,
                 found,
                 expected,
-            }) => (!overloads.is_pseudo(expected)).then(|| CandidateReason::ArgType {
+            }) => (!types.is_pseudo(expected)).then(|| CandidateReason::ArgType {
                 position,
                 expected: self.index.ty_name(expected),
                 found: self.index.ty_name(found),
@@ -29488,14 +31396,13 @@ impl Lowerer {
             if param.mode == ParamMode::Out && !procedure {
                 continue;
             }
-            let variadic = param.mode == ParamMode::Variadic;
             let ty = param.ty.map_or(OperandName::Unknown, |ty| {
                 OperandName::Ty(self.index.ty_name(ty))
             });
             self.index.errors.args.alloc(ErrorArg {
                 name: None,
                 ty,
-                variadic,
+                mode: param.mode,
             });
         }
         ErrorArgs::List(self.index.errors.args.range_from(start))
@@ -29589,7 +31496,7 @@ impl Lowerer {
             function
         };
         match self
-            .overloads()
+            .types()
             .mismatch(&self.index.functions[function], args)?
         {
             CallMismatch::ArgCount(ArgCount { min, max, missing }) => Some(CallMismatchError {
@@ -29678,8 +31585,8 @@ impl Lowerer {
         }
     }
 
-    fn overloads(&self) -> Overloads<'_> {
-        Overloads::new(
+    fn types(&self) -> TypeSystem<'_> {
+        TypeSystem::new(
             &self.index,
             self.known.pg_catalog,
             self.builtin_types,
@@ -29689,18 +31596,22 @@ impl Lowerer {
     }
 
     fn call_type(&self, function: FunctionId, args: &[CallArg]) -> Option<Ty> {
-        self.overloads()
+        self.types()
             .return_type(&self.index.functions[function], args)
     }
 
     fn find_field_function(&self, arg: Ty, name: Name) -> Option<FieldFunction> {
-        let args = [CallArg::positional(ArgType::Known(arg))];
-        let overloads = self.overloads();
-        let is_record = overloads.is_record(arg);
+        self.find_field_function_arg(ArgType::Known(arg), name)
+    }
+
+    fn find_field_function_arg(&self, arg: ArgType, name: Name) -> Option<FieldFunction> {
+        let args = [CallArg::positional(arg)];
+        let types = self.types();
+        let is_record = matches!(arg, ArgType::Known(ty) if types.is_record(ty));
         let candidates = self
             .routine_candidates(None, name, FunctionKind::Function)
-            .filter(|id| !is_record || overloads.accepts_record(&self.index.functions[*id]));
-        let Resolution::Function(function) = overloads.select(candidates, &args) else {
+            .filter(|id| !is_record || types.accepts_record(&self.index.functions[*id]));
+        let Resolution::Function(function) = types.select(candidates, &args) else {
             return None;
         };
         Some(FieldFunction { function, arg })
@@ -29718,47 +31629,35 @@ impl Lowerer {
             field.syntax(),
             Resolution::Function(function),
         );
-        let args = [CallArg::positional(ArgType::Known(arg))];
+        let args = [CallArg::positional(arg)];
         self.record_call(reference, function, &args)
     }
 
+    fn add_field_cast_ref(
+        &mut self,
+        name: Name,
+        field: &ast::NameRef,
+        FunctionStyleCast { resolution, ty }: FunctionStyleCast,
+    ) -> Ty {
+        self.add_ref_from(
+            name,
+            field.syntax(),
+            resolution,
+            RefSource::Type {
+                schema: None,
+                candidates: TypeCandidates::TypeName,
+            },
+        );
+        ty
+    }
+
     fn source_row_type(&mut self, source: SourceId) -> Option<Ty> {
-        match self.index.sources[source].kind {
-            SourceKind::Table(table) => Some(Ty::Table(table)),
-            SourceKind::Cte(cte) => Some(Ty::Cte(cte)),
-            SourceKind::External
-            | SourceKind::Subquery(_)
-            | SourceKind::Function(_)
-            | SourceKind::Join
-            | SourceKind::UsingAlias
-            | SourceKind::Returning(_)
-            | SourceKind::Excluded(_)
-            | SourceKind::RuleRelation(_)
-            | SourceKind::ElementVariable
-            | SourceKind::Other => self.builtin_ty(BuiltinTy::Record),
-        }
-    }
-
-    fn find_row_function(&self, source: SourceId, name: Name) -> Option<FunctionId> {
-        let SourceKind::Table(table) = self.index.sources[source].kind else {
-            return None;
-        };
-        self.find_function_by(None, name, |function| {
-            function.kind != FunctionKind::Procedure
-                && self
-                    .overloads()
-                    .accepts_args(function, &[CallArg::default()])
-                && self.takes_row_of(function, table)
-        })
-    }
-
-    fn takes_row_of(&self, function: &Function, table: TableId) -> bool {
-        function
-            .params
-            .iter()
-            .map(|id| &self.index.params[id])
-            .find(|param| param.mode != ParamMode::Out)
-            .is_some_and(|param| param.ty == Some(Ty::Table(table)))
+        self.scalar_sources
+            .get(&source)
+            .or_else(|| self.row_sources.get(&source))
+            .copied()
+            .or_else(|| self.index.source_type(source))
+            .or_else(|| self.builtin_ty(BuiltinTy::Record))
     }
 
     fn find_function_by(
@@ -29981,6 +31880,19 @@ impl Lowerer {
     }
 
     fn lower_field_expr(&mut self, field_expr: &ast::FieldExpr) -> Option<Ty> {
+        let refs = self.index.references.next_idx();
+        let calls = self.calls.checkpoint();
+        let ty = self.lower_field_expr_inner(field_expr);
+        if let Some(field) = field_expr.field()
+            && let Some(CalledFunction { function, .. }) =
+                self.function_reference(field.syntax().text_range(), refs)
+        {
+            self.check_plain_call(field_expr.syntax(), function, refs, calls);
+        }
+        ty
+    }
+
+    fn lower_field_expr_inner(&mut self, field_expr: &ast::FieldExpr) -> Option<Ty> {
         let source = match self.lower_field_base(field_expr)? {
             FieldBase::Source(Some(source)) => source,
             FieldBase::Source(None) => {
@@ -30001,25 +31913,41 @@ impl Lowerer {
                     return self.add_field_function_ref(column, &field, function);
                 }
                 let args = [CallArg::positional(ArgType::Known(ty))];
-                if let Some(FunctionStyleCast { resolution, ty }) =
-                    self.function_style_cast(None, column, &args)
-                {
-                    self.add_ref_from(
-                        column,
-                        field.syntax(),
-                        resolution,
-                        RefSource::Type {
-                            schema: None,
-                            candidates: TypeCandidates::TypeName,
-                        },
-                    );
-                    return Some(ty);
+                if let Some(cast) = self.function_style_cast(None, column, &args) {
+                    return Some(self.add_field_cast_ref(column, &field, cast));
                 }
-                let error = SemaError::ColumnNotationNotComposite {
+                let error = SemaError::UnresolvedField {
                     column,
                     ty: self.index.ty_name(ty),
                 };
                 self.push_error(field.syntax(), error);
+                self.add_ref(
+                    column,
+                    ReferenceKind::Column,
+                    field.syntax(),
+                    Resolution::Unknown,
+                );
+                return None;
+            }
+            FieldBase::UnknownLiteral(ty) => {
+                let field = field_expr.field()?;
+                let column = self.name_ref_name(&field)?;
+                let args = [CallArg::positional(ArgType::UnknownLiteral)];
+                if let Some(cast) = self.function_style_cast(None, column, &args) {
+                    return Some(self.add_field_cast_ref(column, &field, cast));
+                }
+                if let Some(function) =
+                    self.find_field_function_arg(ArgType::UnknownLiteral, column)
+                {
+                    return self.add_field_function_ref(column, &field, function);
+                }
+                if let Some(ty) = ty {
+                    let error = SemaError::UnresolvedField {
+                        column,
+                        ty: self.index.ty_name(ty),
+                    };
+                    self.push_error(field.syntax(), error);
+                }
                 self.add_ref(
                     column,
                     ReferenceKind::Column,
@@ -30038,9 +31966,14 @@ impl Lowerer {
                     && self
                         .ty_columns(ty)
                         .is_some_and(|columns| self.find_column_in(columns.range, name).is_none())
-                    && let Some(function) = self.find_field_function(ty, name)
                 {
-                    return self.add_field_function_ref(name, &field, function);
+                    if let Some(function) = self.find_field_function(ty, name) {
+                        return self.add_field_function_ref(name, &field, function);
+                    }
+                    let args = [CallArg::positional(ArgType::Known(ty))];
+                    if let Some(cast) = self.function_style_cast(None, name, &args) {
+                        return Some(self.add_field_cast_ref(name, &field, cast));
+                    }
                 }
                 return self.add_field_ref(ty, &field);
             }
@@ -30079,24 +32012,20 @@ impl Lowerer {
                 ReferenceKind::Column,
                 Resolution::SystemColumn { source, column },
             ),
-            None => match self.find_row_function(source, name) {
-                Some(function) if let Some(arg) = self.source_row_type(source) => {
-                    return self.add_field_function_ref(
+            None => {
+                if let Some(row) = self.source_row_type(source) {
+                    if let Some(function) = self.find_field_function(row, name) {
+                        return self.add_field_function_ref(name, &field, function);
+                    }
+                    if let Some(cast) = self.function_style_cast(
+                        None,
                         name,
-                        &field,
-                        FieldFunction { function, arg },
-                    );
+                        &[CallArg::positional(ArgType::Known(row))],
+                    ) {
+                        return Some(self.add_field_cast_ref(name, &field, cast));
+                    }
                 }
-                Some(function) => (
-                    ReferenceKind::Function(RoutineKind::Function),
-                    Resolution::Function(function),
-                ),
-                None if let Some(row) = self.source_row_type(source)
-                    && let Some(function) = self.find_field_function(row, name) =>
-                {
-                    return self.add_field_function_ref(name, &field, function);
-                }
-                None if self.index.sources[source].columns.complete => {
+                if self.index.sources[source].columns.complete {
                     let resolution = match self.index.sources[source].name {
                         Some(qualifier) => {
                             let columns = self.index.sources[source].columns.range;
@@ -30114,9 +32043,10 @@ impl Lowerer {
                         None => Resolution::Unresolved,
                     };
                     (ReferenceKind::Column, resolution)
+                } else {
+                    (ReferenceKind::Column, Resolution::Unknown)
                 }
-                None => (ReferenceKind::Column, Resolution::Unknown),
-            },
+            }
         };
         self.add_ref(name, kind, field.syntax(), resolution);
         self.check_default_column_ref(field_expr.syntax(), resolution);
@@ -30130,7 +32060,12 @@ impl Lowerer {
                 Resolution::Column { .. } | Resolution::Source(_)
             )
         {
-            self.push_error(node, SemaError::DefaultColumnReference);
+            self.push_error(
+                node,
+                SemaError::MisplacedColumnReference {
+                    context: ExprContext::Default,
+                },
+            );
         }
     }
 
@@ -30161,11 +32096,12 @@ impl Lowerer {
                         } if let Some(ty) = self.scalar_sources.get(&source) => {
                             FieldBase::Scalar(*ty)
                         }
-                        Resolution::Column { column, .. } => {
+                        Resolution::Column { source, column } => {
                             let ty = self.resolution_type(resolution);
-                            let record = self.column_record_columns(column);
+                            let record = self.source_column_record_columns(source, column);
                             self.record_field_base(ty, record)
                         }
+                        Resolution::Param(_) => self.param_field_base(resolution),
                         _ => self.expr_field_base(self.resolution_type(resolution)),
                     }
                 }
@@ -30184,12 +32120,12 @@ impl Lowerer {
         {
             let resolution = Resolution::Param(param);
             self.add_ref(name, ReferenceKind::Param, name_ref.syntax(), resolution);
-            return Some(self.expr_field_base(self.resolution_type(resolution)));
+            return Some(self.param_field_base(resolution));
         }
         if let ast::Expr::FieldExpr(inner) = &base
             && let Some(resolution) = self.lower_param_field(inner)
         {
-            return Some(self.expr_field_base(self.resolution_type(resolution)));
+            return Some(self.param_field_base(resolution));
         }
         let mut schema = None;
         let qualifier = match &base {
@@ -30237,11 +32173,11 @@ impl Lowerer {
             None => {
                 let refs = self.index.references.next_idx();
                 let ty = self.lower_expr(&base);
-                let ty = if is_unknown_expr(&base) {
-                    self.builtin_ty(BuiltinTy::Unknown)
-                } else {
-                    ty
-                };
+                if is_unknown_expr(&base) {
+                    return Some(FieldBase::UnknownLiteral(
+                        self.builtin_ty(BuiltinTy::Unknown),
+                    ));
+                }
                 let record = self.expr_record_columns(&base, ty, refs);
                 self.record_field_base(ty, record)
             }
@@ -30288,7 +32224,10 @@ impl Lowerer {
             });
         }
         let range = self.index.columns.alloc_many(columns);
-        Columns { range, complete }
+        let columns = Columns { range, complete };
+        self.record_columns
+            .insert(self.ptr(tuple.syntax()), RecordColumns::Known(columns));
+        columns
     }
 
     fn is_record(&mut self, ty: Option<Ty>) -> bool {
@@ -30321,7 +32260,7 @@ impl Lowerer {
             return self.add_columns_field_ref(Some(columns), field);
         }
         if columns.complete {
-            self.push_error(field.syntax(), SemaError::UnresolvedRecordColumn { column });
+            self.push_error(field.syntax(), SemaError::UnresolvedRecordField { column });
         }
         self.add_ref(
             column,
@@ -30330,6 +32269,12 @@ impl Lowerer {
             Resolution::Unknown,
         );
         None
+    }
+
+    fn param_field_base(&mut self, resolution: Resolution) -> FieldBase {
+        let ty = self.resolution_type(resolution);
+        let record = self.is_record(ty).then_some(RecordColumns::Opaque);
+        self.record_field_base(ty, record)
     }
 
     fn expr_field_base(&self, ty: Option<Ty>) -> FieldBase {
@@ -30354,6 +32299,18 @@ impl Lowerer {
             let record = self.is_record(ty).then_some(RecordColumns::Opaque);
             return self.record_field_base(ty, record);
         }
+        if let Some(Callee {
+            resolution: Resolution::Column { source, column },
+            ..
+        }) = callee
+            && self.is_record(ty)
+        {
+            let record = match source {
+                Some(_) => self.source_column_record_columns(source, column),
+                None => Some(RecordColumns::Opaque),
+            };
+            return self.record_field_base(ty, record);
+        }
         if ty.is_some() {
             return self.expr_field_base(ty);
         }
@@ -30368,11 +32325,12 @@ impl Lowerer {
             );
         };
         let ty = self.record_call(reference, function, &args);
-        let columns = self.index.functions[function].columns;
-        match columns {
+        if !self.is_record(ty) {
+            return self.expr_field_base(ty);
+        }
+        match self.function_row_columns(function, &args) {
             Some(columns) => FieldBase::Columns { columns, ty },
-            None if self.is_record(ty) => FieldBase::OpaqueRecord(ty),
-            None => self.expr_field_base(ty),
+            None => FieldBase::OpaqueRecord(ty),
         }
     }
 
@@ -30399,8 +32357,14 @@ impl Lowerer {
             .find(|cte| self.index.ctes[*cte].name == name)
     }
 
-    fn find_query_source(&self, query: QueryId, len: usize, name: Name) -> Option<SourceId> {
-        self.index.queries[query].sources[..len]
+    fn find_query_source(
+        &self,
+        query: QueryId,
+        end: SourcePosition,
+        name: Name,
+    ) -> Option<SourceId> {
+        self.index.queries[query]
+            .sources_in(SourceRange::up_to(end))
             .iter()
             .copied()
             .find(|id| self.index.sources[*id].name == Some(name))
@@ -30442,7 +32406,7 @@ impl Lowerer {
 
     fn similar_table(&self, schema: Option<Name>, name: Name, lookup: TableLookup) -> Option<Name> {
         let ctes = (lookup == TableLookup::FromItem && schema.is_none())
-            .then_some(&self.ctes)
+            .then(|| self.ctes.iter())
             .into_iter()
             .flatten()
             .map(|cte| self.index.ctes[*cte].name);
@@ -30589,11 +32553,46 @@ impl Lowerer {
         }
     }
 
+    fn ambiguous_column_sources(&mut self, name: Name) -> Option<AmbiguousCandidates> {
+        let mut sources: SmallVec<[Name; 4]> = smallvec![];
+        for scope in self.scopes.iter().rev() {
+            let query = &self.index.queries[scope.query];
+            let positions = self.index.scopes[scope.scope].visible_positions(query);
+            if !matches!(
+                self.lookup_column(scope, positions, name),
+                ColumnLookup::Ambiguous
+            ) {
+                continue;
+            }
+            let positions = self.index.scopes[scope.scope].visible_positions(query);
+            for pos in positions {
+                let source = &self.index.sources[query.source_at(pos)];
+                if source.kind.is_qualified_only()
+                    || !self.columns_contain(source.columns.range, name)
+                {
+                    continue;
+                }
+                if let Some(source) = source.name
+                    && !sources.contains(&source)
+                {
+                    sources.push(source);
+                }
+            }
+            break;
+        }
+        if sources.len() < 2 {
+            return None;
+        }
+        Some(AmbiguousCandidates::Columns(
+            self.index.errors.names.alloc_many(sources),
+        ))
+    }
+
     fn lookup_scoped_column(&self, name: Name) -> ScopedColumn {
         for scope in self.scopes.iter().rev() {
-            let indices =
-                self.index.scopes[scope.scope].visible_indices(&self.index.queries[scope.query]);
-            match self.lookup_column(scope, indices, name) {
+            let positions =
+                self.index.scopes[scope.scope].visible_positions(&self.index.queries[scope.query]);
+            match self.lookup_column(scope, positions, name) {
                 ColumnLookup::Found(resolution) => return ScopedColumn::Resolved(resolution),
                 ColumnLookup::Ambiguous => return ScopedColumn::Resolved(Resolution::Ambiguous),
                 ColumnLookup::Missing { complete: false } => {
@@ -30615,8 +32614,7 @@ impl Lowerer {
         let column = SystemColumn::from_name(self.index.names.resolve(name))?;
         let query = &self.index.queries[scope.query];
         let mut sources = self.index.scopes[scope.scope]
-            .visible_indices(query)
-            .map(|index| query.sources[index])
+            .visible_sources(query)
             .filter(|source| !self.index.sources[*source].kind.is_qualified_only());
         let source = sources
             .clone()
@@ -30661,8 +32659,8 @@ impl Lowerer {
     fn hidden_source_has_column(&self, scope: &QueryScope, name: Name) -> bool {
         let query = &self.index.queries[scope.query];
         self.index.scopes[scope.scope]
-            .hidden_indices(query)
-            .map(|index| &self.index.sources[query.sources[index]])
+            .hidden_positions(query)
+            .map(|pos| &self.index.sources[query.source_at(pos)])
             .filter(|source| !source.kind.is_qualified_only())
             .any(|source| self.columns_contain(source.columns.range, name))
     }
@@ -30670,15 +32668,16 @@ impl Lowerer {
     fn lookup_column(
         &self,
         scope: &QueryScope,
-        indices: impl Iterator<Item = usize>,
+        positions: impl Iterator<Item = SourcePosition>,
         name: Name,
     ) -> ColumnLookup {
-        let sources = &self.index.queries[scope.query].sources;
-        let mut found: Option<(usize, SourceId, ColumnId)> = None;
-        let mut last = 0;
+        let query = &self.index.queries[scope.query];
+        let mut found: Option<(SourcePosition, SourceId, ColumnId)> = None;
+        let mut last = SourcePosition::default();
         let mut complete = true;
-        for index in indices {
-            let source = &self.index.sources[sources[index]];
+        for pos in positions {
+            let id = query.source_at(pos);
+            let source = &self.index.sources[id];
             if source.kind.is_qualified_only() {
                 continue;
             }
@@ -30689,9 +32688,9 @@ impl Lowerer {
                         return ColumnLookup::Ambiguous;
                     }
                     if found.is_none() {
-                        found = Some((index, sources[index], column));
+                        found = Some((pos, id, column));
                     }
-                    last = index;
+                    last = pos;
                 }
                 None => complete &= source.columns.complete,
             }
@@ -30706,7 +32705,7 @@ impl Lowerer {
             });
         }
         match scope.merges.iter().rev().find(|merge| {
-            merge.name == name && merge.sources.start <= first && last < merge.sources.end
+            merge.name == name && merge.sources.contains(first) && merge.sources.contains(last)
         }) {
             Some(merge) => ColumnLookup::Found(Resolution::Column {
                 source: None,
@@ -30833,7 +32832,7 @@ impl Lowerer {
         segment: &ast::PathSegment,
         schema: Name,
         table: Option<TableId>,
-        key: Option<IdxRange<Name>>,
+        key: Option<IndexKey>,
         columns: IdxRange<Name>,
         generated_name_part: Option<Name>,
         unique: bool,
@@ -31039,6 +33038,7 @@ impl Lowerer {
                 category: None,
                 preferred: false,
                 collatable: false,
+                delimiter: ',',
                 array_name,
             },
             &self.index.columns,
@@ -31111,6 +33111,7 @@ impl Lowerer {
                 category: None,
                 preferred: false,
                 collatable: false,
+                delimiter: ',',
                 array_name,
             },
             &self.index.columns,
@@ -31186,7 +33187,7 @@ impl Lowerer {
             && let Some(columns) = columns
             && let Some(ret_clause) = ret_clause
         {
-            self.check_out_param_result_type(ret_clause, declared, columns);
+            self.check_out_param_result_type(name, ret_clause, declared, columns);
         }
         if ret.is_none()
             && kind != FunctionKind::Procedure
@@ -31214,6 +33215,7 @@ impl Lowerer {
                 ret,
                 returns,
                 params,
+                columns,
                 ret_clause,
                 segment: &segment,
             };
@@ -31257,9 +33259,11 @@ impl Lowerer {
 
     fn check_function_replacement(&mut self, existing: FunctionId, new: &Replacement) -> bool {
         let Function {
+            name: function,
             ret: old_ret,
             returns: old_returns,
             params: old_params,
+            columns: old_columns,
             ..
         } = self.index.functions[existing];
         if let Some(old_ret) = old_ret
@@ -31267,6 +33271,7 @@ impl Lowerer {
             && (old_ret != new_ret || old_returns != new.returns)
         {
             let error = SemaError::ReplaceFunctionReturnType {
+                function,
                 from: ErrorReturnType {
                     ty: self.index.ty_name(old_ret),
                     kind: old_returns,
@@ -31282,8 +33287,22 @@ impl Lowerer {
             }
             return false;
         }
+        if new.ret.is_some()
+            && new.ret == self.builtin_ty(BuiltinTy::Record)
+            && !self.same_row_type(old_columns, new.columns)
+        {
+            let error = SemaError::ReplaceFunctionRowType { function };
+            match new.ret_clause {
+                Some(ret_clause) => self.push_error(ret_clause.syntax(), error),
+                None => self.push_error(new.segment.syntax(), error),
+            }
+            return false;
+        }
         if let Some(renamed) = self.renamed_input_param(old_params, new.params) {
-            let error = SemaError::ReplaceFunctionParamName { name: renamed.name };
+            let error = SemaError::ReplaceFunctionParamName {
+                function,
+                name: renamed.name,
+            };
             match renamed.new_param {
                 Some(id) => self.push_error_ptr(self.index.params[id].ptr, error),
                 None => self.push_error(new.segment.syntax(), error),
@@ -31293,9 +33312,28 @@ impl Lowerer {
         if self.default_param_count(new.params) < self.default_param_count(old_params) {
             self.push_error(
                 new.segment.syntax(),
-                SemaError::ReplaceFunctionRemovesDefaults,
+                SemaError::ReplaceFunctionRemovesDefaults { function },
             );
             return false;
+        }
+        true
+    }
+
+    fn same_row_type(&self, old: Option<Columns>, new: Option<Columns>) -> bool {
+        let (old, new) = match (old, new) {
+            (Some(old), Some(new)) => (old, new),
+            (None, None) => return true,
+            (Some(_), None) | (None, Some(_)) => return false,
+        };
+        if old.range.len() != new.range.len() {
+            return false;
+        }
+        for (old, new) in old.range.iter().zip(new.range.iter()) {
+            let old = &self.index.columns[old];
+            let new = &self.index.columns[new];
+            if old.name != new.name || old.ty != new.ty {
+                return false;
+            }
         }
         true
     }
@@ -31332,6 +33370,7 @@ impl Lowerer {
 
     fn check_out_param_result_type(
         &mut self,
+        name: Name,
         ret_clause: &ast::RetType,
         declared: Ty,
         columns: Columns,
@@ -31351,16 +33390,18 @@ impl Lowerer {
         }
         let returns = func_type.setof_token().is_none().then(|| {
             let range = ret_clause.syntax().text_range();
-            match ret_clause.syntax().prev_sibling_or_token() {
+            let range = match ret_clause.syntax().prev_sibling_or_token() {
                 Some(prev) if prev.kind() == SyntaxKind::WHITESPACE => {
                     TextRange::new(prev.text_range().start(), range.end())
                 }
                 _ => range,
-            }
+            };
+            self.index.range(InIrFile::new(self.file_id, range)).value
         });
         self.push_error(
             func_type.syntax(),
             SemaError::OutParamResultType {
+                name,
                 expected: self.index.ty_name(expected),
                 returns,
             },
@@ -31519,7 +33560,7 @@ impl Lowerer {
             schema,
             name: constraint.name,
             table: Some(table),
-            key,
+            key: key.map(IndexKey::Columns),
             columns,
             parent: None,
             generated_name_part,
@@ -31618,7 +33659,7 @@ impl Lowerer {
         self.index.queries.alloc(Query {
             kind,
             ptr,
-            parent: self.scopes.last().map(|scope| scope.query),
+            parent: self.scopes.current().map(|scope| scope.query),
             sources: SmallVec::new(),
             aliased: vec![],
             columns,
@@ -31670,10 +33711,14 @@ impl Lowerer {
         let kind = source.kind();
         let range = InIrFile::new(self.file_id, node.text_range());
         let reference = self.alloc_ref(name, kind, range, resolution);
-        let error = if resolution == Resolution::Unresolved {
-            Some(self.unresolved_error(name, source))
-        } else {
-            SemaError::reference(kind, resolution, name)
+        let error = match (resolution, source) {
+            (Resolution::Unresolved, _) => Some(self.unresolved_error(name, source)),
+            (Resolution::Ambiguous, RefSource::Column) => Some(SemaError::AmbiguousReference {
+                kind,
+                name,
+                candidates: self.ambiguous_column_sources(name),
+            }),
+            (resolution, _) => SemaError::reference(kind, resolution, name),
         };
         if let Some(error) = error {
             self.push_error_at(range, error);
@@ -31736,17 +33781,13 @@ impl Lowerer {
 
     fn lateral_source(&self, name: Name, column: Option<Name>) -> Option<LateralSource> {
         for subquery in self.from_subqueries.iter().rev() {
-            let scope = &self.scopes[subquery.scope];
+            let scope = self.scopes.at(subquery.depth);
             let ir_scope = &self.index.scopes[scope.scope];
             let query = &self.index.queries[scope.query];
-            let mut matches = query.sources[..subquery.sources]
+            let mut matches = SourceRange::up_to(subquery.sources)
                 .iter()
-                .enumerate()
-                .filter(|&(index, _)| {
-                    !ir_scope.is_aliased(query, index)
-                        && !ir_scope.hidden.iter().any(|range| range.contains(&index))
-                })
-                .map(|(_, source)| &self.index.sources[*source])
+                .filter(|&pos| !ir_scope.is_aliased(query, pos) && !ir_scope.is_hidden(pos))
+                .map(|pos| &self.index.sources[query.source_at(pos)])
                 .filter(|source| match column {
                     Some(column) => {
                         !source.kind.is_qualified_only()
@@ -31760,17 +33801,9 @@ impl Lowerer {
             if matches.next().is_some() {
                 return None;
             }
-            let lateral_at = self
-                .index
-                .range(InIrFile::new(
-                    self.file_id,
-                    TextRange::empty(subquery.lateral_at),
-                ))
-                .value
-                .start();
             return Some(LateralSource {
                 table: source.name?,
-                lateral_at,
+                lateral_at: subquery.lateral_at,
             });
         }
         None
@@ -31779,7 +33812,10 @@ impl Lowerer {
     fn similar(&self, name: Name, source: RefSource) -> Option<Similar> {
         match source {
             RefSource::Column => self.similar_column(name).map(Similar::Column),
-            RefSource::Qualifier => self.similar_source(name).map(Similar::Table),
+            RefSource::Qualifier => match self.aliased_table(name) {
+                Some(alias) => Some(Similar::Alias(alias)),
+                None => self.similar_source(name).map(Similar::Table),
+            },
             RefSource::Table { schema, lookup } => {
                 self.similar_table(schema, name, lookup).map(Similar::Table)
             }
@@ -31805,7 +33841,7 @@ impl Lowerer {
             kind,
             range,
             resolution,
-            scope: self.scopes.last().map(|scope| scope.scope),
+            scope: self.scopes.current().map(|scope| scope.scope),
         });
         self.add_item_range(range, Item::Reference(id));
         id
@@ -31939,11 +33975,6 @@ fn operator_args(left: Option<ArgType>, right: Option<ArgType>) -> SmallVec<[Cal
         .collect()
 }
 
-struct OperatorRef {
-    operator: OperatorId,
-    reference: RefId,
-}
-
 #[derive(Default)]
 struct LoweredOperator {
     ty: Option<Ty>,
@@ -31956,46 +33987,107 @@ enum AggregateCallKind {
     Window,
 }
 
+enum TargetLabelKind {
+    Explicit,
+    Inferred,
+}
+
+struct SelectTarget {
+    column: Column,
+    label_kind: TargetLabelKind,
+    aggregate_kind: Option<AggregateCallKind>,
+}
+
 #[derive(Clone, Copy)]
 struct AggregateCall {
     kind: AggregateCallKind,
-    depth: usize,
+    depth: QueryDepth,
     ptr: InIrFile<SyntaxNodePtr>,
+}
+
+enum ViewUpdate {
+    Updatable(TableId),
+    NotUpdatable(ViewNotUpdatable),
+    Unknown,
 }
 
 #[derive(Default)]
 struct Calls {
     aggregates: Vec<AggregateCall>,
-    outer_aggregates: Vec<usize>,
-    srfs: Vec<SrfCall>,
+    outer_aggregates: Vec<QueryDepth>,
+    set_returning: Vec<SetReturningCall>,
 }
 
 impl Calls {
     fn clear(&mut self) {
         self.aggregates.clear();
         self.outer_aggregates.clear();
-        self.srfs.clear();
+        self.set_returning.clear();
     }
 
-    fn marks(&self) -> CallMarks {
-        CallMarks {
+    fn discard_aggregates(&mut self, checkpoint: CallsCheckpoint) {
+        self.aggregates.truncate(checkpoint.aggregate);
+    }
+
+    fn discard_set_returning(&mut self, checkpoint: CallsCheckpoint) {
+        self.set_returning.truncate(checkpoint.set_returning);
+    }
+
+    fn checkpoint(&self) -> CallsCheckpoint {
+        CallsCheckpoint {
             aggregate: self.aggregates.len(),
             outer_aggregate: self.outer_aggregates.len(),
-            srf: self.srfs.len(),
+            set_returning: self.set_returning.len(),
+        }
+    }
+
+    fn since(&self, checkpoint: CallsCheckpoint) -> CallsSince<'_> {
+        CallsSince {
+            aggregates: &self.aggregates[checkpoint.aggregate..],
+            outer_aggregates: &self.outer_aggregates[checkpoint.outer_aggregate..],
+            set_returning: &self.set_returning[checkpoint.set_returning..],
         }
     }
 }
 
 #[derive(Clone, Copy)]
-struct CallMarks {
+struct CallsCheckpoint {
     aggregate: usize,
     outer_aggregate: usize,
-    srf: usize,
+    set_returning: usize,
 }
 
 #[derive(Clone, Copy)]
-struct SrfCall {
-    depth: usize,
+struct CallsSince<'a> {
+    aggregates: &'a [AggregateCall],
+    outer_aggregates: &'a [QueryDepth],
+    set_returning: &'a [SetReturningCall],
+}
+
+impl<'a> CallsSince<'a> {
+    fn output_aggregate(self, depth: QueryDepth) -> Option<AggregateCallKind> {
+        self.aggregates_at(depth)
+            .find(|call| call.kind == AggregateCallKind::Aggregate)
+            .or_else(|| self.aggregates_at(depth).next())
+            .map(|call| call.kind)
+    }
+
+    fn aggregates_at(self, depth: QueryDepth) -> impl Iterator<Item = &'a AggregateCall> {
+        self.aggregates
+            .iter()
+            .filter(move |call| call.depth == depth)
+    }
+
+    fn set_returning_at(self, depth: QueryDepth) -> impl Iterator<Item = &'a SetReturningCall> {
+        self.set_returning
+            .iter()
+            .filter(move |call| call.depth == depth)
+    }
+}
+
+#[derive(Clone, Copy)]
+struct SetReturningCall {
+    depth: QueryDepth,
     ptr: InIrFile<SyntaxNodePtr>,
 }
 
@@ -32004,8 +34096,8 @@ enum ColumnListOwner {
     Cte(Name),
     Table(Option<Name>),
     Join(Option<Name>),
-    View,
-    CreateAs,
+    View(Option<Name>),
+    MaterializedView(Option<Name>),
 }
 
 #[derive(Clone, Copy)]
@@ -32030,6 +34122,7 @@ struct BaseTypeOptions {
     category: TypeCategory,
     preferred: bool,
     collatable: bool,
+    delimiter: char,
 }
 
 fn params_conflict(a: ParamMode, b: ParamMode) -> bool {
@@ -32244,7 +34337,7 @@ fn typmod_value(expr: &ast::Expr) -> Option<i64> {
     }
     let literal = expr.as_literal()?;
     if literal.is_string() {
-        return pg_int::parse_int(&literal.string_value()?, IntType::Int4).ok();
+        return int::parse_int(&literal.string_value()?, IntType::Int4).ok();
     }
     i64::try_from(literal.integer_value_u64()?).ok()
 }
@@ -32254,7 +34347,7 @@ fn similar_bool_input(value: &str) -> Option<&'static str> {
         return None;
     }
     find_best_match_for_name(
-        pg_bool::BOOL_INPUTS.iter().copied(),
+        bool::BOOL_INPUTS.iter().copied(),
         |candidate| candidate,
         &value.to_ascii_lowercase_smolstr(),
         None,
@@ -32446,10 +34539,10 @@ fn config_bool(assignment: &ast::ConfigAssignment) -> Option<bool> {
         return None;
     }
     match first {
-        ast::ConfigValue::ConfigValueName(name) => pg_bool::parse_bool(&name.text()),
+        ast::ConfigValue::ConfigValueName(name) => bool::parse_bool(&name.text()),
         ast::ConfigValue::Literal(literal) => match literal.string_value() {
-            Some(text) => pg_bool::parse_bool(&text),
-            None => pg_bool::parse_bool(&literal.syntax().text().to_string()),
+            Some(text) => bool::parse_bool(&text),
+            None => bool::parse_bool(&literal.syntax().text().to_string()),
         },
         ast::ConfigValue::PrefixExpr(_) => None,
     }
@@ -32460,8 +34553,8 @@ fn attribute_bool(option: &ast::AttributeOption) -> bool {
         return true;
     };
     let value = match value.literal().and_then(|literal| literal.string_value()) {
-        Some(text) => pg_bool::parse_bool(&text),
-        None => pg_bool::parse_bool(&value.syntax().text().to_string()),
+        Some(text) => bool::parse_bool(&text),
+        None => bool::parse_bool(&value.syntax().text().to_string()),
     };
     value.unwrap_or(true)
 }
@@ -32643,6 +34736,13 @@ fn scalar_alias(from_item: &ast::FromItem) -> Option<ast::TableAlias> {
     alias.name()
 }
 
+fn treat_node(expr: &ast::Expr) -> Option<SyntaxNode> {
+    let ast::Expr::CastExpr(cast) = expr.unparen() else {
+        return None;
+    };
+    (cast.kind() == Some(ast::CastKind::Treat)).then(|| cast.syntax().clone())
+}
+
 fn is_row_constructor(expr: &ast::Expr) -> bool {
     let mut expr = expr.unparen();
     while let ast::Expr::CastExpr(cast) = &expr {
@@ -32658,10 +34758,71 @@ fn is_json_aggregate(call: &ast::CallExpr) -> bool {
     call.json_array_agg_fn().is_some() || call.json_object_agg_fn().is_some()
 }
 
+fn is_whole_row_path(expr: &ast::Expr) -> bool {
+    match expr.unparen() {
+        ast::Expr::NameRef(_) => true,
+        ast::Expr::FieldExpr(field) => {
+            field.star_token().is_some()
+                && field.base().is_some_and(|base| is_whole_row_path(&base))
+        }
+        ast::Expr::ArrayExpr(_)
+        | ast::Expr::BetweenExpr(_)
+        | ast::Expr::BinExpr(_)
+        | ast::Expr::CallExpr(_)
+        | ast::Expr::CaseExpr(_)
+        | ast::Expr::CastExpr(_)
+        | ast::Expr::Collate(_)
+        | ast::Expr::IndexExpr(_)
+        | ast::Expr::Literal(_)
+        | ast::Expr::ParenExpr(_)
+        | ast::Expr::PostfixExpr(_)
+        | ast::Expr::PrefixExpr(_)
+        | ast::Expr::SliceExpr(_)
+        | ast::Expr::TupleExpr(_) => false,
+    }
+}
+
+fn call_allows_projection(call: &ast::CallExpr) -> bool {
+    if call.over_clause().is_some()
+        || call.filter_clause().is_some()
+        || call.within_clause().is_some()
+        || call.null_treatment().is_some()
+    {
+        return false;
+    }
+    let Some(arg_list) = call.arg_list() else {
+        return false;
+    };
+    if arg_list.all_or_distinct().is_some() || arg_list.star_token().is_some() {
+        return false;
+    }
+    let mut args = arg_list.args();
+    let (Some(arg), None) = (args.next(), args.next()) else {
+        return false;
+    };
+    arg.variadic_token().is_none()
+        && arg.order_by_clause().is_none()
+        && matches!(arg.func_arg_expr(), Some(ast::FuncArgExpr::Expr(_)))
+}
+
+fn is_record_path(expr: &ast::Expr) -> bool {
+    let expr = expr.unparen();
+    if expr.is_name_path() || is_whole_row_path(&expr) {
+        return true;
+    }
+    let ast::Expr::FieldExpr(field) = expr else {
+        return false;
+    };
+    field.field().is_some() && field.base().is_some_and(|base| is_whole_row_path(&base))
+}
+
 fn is_opaque_record(expr: &ast::Expr) -> bool {
     match expr.unparen() {
-        ast::Expr::CaseExpr(_) | ast::Expr::IndexExpr(_) | ast::Expr::ParenExpr(_) => true,
-        ast::Expr::FieldExpr(field_expr) => !ast::Expr::FieldExpr(field_expr).is_name_path(),
+        ast::Expr::CaseExpr(_)
+        | ast::Expr::IndexExpr(_)
+        | ast::Expr::Literal(_)
+        | ast::Expr::ParenExpr(_) => true,
+        ast::Expr::FieldExpr(field_expr) => !is_record_path(&ast::Expr::FieldExpr(field_expr)),
         ast::Expr::CastExpr(cast) => {
             cast.literal().is_some()
                 || cast
@@ -32673,7 +34834,6 @@ fn is_opaque_record(expr: &ast::Expr) -> bool {
         | ast::Expr::BetweenExpr(_)
         | ast::Expr::BinExpr(_)
         | ast::Expr::Collate(_)
-        | ast::Expr::Literal(_)
         | ast::Expr::NameRef(_)
         | ast::Expr::PostfixExpr(_)
         | ast::Expr::PrefixExpr(_)
@@ -32704,8 +34864,8 @@ fn index_column_names(create_index: &ast::CreateIndex) -> String {
 
 fn index_expr_column_name(expr: Option<ast::Expr>) -> ColumnNameValue {
     match expr.and_then(ColumnName::inferred_from_expr) {
-        Some(ColumnName::Column(name) | ColumnName::UnknownColumn(Some(name))) => name,
-        Some(ColumnName::UnknownColumn(None) | ColumnName::Star) | None => {
+        Some((ColumnName::Column(name) | ColumnName::UnknownColumn(Some(name)), _)) => name,
+        Some((ColumnName::UnknownColumn(None) | ColumnName::Star, _)) | None => {
             ColumnNameValue::Static("expr")
         }
     }
@@ -32778,6 +34938,42 @@ fn bool_test_condition(op: &ast::BinOp, rhs: &ast::Expr) -> Option<ConditionKind
         ast::BinOp::Is(_) => Some(is),
         ast::BinOp::IsNot(_) => Some(is_not),
         _ => None,
+    }
+}
+
+fn is_non_integer_constant(literal: &ast::Literal) -> bool {
+    match literal.kind() {
+        Some(
+            ast::LitKind::BitString(_)
+            | ast::LitKind::HexString(_)
+            | ast::LitKind::DollarQuotedString(_)
+            | ast::LitKind::EscString(_)
+            | ast::LitKind::False(_)
+            | ast::LitKind::Null(_)
+            | ast::LitKind::NumericNumber(_)
+            | ast::LitKind::String(_)
+            | ast::LitKind::True(_)
+            | ast::LitKind::UnicodeEscString(_),
+        ) => true,
+        Some(
+            ast::LitKind::Default(_)
+            | ast::LitKind::IntNumber(_)
+            | ast::LitKind::NationalString(_)
+            | ast::LitKind::Off(_)
+            | ast::LitKind::On(_)
+            | ast::LitKind::PositionalParam(_),
+        )
+        | None => false,
+    }
+}
+
+fn lock_strength(strength: &ast::LockStrength) -> Option<LockStrength> {
+    match strength {
+        ast::LockStrength::ForUpdate(_) => Some(LockStrength::Update),
+        ast::LockStrength::ForNoKeyUpdate(_) => Some(LockStrength::NoKeyUpdate),
+        ast::LockStrength::ForShare(_) => Some(LockStrength::Share),
+        ast::LockStrength::ForKeyShare(_) => Some(LockStrength::KeyShare),
+        ast::LockStrength::ReadOnly(_) => None,
     }
 }
 
@@ -32965,5 +35161,13 @@ fn alter_table_target(action: &ast::AlterTableAction) -> AlterTableTarget {
         | ast::AlterTableAction::SetWithoutOids(_)
         | ast::AlterTableAction::SplitPartition(_)
         | ast::AlterTableAction::ValidateConstraint(_) => AlterTableTarget::TableOrForeignTable,
+    }
+}
+
+fn int_type_max(ty: IntType) -> i64 {
+    match ty {
+        IntType::Int2 => i64::from(i16::MAX),
+        IntType::Int4 => i64::from(i32::MAX),
+        IntType::Int8 => i64::MAX,
     }
 }

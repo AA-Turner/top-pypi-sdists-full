@@ -48,25 +48,25 @@ class TestDAOStarFinder:
         with pytest.raises(TypeError, match=match):
             DAOStarFinder(threshold=3.0, fwhm=np.ones((2, 2)))
 
-        match = 'fwhm must be positive'
+        match = 'fwhm must be a finite positive number'
         for fwhm in (-10, 0):
             with pytest.raises(ValueError, match=match):
                 DAOStarFinder(threshold=3.0, fwhm=fwhm)
 
-        match = 'ratio must be > 0 and <= 1.0'
+        match = r'ratio must be a number in the range \(0, 1\]'
         with pytest.raises(ValueError, match=match):
             DAOStarFinder(threshold=3.0, fwhm=2, ratio=-10)
 
-        match = 'sigma_radius must be positive'
+        match = 'sigma_radius must be a finite positive number'
         with pytest.raises(ValueError, match=match):
             DAOStarFinder(threshold=3.0, fwhm=2, sigma_radius=-10)
 
-        match = 'n_brightest must be > 0'
+        match = 'n_brightest must be a positive integer'
         with pytest.raises(ValueError, match=match):
             DAOStarFinder(threshold=10, fwhm=1.5, n_brightest=-1)
 
         match = 'n_brightest must be an integer'
-        with pytest.raises(ValueError, match=match):
+        with pytest.raises(TypeError, match=match):
             DAOStarFinder(threshold=10, fwhm=1.5, n_brightest=3.1)
 
         xycoords = np.array([[1, 2, 3, 4], [5, 6, 7, 8]])
@@ -129,19 +129,16 @@ class TestDAOStarFinder:
         tbl1 = finder(data, mask=mask)
         assert len(tbl0) > len(tbl1)
 
-    def test_mask_int(self, data):
+    @pytest.mark.parametrize('dtype', [int, float])
+    def test_mask_non_bool(self, data, dtype):
         """
-        Test that an integer mask gives the same result as a boolean
-        mask.
+        Test that a nonboolean mask raises an error.
         """
         finder = DAOStarFinder(threshold=1.0, fwhm=1.5)
-        bool_mask = np.zeros(data.shape, dtype=bool)
-        bool_mask[0:50, :] = True
-        int_mask = bool_mask.astype(int)
-
-        tbl_bool = finder(data, mask=bool_mask)
-        tbl_int = finder(data, mask=int_mask)
-        assert_array_equal(tbl_bool, tbl_int)
+        mask = np.zeros(data.shape, dtype=dtype)
+        match = 'mask must be a boolean array'
+        with pytest.raises(TypeError, match=match):
+            finder(data, mask=mask)
 
     def test_flux_kernel_footprint(self, data):
         """
@@ -223,7 +220,7 @@ class TestDAOStarFinder:
         tbl2 = finder2(data)
         assert len(tbl1) > len(tbl2)
 
-        match = 'min_separation must be >= 0'
+        match = 'min_separation must be a finite nonnegative number'
         with pytest.raises(ValueError, match=match):
             DAOStarFinder(threshold=10, fwhm=1.5, min_separation=-1.0)
 
@@ -259,7 +256,7 @@ class TestDAOStarFinder:
                                n_brightest=n_brightest,
                                peak_max=peak_max)
         tbl = finder(data)
-        assert len(tbl) == 5
+        assert len(tbl) == 6
 
     def test_sharpness(self, data):
         """
@@ -657,7 +654,8 @@ class TestDAOStarFinder:
         Test that the deprecated 'sharplo'/'sharphi' keywords raise a
         warning and still work.
         """
-        match = "The 'sharplo' and 'sharphi' parameters are deprecated"
+        match = ("The 'sharplo' and 'sharphi' parameters were "
+                 'deprecated in version 3.0')
         with pytest.warns(PhotutilsDeprecationWarning, match=match):
             finder = DAOStarFinder(threshold=5.0, fwhm=3.0, sharplo=0.1)
         assert finder.sharpness_range == (0.1, 1.0)
@@ -676,7 +674,8 @@ class TestDAOStarFinder:
         Test that the deprecated 'roundlo'/'roundhi' keywords raise a
         warning and still work.
         """
-        match = "The 'roundlo' and 'roundhi' parameters are deprecated"
+        match = ("The 'roundlo' and 'roundhi' parameters were "
+                 'deprecated in version 3.0')
         with pytest.warns(PhotutilsDeprecationWarning, match=match):
             finder = DAOStarFinder(threshold=5.0, fwhm=3.0, roundlo=-0.5)
         assert finder.roundness_range == (-0.5, 1.0)

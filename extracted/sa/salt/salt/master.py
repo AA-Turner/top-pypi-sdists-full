@@ -30,6 +30,7 @@ import salt.cache
 import salt.channel.server
 import salt.client
 import salt.client.ssh.client
+import salt.cluster
 import salt.cluster.healthchecks
 import salt.cluster.ring_membership
 import salt.crypt
@@ -315,10 +316,35 @@ class SMaster:
                 )
             )
 
-        if event:
-            event.fire_event(
-                {"rotate_cluster_aes_key": True}, tag="rotate_cluster_aes_key"
+        # Invalidate every pending replication queue: queued events are
+        # pre-encrypted with the previous ``cluster_aes`` and will fail
+        # to decrypt on every peer after the rotation.  Forwarding them
+        # would produce ``Failed to decrypt`` spam plus silent-loss on
+        # the receiver side.  See reviewer I-1 in
+        # ``agents/reports/followup-bootstrap-race-reviewer.md``.
+        try:
+            import salt.cache._cluster_replicator as _crep
+
+            _crep.drop_all_pending(reason="cluster_aes rotation")
+        except Exception:  # pylint: disable=broad-except
+            log.exception(
+                "cluster-cache-replication: failed to drop pending queues "
+                "after rotate_cluster_secret"
             )
+
+        if event:
+            # When this master owns the rotation, carry the freshly-generated
+            # key encrypted per-peer so cluster members running with
+            # ``cluster_isolated_filesystem: True`` can install the new key
+            # locally.  Without this, peers only re-read their own untouched
+            # ``cluster_pki_dir/.aes`` and keep the previous key, causing the
+            # cluster to diverge (saltstack/salt#70543).  The shared-filesystem
+            # case is a no-op: the peer still receives the event and will
+            # overwrite its (already-correct) local file with the same bytes.
+            payload = {"rotate_cluster_aes_key": True}
+            if owner and opts.get("cluster_id"):
+                payload["peers"] = cls._build_rotate_peer_payload(opts)
+            event.fire_event(payload, tag="rotate_cluster_aes_key")
 
         if publisher:
             publisher.send_aes_key_event()
@@ -327,6 +353,77 @@ class SMaster:
             # Ping all minions to get them to pick up the new key
             log.debug("Pinging all connected minions due to key rotation")
             salt.utils.master.ping_all_connected_minions(opts)
+
+    @classmethod
+    def _build_rotate_peer_payload(cls, opts):
+        """
+        Build a ``{peer_id: encrypted_new_key}`` dict for the rotation event.
+
+        Each peer's pub key is loaded from
+        ``cluster_pki_dir/peers/<peer_id>.pub`` and used to RSA-encrypt the
+        freshly-generated cluster AES key.  Peers decrypt their own entry with
+        their private ``master.pem`` and persist the key to their local
+        ``.aes`` so isolated-filesystem clusters converge after a rotation.
+        """
+        peers = {}
+        new_key = cls.secrets["cluster_aes"]["secret"].value
+        if isinstance(new_key, str):
+            new_key = new_key.encode()
+        cluster_pki = pathlib.Path(opts["cluster_pki_dir"])
+        algorithm = opts.get("cluster_encryption_algorithm", "OAEP-SHA1")
+        is_kex = algorithm in salt.crypt.KEX_ALGORITHMS
+        for peer in opts.get("cluster_peers") or []:
+            # Normalize the peer id the same way the receiver does
+            # (``_cluster_peer_context`` / ``Master._install_cluster_aes_from_payload``
+            # strip the ``_master`` suffix ``apply_master_config`` appends
+            # when ``id`` is not set explicitly). Use this normalized form
+            # as the file lookup key, dict key, AND HKDF context so a
+            # ``_master``-suffixed name in cluster_peers routes consistently
+            # on both sides.
+            peer_key = str(peer).removesuffix("_master")
+            if is_kex:
+                peer_pub_path = cluster_pki / "peers" / f"{peer_key}.wrap.pub"
+                if not peer_pub_path.exists():
+                    log.warning(
+                        "cluster rotate: peer wrap pub %s missing; peer %s "
+                        "will miss this rotation (needs to run with the "
+                        "same cluster_encryption_algorithm to publish it)",
+                        peer_pub_path,
+                        peer,
+                    )
+                    continue
+                try:
+                    wrap_pub_bytes = peer_pub_path.read_bytes()
+                    peers[peer_key] = salt.crypt.kem_wrap(
+                        wrap_pub_bytes,
+                        algorithm,
+                        new_key,
+                        context=peer_key.encode(),
+                    )
+                except Exception:  # pylint: disable=broad-except
+                    log.exception(
+                        "cluster rotate: failed to KEM-wrap new key for peer %s",
+                        peer,
+                    )
+            else:
+                peer_pub = cluster_pki / "peers" / f"{peer_key}.pub"
+                if not peer_pub.exists():
+                    log.warning(
+                        "cluster rotate: peer pub key %s missing; peer %s will "
+                        "miss this rotation",
+                        peer_pub,
+                        peer,
+                    )
+                    continue
+                try:
+                    pub = salt.crypt.PublicKey.from_file(peer_pub)
+                    peers[peer_key] = pub.encrypt(new_key, algorithm=algorithm)
+                except Exception:  # pylint: disable=broad-except
+                    log.exception(
+                        "cluster rotate: failed to encrypt new key for peer %s",
+                        peer,
+                    )
+        return peers
 
     def populate_secrets(self):
         if self.opts["cluster_id"]:
@@ -349,17 +446,27 @@ class SMaster:
                 "reload": self.read_or_generate_key,
             }
 
+        # Size the shared aes-key material by the master's configured bulk
+        # cipher. Legacy default (AES-192-CBC + HMAC-SHA256) still produces
+        # the exact same byte layout as pre-PR; the AEAD opt-in produces a
+        # shorter 32-byte key. The rotation callable is a bound partial so
+        # key rotations stay size-coherent.
+        _sym_algo = self.opts.get(
+            "symmetric_algorithm", salt.crypt.AES192_CBC_HMAC_SHA256
+        )
+        _gen_key = functools.partial(
+            salt.crypt.Crypticle.generate_key_string,
+            symmetric_algorithm=_sym_algo,
+        )
         self.secrets["aes"] = {
             "secret": multiprocessing.Array(
                 ctypes.c_char,
-                salt.utils.stringutils.to_bytes(
-                    salt.crypt.Crypticle.generate_key_string()
-                ),
+                salt.utils.stringutils.to_bytes(_gen_key()),
             ),
             "serial": multiprocessing.Value(
                 ctypes.c_longlong, lock=False  # We'll use the lock from 'secret'
             ),
-            "reload": salt.crypt.Crypticle.generate_key_string,
+            "reload": _gen_key,
         }
 
 
@@ -589,6 +696,7 @@ class Maintenance(salt.utils.process.SignalHandlingProcess):
 
         # There is no need to check key against publish_session if we're
         # already rotating.
+        rotate_via_publish_session = False
         if not to_rotate and self.opts.get("publish_session"):
             if self.opts.get("cluster_id", None):
                 keyfile = os.path.join(self.opts["cluster_pki_dir"], ".aes")
@@ -609,6 +717,7 @@ class Maintenance(salt.utils.process.SignalHandlingProcess):
                         salt.crypt.read_dropfile(self.opts["cachedir"])
                         == self.opts["id"]
                     )
+                    rotate_via_publish_session = to_rotate
 
         if to_rotate:
             if self.opts.get("cluster_id", None):
@@ -617,6 +726,16 @@ class Maintenance(salt.utils.process.SignalHandlingProcess):
                 )
             else:
                 SMaster.rotate_secrets(self.opts, self.event, owner=True)
+            # The ``publish_session`` branch above creates ``.dfn`` to pick a
+            # leader-ish rotator but never removed it on completion.  The
+            # first branch of the next maintenance tick then sees the stale
+            # dropfile and rotates again — double rotation per
+            # ``publish_session`` tick (saltstack/salt#70543).
+            if rotate_via_publish_session:
+                try:
+                    os.remove(dfn)
+                except OSError:
+                    pass
 
     def handle_git_pillar(self):
         """
@@ -625,7 +744,7 @@ class Maintenance(salt.utils.process.SignalHandlingProcess):
         try:
             for pillar in self.git_pillar:
                 pillar.fetch_remotes()
-        except Exception as exc:  # pylint: disable=broad-except
+        except Exception:  # pylint: disable=broad-except
             log.error("Exception caught while updating git_pillar", exc_info=True)
 
     def handle_schedule(self):
@@ -814,7 +933,7 @@ class FileserverUpdate(salt.utils.process.SignalHandlingProcess):
                     args = ()
 
                 update_func(*args)
-            except Exception as exc:  # pylint: disable=broad-except
+            except Exception:  # pylint: disable=broad-except
                 log.exception(
                     "Uncaught exception while updating %s fileserver cache",
                     backend_name,
@@ -886,7 +1005,7 @@ class Master(SMaster):
         """
         Create a salt master server instance
 
-        :param dict: The salt options
+        :param dict opts: The salt options
         """
         if zmq and ZMQ_VERSION_INFO < (3, 2):
             log.warning(
@@ -1005,9 +1124,6 @@ class Master(SMaster):
                             git_pillar = salt.utils.gitfs.GitPillar(
                                 new_opts,
                                 repo["git"],
-                                per_remote_overrides=salt.pillar.git_pillar.PER_REMOTE_OVERRIDES,
-                                per_remote_only=salt.pillar.git_pillar.PER_REMOTE_ONLY,
-                                global_only=salt.pillar.git_pillar.GLOBAL_ONLY,
                             )
                         except salt.exceptions.FileserverConfigError as exc:
                             critical_errors.append(exc.strerror)
@@ -1036,10 +1152,35 @@ class Master(SMaster):
         path = os.path.join(self.opts["cluster_pki_dir"], ".aes")
         if remove:
             os.remove(path)
+        _sym_algo = self.opts.get(
+            "symmetric_algorithm", salt.crypt.AES192_CBC_HMAC_SHA256
+        )
+        # AES key size for the Crypticle under the legacy CBC path (the
+        # only value the pre-PR code ever used); ignored for the GCM
+        # opt-in which has a fixed 32-byte key. NOT ``opts["keysize"]``,
+        # which is the master RSA key size and has nothing to do with
+        # the symmetric session key length.
+        _session_key_bits = 192
         key = salt.crypt.Crypticle.read_key(path)
-        if key:
+        # Regenerate not only when the file is missing, but also when it
+        # was written under a previous ``symmetric_algorithm`` and would
+        # now decode to the wrong length. Peer masters that come up after
+        # an operator switches aes-192-cbc-hmac-sha256 -> aes-256-gcm-sha384
+        # would otherwise read a 56-byte key, hand it to Crypticle, and
+        # crash with "aes-256-gcm key must be 32 bytes".
+        if key and salt.crypt.Crypticle.key_matches_algorithm(
+            key, _session_key_bits, _sym_algo
+        ):
             return key
-        salt.crypt.Crypticle.write_key(path)
+        # The shared cluster aes file must be sized for the configured
+        # bulk cipher; without this, every peer master reads a key of
+        # the wrong size at Crypticle construction and the session
+        # layer blows up with ``aes-256-gcm key must be 32 bytes``.
+        salt.crypt.Crypticle.write_key(
+            path,
+            key_size=_session_key_bits,
+            symmetric_algorithm=_sym_algo,
+        )
         time.sleep(fs_wait)
         return salt.crypt.Crypticle.read_key(path)
 
@@ -1066,7 +1207,15 @@ class Master(SMaster):
         # registered exactly once, in the parent — registering them in
         # MWorker children would over-count.  Workers call configure
         # again in ``MWorker.run`` but skip the observables.
-        salt.utils.metrics.configure({**self.opts, "__role": "master"})
+        # Give the parent a stable name for ``service.instance.id``; each
+        # MWorker names itself after its process in ``MWorker.run``.
+        salt.utils.metrics.configure(
+            {
+                **self.opts,
+                "__role": "master",
+                "__metrics_instance": {"id": "Master"},
+            }
+        )
         # Cross-process counter for "MWorker payloads in flight".  Created
         # here so all forked workers inherit the same shared memory.  Stashed
         # at module level so ``MWorker._handle_payload`` can read it without
@@ -1103,7 +1252,7 @@ class Master(SMaster):
             # completed a join handshake and needs to run the discover->join
             # protocol so existing peers add it as a Raft learner.
             #
-            # The designated founder (lowest interface address among
+            # The designated founder (lowest node-id among
             # ``{self} ∪ cluster_peers``) skips discover entirely — it
             # bootstraps the cluster as the founding voter and waits for
             # everyone else to join.  Letting it discover would race the
@@ -1111,12 +1260,9 @@ class Master(SMaster):
             # the founder itself into a learner via an inbound join-reply,
             # leaving the cluster with zero voters.
             if self.opts.get("cluster_id") and self.opts.get("cluster_peers"):
-                bootstrap_pool = sorted(
-                    {self.opts["interface"], *self.opts.get("cluster_peers", [])}
-                )
-                is_founder = (
-                    bool(bootstrap_pool) and bootstrap_pool[0] == self.opts["interface"]
-                )
+                node_id = salt.cluster.node_id(self.opts)
+                bootstrap_pool = sorted({node_id, *self.opts.get("cluster_peers", [])})
+                is_founder = bool(bootstrap_pool) and bootstrap_pool[0] == node_id
                 if not ipc_publisher._has_joined_cluster() and not is_founder:
                     log.info("No cluster join sentinel — running cluster discover/join")
                     join_event = multiprocessing.Event()
@@ -1435,11 +1581,86 @@ class EventMonitor(salt.utils.process.SignalHandlingProcess):
             peer_id = data.pop("__peer_id", None)
             if peer_id:
                 log.debug("Rotating AES session key")
+                # Install the new cluster AES key locally before reload.
+                # Required when ``cluster_isolated_filesystem: True`` because
+                # the local ``cluster_pki_dir/.aes`` is never touched by the
+                # rotating peer; without this write the subsequent reload
+                # just re-reads the stale local file and keeps the old key
+                # (saltstack/salt#70543).  Harmless on shared-fs: the file
+                # already contains these bytes, so this is an idempotent
+                # overwrite.
+                self._install_rotated_cluster_aes(data)
                 SMaster.rotate_cluster_secret(
                     self.opts, owner=False, publisher=self.ipc_publisher
                 )
         else:
             log.trace("Ignore tag %s", tag)
+
+    def _install_rotated_cluster_aes(self, data):
+        """
+        Decrypt our per-peer rotation payload and write the new key to local
+        ``cluster_pki_dir/.aes``.
+
+        The rotating master encodes a ``{peer_id: encrypted_new_key}`` dict in
+        the event payload under ``peers`` (see
+        :meth:`SMaster._build_rotate_peer_payload`).  Look up our own entry
+        (keyed on the bare master id — ``apply_master_config`` may have
+        suffixed ``_master`` to ``opts["id"]``), decrypt with our master
+        private key, and write to local ``.aes``.  The subsequent
+        ``rotate_cluster_secret`` reload reads this file back and installs it
+        into shared memory.
+
+        No-op when the payload lacks a ``peers`` key (older rotating peer, or
+        non-isolated path): fall through to the historical shared-fs reload.
+        """
+        peers = data.get("peers") if isinstance(data, dict) else None
+        if not peers:
+            return
+        master_id = self.opts["id"].removesuffix("_master")
+        blob = peers.get(master_id)
+        if blob is None:
+            log.debug(
+                "cluster rotate: no payload entry for %s; skipping install",
+                master_id,
+            )
+            return
+        algo = self.opts.get("cluster_encryption_algorithm", "OAEP-SHA1")
+        try:
+            if algo in salt.crypt.KEX_ALGORITHMS:
+                priv_path = os.path.join(self.opts["pki_dir"], "cluster_wrap.priv")
+                with salt.utils.files.fopen(priv_path, "rb") as fp:
+                    wrap_priv = fp.read()
+                # Receiver-side binding: the sender wrapped under our id
+                # (``{peer}.encode()`` at the kem_wrap call site); unwrap
+                # with our own id so a wrap intended for a different peer
+                # fails AEAD-tag verification.
+                new_key = salt.crypt.kem_unwrap(
+                    wrap_priv, algo, blob, context=master_id.encode()
+                )
+            else:
+                rsa_path = os.path.join(self.opts["pki_dir"], "master.pem")
+                new_key = salt.crypt.PrivateKey.from_file(rsa_path).decrypt(
+                    blob,
+                    algorithm=algo,
+                )
+        except Exception:  # pylint: disable=broad-except
+            log.exception("cluster rotate: failed to decrypt new key for %s", master_id)
+            return
+        aes_path = pathlib.Path(self.opts["cluster_pki_dir"]) / ".aes"
+        aes_path.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            with salt.utils.files.set_umask(0o177):
+                tmp = aes_path.with_name(aes_path.name + ".new")
+                tmp.write_bytes(new_key)
+                os.rename(tmp, aes_path)
+        except Exception:  # pylint: disable=broad-except
+            log.exception("cluster rotate: failed to persist new key to %s", aes_path)
+            return
+        log.info(
+            "cluster rotate: installed new cluster_aes (%d bytes) for %s",
+            len(new_key),
+            master_id,
+        )
 
     _PEER_KEY_STATE = {
         "accept": "accepted",
@@ -1489,7 +1710,7 @@ class EventMonitor(salt.utils.process.SignalHandlingProcess):
                 owner = ring.get_owner(key)
             except Exception:  # pylint: disable=broad-except
                 owner = None
-        if not owner or owner == self.opts.get("interface"):
+        if not owner or owner == salt.cluster.node_id(self.opts):
             # No reachable owner, or we ARE the owner (shouldn't
             # happen — owns_for would have returned True).  Drop
             # silently; ``drop_stats`` already counted this.
@@ -1571,6 +1792,123 @@ class EventMonitor(salt.utils.process.SignalHandlingProcess):
                 io_loop.close()
 
 
+class RoutingSessionKeys:
+    """
+    Read-only lookup of minion session keys for the request routers.
+
+    Since protocol version 3, a minion encrypts its requests with its own
+    session key instead of the shared master AES key.  The routers
+    (:class:`RequestRouter` and
+    :class:`salt.channel.server.PoolRoutingChannel`) need to decrypt the load
+    to read its ``cmd``, so they need the same key the workers use in
+    ``ReqServerChannel._decode_payload``.
+
+    This class never creates or rotates a session key; that stays with the
+    workers (``ReqServerChannel.session_key``).  When no usable key is found,
+    :meth:`loads` returns ``None`` and the caller keeps its old behaviour.
+
+    :param dict opts: Master configuration dictionary.
+    :param dict secrets: Optional master secrets dictionary.  Defaults to
+        :attr:`SMaster.secrets`; only used for the derived session keys of
+        isolated-filesystem clusters.
+    """
+
+    def __init__(self, opts, secrets=None):
+        self.opts = opts
+        self.secrets = secrets
+        # minion id -> (mtime of sessions/<id>, key)
+        self._keys = {}
+        # (cluster_aes, cluster.pem bytes)
+        self._cluster_pem = None
+
+    def get(self, minion_id):
+        """
+        Return the current session key for ``minion_id``, or ``None``.
+        """
+        if not isinstance(minion_id, str) or not salt.utils.verify.valid_id(
+            self.opts, minion_id
+        ):
+            return None
+        if self.opts.get("cluster_id") and self.opts.get("cluster_isolated_filesystem"):
+            return self._derived_key(minion_id)
+
+        path = pathlib.Path(self.opts["cachedir"]) / "sessions" / minion_id
+        try:
+            mtime = path.stat().st_mtime
+        except OSError:
+            self._keys.pop(minion_id, None)
+            return None
+        cached = self._keys.get(minion_id)
+        if cached is not None and cached[0] == mtime:
+            return cached[1]
+        key = salt.crypt.Crypticle.read_key(path)
+        if not key:
+            return None
+        self._keys[minion_id] = (mtime, key)
+        return key
+
+    def _derived_key(self, minion_id):
+        """
+        Same derivation as ``ReqServerChannel.session_key`` on an
+        isolated-filesystem cluster.  Only ``cluster.pem`` is cached, so ids
+        sent by unauthenticated peers do not grow the cache.
+        """
+        secrets = self.secrets if self.secrets is not None else SMaster.secrets
+        cluster_aes = secrets["cluster_aes"]["secret"].value
+        if self._cluster_pem is None or self._cluster_pem[0] != cluster_aes:
+            pem = (
+                pathlib.Path(self.opts["cluster_pki_dir"]) / "cluster.pem"
+            ).read_bytes()
+            self._cluster_pem = (cluster_aes, pem)
+        return salt.crypt.Crypticle.derive_session_key(
+            self._cluster_pem[1],
+            cluster_aes,
+            minion_id,
+            symmetric_algorithm=self.opts.get(
+                "symmetric_algorithm", salt.crypt.AES192_CBC_HMAC_SHA256
+            ),
+        )
+
+    def loads(self, payload):
+        """
+        Decrypt the load of a version 3 minion request.
+
+        :returns: The decrypted load, or ``None`` when ``payload`` is not a
+            version 3 AES request or cannot be decrypted with the minion's
+            session key.
+        """
+        if not isinstance(payload, dict) or payload.get("enc") != "aes":
+            return None
+        try:
+            version = int(payload.get("version", 0))
+        except (TypeError, ValueError):
+            return None
+        if version <= 2:
+            return None
+        minion_id = payload.get("id")
+        try:
+            key = self.get(minion_id)
+        except Exception as exc:  # pylint: disable=broad-except
+            log.debug(
+                "Unable to read session key of %s for routing: %s", minion_id, exc
+            )
+            return None
+        if not key:
+            return None
+        # Same Crypticle choice as salt.channel.server._get_crypticle
+        if self.opts.get("disable_aes_with_tls", False):
+            crypticle = salt.crypt.TLSAwareCrypticle(self.opts, key)
+        else:
+            crypticle = salt.crypt.Crypticle(self.opts, key)
+        try:
+            return crypticle.loads(payload["load"])
+        except Exception:  # pylint: disable=broad-except
+            # A key read while the worker rotated it may be stale; read it
+            # again next time.
+            self._keys.pop(minion_id, None)
+            return None
+
+
 class RequestRouter:
     """
     Classify incoming master requests and map them to their worker pool.
@@ -1607,6 +1945,7 @@ class RequestRouter:
     def __init__(self, opts, secrets=None):
         self.opts = opts
         self.secrets = secrets
+        self.session_keys = RoutingSessionKeys(opts, secrets)
         self.cmd_to_pool = {}
         self.default_pool = None
         self.pools = {}
@@ -1704,12 +2043,18 @@ class RequestRouter:
                     # Determine which key to use based on the 'enc' field
                     enc = payload.get("enc", "aes")
                     if enc == "aes":
-                        key = self.secrets.get("aes", {}).get("secret", {}).value
-                        if key:
-                            import salt.crypt
+                        # Version 3 minion requests use the minion's session
+                        # key, not the master AES key.
+                        decrypted = self.session_keys.loads(payload)
+                        if decrypted is not None:
+                            load = decrypted
+                        else:
+                            key = self.secrets.get("aes", {}).get("secret", {}).value
+                            if key:
+                                import salt.crypt
 
-                            crypticle = salt.crypt.Crypticle(self.opts, key)
-                            load = crypticle.decrypt(load)
+                                crypticle = salt.crypt.Crypticle(self.opts, key)
+                                load = crypticle.loads(load)
                     elif enc == "pub":
                         # RSA encryption
                         import salt.crypt
@@ -1897,6 +2242,8 @@ class MWorker(salt.utils.process.SignalHandlingProcess):
         self.stat_clock = time.time()
 
         # Pool-specific attributes
+        # Stays None in legacy mode so the transport uses the socket zmq_device binds.
+        self._transport_pool_name = pool_name
         self.pool_name = pool_name or "default"
         self.pool_index = pool_index if pool_index is not None else 0
 
@@ -1969,7 +2316,7 @@ class MWorker(salt.utils.process.SignalHandlingProcess):
             req_channel.post_fork(
                 self._handle_payload,
                 io_loop=self.io_loop,
-                pool_name=self.pool_name,
+                pool_name=self._transport_pool_name,
                 pool_index=self.pool_index,
             )
 
@@ -2175,7 +2522,7 @@ class MWorker(salt.utils.process.SignalHandlingProcess):
         """
         Process a command sent via an AES key
 
-        :param str load: Encrypted payload
+        :param str data: Encrypted payload
         :return: The result of passing the load to a function in AESFuncs corresponding to
                  the command specified in the load's 'cmd' key.
         """
@@ -2224,7 +2571,13 @@ class MWorker(salt.utils.process.SignalHandlingProcess):
         Start a Master Worker
         """
         salt.utils.tracing.configure(self.opts)
-        salt.utils.metrics.configure({**self.opts, "__role": "master"})
+        salt.utils.metrics.configure(
+            {
+                **self.opts,
+                "__role": "master",
+                "__metrics_instance": {"id": self.name},
+            }
+        )
         # if we inherit req_server level without our own, reset it
         if not salt.utils.platform.is_windows():
             enforce_mworker_niceness = True
@@ -2765,56 +3118,186 @@ class AESFuncs(TransportMethods):
         # cache (:conf_master:`minion_data_cache`). Registration must always run
         # when minions report inventory; otherwise bare-id / T@ targeting breaks
         # silently while still returning success to the minion.
-        n_put, n_del = salt.utils.minions.update_resource_index(
-            self.opts, load["id"], load["resources"]
+        #
+        # Two cross-master register paths depending on ring configuration:
+        #
+        # * Standalone or broadcast (no ``resource_index`` ring configured):
+        #   write the full set locally here, fire a single broadcast
+        #   replication event; every peer applies the full set on arrival.
+        #
+        # * Ring-routed (operator ran ``salt-run cluster.ring_create
+        #   resource_index`` + ``cluster.route_set resource_index ring``):
+        #   the ring state only lives in the publish-daemon process (its
+        #   per-ring Raft groups aren't visible across the MWorker fork
+        #   boundary -- see ``salt/cluster/ring_membership.py`` module
+        #   docstring).  To avoid a double-write of peer-owned SRNs,
+        #   skip the local MWorker write entirely when the cluster is
+        #   healthy and defer both the local-owner shard write and the
+        #   peer fan-out to ``_run_delegate_resource_register_write``
+        #   in the publish daemon, which has ring access.
+        opts = self.opts or {}
+        cluster_mode = bool(
+            opts.get("cluster_id")
+            and opts.get("cluster_isolated_filesystem")
+            and opts.get("cluster_cache_replication") is not False
         )
-        log.debug(
-            "Registered resources for minion '%s': %s (put=%d, deleted=%d)",
-            load["id"],
-            list(load["resources"].keys()),
-            n_put,
-            n_del,
-        )
+        # Chunked-register metadata: the minion-side register loop ships
+        # resource inventory in per-type chunks tagged with
+        # ``chunk_rtype`` / ``chunk_index`` / ``chunk_final``.  Only the
+        # terminal chunk per type triggers the stale-SRN prune; mid-stream
+        # chunks ``put_many`` without a delete-diff so an earlier chunk
+        # of the same window is never prematurely pruned.  Legacy single-
+        # shot callers that omit these fields fall through to ``__all__``
+        # scope with ``chunk_final=True`` -- identical semantics to the
+        # pre-chunk code path.
+        chunk_rtype = load.get("chunk_rtype")
+        chunk_final = load.get("chunk_final", True)
+        chunk_index = load.get("chunk_index")
+        chunk_scope = chunk_rtype if chunk_rtype else "__all__"
+        if not cluster_mode:
+            n_put, n_del = salt.utils.minions.update_resource_index_chunk(
+                self.opts,
+                load["id"],
+                load["resources"],
+                chunk_final,
+                chunk_scope=chunk_scope,
+                chunk_index=chunk_index,
+            )
+            log.debug(
+                "Registered resources for minion '%s' scope=%s final=%s: "
+                "%s (put=%d, deleted=%d)",
+                load["id"],
+                chunk_scope,
+                chunk_final,
+                list(load["resources"].keys()),
+                n_put,
+                n_del,
+            )
+        else:
+            log.debug(
+                "resource-registry: deferring local + peer register for "
+                "minion '%s' scope=%s final=%s to publish-daemon via "
+                "replication event",
+                load["id"],
+                chunk_scope,
+                chunk_final,
+            )
+        # Cross-master replication: fire a cluster-runner event the publish
+        # daemon intercepts.  ``_run_delegate_resource_register_write``
+        # consults ``ring_membership.get_ring("resource_index")`` and
+        # either partitions by owner (ring-routed) or fans to every peer
+        # (broadcast fallback).  In cluster mode the daemon also owns
+        # the local-shard write so the MWorker here doesn't double-write.
+        # ``chunk_final`` + ``chunk_scope`` + ``chunk_index`` are
+        # propagated through the event so peers (and the local
+        # publish-daemon writer) honor the same chunk-aggregation
+        # semantics and the out-of-order gap check.
+        if cluster_mode:
+            try:
+                from salt.cache._cluster_replicator import (  # pylint: disable=import-outside-toplevel
+                    fire_resource_register_write,
+                )
+
+                fire_resource_register_write(
+                    opts,
+                    load["id"],
+                    load["resources"],
+                    chunk_final=chunk_final,
+                    chunk_scope=chunk_scope,
+                    chunk_index=chunk_index,
+                )
+            except Exception:  # pylint: disable=broad-except
+                log.exception(
+                    "resource-replicate: failed to fan out register for %s",
+                    load["id"],
+                )
         fire_event = False
         # Persist per-resource grains in the ``resource_grains`` cache bank
         # so ``salt -G '<key>:<value>' …`` can match resources alongside
-        # minions. Stale entries (resource removed from this minion since
-        # last registration) are flushed first so a shrinking inventory
-        # doesn't leave ghost entries.
+        # minions.  The ghost-entry flush (SRNs that disappeared from a
+        # shrinking inventory) only runs on the terminal chunk of the
+        # window -- mid-stream flushes would wipe grains stored by the
+        # chunk-N-1 handler for SRNs present only in chunk N.
         if self.opts.get("minion_data_cache", False):
             resource_grains = load.get("resource_grains") or {}
             try:
                 cache = self.masterapi.cache
+                # Always store this chunk's grains (additive).  Use
+                # ``store_many`` so the whole chunk fires a single batched
+                # ``delegate-cache-write`` event (bounded by
+                # ``cluster_cache_replicate_batch_size``) instead of one
+                # event per SR.
                 current_srns = set(resource_grains.keys())
-                # Walk existing entries and drop ones tied to this minion
-                # that aren't in the new payload. Owner identification piggy
-                # backs on the registry: each SRN is owned by exactly one
-                # minion at a time.
-                for srn in list(
-                    cache.list(salt.utils.resource_registry.RESOURCE_GRAINS_BANK) or []
-                ):
-                    rtype, _, rid = srn.partition(":")
-                    if not rid:
+                batch = []
+                for srn, gdict in resource_grains.items():
+                    if not isinstance(gdict, dict):
                         continue
-                    if srn in current_srns:
-                        continue
-                    owners = self.ckminions.registry.get_managing_minions_for_srn(
-                        rtype, rid
+                    # Enforce the ``resource_id`` convention structurally:
+                    # the id portion of the bank key is authoritative, so
+                    # any grain whose module omitted or diverged on
+                    # ``resource_id`` is normalised here.  Grain targeting's
+                    # ``resource_id:<glob>`` fast path relies on this
+                    # invariant to skip the per-match fetch.
+                    _rtype, _sep, _rid = srn.partition(":")
+                    if _sep and _rid:
+                        if (
+                            not cluster_mode
+                            and not self.ckminions.registry.has_resource(
+                                load["id"], _rtype, _rid
+                            )
+                        ):
+                            continue
+                        gdict["resource_id"] = _rid
+                    batch.append((srn, gdict))
+                if batch:
+                    cache.store_many(
+                        salt.utils.resource_registry.RESOURCE_GRAINS_BANK,
+                        batch,
                     )
-                    if load["id"] in owners or not owners:
+                if chunk_final:
+                    # Terminal chunk: by this point
+                    # ``register_minion_chunk`` has already committed the
+                    # full window's SRNs to the registry, so the registry
+                    # authoritatively knows which SRNs ``load["id"]``
+                    # owns right now.  Flush any ``resource_grains`` SRN
+                    # of a type this window scoped that the registry
+                    # shows as orphaned (no minion owns it).  SRNs still
+                    # owned by anyone -- this minion included -- are
+                    # kept.
+                    for srn in list(
+                        cache.list(salt.utils.resource_registry.RESOURCE_GRAINS_BANK)
+                        or []
+                    ):
+                        rtype, _, rid = srn.partition(":")
+                        if not rid:
+                            continue
+                        if chunk_scope != "__all__" and rtype != chunk_scope:
+                            # Scoped terminal chunk: only prune SRNs of
+                            # the type this window is replacing.
+                            continue
+                        if srn in current_srns:
+                            # Just stored by this terminal chunk -- keep.
+                            continue
+                        owners = self.ckminions.registry.get_managing_minions_for_srn(
+                            rtype, rid
+                        )
+                        if owners:
+                            # Still owned by someone (incl. this minion
+                            # -- an earlier chunk of the current window).
+                            continue
+                        # No owner in the registry -- orphan, safe to
+                        # flush.
                         try:
                             cache.flush(
-                                salt.utils.resource_registry.RESOURCE_GRAINS_BANK, srn
+                                salt.utils.resource_registry.RESOURCE_GRAINS_BANK,
+                                srn,
                             )
                         except Exception as exc:  # pylint: disable=broad-except
-                            log.debug("resource_grains flush %s failed: %s", srn, exc)
-                for srn, gdict in resource_grains.items():
-                    if isinstance(gdict, dict):
-                        cache.store(
-                            salt.utils.resource_registry.RESOURCE_GRAINS_BANK,
-                            srn,
-                            gdict,
-                        )
+                            log.debug(
+                                "resource_grains flush %s failed: %s",
+                                srn,
+                                exc,
+                            )
             except Exception as exc:  # pylint: disable=broad-except
                 log.warning(
                     "Failed to persist resource_grains for minion '%s': %s",
@@ -2823,8 +3306,10 @@ class AESFuncs(TransportMethods):
                 )
             # Signal the caller to fire the cache-refresh event on the
             # async event bus. ``_pillar`` fires the analogous event when
-            # ordinary minion grains are refreshed in the cache.
-            if self.opts.get("minion_data_cache_events") is True:
+            # ordinary minion grains are refreshed in the cache. Only
+            # fire on terminal chunks to avoid burst-firing N refresh
+            # events for an N-chunk register.
+            if chunk_final and self.opts.get("minion_data_cache_events") is True:
                 fire_event = True
         return True, fire_event, load["id"] if fire_event else None
 
@@ -2994,6 +3479,10 @@ class AESFuncs(TransportMethods):
                 load["id"],
                 load["grains"],
             )
+            if salt.pillar.update_minion_snapshot(load):
+                await loop.run_in_executor(
+                    None, self.masterapi.cache.store, "pillar", load["id"], data
+                )
 
             if self.opts.get("minion_data_cache_events") is True:
                 await self.event.fire_event_async(
@@ -3526,57 +4015,136 @@ class AESFuncs(TransportMethods):
         return self.masterapi._mine_flush(load, skip_verify=True)
 
     def _sync_register_resources(self, load):
-        """Sync-shim body of ``_register_resources`` (pre-PR verbatim)."""
+        """Sync-shim body of ``_register_resources``.
+
+        Chunk-aggregation parity: carries the same ``chunk_rtype`` /
+        ``chunk_final`` plumbing as :meth:`__register_resources_sync` so
+        the MWorker-sync entry point doesn't under-aggregate multi-chunk
+        registers (which would prune earlier chunks mid-stream).
+        """
         load = self._AESFuncs__verify_load(load, ("id", "resources"))
         if load is False:
             return {}
-        n_put, n_del = salt.utils.minions.update_resource_index(
-            self.opts, load["id"], load["resources"]
+        opts = self.opts or {}
+        cluster_mode = bool(
+            opts.get("cluster_id")
+            and opts.get("cluster_isolated_filesystem")
+            and opts.get("cluster_cache_replication") is not False
         )
-        log.debug(
-            "Registered resources for minion '%s': %s (put=%d, deleted=%d)",
-            load["id"],
-            list(load["resources"].keys()),
-            n_put,
-            n_del,
-        )
+        chunk_rtype = load.get("chunk_rtype")
+        chunk_final = load.get("chunk_final", True)
+        chunk_index = load.get("chunk_index")
+        chunk_scope = chunk_rtype if chunk_rtype else "__all__"
+        if not cluster_mode:
+            n_put, n_del = salt.utils.minions.update_resource_index_chunk(
+                self.opts,
+                load["id"],
+                load["resources"],
+                chunk_final,
+                chunk_scope=chunk_scope,
+                chunk_index=chunk_index,
+            )
+            log.debug(
+                "Registered resources for minion '%s' scope=%s final=%s: "
+                "%s (put=%d, deleted=%d)",
+                load["id"],
+                chunk_scope,
+                chunk_final,
+                list(load["resources"].keys()),
+                n_put,
+                n_del,
+            )
+        else:
+            log.debug(
+                "resource-registry: deferring local + peer register for "
+                "minion '%s' scope=%s final=%s to publish-daemon via "
+                "replication event",
+                load["id"],
+                chunk_scope,
+                chunk_final,
+            )
+            try:
+                from salt.cache._cluster_replicator import (  # pylint: disable=import-outside-toplevel
+                    fire_resource_register_write,
+                )
+
+                fire_resource_register_write(
+                    opts,
+                    load["id"],
+                    load["resources"],
+                    chunk_final=chunk_final,
+                    chunk_scope=chunk_scope,
+                    chunk_index=chunk_index,
+                )
+            except Exception:  # pylint: disable=broad-except
+                log.exception(
+                    "resource-replicate: failed to fan out register for %s",
+                    load["id"],
+                )
         if self.opts.get("minion_data_cache", False):
             resource_grains = load.get("resource_grains") or {}
             try:
                 cache = self.masterapi.cache
                 current_srns = set(resource_grains.keys())
-                for srn in list(
-                    cache.list(salt.utils.resource_registry.RESOURCE_GRAINS_BANK) or []
-                ):
-                    rtype, _, rid = srn.partition(":")
-                    if not rid:
+                batch = []
+                for srn, gdict in resource_grains.items():
+                    if not isinstance(gdict, dict):
                         continue
-                    if srn in current_srns:
-                        continue
-                    owners = self.ckminions.registry.get_managing_minions_for_srn(
-                        rtype, rid
+                    # Enforce the ``resource_id`` convention structurally:
+                    # the id portion of the bank key is authoritative, so
+                    # any grain whose module omitted or diverged on
+                    # ``resource_id`` is normalised here.  Grain targeting's
+                    # ``resource_id:<glob>`` fast path relies on this
+                    # invariant to skip the per-match fetch.
+                    _rtype, _sep, _rid = srn.partition(":")
+                    if _sep and _rid:
+                        if (
+                            not cluster_mode
+                            and not self.ckminions.registry.has_resource(
+                                load["id"], _rtype, _rid
+                            )
+                        ):
+                            continue
+                        gdict["resource_id"] = _rid
+                    batch.append((srn, gdict))
+                if batch:
+                    cache.store_many(
+                        salt.utils.resource_registry.RESOURCE_GRAINS_BANK,
+                        batch,
                     )
-                    if load["id"] in owners or not owners:
+                if chunk_final:
+                    # Terminal chunk: see __register_resources_sync for
+                    # the matching narrative -- orphans only, scoped.
+                    for srn in list(
+                        cache.list(salt.utils.resource_registry.RESOURCE_GRAINS_BANK)
+                        or []
+                    ):
+                        rtype, _, rid = srn.partition(":")
+                        if not rid:
+                            continue
+                        if chunk_scope != "__all__" and rtype != chunk_scope:
+                            continue
+                        if srn in current_srns:
+                            continue
+                        owners = self.ckminions.registry.get_managing_minions_for_srn(
+                            rtype, rid
+                        )
+                        if owners:
+                            continue
                         try:
                             cache.flush(
-                                salt.utils.resource_registry.RESOURCE_GRAINS_BANK, srn
+                                salt.utils.resource_registry.RESOURCE_GRAINS_BANK,
+                                srn,
                             )
                         except Exception as exc:  # pylint: disable=broad-except
                             log.debug("resource_grains flush %s failed: %s", srn, exc)
-                for srn, gdict in resource_grains.items():
-                    if isinstance(gdict, dict):
-                        cache.store(
-                            salt.utils.resource_registry.RESOURCE_GRAINS_BANK,
-                            srn,
-                            gdict,
-                        )
             except Exception as exc:  # pylint: disable=broad-except
                 log.warning(
                     "Failed to persist resource_grains for minion '%s': %s",
                     load["id"],
                     exc,
                 )
-            if self.opts.get("minion_data_cache_events") is True:
+            if chunk_final and self.opts.get("minion_data_cache_events") is True:
                 self.event.fire_event(
                     {"Resource cache refresh": load["id"]},
                     tagify(load["id"], "refresh", "resource"),
@@ -3669,6 +4237,8 @@ class AESFuncs(TransportMethods):
         self.fs_.update_opts()
         if self.opts.get("minion_data_cache", False):
             self.masterapi.cache.store("grains", load["id"], load["grains"])
+            if salt.pillar.update_minion_snapshot(load):
+                self.masterapi.cache.store("pillar", load["id"], data)
 
             if self.opts.get("minion_data_cache_events") is True:
                 self.event.fire_event(
@@ -3871,6 +4441,67 @@ class AuthFuncs(TransportMethods):
 
     expose_methods = ("_auth",)
 
+    def _kex_master_reply_fields(
+        self, load, enc_algo, sig_algo, minion_pub, aes_material, session_material
+    ):
+        """
+        Produce the KEX reply fields for a minion auth request.
+
+        Verifies the minion's ephemeral signature (proof-of-possession of
+        its long-term identity key), then calls
+        :func:`salt.crypt.kex_master_reply` to derive the shared AES key and
+        AEAD-wrap ``aes_material`` + ``session_material``. Returns a dict
+        suitable for ``ret.update(...)``, or ``None`` if the minion-side
+        signature fails verification.
+
+        CPU-bound (ECDH + ML-KEM + HKDF + RSA sign). Both the async and sync
+        auth paths call through here so the KEX logic has exactly one
+        implementation.
+        """
+        if "minion_ephemeral" not in load or "minion_ephemeral_sig" not in load:
+            log.warning(
+                "Minion %s selected KEX enc_algo %s without ephemeral fields",
+                load.get("id"),
+                enc_algo,
+            )
+            return None
+        if not salt.crypt.kex_verify_ephemeral(
+            minion_pub,
+            sig_algo,
+            enc_algo,
+            load["minion_ephemeral"],
+            load["minion_ephemeral_sig"],
+            load["id"],
+            load["nonce"],
+        ):
+            log.warning(
+                "Minion %s KEX ephemeral signature failed (long-term-key "
+                "possession not proven)",
+                load["id"],
+            )
+            return None
+
+        master_pub_bytes = salt.utils.stringutils.to_bytes(
+            self.master_key.get_pub_str()
+        )
+        minion_pub_bytes = salt.utils.stringutils.to_bytes(load["pub"])
+        if isinstance(aes_material, str):
+            aes_material = salt.utils.stringutils.to_bytes(aes_material)
+        if isinstance(session_material, str):
+            session_material = salt.utils.stringutils.to_bytes(session_material)
+        return salt.crypt.kex_master_reply(
+            enc_algo,
+            load["minion_ephemeral"],
+            self.master_key,
+            sig_algo,
+            master_pub_bytes,
+            minion_pub_bytes,
+            aes_material,
+            session_material,
+            load["id"],
+            load["nonce"],
+        )
+
     def __init__(self, opts):
         self.opts = opts
         self.cache = salt.cache.Cache(opts, driver=self.opts["keys.cache_driver"])
@@ -3909,6 +4540,35 @@ class AuthFuncs(TransportMethods):
         """
         Returns a session key for the given minion id.
         """
+        # Isolated-FS cluster masters cannot see each other's
+        # ``sessions/<minion>`` file.  Derive from ``cluster.pem``
+        # (master-only; distributed in join-reply, never leaves the
+        # cluster) salted by ``cluster_aes`` so every peer master
+        # agrees on the key while no minion can derive another
+        # minion's key.  ``cluster_aes`` as HKDF salt rotates the
+        # derived key in lockstep with cluster-wide aes rotation.
+        # See ``salt.crypt.Crypticle.derive_session_key``.
+        if self.opts.get("cluster_id") and self.opts.get("cluster_isolated_filesystem"):
+            cluster_aes = SMaster.secrets["cluster_aes"]["secret"].value
+            with self._sessions_lock:
+                cached = self.sessions.get(minion)
+            if cached is not None and cached[0] == cluster_aes:
+                return cached[1]
+            cluster_pem_bytes = (
+                pathlib.Path(self.opts["cluster_pki_dir"]) / "cluster.pem"
+            ).read_bytes()
+            key = salt.crypt.Crypticle.derive_session_key(
+                cluster_pem_bytes,
+                cluster_aes,
+                minion,
+                symmetric_algorithm=self.opts.get(
+                    "symmetric_algorithm", salt.crypt.AES192_CBC_HMAC_SHA256
+                ),
+            )
+            with self._sessions_lock:
+                self.sessions[minion] = (cluster_aes, key)
+            return key
+
         now = time.time()
         path = pathlib.Path(self.opts["cachedir"]) / "sessions" / minion
         # Fast-path cache hit: single read of ``self.sessions[minion]``.
@@ -3932,11 +4592,32 @@ class AuthFuncs(TransportMethods):
                 if disk_mtime is not None and disk_mtime <= cached[0]:
                     return cached[1]
 
+        _sym_algo = self.opts.get(
+            "symmetric_algorithm", salt.crypt.AES192_CBC_HMAC_SHA256
+        )
+        # AES key size for the Crypticle under the legacy CBC path (the
+        # only value the pre-PR code ever used); ignored for the GCM
+        # opt-in which has a fixed 32-byte key. NOT ``opts["keysize"]``,
+        # which is the master RSA key size (PR #71035 F6 keysize bug).
+        _session_key_bits = 192
+        # Regenerate when the file is missing, older than publish_session,
+        # OR when the persisted key doesn't match the current symmetric
+        # algorithm's expected byte length. Matches the two parallel
+        # session_key sites in salt/channel/server.py.
+        needs_rewrite = False
         try:
             if now - path.stat().st_mtime > self.opts["publish_session"]:
-                salt.crypt.Crypticle.write_key(path)
+                needs_rewrite = True
+            elif not salt.crypt.Crypticle.key_matches_algorithm(
+                salt.crypt.Crypticle.read_key(path), _session_key_bits, _sym_algo
+            ):
+                needs_rewrite = True
         except FileNotFoundError:
-            salt.crypt.Crypticle.write_key(path)
+            needs_rewrite = True
+        if needs_rewrite:
+            salt.crypt.Crypticle.write_key(
+                path, key_size=_session_key_bits, symmetric_algorithm=_sym_algo
+            )
 
         entry = (
             path.stat().st_mtime,
@@ -4043,6 +4724,46 @@ class AuthFuncs(TransportMethods):
         loop = asyncio.get_running_loop()
         enc_algo = load.get("enc_algo", salt.crypt.OAEP_SHA1)
         sig_algo = load.get("sig_algo", salt.crypt.PKCS1v15_SHA1)
+
+        # Reject requests whose claimed sig/enc algorithms do not match
+        # this master's configured values. Without this check a MITM or
+        # a misconfigured minion can force the master to spend CPU on
+        # the wrong algorithm (DoS amplifier for expensive ML-DSA ops)
+        # and widens the handshake surface. The minion-side verify
+        # already uses opts["signing_algorithm"], so an attacker cannot
+        # actually achieve a downgrade, but refuse before doing work.
+        #
+        # Return ``bad sig algo`` / ``bad enc algo`` so the minion-side
+        # branch at salt/crypt.py:handle_signin_response surfaces the
+        # same specific error code it already handled for the downstream
+        # ``UnsupportedAlgorithm`` case (pre-PR semantic preserved).
+        # Garbage-value algorithms (not in VALID_*) hit this same check
+        # here rather than failing later with ``UnsupportedAlgorithm``
+        # from the key library.
+        if sig_algo != self.opts["signing_algorithm"]:
+            log.warning(
+                "Minion tried to authenticate with unsupported signing "
+                "algorithm: %s (master is configured for %s)",
+                sig_algo,
+                self.opts["signing_algorithm"],
+            )
+            # Match the pre-existing ``UnsupportedAlgorithm`` return
+            # shape: unsigned clear dict with a ``bad sig algo`` ret.
+            # ``_clear_signed`` is skipped because the minion would need
+            # to verify the reply using the same algorithm we just
+            # rejected -- and the minion-side handler at
+            # salt/crypt.py:handle_signin_response reads
+            # ``payload["load"]["ret"]`` directly before any verify.
+            return {"enc": "clear", "load": {"ret": "bad sig algo"}}
+        if enc_algo != self.opts["encryption_algorithm"]:
+            log.warning(
+                "Minion %s tried to authenticate with unsupported "
+                "encryption algorithm: %s (master is configured for %s)",
+                load.get("id"),
+                enc_algo,
+                self.opts["encryption_algorithm"],
+            )
+            return {"enc": "clear", "load": {"ret": "bad enc algo"}}
 
         if not salt.utils.verify.valid_id(self.opts, load["id"]):
             log.info("Authentication request from invalid id %s", load["id"])
@@ -4529,7 +5250,35 @@ class AuthFuncs(TransportMethods):
                 )
                 ret.update({"pub_sig": binascii.b2a_base64(pub_sign)})
 
-        if self.opts["auth_mode"] >= 2:
+        if enc_algo in salt.crypt.KEX_ALGORITHMS:
+            # KEX path: ephemeral key-agreement + AEAD session wrap. The
+            # legacy RSA-OAEP token round-trip is replaced by the master's
+            # transcript signature over its own ephemeral.
+            # KEX mode uses the global aes key regardless of auth_mode; the
+            # auth_mode=2 token-echo variant (aes = "secret_|-token") has no
+            # analog since there is no minion token to echo back.
+            aes = self.aes_key
+            session_material = await loop.run_in_executor(
+                None, self.session_key, load["id"]
+            )
+            kex_fields = await loop.run_in_executor(
+                None,
+                self._kex_master_reply_fields,
+                load,
+                enc_algo,
+                sig_algo,
+                pub,
+                aes,
+                session_material,
+            )
+            if kex_fields is None:
+                if sign_messages:
+                    return await self._clear_signed(
+                        {"ret": False, "nonce": load["nonce"]}, sig_algo
+                    )
+                return {"enc": "clear", "load": {"ret": False}}
+            ret.update(kex_fields)
+        elif self.opts["auth_mode"] >= 2:
             if "token" in load:
                 try:
                     # RSA decrypt — offload to executor.
@@ -4539,7 +5288,7 @@ class AuthFuncs(TransportMethods):
                     aes = "{}_|-{}".format(
                         SMaster.secrets["aes"]["secret"].value, mtoken
                     )
-                except UnsupportedAlgorithm as exc:
+                except UnsupportedAlgorithm:
                     log.info(
                         "Minion %s tried to authenticate with unsupported encryption algorithm: %s",
                         load["id"],
@@ -4571,7 +5320,7 @@ class AuthFuncs(TransportMethods):
                     ret["token"] = await loop.run_in_executor(
                         None, pub.encrypt, mtoken, enc_algo
                     )
-                except UnsupportedAlgorithm as exc:
+                except UnsupportedAlgorithm:
                     log.info(
                         "Minion %s tried to authenticate with unsupported encryption algorithm: %s",
                         load["id"],
@@ -4598,10 +5347,15 @@ class AuthFuncs(TransportMethods):
                 load["id"],
             )
 
-        # Be aggressive about the signature. ``master_key.encrypt`` is an
-        # RSA sign; offload to keep the loop responsive.
-        digest = salt.utils.stringutils.to_bytes(hashlib.sha256(aes).hexdigest())
-        ret["sig"] = await loop.run_in_executor(None, self.master_key.encrypt, digest)
+        if enc_algo not in salt.crypt.KEX_ALGORITHMS:
+            # Legacy X9.31 "sign-as-encrypt" of sha256(aes). In KEX mode the
+            # transcript sig (kex_fields["master_ephemeral_sig"]) covers both
+            # the master ephemeral and the AEAD-wrapped blobs, so this
+            # additional digest signature is redundant.
+            digest = salt.utils.stringutils.to_bytes(hashlib.sha256(aes).hexdigest())
+            ret["sig"] = await loop.run_in_executor(
+                None, self.master_key.encrypt, digest
+            )
         if self.opts.get("auth_events") is True:
             eload = {
                 "result": True,
@@ -4648,6 +5402,26 @@ class AuthFuncs(TransportMethods):
         """Sync-shim body of ``_auth_impl`` (pre-PR verbatim)."""
         enc_algo = load.get("enc_algo", salt.crypt.OAEP_SHA1)
         sig_algo = load.get("sig_algo", salt.crypt.PKCS1v15_SHA1)
+
+        # Match _auth_impl: reject before doing work if the minion's
+        # claimed algorithms don't match the master's config.
+        if sig_algo != self.opts["signing_algorithm"]:
+            log.warning(
+                "Minion tried to authenticate with unsupported signing "
+                "algorithm: %s (master is configured for %s)",
+                sig_algo,
+                self.opts["signing_algorithm"],
+            )
+            return {"enc": "clear", "load": {"ret": "bad sig algo"}}
+        if enc_algo != self.opts["encryption_algorithm"]:
+            log.warning(
+                "Minion %s tried to authenticate with unsupported "
+                "encryption algorithm: %s (master is configured for %s)",
+                load.get("id"),
+                enc_algo,
+                self.opts["encryption_algorithm"],
+            )
+            return {"enc": "clear", "load": {"ret": "bad enc algo"}}
 
         if not salt.utils.verify.valid_id(self.opts, load["id"]):
             log.info("Authentication request from invalid id %s", load["id"])
@@ -5036,7 +5810,20 @@ class AuthFuncs(TransportMethods):
                 )
                 ret.update({"pub_sig": binascii.b2a_base64(pub_sign)})
 
-        if self.opts["auth_mode"] >= 2:
+        if enc_algo in salt.crypt.KEX_ALGORITHMS:
+            aes = self.aes_key
+            session_material = self.session_key(load["id"])
+            kex_fields = self._kex_master_reply_fields(
+                load, enc_algo, sig_algo, pub, aes, session_material
+            )
+            if kex_fields is None:
+                if sign_messages:
+                    return self._clear_signed_sync(
+                        {"ret": False, "nonce": load["nonce"]}, sig_algo
+                    )
+                return {"enc": "clear", "load": {"ret": False}}
+            ret.update(kex_fields)
+        elif self.opts["auth_mode"] >= 2:
             if "token" in load:
                 try:
                     mtoken = self.master_key.decrypt(load["token"], enc_algo)
@@ -5082,8 +5869,12 @@ class AuthFuncs(TransportMethods):
                 load["id"],
             )
 
-        digest = salt.utils.stringutils.to_bytes(hashlib.sha256(aes).hexdigest())
-        ret["sig"] = self.master_key.encrypt(digest)
+        if enc_algo not in salt.crypt.KEX_ALGORITHMS:
+            # KEX mode's transcript sig already covers these bytes; the
+            # X9.31 digest signature is redundant and incompatible with
+            # non-RSA identity keys.
+            digest = salt.utils.stringutils.to_bytes(hashlib.sha256(aes).hexdigest())
+            ret["sig"] = self.master_key.encrypt(digest)
         if self.opts.get("auth_events") is True:
             eload = {
                 "result": True,
@@ -5549,6 +6340,10 @@ class ClearFuncs(TransportMethods):
         # payload.pop("_stamp")
         self._send_ssh_pub(payload, ssh_minions=ssh_minions)
 
+        # Dispatch against the same ownership snapshot on every transport.
+        payload["resource_owners"] = self.ckminions.get_resource_owners(
+            minions, payload["tgt"], payload.get("tgt_type")
+        )
         await self._send_pub(payload)
         return {
             "enc": "clear",
@@ -5661,7 +6456,7 @@ class ClearFuncs(TransportMethods):
 
                 # Check if 'minions' is included in returner's save_load arg_spec.
                 # This may be missing in custom returners, which we should warn about.
-                if "minions" not in arg_spec.args:
+                if "minions" not in arg_spec.namedargs:
                     log.critical(
                         "The specified returner used for the external job cache "
                         "'%s' does not have a 'minions' kwarg in the returner's "
@@ -5689,7 +6484,7 @@ class ClearFuncs(TransportMethods):
         # always write out to the master job caches
         try:
             fstr = "{}.save_load".format(self.opts["master_job_cache"])
-            self.mminion.returners[fstr](clear_load["jid"], clear_load, minions)
+            self.mminion.returners[fstr](clear_load["jid"], clear_load, minions=minions)
         except KeyError:
             log.critical(
                 "The specified returner used for the master job cache "

@@ -24,6 +24,7 @@ use crate::files_source::models::{
     AfterLoad, AfterLoadReport, FilesEncoding, FilesOrder, FilesRead, FilesTable, Footer,
     LoadedFile, PathValues, TextChecks,
 };
+use crate::load_cancel::constants::LOAD_CANCELLED;
 use crate::loader::_helpers::render::problem_item;
 use crate::loader::_helpers::resolve::display_name;
 use crate::loader::_helpers::sources::PLANNED_SOURCES;
@@ -452,6 +453,8 @@ pub struct FilesSource {
     pub unsampled: Vec<String>,
     /// `copy_to_internal_stage`: files no external stage reads are uploaded unchanged to an internal stage, and loaded from there by the warehouse.
     pub copy_to_internal_stage: bool,
+    /// `in_place_only`: the plan refuses the table unless the destination reads its files in place.
+    pub in_place_only: bool,
     /// How each file is read for its table's `transform`; `None` without one, when `table`'s columns are the files'.
     pub transform: Option<FilesTransform>,
     /// Under `--reload` with `after_load.move_to`, the folder the loaded files were moved to, whose files `table` lists too (keeping their keys, so their names); they stay there after the load.
@@ -892,6 +895,8 @@ pub struct PlanOptions {
     pub shared_budget: Option<crate::memory_budget::models::SharedBudget>,
     /// Called when the run starts waiting for memory from `shared_budget`, and when it resumes.
     pub on_memory_wait: Option<crate::memory_budget::models::MemoryWaitCallback>,
+    /// Cancels the load from outside it (see [`LoadCancel`](crate::load_cancel::models::LoadCancel)).
+    pub cancel: Option<crate::load_cancel::models::LoadCancel>,
 }
 
 /// The typed cursor range flags, as given.
@@ -984,25 +989,29 @@ pub struct TableOutcome {
 impl TableOutcome {
     /// `table` as a table `--fail-fast` never started once `failed` (a table's outcome name) failed: skipped and retryable, as a rerun loads it.
     pub fn skipped(table: &TablePlan, failed: &str) -> Self {
+        let why = format!("--fail-fast stopped the load after {failed} failed");
         Self {
-            table: table.outcome_name(),
-            origin: Some(table.origin()),
-            loaded: Err(format!(
-                "not started: --fail-fast stopped the load after {failed} failed"
-            )),
             retryable: true,
-            elapsed: std::time::Duration::ZERO,
-            skipped: true,
-            peak_memory_bytes: None,
+            ..Self::not_started(table, &why)
         }
+    }
+
+    /// A table a cancelled load kept from starting.
+    pub fn cancelled(table: &TablePlan) -> Self {
+        Self::not_started(table, LOAD_CANCELLED)
     }
 
     /// A table the memory watchdog's run stop kept from starting.
     pub fn run_stopped(table: &TablePlan) -> Self {
+        Self::not_started(table, "the memory watchdog stopped the run")
+    }
+
+    /// A table that never started, failing as `not started: {why}`, not retryable.
+    fn not_started(table: &TablePlan, why: &str) -> Self {
         Self {
             table: table.outcome_name(),
             origin: Some(table.origin()),
-            loaded: Err("not started: the memory watchdog stopped the run".to_owned()),
+            loaded: Err(format!("not started: {why}")),
             retryable: false,
             elapsed: std::time::Duration::ZERO,
             skipped: true,

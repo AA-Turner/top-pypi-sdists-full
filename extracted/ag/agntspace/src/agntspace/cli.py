@@ -18038,7 +18038,7 @@ def runs_logs(
 
 @runs_app.command("workers")
 def runs_workers(as_json: bool = typer.Option(False, "--json")) -> None:
-    """Machines and slots that report runs: state, load and current job."""
+    """Machines and slots that report runs: state, load, GPUs and current job."""
     items = _runs_call(_get, "/api/agent-runs/workers").get("items") or []
     if as_json:
         console.print_json(data=items)
@@ -18057,6 +18057,9 @@ def runs_workers(as_json: bool = typer.Option(False, "--json")) -> None:
         table.add_row(_status_text(w["state"]), w.get("label") or w["id"], w.get("host") or "—", cpu, mem,
                       w.get("current_run_title") or w.get("current_run_id") or "—")
     console.print(table)
+    for w in items:
+        for line in _gpu_lines(w.get("gpus")):
+            console.print(f"{w.get('label') or w['id']}: {line}", soft_wrap=True, markup=False)
 
 
 @runs_app.command("cancel")
@@ -19125,9 +19128,38 @@ def _gb(value: object) -> str:
         return "?"
 
 
+def _gpu_lines(gpus: object) -> list[str]:
+    """One line per GPU: use, memory, temperature, power, then the processes
+    holding the most GPU memory. A value the machine cannot measure is left
+    out, never shown as 0."""
+    lines: list[str] = []
+    for g in gpus if isinstance(gpus, list) else []:
+        if not isinstance(g, dict):
+            continue
+        parts = []
+        if g.get("utilization_percent") is not None:
+            parts.append(f"{g['utilization_percent']:.0f}%")
+        used, total = g.get("memory_used_mb"), g.get("memory_total_mb")
+        if used is not None and total:
+            parts.append(f"{used / 1024:.1f} of {total / 1024:.1f} GB")
+        elif used is not None:
+            parts.append(f"{used / 1024:.1f} GB (shared with the CPU)" if g.get("unified_memory") else f"{used / 1024:.1f} GB")
+        if g.get("temperature_c") is not None:
+            parts.append(f"{g['temperature_c']:.0f}°C")
+        if g.get("power_w") is not None:
+            parts.append(f"{g['power_w']:.0f} W")
+        procs = ", ".join(
+            f"{p.get('name') or 'pid ' + str(p.get('pid'))} {p['memory_mb'] / 1024:.1f} GB"
+            for p in g.get("processes") or [] if isinstance(p, dict) and p.get("memory_mb") is not None
+        )
+        line = f"GPU {g.get('name')}: {' / '.join(parts) or 'no readings'}"
+        lines.append(f"{line}  (using it: {procs})" if procs else line)
+    return lines
+
+
 @machines_app.command("list")
 def machines_list_cli() -> None:
-    """Every joined machine: online, OS, CPU, memory, runners."""
+    """Every joined machine: online, OS, CPU, memory, GPUs, runners."""
     data = _get("/api/machines")
     machines = data.get("machines", []) if isinstance(data, dict) else []
     if not machines:
@@ -19138,6 +19170,8 @@ def machines_list_cli() -> None:
         cpu = f"{m['cpu_percent']:.0f}%" if isinstance(m.get("cpu_percent"), (int, float)) else "?"
         runners = ", ".join(f"{r.get('name')} ({r.get('state')})" for r in m.get("runners", [])) or "no runners"
         console.print(f"  {'●' if m['online'] else '○'} {m['name']:<20} {m['platform']}/{m['arch']:<8} CPU {cpu:<5} RAM {_gb(m.get('memory_used'))} of {_gb(m.get('memory_total'))}  {runners}", soft_wrap=True, markup=False)
+        for line in _gpu_lines(m.get("gpus")):
+            console.print(f"      {line}", soft_wrap=True, markup=False)
 
 
 @machines_app.command("add")

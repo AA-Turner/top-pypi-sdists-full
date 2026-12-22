@@ -9,7 +9,7 @@ def non_averageable_lifelines_estimator_reason(model: UserEstimator) -> str | No
     lifelines ships on the same pickle-family upload path as sklearn /
     scikit-survival (``_PICKLE_FRAMEWORKS``), so the link-time federated gate
     must cover it too — gating on ``sklearn`` alone would let these slip through
-    and dead-letter in averaging (BUGBOT.md). The averaging service registers a
+    and dead-letter in averaging. The averaging service registers a
     survival merger only for the Cox PH + AFT *parametric* fitters
     (``service/sklearn_mergers/survival.py`` ``SurvivalParametricMerger``:
     ``CoxPHFitter`` / ``WeibullAFTFitter`` / ``LogNormalAFTFitter`` /

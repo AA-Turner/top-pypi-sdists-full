@@ -7,12 +7,14 @@ import numpy as np
 import pytest
 from astropy.modeling.models import Gaussian2D
 from astropy.utils.exceptions import AstropyUserWarning
+from astropy.utils.masked import Masked
 from numpy.testing import assert_allclose, assert_array_equal
 
 from photutils.centroids._utils import (_gaussian2d_moments,
                                         _process_data_mask, _validate_data,
-                                        _validate_gaussian_inputs,
-                                        _validate_mask_shape)
+                                        _validate_gaussian_inputs)
+
+ERROR_MATCH = 'Input error contains nonfinite values'
 
 
 class TestValidateData:
@@ -45,28 +47,6 @@ class TestValidateData:
         for shape in [(5,), (5, 5), (5, 5, 5)]:
             result = _validate_data(np.ones(shape), ndim=None)
             assert result.shape == shape
-
-
-class TestValidateMaskShape:
-    """
-    Tests for _validate_mask_shape.
-    """
-
-    def test_none_mask_passes(self):
-        data = np.ones((4, 4))
-        _validate_mask_shape(data, None)
-
-    def test_matching_shape_passes(self):
-        data = np.ones((4, 4))
-        mask = np.zeros((4, 4), dtype=bool)
-        _validate_mask_shape(data, mask)
-
-    def test_mismatched_shape_raises(self):
-        data = np.ones((4, 4))
-        mask = np.zeros((2, 2), dtype=bool)
-        match = 'data and mask must have the same shape'
-        with pytest.raises(ValueError, match=match):
-            _validate_mask_shape(data, mask)
 
 
 class TestProcessDataMask:
@@ -114,9 +94,30 @@ class TestProcessDataMask:
     def test_mask_shape_validation(self):
         data = np.ones((4, 4))
         mask = np.zeros((2, 2), dtype=bool)
-        match = 'data and mask must have the same shape'
+        match = 'mask must have the same shape as data'
         with pytest.raises(ValueError, match=match):
             _process_data_mask(data, mask)
+
+    def test_mask_and_nan_fills_and_warns(self):
+        """
+        Unmasked NaN values are filled in the copy made for the mask.
+        """
+        data = np.array([[1.0, np.nan], [3.0, 4.0]])
+        mask = np.array([[True, False], [False, False]])
+        match = 'Input data contains nonfinite values'
+        with pytest.warns(AstropyUserWarning, match=match):
+            result = _process_data_mask(data, mask, fill_value=0.0)
+        assert_array_equal(result, [[0.0, 0.0], [3.0, 4.0]])
+        assert np.isnan(data[0, 1])
+
+    def test_masked_array_no_masked_values(self):
+        """
+        A MaskedArray with no masked values returns its plain data.
+        """
+        masked_data = np.ma.array([[1.0, 2.0], [3.0, 4.0]], mask=False)
+        result = _process_data_mask(masked_data, None)
+        assert not isinstance(result, np.ma.MaskedArray)
+        assert_array_equal(result, masked_data.data)
 
     def test_masked_array_no_mutation(self):
         """
@@ -140,16 +141,18 @@ class TestProcessDataMask:
         assert not isinstance(result, np.ma.MaskedArray)
         assert isinstance(result, np.ndarray)
 
-    def test_masked_array_mask_combined(self):
+    @pytest.mark.parametrize('masked_cls', [np.ma.MaskedArray, Masked])
+    def test_masked_array_mask_combined(self, masked_cls):
         """
-        MaskedArray mask and keyword mask are combined correctly.
+        Masked array mask and keyword mask are combined correctly.
         """
-        masked_data = np.ma.array([[1.0, 2.0], [3.0, 4.0]],
-                                  mask=[[False, True], [False, False]])
+        masked_data = masked_cls([[1.0, 2.0], [3.0, 4.0]],
+                                 mask=[[False, True], [False, False]])
         extra_mask = np.array([[True, False], [False, False]])
         result = _process_data_mask(masked_data, extra_mask, fill_value=0.0)
-        # Both (0,0) from extra_mask and (0,1) from MaskedArray should
-        # be 0
+        # Both (0,0) from extra_mask and (0,1) from the masked array
+        # should be 0
+        assert type(result) is np.ndarray
         assert result[0, 0] == 0.0
         assert result[0, 1] == 0.0
 
@@ -193,15 +196,16 @@ class TestValidateGaussianInputs:
 
     def test_error_shape_mismatch_raises(self, gauss_data):
         error = np.ones((5, 5))
-        match = 'data and error must have the same shape'
+        match = 'error must have the same shape as data'
         with pytest.raises(ValueError, match=match):
             _validate_gaussian_inputs(gauss_data, None, error)
 
     def test_nan_in_error_sets_combined_mask(self, gauss_data):
         error = np.ones_like(gauss_data)
         error[5, 5] = np.nan
-        data, combined_mask, _ = _validate_gaussian_inputs(
-            gauss_data, None, error)
+        with pytest.warns(AstropyUserWarning, match=ERROR_MATCH):
+            data, combined_mask, _ = _validate_gaussian_inputs(
+                gauss_data, None, error)
         assert combined_mask[5, 5]
         assert data[5, 5] == 0.0
 
@@ -220,14 +224,16 @@ class TestValidateGaussianInputs:
         error[5, 5] = np.nan
         mask = np.zeros(gauss_data.shape, dtype=bool)
         mask_orig = mask.copy()
-        _validate_gaussian_inputs(gauss_data, mask, error)
+        with pytest.warns(AstropyUserWarning, match=ERROR_MATCH):
+            _validate_gaussian_inputs(gauss_data, mask, error)
         assert_array_equal(mask, mask_orig)
 
     def test_input_error_not_mutated(self, gauss_data):
         error = np.ones_like(gauss_data)
         error[5, 5] = np.nan
         error_orig = error.copy()
-        _validate_gaussian_inputs(gauss_data, None, error)
+        with pytest.warns(AstropyUserWarning, match=ERROR_MATCH):
+            _validate_gaussian_inputs(gauss_data, None, error)
         assert_array_equal(error, error_orig)
 
     def test_data_not_mutated_when_error_nan(self, gauss_data):
@@ -243,7 +249,8 @@ class TestValidateGaussianInputs:
         error = np.ones_like(gauss_data)
         error[5, 5] = np.nan
         data_orig = gauss_data.copy()
-        _validate_gaussian_inputs(gauss_data, None, error)
+        with pytest.warns(AstropyUserWarning, match=ERROR_MATCH):
+            _validate_gaussian_inputs(gauss_data, None, error)
         assert_array_equal(gauss_data, data_orig)
 
     def test_error_zeroed_at_combined_mask(self, gauss_data):
@@ -251,7 +258,9 @@ class TestValidateGaussianInputs:
         mask[2, 2] = True
         error = np.ones_like(gauss_data)
         error[5, 5] = np.nan
-        _, _, out_error = _validate_gaussian_inputs(gauss_data, mask, error)
+        with pytest.warns(AstropyUserWarning, match=ERROR_MATCH):
+            _, _, out_error = _validate_gaussian_inputs(gauss_data, mask,
+                                                        error)
         assert out_error[2, 2] == 0.0   # masked by input mask
         assert out_error[5, 5] == 0.0   # masked by NaN in error
 

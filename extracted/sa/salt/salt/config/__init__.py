@@ -189,7 +189,7 @@ VALID_OPTS = immutabletypes.freeze(
         # total cap across the pool is
         # ``master_mworker_max_inflight * worker_threads``.  Coroutines
         # blocked on the semaphore create natural TCP / ZMQ backpressure
-        # — no error return, no dropped requests.
+        # -- no error return, no dropped requests.
         "master_mworker_max_inflight": int,
         # The key fingerprint of the higher-level master for the syndic to verify it is talking to the
         # intended master
@@ -216,26 +216,116 @@ VALID_OPTS = immutabletypes.freeze(
         # Use this location instead of pki dir for cluster. This allows users
         # to define where minion keys and the cluster private key will be
         # stored.
-        "cluster_pki_dir": str,
+        "cluster_pki_dir": (type(None), str),
         # The port required to be open for a master cluster to properly function
         "cluster_pool_port": int,
         # Optional SHA-256 hex fingerprint of the shared cluster public key.
         # When set, a joining master rejects any discover-reply whose
         # ``cluster_pub`` does not hash to this value. See the ``cluster_secret``
         # docs and the master-cluster tutorial for the trust model.
-        "cluster_pub_fingerprint": str,
+        "cluster_pub_fingerprint": (type(None), str),
         # Shared pre-shared string that authenticates a master joining an
         # existing cluster at runtime.
-        "cluster_secret": str,
+        "cluster_secret": (type(None), str),
         # When True, cluster masters do NOT share ``cluster_pki_dir`` /
         # ``cachedir`` between members.  In this mode keys.cache_driver
         # defaults to mmap_key (so cache files are deterministic per-bank
         # and can be sync'd as opaque blobs) and joining masters request a
         # bulk state-sync from an existing peer before becoming Raft voters.
         "cluster_isolated_filesystem": bool,
+        # Receiver-side founder-wait window applied by the unified
+        # cluster-key propagation state machine
+        # (``salt/channel/_cluster_key_state.py``).  When a master in
+        # BOOTSTRAP state for ``cluster_aes`` or ``cluster.pem`` receives
+        # a join-reply whose sender is NOT the designated cluster founder,
+        # it defers the install for up to this many seconds to give the
+        # founder's reply time to arrive.  Past the window the receiver
+        # commits to whichever non-founder install lands next (with a
+        # WARN) so a founder-dead late-joiner can still converge.  A
+        # value of ``0.0`` disables the window (any first arrival wins
+        # BOOTSTRAP commit).  See reviewer tweak T-1 in
+        # ``agents/reports/design-unified-cluster-key-propagation-reviewer.md``.
+        "cluster_bootstrap_founder_wait_s": float,
+        # Master switch for cross-master cache replication at the
+        # ``salt.cache.Cache`` facade.  When True (the default when
+        # ``cluster_id`` is set and ``cluster_isolated_filesystem`` is True)
+        # every ``cache.store()`` and ``cache.store_many()`` call fans
+        # out the write to every peer master in the cluster so each
+        # peer's local cachedir converges on the same state.  Peers
+        # with a shared filesystem (``cluster_isolated_filesystem:
+        # False``) don't need the fan-out -- they already see each
+        # other's writes on disk / in mmap.
+        "cluster_cache_replication": (bool, type(None)),
+        # Per-bank routing mode for cache writes on a clustered master.
+        # The value is a dict ``{bank_name: "ring" | "replicate" |
+        # "none"}``.  Banks (or bank prefixes -- longest-prefix match
+        # on ``/``) that aren't listed default to ``"replicate"``
+        # (N-of-N fan-out to every peer).  ``"ring"`` delegates the
+        # write to the HashRing owner (today's
+        # ``cluster/peer/delegate-write`` path -- 1-of-N).  ``"none"``
+        # skips replication entirely and is used for banks that own
+        # their own replication transport (Raft log, state-sync
+        # chunks).  The default-merged entries ``{"jobs": "ring",
+        # "cluster/consensus": "none", "cluster/state_sync": "none"}``
+        # preserve today's job-return behaviour and keep Raft/state-sync
+        # out of the cache-facade fan-out.
+        "cluster_cache_routing": dict,
+        # Maximum number of ``(key, data)`` pairs packed into a single
+        # ``cluster/runner/delegate_cache_write`` event for
+        # ``cache.store_many`` batched replication.  Larger batches
+        # amortise the per-event cost but bloat the msgpack payload;
+        # 1024 fits comfortably under typical bus payload budgets for
+        # grain-shaped records and keeps catch-up latency bounded when
+        # a peer is behind.
+        "cluster_cache_replicate_batch_size": int,
+        # Sender-side handshake gate on cross-master cache replication.
+        # When True (the default) the publish daemon consults its
+        # ``_discover_replies`` / ``peer_keys`` state before fanning a
+        # ``delegate-cache-write`` / ``delegate-resource-register-write``
+        # out to a peer; peers that have not completed the cluster
+        # discover/join handshake are skipped (they catch up via the
+        # join-time state-sync stream + subsequent write churn).  Without
+        # this gate a bootstrap-race on slow runners causes the sender
+        # to ship cluster_aes-encrypted events to peers that haven't
+        # installed cluster_aes yet; the receiver's decrypt fails
+        # loudly but the write is lost.  Operators can set this False
+        # to restore the pre-gate "always fan out" behaviour (e.g.
+        # for diagnosis of a stuck handshake).
+        "cluster_cache_replicate_require_joined": bool,
+        # Max pending replication events buffered per peer while that
+        # peer is still un-joined.  Oldest entries are dropped once the
+        # cap is exceeded (with a coalesced WARN).  Protects the publish
+        # daemon's RSS when a peer stays un-joined for a long time
+        # during a slow bootstrap.
+        "cluster_cache_replicate_pending_max_events": int,
+        # TTL (seconds) for an entry in the per-peer pending-replication
+        # queue.  Entries older than this are dropped at enqueue + at
+        # flush time with a coalesced INFO/WARN, independent of the
+        # per-peer cap.
+        "cluster_cache_replicate_pending_ttl": float,
+        # Join-time catch-up for replicate-mode cache banks.  When True
+        # (the default when ``cluster_cache_replication`` is True) a
+        # newly-joining master receives every replicate-mode bank's
+        # current contents as chunked state-sync-chunk events before
+        # it applies live delegate-cache-write deltas, so writes that
+        # landed before the join aren't stale on the new peer.
+        # Operators can set this False to accept eventual-consistency
+        # catch-up through natural write churn.  ``None`` is the
+        # "unset" sentinel resolved in ``apply_master_config``.
+        "cluster_state_sync_cache_banks": (bool, type(None)),
+        # TTL (seconds) for abandoned pending-register windows on the
+        # master.  Chunked-register payloads from a minion that crashes
+        # mid-stream (sends chunks ``0..k`` then never sends
+        # ``chunk_final=True``) accumulate per
+        # ``(minion_id, chunk_scope)`` -- bounded by
+        # ``N_minions * N_types`` live entries but unbounded if the
+        # minion crash-loops.  The master sweeps on every chunk arrival
+        # and drops windows with no activity for longer than this TTL,
+        # logging a WARNING naming the minion.
+        "cluster_resource_register_pending_ttl": (int, float),
         # Maximum number of in-memory Raft log entries before the log
         # compacts into a snapshot.  ``None`` (the default) disables
-        # compaction — fine for small clusters but unbounded growth at
+        # compaction -- fine for small clusters but unbounded growth at
         # scale.  Setting to a positive integer triggers
         # ``Log.snapshot()`` whenever the log reaches the threshold;
         # the snapshot envelope (``raft.snapshot.v1``) carries every
@@ -248,7 +338,7 @@ VALID_OPTS = immutabletypes.freeze(
         # late joiners that arrive after the cap is hit stay as
         # non-voting learners indefinitely.  Learners still receive
         # log replication and cluster events, so they remain useful
-        # for handling minion traffic — they just don't count toward
+        # for handling minion traffic -- they just don't count toward
         # election or commit quorum.
         "cluster_max_voters": (type(None), int),
         # Auto-replacement of failed voters (Ongaro thesis §6.4 single-server
@@ -267,6 +357,18 @@ VALID_OPTS = immutabletypes.freeze(
         "cluster_min_voters": int,
         "cluster_demote_cooldown": float,
         "cluster_auto_replace_voters": bool,
+        # Periodic retry controls for ``cluster/peer/discover``.  The initial
+        # fire-and-forget discover event in ``salt.master.Master.start`` can
+        # be lost silently if the peer's pool-puller is not yet bound on
+        # port ``cluster_pool_port`` when the event is forwarded.  A non-
+        # founder joining the cluster installs a ``PeriodicCallback`` in
+        # ``MasterPubServerChannel._schedule_discover_retry`` that re-sends
+        # discover every ``cluster_join_discover_retry_interval`` seconds
+        # for peers whose AES key has not yet arrived; the retry cancels
+        # itself as soon as every peer has replied or after
+        # ``cluster_join_discover_retry_timeout`` seconds have elapsed.
+        "cluster_join_discover_retry_interval": (int, float),
+        "cluster_join_discover_retry_timeout": (int, float),
         # Use a module function to determine the unique identifier. If this is
         # set and 'id' is not set, it will allow invocation of a module function
         # to determine the value of 'id'. For simple invocations without function
@@ -353,11 +455,16 @@ VALID_OPTS = immutabletypes.freeze(
         "disable_modules": list,
         # Refuse to load these returners
         "disable_returners": list,
-        # Tell the loader to only load modules in this list
+        # Tell the loader to only load modules in this list.  Entries are
+        # either a bare module name (``cmd`` -- every public function of
+        # the module is allowed) or a function-scoped ``module.func``
+        # (``cmd.run`` -- only that function).  A ``module.func`` entry
+        # always narrows: ``[cmd, cmd.run]`` allows only ``cmd.run``.
         "whitelist_modules": list,
         # State-loader counterpart to ``whitelist_modules``.  When set,
-        # only state modules whose name is in this list are loadable; an
-        # SLS that references any other state module fails compile with
+        # only state modules (or specific state functions, using the
+        # ``state.func`` form) whose name is in this list are loadable;
+        # an SLS that references a disallowed state fails compile with
         # ``State '<mod>.<fun>' was not found in SLS ...``.
         "whitelist_state_modules": list,
         # A list of additional directories to search for salt modules in
@@ -385,6 +492,15 @@ VALID_OPTS = immutabletypes.freeze(
         "multiprocessing": bool,
         # Maximum number of concurrently active processes at any given point in time
         "process_count_max": int,
+        # Opt-in memory-headroom guard for queue admission. Accepts a
+        # percentage string ("5%") or an absolute size ("5G", "500M", int
+        # bytes). None preserves the legacy 5%-of-system-RAM behavior.
+        "minion_memory_headroom": (str, int, type(None)),
+        # Optional explicit override for the reference "total memory" used
+        # by the headroom guard. Accepts int bytes or a size string. When
+        # unset the reference is auto-detected from cgroup v2 / v1 limits,
+        # falling back to system-wide RAM.
+        "minion_memory_max": (str, int, type(None)),
         # Whether or not the salt minion should run scheduled mine updates
         "mine_enabled": bool,
         # Whether or not scheduled mine updates should be accompanied by a job return for the job cache
@@ -535,8 +651,6 @@ VALID_OPTS = immutabletypes.freeze(
         "return_retry_tries": int,
         # Configures amount of retries for Syndic to Master of Masters
         "syndic_retries": int,
-        # Top-level pillar key for per-type resource configuration (default: resources)
-        "resource_pillar_key": str,
         # Specify one or more returners in which all events will be sent to. Requires that the returners
         # in question have an event_return(event) function!
         "event_return": (list, str),
@@ -553,6 +667,7 @@ VALID_OPTS = immutabletypes.freeze(
         "event_return_blacklist": list,
         # default match type for filtering events tags: startswith, endswith, find, regex, fnmatch
         "event_match_type": str,
+        "event_publish_timeout": (int, float),
         # This pidfile to write out to when a daemon starts
         "pidfile": str,
         # Used with the SECO range master tops system
@@ -733,9 +848,8 @@ VALID_OPTS = immutabletypes.freeze(
         "pillar_source_merging_strategy": str,
         # Recursively merge lists by aggregating them instead of replacing them.
         "pillar_merge_lists": bool,
-        # When False, changes pillar.items()'s default (when the caller
-        # doesn't pass unmask=) to return unmasked pillar values. Does not
-        # affect pillar.get/item/raw/ext, no_log states, or general output.
+        # Feature flag: redact the pillar values from log output.
+        # Does not affect pillar function results or job returns.
         "pillar_mask_output": bool,
         # If True, values from included pillar SLS targets will override
         "pillar_includes_override_sls": bool,
@@ -817,10 +931,27 @@ VALID_OPTS = immutabletypes.freeze(
         # cachedir under the name of the minion and used to predetermine what minions are expected to
         # reply from executions.
         "minion_data_cache": bool,
+        # Opt-in switch for the persistent mmap-backed grain trie
+        # index (Mission 4).  When ``True`` the master builds a
+        # scalar-leaf-level index of every grain dict in
+        # ``resource_grains`` and uses it to answer arbitrary
+        # ``<path>:<value>`` grain-target predicates without walking
+        # the bank.  See :mod:`salt.utils.mmap_trie_index`.
+        "enable_grain_trie_index": bool,
+        # Per-``(path, value)`` sr_key list cap for the trie index.
+        # Buckets that exceed this size are replaced with a sentinel
+        # that forces that specific predicate to fall back to the
+        # slow path, bounding on-disk size and query cost.
+        "grain_trie_max_list_size": int,
+        # Streaming-build accumulator threshold for the trie.  The
+        # builder flushes when the aggregate number of pending
+        # sr_keys across all buckets reaches this value, keeping
+        # peak builder RAM bounded.
+        "grain_trie_build_batch_size": int,
         # The number of seconds between AES key rotations on the master
         "publish_session": int,
         # Defines a salt reactor. See https://docs.saltproject.io/en/latest/topics/reactor/
-        "reactor": list,
+        "reactor": (list, str),
         # The TTL for the cache of the reactor configuration
         "reactor_refresh_interval": int,
         # The number of workers for the runner/wheel in the reactor
@@ -1137,6 +1268,12 @@ VALID_OPTS = immutabletypes.freeze(
         # The port to be used when checking if a master is connected to a
         # minion
         "remote_minions_port": int,
+        # Record when each authenticated minion was last seen so that presence
+        # detection also works for minions whose connecting address does not
+        # match the addresses in their grains (NAT, internet-facing minions)
+        "presence_id_tracking": bool,
+        # Seconds a minion is considered present after it was last seen
+        "presence_id_ttl": int,
         # pass renderer: Fetch secrets only for the template variables matching the prefix
         "pass_variable_prefix": str,
         # pass renderer: Whether to error out when unable to fetch a secret
@@ -1159,6 +1296,16 @@ VALID_OPTS = immutabletypes.freeze(
         "publish_signing_algorithm": str,
         # RSA encryption used for cluster peer-to-peer messages
         "cluster_encryption_algorithm": str,
+        # Long-term identity key family: "rsa" (default, 3008.x stable) or
+        # "ed25519" (opt-in). Must match on master and minion. Changing this
+        # on an already-deployed master requires regenerating keys and
+        # redistributing master.pub to all minions.
+        "key_type": str,
+        # Bulk cipher used by Crypticle for post-auth message encryption.
+        # Default "aes-192-cbc-hmac-sha256" preserves pre-PR byte layout.
+        # "aes-256-gcm-sha384" is the CNSA 2.0 opt-in. Must match on master
+        # and minion -- the key material is sized differently per algorithm.
+        "symmetric_algorithm": str,
         # the cache driver to be used to manage keys for both minion and master
         "keys.cache_driver": (type(None), str),
         "request_server_ttl": int,
@@ -1233,7 +1380,7 @@ DEFAULT_MINION_OPTS = immutabletypes.freeze(
         "pillar_opts": False,
         "pillar_source_merging_strategy": "smart",
         "pillar_merge_lists": False,
-        "pillar_mask_output": True,
+        "pillar_mask_output": False,
         "pillar_includes_override_sls": False,
         # ``pillar_cache``, ``pillar_cache_ttl``, ``pillar_cache_backend``,
         # ``gpg_cache``, ``gpg_cache_ttl`` and ``gpg_cache_backend``
@@ -1353,6 +1500,8 @@ DEFAULT_MINION_OPTS = immutabletypes.freeze(
         "autosign_timeout": 120,
         "multiprocessing": True,
         "process_count_max": -1,
+        "minion_memory_headroom": None,
+        "minion_memory_max": None,
         "mine_enabled": True,
         "mine_return_job": False,
         "mine_interval": 60,
@@ -1414,7 +1563,6 @@ DEFAULT_MINION_OPTS = immutabletypes.freeze(
         "return_retry_timer": 5,
         "return_retry_timer_max": 10,
         "return_retry_tries": 3,
-        "resource_pillar_key": "resources",
         "syndic_retries": 3,
         "random_reauth_delay": 10,
         "winrepo_source_dir": "salt://win/repo-ng/",
@@ -1512,6 +1660,8 @@ DEFAULT_MINION_OPTS = immutabletypes.freeze(
         "features": {},
         "encryption_algorithm": "OAEP-SHA1",
         "signing_algorithm": "PKCS1v15-SHA1",
+        "key_type": "rsa",
+        "symmetric_algorithm": "aes-192-cbc-hmac-sha256",
         "keys.cache_driver": "localfs_key",
         "pillar.cache_driver": None,
         "tracing": {
@@ -1726,7 +1876,7 @@ DEFAULT_MASTER_OPTS = immutabletypes.freeze(
         "pillar_safe_render_error": True,
         "pillar_source_merging_strategy": "smart",
         "pillar_merge_lists": False,
-        "pillar_mask_output": True,
+        "pillar_mask_output": False,
         "pillar_includes_override_sls": False,
         "pillar_cache": False,
         "pillar_cache_ttl": 3600,
@@ -1788,6 +1938,9 @@ DEFAULT_MASTER_OPTS = immutabletypes.freeze(
         "master_job_cache": "local_cache",
         "job_cache_store_endtime": False,
         "minion_data_cache": True,
+        "enable_grain_trie_index": False,
+        "grain_trie_max_list_size": 100000,
+        "grain_trie_build_batch_size": 1024,
         "enforce_mine_cache": False,
         "ipc_mode": _DFLT_IPC_MODE,
         "ipc_write_buffer": _DFLT_IPC_WBUFFER,
@@ -1831,6 +1984,7 @@ DEFAULT_MASTER_OPTS = immutabletypes.freeze(
         "event_return_whitelist": [],
         "event_return_blacklist": [],
         "event_match_type": "startswith",
+        "event_publish_timeout": 60,
         "runner_returns": True,
         "serial": "msgpack",
         "test": False,
@@ -1957,6 +2111,8 @@ DEFAULT_MASTER_OPTS = immutabletypes.freeze(
         "use_os_truststore": False,
         "detect_remote_minions": False,
         "remote_minions_port": 22,
+        "presence_id_tracking": False,
+        "presence_id_ttl": 600,
         "pass_variable_prefix": "",
         "pass_strict_fetch": False,
         "pass_gnupghome": "",
@@ -1971,6 +2127,41 @@ DEFAULT_MASTER_OPTS = immutabletypes.freeze(
         "cluster_pub_fingerprint": None,
         "cluster_secret": None,
         "cluster_isolated_filesystem": False,
+        # Default founder-wait window for the unified cluster-key
+        # propagation state machine.  Reviewer T-1: 2.0s is large
+        # enough to dominate the observed arm64 CI race window
+        # (588ms-12s) without blocking late-joiners when the founder
+        # is dead.  Operators can lower to 0.0 for testing or raise
+        # for slow runners.
+        "cluster_bootstrap_founder_wait_s": 2.0,
+        # ``cluster_cache_replication`` default is resolved in
+        # ``apply_master_config`` because it depends on whether
+        # ``cluster_id`` is configured and whether the deployment is
+        # using an isolated per-master filesystem.  Keep the raw
+        # default here as False (non-clustered masters).
+        # ``None`` is the "unset" sentinel.  ``apply_master_config``
+        # resolves it to True when ``cluster_id`` AND
+        # ``cluster_isolated_filesystem`` are set, else False.
+        # Operators can force True/False explicitly in the master
+        # config.
+        "cluster_cache_replication": None,
+        # Per-bank routing dict; ``"jobs": "ring"`` default is merged
+        # in ``apply_master_config`` so operator overrides can still
+        # expand or override it.  See ``cluster_cache_replication``.
+        "cluster_cache_routing": {},
+        "cluster_cache_replicate_batch_size": 1024,
+        "cluster_cache_replicate_require_joined": True,
+        "cluster_cache_replicate_pending_max_events": 10000,
+        "cluster_cache_replicate_pending_ttl": 300.0,
+        # Join-time cache-bank catch-up default -- resolved in
+        # ``apply_master_config`` to match ``cluster_cache_replication``.
+        "cluster_state_sync_cache_banks": None,
+        # Default pending-register-window TTL mirrors the module
+        # constant :data:`salt.utils.resource_registry.DEFAULT_PENDING_REGISTERS_TTL`
+        # (300 s / 5 min).  Operators sizing clusters with larger
+        # 200K+ registers can increase this if normal per-minion
+        # windows approach the default.
+        "cluster_resource_register_pending_ttl": 300.0,
         "cluster_max_log_size": None,
         "cluster_max_voters": None,
         "cluster_voter_health_check_interval": 1.0,
@@ -1978,9 +2169,15 @@ DEFAULT_MASTER_OPTS = immutabletypes.freeze(
         "cluster_min_voters": 3,
         "cluster_demote_cooldown": 60.0,
         "cluster_auto_replace_voters": False,
+        "cluster_join_discover_retry_interval": 2,
+        "cluster_join_discover_retry_timeout": 60,
         "features": {},
         "publish_signing_algorithm": "PKCS1v15-SHA1",
         "cluster_encryption_algorithm": "OAEP-SHA1",
+        "encryption_algorithm": "OAEP-SHA1",
+        "signing_algorithm": "PKCS1v15-SHA1",
+        "key_type": "rsa",
+        "symmetric_algorithm": "aes-192-cbc-hmac-sha256",
         "keys.cache_driver": "localfs_key",
         "request_server_aes_session": 0,
         "request_server_ttl": 0,
@@ -2315,7 +2512,7 @@ def _validate_opts(opts):
             }
 
             # Is this a single type (not a tuple of types)?
-            if hasattr(VALID_OPTS[key], "__call__"):
+            if callable(VALID_OPTS[key]):
                 # This config option has a single defined type
                 try:
                     # This will try to evaluate the specified value type
@@ -2427,10 +2624,30 @@ def _append_domain(opts):
     return "{0[id]}.{0[append_domain]}".format(opts)
 
 
+# Cache of parsed configuration files keyed by path. Each entry is a
+# ``(cache_key, conf_opts)`` tuple where ``cache_key`` is the file's
+# ``(st_mtime_ns, st_size)``. The same configuration file is read many times
+# while a daemon starts up (see #59807); parsing it once and reusing the result
+# avoids that redundant disk I/O and YAML parsing. Callers always receive a deep
+# copy so mutating the returned dict cannot corrupt the cache, and a changed
+# file (different mtime or size, e.g. a reload) is re-read.
+_conf_file_cache = {}
+
+
 def _read_conf_file(path):
     """
     Read in a config file from a given path and process it into a dictionary
     """
+    try:
+        _stat = os.stat(path)
+        cache_key = (_stat.st_mtime_ns, _stat.st_size)
+    except OSError:
+        cache_key = None
+    if cache_key is not None:
+        cached = _conf_file_cache.get(path)
+        if cached is not None and cached[0] == cache_key:
+            return deepcopy(cached[1])
+
     log.debug("Reading configuration from %s", path)
     append_file_suffix_YAMLError = False
     with salt.utils.files.fopen(path, "r") as conf_file:
@@ -2468,6 +2685,13 @@ def _read_conf_file(path):
             conf_opts["id"] = str(conf_opts["id"])
         else:
             conf_opts["id"] = salt.utils.data.decode(conf_opts["id"])
+
+    # Cache the successful parse so repeated reads of the same unchanged file
+    # reuse it. The rename-on-YAMLError case is skipped: it has moved the file
+    # out from under ``path``, so the stat taken above no longer describes it.
+    if cache_key is not None and not append_file_suffix_YAMLError:
+        _conf_file_cache[path] = (cache_key, conf_opts)
+        return deepcopy(conf_opts)
     return conf_opts
 
 
@@ -2772,9 +2996,22 @@ def mminion_config(path, overrides, ignore_config_errors=True):
     apply_sdb(opts)
 
     _validate_opts(opts)
-    if "grains" in opts and hasattr(opts["grains"], "destroy"):
-        opts["grains"].destroy()
-    opts["grains"] = salt.loader.grains(opts)
+    # Reuse a grains dict the caller already computed (e.g. a forked
+    # ``MWorker`` whose parent ran ``salt.loader.grains(opts)``).  Without
+    # this short-circuit every ``MasterMinion`` instantiation -- which
+    # happens in every MWorker fork and every ``ClearFuncs`` /
+    # ``AESFuncs`` thread -- repeats the full grain refresh.  On
+    # ``salt-master`` startup that's 30+ redundant refreshes, each
+    # paying any slow grain function (notably reverse-DNS on macOS, see
+    # #62168).  A ``LazyLoader`` instance has ``destroy``; a
+    # fully-computed grains dict does not, so we gate on that.
+    caller_grains = overrides.get("grains")
+    if isinstance(caller_grains, dict) and not hasattr(caller_grains, "destroy"):
+        opts["grains"] = caller_grains
+    else:
+        if "grains" in opts and hasattr(opts["grains"], "destroy"):
+            opts["grains"].destroy()
+        opts["grains"] = salt.loader.grains(opts)
     opts["pillar"] = {}
     return opts
 
@@ -4179,6 +4416,126 @@ def _adjust_log_file_override(overrides, default_log_file):
             )
 
 
+def _validate_crypto_opts(opts):
+    """
+    Shared config-load validation for crypto-agility opts. Applied on
+    both the minion and master side so a misconfiguration surfaces at
+    config load rather than at first auth / first rotation. ``opts`` is
+    mutated only through the ``.get("key_type", "rsa")`` fallback;
+    presence of ``encryption_algorithm``/``signing_algorithm`` is
+    guaranteed by the respective DEFAULT_* dicts.
+    """
+    if opts["encryption_algorithm"] not in salt.crypt.VALID_ENCRYPTION_ALGORITHMS:
+        raise salt.exceptions.SaltConfigurationError(
+            f"The encryption algorithm '{opts['encryption_algorithm']}' is not valid. "
+            f"Please specify one of {','.join(salt.crypt.VALID_ENCRYPTION_ALGORITHMS)}."
+        )
+    if opts["signing_algorithm"] not in salt.crypt.VALID_SIGNING_ALGORITHMS:
+        raise salt.exceptions.SaltConfigurationError(
+            f"The signing algorithm '{opts['signing_algorithm']}' is not valid. "
+            f"Please specify one of {','.join(salt.crypt.VALID_SIGNING_ALGORITHMS)}."
+        )
+    if opts.get("key_type", "rsa") not in salt.crypt.VALID_KEY_TYPES:
+        raise salt.exceptions.SaltConfigurationError(
+            f"The key_type '{opts['key_type']}' is not valid. "
+            f"Please specify one of {','.join(salt.crypt.VALID_KEY_TYPES)}."
+        )
+    if (
+        opts.get("symmetric_algorithm", salt.crypt.AES192_CBC_HMAC_SHA256)
+        not in salt.crypt.VALID_SYMMETRIC_ALGORITHMS
+    ):
+        raise salt.exceptions.SaltConfigurationError(
+            f"The symmetric_algorithm '{opts['symmetric_algorithm']}' is "
+            f"not valid. Please specify one of "
+            f"{','.join(salt.crypt.VALID_SYMMETRIC_ALGORITHMS)}."
+        )
+    # Cross-check: non-RSA identity keys cannot sign using RSA padding
+    # modes, and RSA keys cannot sign using PQ / Ed25519 algorithms. Catch
+    # misconfiguration at config-load rather than at first-auth failure.
+    _key_type = opts.get("key_type", "rsa")
+    _non_rsa_identity_sig = {
+        "ed25519": salt.crypt.ED25519_NONE,
+        "mldsa44": salt.crypt.MLDSA44_NONE,
+        "mldsa65": salt.crypt.MLDSA65_NONE,
+        "mldsa87": salt.crypt.MLDSA87_NONE,
+    }
+    expected_sig = _non_rsa_identity_sig.get(_key_type)
+    if expected_sig and opts["signing_algorithm"] != expected_sig:
+        raise salt.exceptions.SaltConfigurationError(
+            f"key_type={_key_type} requires signing_algorithm={expected_sig}"
+        )
+    if (
+        _key_type == "rsa"
+        and opts["signing_algorithm"] in _non_rsa_identity_sig.values()
+    ):
+        raise salt.exceptions.SaltConfigurationError(
+            f"signing_algorithm={opts['signing_algorithm']} requires a "
+            f"non-RSA key_type"
+        )
+    # Non-RSA identity requires the KEX auth path. The legacy RSA-OAEP
+    # session-key wrap + X9.31 auth-reply digest signature are RSA-specific
+    # and cannot accommodate Ed25519 or ML-DSA identities. Catch at config
+    # load so operators aren't surprised by an opaque first-auth failure.
+    if (
+        _key_type != "rsa"
+        and opts["encryption_algorithm"] not in salt.crypt.KEX_ALGORITHMS
+    ):
+        raise salt.exceptions.SaltConfigurationError(
+            f"key_type={_key_type} requires encryption_algorithm to be one of "
+            f"{list(salt.crypt.KEX_ALGORITHMS)}"
+        )
+    # X25519 standalone is not FIPS-approved (NIST policy), so OpenSSL's
+    # FIPS provider rejects it and the X25519-based KEX variants fail. The
+    # pure-ML-KEM-768 variant has no X25519 dependency and remains usable.
+    # Probe at runtime rather than inferring from fips_mode so operators on
+    # an upgraded host aren't locked out.
+    if (
+        opts["encryption_algorithm"] in salt.crypt.KEX_ALGORITHMS_REQUIRING_X25519
+        and not salt.crypt.x25519_available()
+    ):
+        raise salt.exceptions.SaltConfigurationError(
+            f"encryption_algorithm={opts['encryption_algorithm']} requires "
+            f"X25519, which is not available in the OpenSSL this salt "
+            f"binary was built against. Standalone X25519 is not FIPS "
+            f"approved; on FIPS deployments pick MLKEM768-HKDF-SHA256 "
+            f"instead, or use an RSA OAEP variant."
+        )
+    if (
+        opts["encryption_algorithm"] == salt.crypt.MLKEM768_HKDF_SHA256
+        and not salt.crypt.mlkem768_available()
+    ):
+        raise salt.exceptions.SaltConfigurationError(
+            f"encryption_algorithm={opts['encryption_algorithm']} requires "
+            f"ML-KEM-768, which is not available in the OpenSSL this salt "
+            f"binary was built against. Requires cryptography>=46 with "
+            f"OpenSSL 3.5+ (3.5.4+ FIPS provider for FIPS mode)."
+        )
+    if (
+        opts["encryption_algorithm"] == salt.crypt.MLKEM1024_HKDF_SHA384
+        and not salt.crypt.mlkem1024_available()
+    ):
+        raise salt.exceptions.SaltConfigurationError(
+            f"encryption_algorithm={opts['encryption_algorithm']} requires "
+            f"ML-KEM-1024 (CNSA 2.0 Category 5), which is not available in "
+            f"the OpenSSL this salt binary was built against. Requires "
+            f"cryptography>=46 with OpenSSL 3.5+ (3.5.4+ FIPS provider)."
+        )
+    # ML-DSA key types: refuse if the underlying library can't materialize
+    # the selected security level. ML-DSA-87 is the CNSA 2.0 requirement.
+    _mldsa_level = {
+        "mldsa44": 44,
+        "mldsa65": 65,
+        "mldsa87": 87,
+    }.get(_key_type)
+    if _mldsa_level is not None and not salt.crypt.mldsa_available(_mldsa_level):
+        raise salt.exceptions.SaltConfigurationError(
+            f"key_type={_key_type} requires ML-DSA-{_mldsa_level}, which is "
+            f"not available in the OpenSSL this salt binary was built "
+            f"against. Requires cryptography>=46 with OpenSSL 3.5.4+ FIPS "
+            f"provider."
+        )
+
+
 def apply_minion_config(
     overrides=None, defaults=None, cache_minion_id=False, minion_id=None
 ):
@@ -4195,6 +4552,9 @@ def apply_minion_config(
     _adjust_log_file_override(overrides, defaults["log_file"])
     if overrides:
         opts.update(overrides)
+
+    if "grains" in opts and not isinstance(opts["grains"], dict):
+        opts["grains"] = {}
 
     if "environment" in opts:
         if opts["saltenv"] is not None:
@@ -4310,16 +4670,7 @@ def apply_minion_config(
     _update_ssl_config(opts)
     _update_discovery_config(opts)
 
-    if opts["encryption_algorithm"] not in salt.crypt.VALID_ENCRYPTION_ALGORITHMS:
-        raise salt.exceptions.SaltConfigurationError(
-            f"The encryption algorithm '{opts['encryption_algorithm']}' is not valid. "
-            f"Please specify one of {','.join(salt.crypt.VALID_ENCRYPTION_ALGORITHMS)}."
-        )
-    if opts["signing_algorithm"] not in salt.crypt.VALID_SIGNING_ALGORITHMS:
-        raise salt.exceptions.SaltConfigurationError(
-            f"The signging algorithm '{opts['signing_algorithm']}' is not valid. "
-            f"Please specify one of {','.join(salt.crypt.VALID_SIGNING_ALGORITHMS)}."
-        )
+    _validate_crypto_opts(opts)
 
     # Store original `cachedir` value, before overriding,
     # to make overriding more accurate.
@@ -4426,6 +4777,57 @@ def master_config(
     salt.features.setup_features(opts)
     # Convert to OptsDict for memory efficiency
     return salt.utils.optsdict.OptsDict.from_dict(opts, name="master_config")
+
+
+#: Built-in per-bank cache routing defaults.  Operator-supplied entries
+#: in ``cluster_cache_routing`` win over these; banks absent from both
+#: default to ``"replicate"`` at the call site.  ``"jobs"`` is pinned to
+#: ``"ring"`` so today's single-owner job-return behaviour is preserved
+#: on upgrade (backward compat).
+#:
+#: The lookup uses longest-prefix match on the ``/``-delimited bank name
+#: (``salt/cache/__init__.py:_resolve_bank_routing``), so these keys
+#: match any compound bank below them -- e.g. ``jobs`` catches
+#: ``jobs/loads``, ``jobs/returns/<jid>``, and ``cluster/consensus``
+#: catches both ``cluster/consensus/<node>/cluster`` and
+#: ``cluster/consensus/<node>/cluster/log`` which Raft writes to.
+#:
+#: ``"none"`` means "skip replication entirely" -- used for banks whose
+#: contents are already replicated by a dedicated transport (Raft log
+#: for ``cluster/consensus``, state-sync chunking for
+#: ``cluster/state_sync``) and MUST NOT be fanned out via the cache
+#: facade, since the peer's handler would overwrite its own authoritative
+#: copy with another master's state.
+_CLUSTER_CACHE_ROUTING_DEFAULTS = {
+    "jobs": "ring",
+    "cluster/consensus": "none",
+    "cluster/state_sync": "none",
+}
+
+
+def get_cluster_cache_routing(opts):
+    """
+    Return the effective per-bank cache routing for this master.
+
+    Merges operator-supplied ``opts["cluster_cache_routing"]`` with the
+    built-in defaults.  Operator entries win; built-in entries from
+    ``_CLUSTER_CACHE_ROUTING_DEFAULTS`` (``jobs``, ``cluster/consensus``,
+    ``cluster/state_sync``) are injected only when the operator has not
+    supplied an entry for the same key.  ``"none"`` entries must survive
+    the merge since they are the opt-out marker for banks that own their
+    own replication transport.
+
+    Banks absent from the result default to ``"replicate"`` at the read
+    site (``salt/cache/__init__.py:_resolve_bank_routing`` -- longest-
+    prefix match).
+
+    :param opts: Master opts dict.
+    :returns:    Dict of ``{bank_prefix: "ring"|"replicate"|"none"}``.
+    """
+    merged = dict(opts.get("cluster_cache_routing") or {})
+    for _bank, _mode in _CLUSTER_CACHE_ROUTING_DEFAULTS.items():
+        merged.setdefault(_bank, _mode)
+    return merged
 
 
 def apply_master_config(overrides=None, defaults=None):
@@ -4585,6 +4987,33 @@ def apply_master_config(overrides=None, defaults=None):
             log.warning("Cluster pki dir defined without a cluster_id, ignoring.")
             opts["cluster_pki_dir"] = None
 
+    # Resolve cache-replication defaults.  The raw DEFAULT_MASTER_OPTS
+    # value is False (non-clustered masters never fan out); flip the
+    # default to True on clustered masters running with an isolated
+    # per-member filesystem, since that's where peers can't see each
+    # other's writes through the cachedir.  Operators can still force
+    # False explicitly in the master config.
+    if (
+        "cluster_cache_replication" not in opts
+        or opts["cluster_cache_replication"] is None
+    ):
+        opts["cluster_cache_replication"] = bool(
+            opts.get("cluster_id") and opts.get("cluster_isolated_filesystem")
+        )
+    # Join-time cache-bank catch-up follows the same master-switch --
+    # enabled when replication is on, operator can force False to
+    # opt out of the join-time bandwidth.
+    if (
+        "cluster_state_sync_cache_banks" not in opts
+        or opts["cluster_state_sync_cache_banks"] is None
+    ):
+        opts["cluster_state_sync_cache_banks"] = bool(
+            opts.get("cluster_cache_replication")
+        )
+    # Merge the default per-bank routing map via the public resolver so
+    # the merge rule has a single source of truth.
+    opts["cluster_cache_routing"] = get_cluster_cache_routing(opts)
+
     # Enabling open mode requires that the value be set to True, and
     # nothing else!
     opts["open_mode"] = opts["open_mode"] is True
@@ -4655,7 +5084,7 @@ def apply_master_config(overrides=None, defaults=None):
 
     if opts["publish_signing_algorithm"] not in salt.crypt.VALID_SIGNING_ALGORITHMS:
         raise salt.exceptions.SaltConfigurationError(
-            f"The  publish signging algorithm '{opts['publish_signing_algorithm']}' is not valid. "
+            f"The publish signing algorithm '{opts['publish_signing_algorithm']}' is not valid. "
             f"Please specify one of {','.join(salt.crypt.VALID_SIGNING_ALGORITHMS)}."
         )
 
@@ -4667,6 +5096,12 @@ def apply_master_config(overrides=None, defaults=None):
             f"The cluster encryption algorithm '{opts['cluster_encryption_algorithm']}' is not valid. "
             f"Please specify one of {','.join(salt.crypt.VALID_ENCRYPTION_ALGORITHMS)}."
         )
+
+    # Run the same crypto-agility validators the minion side does so a
+    # master misconfigured with e.g. ``key_type: mldsa87`` +
+    # ``encryption_algorithm: OAEP-SHA1`` surfaces at config load rather
+    # than at first auth / first cluster-rotation.
+    _validate_crypto_opts(opts)
 
     salt.features.setup_features(opts)
     return opts

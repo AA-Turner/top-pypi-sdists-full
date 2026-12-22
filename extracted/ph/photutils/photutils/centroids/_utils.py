@@ -3,10 +3,11 @@
 Private utility functions for centroiding.
 """
 
-import warnings
-
 import numpy as np
-from astropy.utils.exceptions import AstropyUserWarning
+
+from photutils.utils._misc import split_masked_array
+from photutils.utils._validation import (mask_nonfinite, validate_array,
+                                         validate_mask)
 
 
 def _validate_data(data, *, ndim=2):
@@ -34,23 +35,6 @@ def _validate_data(data, *, ndim=2):
     return data
 
 
-def _validate_mask_shape(data, mask):
-    """
-    Validate that the data and mask have the same shape.
-
-    Parameters
-    ----------
-    data : `~numpy.ndarray`
-        The input data array.
-
-    mask : bool `~numpy.ndarray` or `None`
-        The input mask array.
-    """
-    if mask is not None and data.shape != mask.shape:
-        msg = 'data and mask must have the same shape'
-        raise ValueError(msg)
-
-
 def _process_data_mask(data, mask, *, ndim=2, fill_value=np.nan):
     """
     Process the input data and mask.
@@ -58,7 +42,8 @@ def _process_data_mask(data, mask, *, ndim=2, fill_value=np.nan):
     This function validates the input data and mask, handles nonfinite
     values, and returns the processed data. The input ``mask`` is never
     mutated. A new array is created if the mask needs to be combined
-    with a `~numpy.ma.MaskedArray` mask. Copies of ``data`` are made
+    with the mask of a `~numpy.ma.MaskedArray` or
+    `~astropy.utils.masked.Masked` input. Copies of ``data`` are made
     only when modifications are required.
 
     Parameters
@@ -80,38 +65,23 @@ def _process_data_mask(data, mask, *, ndim=2, fill_value=np.nan):
     -------
     data : `~numpy.ndarray`
         Processed data with masked and nonfinite values replaced by
-        ``fill_value``. A `~numpy.ma.MaskedArray` input is returned as
-        a plain `~numpy.ndarray`.
+        ``fill_value``. A `~numpy.ma.MaskedArray` or
+        `~astropy.utils.masked.Masked` input is returned as a plain
+        `~numpy.ndarray`.
     """
     data = _validate_data(data, ndim=ndim)
-    is_copied = False
-    _validate_mask_shape(data, mask)
+    mask = validate_array(validate_mask(mask), 'mask', ndim=data.ndim,
+                          shape=data.shape)
 
-    # Work on the plain array of a MaskedArray. An assignment to a
-    # masked element of an array with a hard mask is silently ignored,
-    # so its masked values could not be filled.
-    if isinstance(data, np.ma.MaskedArray):
-        mask2 = np.ma.getmaskarray(data)
-        if np.any(mask2):
-            mask = mask2 if mask is None else mask | mask2
-        data = data.data
+    # Work on the plain array of a masked array. An assignment to a
+    # masked element of a MaskedArray with a hard mask is silently
+    # ignored, so its masked values could not be filled.
+    data, mask = split_masked_array(data, mask)
 
-    badmask = ~np.isfinite(data)
-
-    if mask is not None:
-        if np.any(mask):
-            data = data.copy()
-            is_copied = True
-            data[mask] = fill_value
-        badmask &= ~mask
-
-    if np.any(badmask):
-        msg = ('Input data contains nonfinite values (e.g., NaN or inf) '
-               'that were automatically masked.')
-        warnings.warn(msg, AstropyUserWarning)
-        if not is_copied:
-            data = data.copy()
-        data[badmask] = fill_value
+    mask = mask_nonfinite(data, mask=mask)
+    if mask is not None and np.any(mask):
+        data = data.copy()
+        data[mask] = fill_value
 
     return data
 
@@ -153,14 +123,11 @@ def _validate_gaussian_inputs(data, mask, error):
     combined_mask = ~np.isfinite(data)
 
     if error is not None:
-        error = np.asanyarray(error, dtype=float)
-        if data.shape != error.shape:
-            msg = 'data and error must have the same shape'
-            raise ValueError(msg)
+        error = validate_array(np.asanyarray(error, dtype=float), 'error',
+                               ndim=data.ndim, shape=data.shape)
 
-        error_mask = ~np.isfinite(error)
-        if np.any(error_mask):
-            combined_mask |= error_mask
+        combined_mask = mask_nonfinite(error, mask=combined_mask,
+                                       name='error')
 
         # Zero error at all invalid pixel positions, copying only if needed
         if np.any(combined_mask):

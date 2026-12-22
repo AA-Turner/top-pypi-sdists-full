@@ -60,6 +60,7 @@ from docutils.parsers.rst import Parser as RstParser
 from docutils.utils import new_document
 
 from ..markdown.blocks import (
+    _region_gap,
     _rewrite_fenced_regions,
     fence_spans,
     marker_res,
@@ -84,7 +85,7 @@ if TYPE_CHECKING:
     from types import CodeType
     from typing import ClassVar
 
-    from docutils.frontend import Values
+    from docutils.frontend import Values  # ty: ignore[deprecated]
     from docutils.parsers import Parser
     from sphinx.application import Sphinx
 
@@ -242,7 +243,7 @@ class PythonRunDirective(PythonDirective):
 def _parse_with(
     parser: Parser,
     text: str,
-    settings: Values | None,
+    settings: Values | None,  # ty: ignore[deprecated]
     parent: nodes.Element,
     source_path: str,
 ) -> None:
@@ -290,31 +291,32 @@ class PythonRenderBaseDirective(PythonDirective):
         rendered twice.
         """
         results = [] if "mirror" in self.options else self.runner.run_python(self)
+        render = bool(self.show_results and results)
 
-        children: list[nodes.Node] = []
-
+        lines: list[str] = []
         if self.show_source:
-            children += parse_into_section(
-                self,
-                self.render_code_block(self.content, "python"),
-            )
+            lines += self.render_code_block(self.content, "python")
+        if render and self.forced_parser is None:
+            # Host parser: reuse the surrounding state machine so cross
+            # references and Sphinx-aware roles resolve naturally. The source
+            # and the output go through one parse: a heading of the output
+            # files its section under the page, and parse_into_section puts
+            # what came before that heading, the source included, in front.
+            lines += ["", *results] if lines else results
 
-        if self.show_results and results:
-            if self.forced_parser is None:
-                # Host parser: reuse the surrounding state machine so cross
-                # references and Sphinx-aware roles resolve naturally.
-                children += parse_into_section(self, results)
-            else:
-                section = nodes.section()
-                source_file, _ = self.get_source_info()
-                _parse_with(
-                    self.forced_parser(),
-                    "\n".join(results),
-                    self.state.document.settings,
-                    section,
-                    source_file,
-                )
-                children += section.children
+        children: list[nodes.Node] = parse_into_section(self, lines) if lines else []
+
+        if render and self.forced_parser is not None:
+            section = nodes.section()
+            source_file, _ = self.get_source_info()
+            _parse_with(
+                self.forced_parser(),
+                "\n".join(results),
+                self.state.document.settings,
+                section,
+                source_file,  # ty: ignore[invalid-argument-type]
+            )
+            children += section.children
 
         return children
 
@@ -358,7 +360,7 @@ class PythonRenderMystDirective(PythonRenderBaseDirective):
     """
 
     @property
-    def forced_parser(self) -> type[Parser]:  # type: ignore[override]
+    def forced_parser(self) -> type[Parser]:  # ty: ignore[incompatible-property-override]
         """The MyST docutils parser, imported on first use."""
         # Deferred import: keeps myst-parser optional for a reST-only project.
         from myst_parser.parsers.docutils_ import Parser as MystParser
@@ -494,12 +496,8 @@ def _rewrite_mirror_src_regions(text: str, location: str) -> str:
         # Replace the existing body, consume through the terminator, and
         # collapse the gap to the following content to a single blank line.
         chunk.append(lines[end])
-        resume = end + 1
-        while resume < total and not lines[resume].strip():
-            resume += 1
-        if resume < total:
-            chunk.append("")
-        return chunk, resume
+        gap, resume = _region_gap(lines, end + 1)
+        return [*chunk, *gap], resume
 
     return "\n".join(rewrite_fences(lines, refresh, spans))
 

@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: reflex
-Version: 0.12.1
+Version: 0.12.1.post1
 Summary: Web apps in pure Python.
 Project-URL: homepage, https://reflex.dev
 Project-URL: repository, https://github.com/reflex-dev/reflex
@@ -29,7 +29,7 @@ Requires-Dist: python-engineio<5.0,>=4.13.2
 Requires-Dist: python-multipart<1.0,>=0.0.32
 Requires-Dist: python-socketio<6.0,>=5.16.2
 Requires-Dist: redis<9.0,>=6.4
-Requires-Dist: reflex-base==0.12.1
+Requires-Dist: reflex-base==0.12.1.post1
 Requires-Dist: reflex-components-code>=0.11.1
 Requires-Dist: reflex-components-core>=0.12.1
 Requires-Dist: reflex-components-dataeditor>=0.10.3

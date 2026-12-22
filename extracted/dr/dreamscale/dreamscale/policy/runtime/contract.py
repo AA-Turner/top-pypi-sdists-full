@@ -61,15 +61,9 @@ class RuntimeContract:
     # FLUX exports condition on every measured control tick, independently of sparse VAE
     # snapshots. This is distinct from older models' snapshot-only state_history.
     measured_state_steps: int = 0
-    # InternW0: the episode's first frames are also sent (its anchor), oldest first, with
-    # the frames ``history_offsets`` ticks back (policy.context.EpisodeHistory).
-    history_anchor: bool = False
     # Hy-VLA: the frames this many EXECUTED actions before the observation, oldest first,
     # those the episode has reached (policy.context.TickHistory); the server fills the rest.
     history_ticks: tuple[int, ...] = ()
-    # Long-WAM: offsets the episode hasn't reached send its first frame once (the server
-    # repeats it, as upstream's window does) instead of nothing.
-    history_start: bool = False
     # The server keeps the episode (Verne V0.5): the frames of every this-many executed steps
     # are sent ahead, and each request names its step (policy.context.EpisodeTicks).
     episode_tick_steps: int = 0
@@ -127,9 +121,6 @@ class RuntimeContract:
             raise ValueError("history_offsets must be at most two distinct ticks, oldest first")
         if self.state_history and not offsets:
             raise ValueError("state_history needs the older observations of history_offsets")
-        if self.history_anchor and (len(offsets) != 1 or self.state_history
-                                    or self.measured_state_steps):
-            raise ValueError("an anchored history takes one recent offset and no states")
         ticks = self.history_ticks
         if (
             not isinstance(ticks, tuple)
@@ -139,20 +130,17 @@ class RuntimeContract:
         ):
             # A camera's strip carries them and the current frame (at most 16, messages.py).
             raise ValueError("history_ticks must be at most 15 distinct ticks, oldest first")
-        if ticks and (offsets or self.history_anchor or self.state_history
-                      or self.measured_state_steps):
+        if ticks and (offsets or self.state_history or self.measured_state_steps):
             raise ValueError("a tick history takes no other observation history")
         if self.observation_frames is not None and (
             type(self.observation_frames) is not int or not 1 <= self.observation_frames <= 3
         ):
             raise ValueError("observation_frames must be 1-3")
         if self.observation_frames is not None and (
-            ticks or offsets or self.history_anchor or self.state_history
-            or self.measured_state_steps or self.episode_tick_steps
+            ticks or offsets or self.state_history or self.measured_state_steps
+            or self.episode_tick_steps
         ):
             raise ValueError("a contiguous observation window takes no other history")
-        if self.history_start and not ticks:
-            raise ValueError("history_start needs a tick history")
         # A window the SDK keeps sends its states and the current one (at most 32 before
         # transport 0.1.1a178); an episode the server keeps sends at most 64 (EpisodeTicks).
         measured_cap = 64 if self.episode_tick_steps else 31
@@ -164,8 +152,7 @@ class RuntimeContract:
         if type(self.min_replan_steps) is not int or not (
                 0 <= self.min_replan_steps < self.execution_chunk_size):
             raise ValueError("min_replan_steps must be 0 to the executed rows - 1")
-        if self.episode_tick_steps and (ticks or offsets or self.history_anchor
-                                        or self.state_history):
+        if self.episode_tick_steps and (ticks or offsets or self.state_history):
             raise ValueError("an episode kept by the server takes no other observation history")
         if self.episode_tick_steps and self.measured_state_steps and (
                 self.measured_state_steps < self.execution_chunk_size):
@@ -496,9 +483,7 @@ def resolve_runtime_contract(
         history_offsets=base.history_offsets,
         state_history=base.state_history,
         measured_state_steps=base.measured_state_steps,
-        history_anchor=base.history_anchor,
         history_ticks=base.history_ticks,
-        history_start=base.history_start,
         episode_tick_steps=base.episode_tick_steps,
         min_replan_steps=base.min_replan_steps,
         hold_indices=base.hold_indices if own_width else (),

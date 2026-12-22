@@ -3,4 +3,4 @@
 # SPDX-License-Identifier: MIT
 """Return the current version"""
 
-__version__ = VERSION = "10.5.0"
+__version__ = VERSION = "10.6.0"

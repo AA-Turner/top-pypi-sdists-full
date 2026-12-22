@@ -6,18 +6,22 @@ Model Uri:http://opcfoundation.org/UA/
 Version:1.05.07
 Publication date:2026-07-30T00:00:00Z
 
-File creation Date:2026-11-25 10:24:29.307064+00:00
+File creation Date:2026-12-20 15:22:30.244462+00:00
 """
 import datetime
 from dateutil.tz import tzutc
 from asyncua import ua
 from asyncua.ua import NodeId, QualifiedName, NumericNodeId, StringNodeId, GuidNodeId
 from asyncua.ua import NodeClass, LocalizedText
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from .standard_address_space import PostponeReferences
 
 
 
-
-def create_standard_address_space_Services_8(server):
+def create_standard_address_space_Services_8(server: "PostponeReferences") -> None:
+    attrs: ua.NodeAttributes
 
     attrs = ua.VariableAttributes(
         DisplayName=LocalizedText("DiagnosticsLevel"),
@@ -4855,7 +4859,7 @@ def create_standard_address_space_Services_8(server):
     attrs = ua.VariableAttributes(
         DisplayName=LocalizedText("EnumStrings"),
         DataType=ua.NodeId(ua.ObjectIds.LocalizedText),
-        Value=[LocalizedText('Basic'), LocalizedText('Advanced'), LocalizedText('Info'), LocalizedText('Log'), LocalizedText('Debug')],
+        Value=ua.Variant([LocalizedText('Basic'), LocalizedText('Advanced'), LocalizedText('Info'), LocalizedText('Log'), LocalizedText('Debug')], ua.VariantType.LocalizedText),
         ValueRank=1,
         ArrayDimensions=[5],
         )
@@ -4967,7 +4971,7 @@ def create_standard_address_space_Services_8(server):
     attrs = ua.VariableAttributes(
         DisplayName=LocalizedText("EnumStrings"),
         DataType=ua.NodeId(ua.ObjectIds.LocalizedText),
-        Value=[LocalizedText('Information'), LocalizedText('Error')],
+        Value=ua.Variant([LocalizedText('Information'), LocalizedText('Error')], ua.VariantType.LocalizedText),
         ValueRank=1,
         ArrayDimensions=[2],
         )

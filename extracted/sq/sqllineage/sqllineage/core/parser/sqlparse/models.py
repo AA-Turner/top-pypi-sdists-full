@@ -15,7 +15,7 @@ from sqlparse.sql import (
 from sqlparse.utils import imt
 
 from sqllineage import SQLPARSE_DIALECT
-from sqllineage.core.models import Column, Schema, SubQuery, Table
+from sqllineage.core.models import Column, Schema, SourcePosition, SubQuery, Table
 from sqllineage.core.parser.sqlparse.utils import get_parameters, is_subquery
 from sqllineage.utils.entities import ColumnQualifierTuple
 from sqllineage.utils.helpers import escape_identifier_name
@@ -24,16 +24,16 @@ from sqllineage.utils.helpers import escape_identifier_name
 class SqlParseTable(Table):
     @staticmethod
     def of(table: Identifier) -> Table:
-        # rewrite identifier's get_real_name method, by matching the last dot instead of the first dot, so that the
-        # real name for a.b.c will be c instead of b
+        # rewrite identifier's get_real_name method, by matching the last dot instead of
+        # the first dot, so that the real name for a.b.c will be c instead of b
         dot_idx, _ = table._token_matching(
             lambda token: imt(token, m=(T.Punctuation, ".")),
             start=len(table.tokens),
             reverse=True,
         )
         if dot_idx:
-            # scan forward from the dot to find the name token, preserving
-            # quotes for case sensitivity (e.g., schema."MyTable" → MyTable)
+            # scan forward from the dot to find the name token, preserving quotes for
+            # case sensitivity (e.g., schema."MyTable" → MyTable)
             real_name = None
             for token in table.tokens[dot_idx + 1 :]:
                 if token.ttype in (T.Name, T.Wildcard, T.Literal.String.Symbol):
@@ -67,7 +67,33 @@ class SqlParseTable(Table):
 class SqlParseSubQuery(SubQuery):
     @staticmethod
     def of(subquery: Parenthesis, alias: str | None) -> SubQuery:
-        return SubQuery(subquery, subquery.value, alias)
+
+        def get_token_position(token: Token) -> SourcePosition:
+            """
+            Compute the line and column of a sqlparse token in the analyzed SQL text.
+
+            sqlparse does not record positions, but it keeps the token tree lossless and
+            links every token to its parent, so summing the length of all preceding
+            siblings up to the root yields the exact character offset.
+            """
+            offset = 0
+            node: Token = token
+            while node.parent is not None:
+                parent = node.parent
+                for sibling in parent.tokens:
+                    if sibling is node:
+                        break
+                    offset += len(sibling.value)
+                node = parent
+            text = node.value
+            return SourcePosition(
+                text.count("\n", 0, offset) + 1,
+                offset - (text.rfind("\n", 0, offset) + 1) + 1,
+            )
+
+        return SubQuery(
+            subquery, subquery.value, alias, position=get_token_position(subquery)
+        )
 
 
 class SqlParseColumn(Column):
@@ -97,7 +123,8 @@ class SqlParseColumn(Column):
                     ),
                 )
         else:
-            # Wildcard, Case, Function without alias (thus not recognized as an Identifier)
+            # Wildcard, Case, Function without alias
+            # (thus not recognized as an Identifier)
             source_columns = SqlParseColumn._extract_source_columns(column)
             return Column(
                 column.value,
@@ -118,7 +145,8 @@ class SqlParseColumn(Column):
                 # This is to avoid circular import
                 from sqllineage.runner import LineageRunner
 
-                # (SELECT avg(col1) AS col1 FROM tab3), used after WHEN or THEN in CASE clause
+                # (SELECT avg(col1) AS col1 FROM tab3),
+                # used after WHEN or THEN in CASE clause
                 src_cols = [
                     lineage[0]
                     for lineage in LineageRunner(
@@ -128,9 +156,14 @@ class SqlParseColumn(Column):
                 source_columns = [
                     ColumnQualifierTuple(
                         src_col.raw_name,
-                        src_col.parent.raw_name if src_col.parent else None,
+                        # the full table name makes the outer query resolve this exact
+                        # table, not one with the same name in its own FROM clause
+                        str(src_col.parent) if src_col.parent else None,
                     )
                     for src_col in src_cols
+                    # columns of a subquery nested inside this one (e.g. literals)
+                    # aren't visible to the outer query
+                    if src_col.parent is None or isinstance(src_col.parent, Table)
                 ]
             else:
                 # (col1 + col2) AS col3
@@ -179,7 +212,8 @@ class SqlParseColumn(Column):
             if (
                 # real name is None: col1=1 AS int
                 real_name is None
-                # real_name is decimal: case when col1 > 0 then col2 else col3 end as decimal(18, 0)
+                # real_name is decimal:
+                # case when col1 > 0 then col2 else col3 end as decimal(18, 0)
                 or (real_name in FUNC_DTYPE and isinstance(token.tokens[-1], Function))
                 or (is_kw and has_function)
             ):

@@ -23,20 +23,23 @@ from astropy.utils.exceptions import AstropyUserWarning
 
 from photutils.background import LocalBackground
 from photutils.psf._components import (PSFDataProcessor, PSFFitter,
-                                       PSFResultsAssembler,
-                                       _make_model_image_docstring,
-                                       _make_residual_image_docstring,
-                                       _ModelImageMaker)
+                                       PSFResultsAssembler, _ModelImageMixin)
 from photutils.psf.flags import decode_psf_flags
-from photutils.psf.utils import (_create_call_docstring,
-                                 _get_psf_model_main_params, _make_mask,
+from photutils.psf.utils import (_FLUX_COLNAMES, _X_COLNAMES, _Y_COLNAMES,
+                                 _create_call_docstring,
+                                 _get_psf_model_main_params,
+                                 _update_colname_docstring,
                                  _validate_psf_model)
 from photutils.utils._deprecation import (deprecated_positional_kwargs,
                                           deprecated_renamed_argument)
-from photutils.utils._parameters import as_pair
+from photutils.utils._misc import split_masked_array
 from photutils.utils._progress_bars import add_progress_bar
 from photutils.utils._quantity_helpers import process_quantities
-from photutils.utils._repr import make_repr
+from photutils.utils._repr import make_repr, make_str
+from photutils.utils._validation import (as_pair, mask_nonfinite,
+                                         validate_array, validate_callable,
+                                         validate_int, validate_number)
+from photutils.utils._wcs_helpers import ignore_invalid_wcs, validate_wcs
 from photutils.utils.exceptions import PhotutilsDeprecationWarning
 
 __all__ = ['PSFPhotometry']
@@ -55,21 +58,9 @@ class _PSFParameterMapper:
     # positions. Order matters, as the first matched name in each tuple will
     # be used.
     VALID_INIT_COLNAMES = {  # noqa: RUF012
-        'x': (
-            'x_init', 'xinit', 'x', 'x_0', 'x0', 'xcentroid',
-            'x_centroid', 'x_peak', 'xcen', 'x_cen', 'xpos', 'x_pos',
-            'x_fit', 'xfit',
-        ),
-        'y': (
-            'y_init', 'yinit', 'y', 'y_0', 'y0', 'ycentroid',
-            'y_centroid', 'y_peak', 'ycen', 'y_cen', 'ypos', 'y_pos',
-            'y_fit', 'yfit',
-        ),
-        'flux': (
-            'flux_init', 'fluxinit', 'flux', 'flux_0', 'flux0',
-            'flux_fit', 'fluxfit', 'source_sum', 'segment_flux',
-            'kron_flux',
-        ),
+        'x': _X_COLNAMES,
+        'y': _Y_COLNAMES,
+        'flux': _FLUX_COLNAMES,
     }
     MAIN_ALIASES = ('x', 'y', 'flux')
 
@@ -168,6 +159,10 @@ class _PSFParameterMapper:
         Find the first valid column name in a table for a given
         parameter alias.
 
+        The x and y columns are found as a pair, so a position column
+        is valid only if the table also has its counterpart with the
+        same suffix.
+
         Parameters
         ----------
         table : `~astropy.table.Table`
@@ -182,12 +177,20 @@ class _PSFParameterMapper:
             The first valid column name found in the table for the
             parameter alias, or `None` if no valid column is found.
         """
+        if param_alias in ('x', 'y'):
+            for x_name, y_name in zip(self.VALID_INIT_COLNAMES['x'],
+                                      self.VALID_INIT_COLNAMES['y'],
+                                      strict=True):
+                if x_name in table.colnames and y_name in table.colnames:
+                    return x_name if param_alias == 'x' else y_name
+            return None
+
         try:
             valid_names = self.VALID_INIT_COLNAMES[param_alias]
         except KeyError:
             # Valid names for extra parameters are more limited
-            valid_names = (f'{param_alias}_init', param_alias,
-                           f'{param_alias}_fit')
+            valid_names = (f'{param_alias}_fit', f'{param_alias}_init',
+                           param_alias)
 
         for name in valid_names:
             if name in table.colnames:
@@ -195,10 +198,61 @@ class _PSFParameterMapper:
 
         return None
 
+    def _fill_nonfinite_fits(self, table, found_cols):
+        """
+        Replace fitted values in place with initial values in rows that
+        have any nonfinite or masked fitted value.
+
+        All parameters in such a row are replaced so that the row has a
+        consistent set of values. Initial positions are used only if
+        the table has x and y initial columns with the same suffix.
+
+        Parameters
+        ----------
+        table : `~astropy.table.Table`
+            The input table.
+
+        found_cols : dict
+            A dictionary mapping parameter aliases to the column names
+            found in the table.
+        """
+        # Map each fitted column to its initial column
+        init_cols = {}
+        for alias, col in found_cols.items():
+            if col not in (f'{alias}_fit', f'{alias}fit'):
+                continue
+            suffixes = ('_init',)
+            if alias in self.MAIN_ALIASES:
+                suffixes += ('init',)
+            for suffix in suffixes:
+                names = [f'{alias}{suffix}']
+                if alias in ('x', 'y'):
+                    names = [f'x{suffix}', f'y{suffix}']
+                if all(name in table.colnames for name in names):
+                    init_cols[col] = f'{alias}{suffix}'
+                    break
+        if not init_cols:
+            return
+
+        is_bad = np.zeros(len(table), dtype=bool)
+        for col in init_cols:
+            values = table[col]
+            is_bad |= np.asarray(getattr(values, 'mask', False))
+            values = getattr(values, 'unmasked', values)
+            is_bad |= ~np.isfinite(np.ma.getdata(values))
+
+        if is_bad.any():
+            for col, init_col in init_cols.items():
+                table[col][is_bad] = table[init_col][is_bad]
+
     def rename_table_columns(self, table):
         """
         Rename columns in place in an input table to the ``_init``
         format.
+
+        If the table has both fitted and initial columns, then the
+        fitted values are used, except in rows with a nonfinite or
+        masked fitted value.
 
         Parameters
         ----------
@@ -211,11 +265,19 @@ class _PSFParameterMapper:
             The input table with columns renamed to the ``_init`` format
             based on the parameter aliases.
         """
-        for param_alias in self.alias_to_model_param:
-            found_col = self.find_column(table, param_alias)
+        # Find all columns first because renaming the x column would
+        # break its pair with the y column
+        found_cols = {param_alias: self.find_column(table, param_alias)
+                      for param_alias in self.alias_to_model_param}
+        self._fill_nonfinite_fits(table, found_cols)
+
+        for param_alias, found_col in found_cols.items():
             if found_col:
                 target_col = self.init_colnames[param_alias]
                 if found_col != target_col:
+                    # The column being replaced has lower priority
+                    if target_col in table.colnames:
+                        table.remove_column(target_col)
                     table.rename_column(found_col, target_col)
         return table
 
@@ -352,8 +414,56 @@ class _FitEngine:
                 return fit_info[key]
         return None
 
+    @staticmethod
+    def _unique_group_pixels(xi_all, yi_all, cutout_all, *, n_columns):
+        """
+        Return the unique pixels of the cutouts of the sources of a
+        group.
+
+        A pixel in the cutouts of several sources is a single
+        measurement, so it must enter the group fit only once. Its
+        value is the mean of its values in those cutouts, which differ
+        only when the sources have different local backgrounds.
+
+        Parameters
+        ----------
+        xi_all, yi_all, cutout_all : list of `~numpy.ndarray`
+            The pixel coordinates and the data values of each source's
+            cutout.
+
+        n_columns : int
+            The number of columns of the image.
+
+        Returns
+        -------
+        xi, yi, cutout : `~numpy.ndarray`
+            The coordinates and the data values of the unique pixels.
+
+        pixel_index : list of `~numpy.ndarray`
+            For each source, the indices in the unique pixel arrays of
+            its cutout pixels.
+        """
+        xi = np.concatenate(xi_all)
+        yi = np.concatenate(yi_all)
+        cutout = np.concatenate(cutout_all)
+        _, first_index, pixel_index, counts = np.unique(
+            yi * n_columns + xi, return_index=True, return_inverse=True,
+            return_counts=True)
+
+        if len(first_index) == len(xi):
+            # The cutouts are disjoint, so keep the pixels in the
+            # source order
+            pixel_index = np.arange(len(xi))
+        else:
+            xi = xi[first_index]
+            yi = yi[first_index]
+            cutout = np.bincount(pixel_index, weights=cutout) / counts
+
+        sections = np.cumsum([len(xi_src) for xi_src in xi_all])[:-1]
+        return xi, yi, cutout, np.split(pixel_index, sections)
+
     def _residual_metrics(self, residuals, valid_mask, n_pixels_fit,
-                          cen_index, xi_all, yi_all):
+                          cen_index, xi_all, yi_all, pixel_index):
         """
         Calculate the residual-based fit metrics of the valid sources
         of a group.
@@ -361,7 +471,8 @@ class _FitEngine:
         Parameters
         ----------
         residuals : `~numpy.ndarray` or `None`
-            The concatenated (weighted) residuals of the group fit.
+            The (weighted) residuals of the group fit at the unique
+            pixels of the group.
 
         valid_mask : `~numpy.ndarray`
             Which sources of the group were fitted.
@@ -372,6 +483,10 @@ class _FitEngine:
 
         xi_all, yi_all : list of `~numpy.ndarray`
             The pixel coordinates of each valid source's cutout.
+
+        pixel_index : list of `~numpy.ndarray`
+            For each valid source, the indices in ``residuals`` of its
+            cutout pixels.
 
         Returns
         -------
@@ -387,14 +502,13 @@ class _FitEngine:
 
         valid_indices = np.flatnonzero(valid_mask)
         n_pixels_valid = n_pixels_fit[valid_indices]
-        starts = np.concatenate(([0], np.cumsum(n_pixels_valid)))
         for idx, valid_idx in enumerate(valid_indices):
-            source_residuals = residuals[starts[idx]:starts[idx + 1]]
+            source_residuals = residuals[pixel_index[idx]]
 
             # The residuals are (model - data) / error when errors are
-            # input. qfit and cfit need the raw residuals, so multiply
-            # by the errors, which run_fitter has validated as positive
-            # and finite.
+            # input. The qfit and cfit metrics need the raw residuals,
+            # so multiply by the errors, which run_fitter has validated
+            # as positive and finite.
             raw_residuals = source_residuals
             error_vals = None
             if self.error is not None:
@@ -404,7 +518,8 @@ class _FitEngine:
             sum_abs_residuals[valid_idx] = float(np.abs(raw_residuals).sum())
             cen_idx = cen_index[valid_idx]
             if np.isfinite(cen_idx):
-                # cfit uses (data - model)
+                # The raw residuals are (model - data), but cfit uses
+                # (data - model), so negate them.
                 cen_residuals[valid_idx] = float(-raw_residuals[int(cen_idx)])
 
             # The reduced chi-squared needs errors and degrees of
@@ -487,13 +602,24 @@ class _FitEngine:
         fit_param_errs = np.full((group_size, self.n_fit_params), np.nan)
         fit_info = [{} for _ in range(group_size)]
         residuals = None
+        pixel_index = []
+
+        if n_valid > 0:
+            xi, yi, cutout, pixel_index = self._unique_group_pixels(
+                xi_all, yi_all, cutout_all, n_columns=data.shape[1])
+            if len(xi) < n_valid * self.n_fit_params:
+                # The cutouts overlap so much that the group has fewer
+                # pixels than fitted parameters
+                for i in np.flatnonzero(valid_mask):
+                    invalid_reasons[i] = 'too_few_pixels'
+                valid_mask[:] = False
+                n_valid = 0
 
         if n_valid > 0:
             valid_sources = source_group[valid_mask]
             group_model = self.psf_fitter.make_psf_model(valid_sources)
             fit_model, group_fit_info = self.psf_fitter.run_fitter(
-                group_model, np.concatenate(xi_all), np.concatenate(yi_all),
-                np.concatenate(cutout_all), self.error)
+                group_model, xi, yi, cutout, self.error)
             residuals = self._fitter_residuals()
 
             # Split the group model and covariance into per-source parts
@@ -530,7 +656,7 @@ class _FitEngine:
 
         sum_abs_residuals, cen_residuals, reduced_chi2 = (
             self._residual_metrics(residuals, valid_mask, n_pixels_fit,
-                                   cen_index, xi_all, yi_all))
+                                   cen_index, xi_all, yi_all, pixel_index))
 
         return _GroupFitResult(
             row_indices=row_indices, group_size=group_size,
@@ -542,7 +668,8 @@ class _FitEngine:
             reduced_chi2=reduced_chi2)
 
 
-class PSFPhotometry:
+@_update_colname_docstring
+class PSFPhotometry(_ModelImageMixin):
     """
     Class to perform PSF photometry.
 
@@ -604,18 +731,17 @@ class PSFPhotometry:
         and a ``mask`` keyword, and return a `~astropy.table.Table`
         containing the x and y centroid positions (or `None` if no
         sources are found). These positions are used as the starting
-        points for the PSF fitting. The allowed ``x`` column names are
-        (same suffix for ``y``): ``'x_init'``, ``'xinit'``, ``'x'``,
-        ``'x_0'``, ``'x0'``, ``'xcentroid'``, ``'x_centroid'``,
-        ``'x_peak'``, ``'xcen'``, ``'x_cen'``, ``'xpos'``, ``'x_pos'``,
-        ``'x_fit'``, and ``'xfit'``. If `None`, then the initial (x, y)
-        model positions must be input using the ``init_params`` keyword
-        when calling the class. The (x, y) values in ``init_params``
-        override this keyword. If this class is run on an image that has
-        units (i.e., a `~astropy.units.Quantity` array), then certain
-        ``finder`` keywords (e.g., ``threshold``) must have the same
-        units. Please see the documentation for the specific ``finder``
-        class for more information.
+        points for the PSF fitting. The allowed ``x`` column names, in
+        priority order, are (same suffix for ``y``):
+        <x_colnames>
+        If `None`, then the initial (x, y) model positions must be input
+        using the ``init_params`` keyword when calling the class. The
+        (x, y) values in ``init_params`` override this keyword. If this
+        class is run on an image that has units (i.e., a
+        `~astropy.units.Quantity` array), then certain ``finder``
+        keywords (e.g., ``threshold``) must have the same units. Please
+        see the documentation for the specific ``finder`` class for more
+        information.
 
     grouper : `~photutils.psf.SourceGrouper` or callable or `None`, optional
         A callable used to group sources. Typically, grouped sources
@@ -704,7 +830,11 @@ class PSFPhotometry:
         A list of dictionaries, one per source in the same row order
         as ``results``, containing information about each source fit
         with keys such as ``param_cov``, ``ierr``, ``message``, and
-        ``status`` (the exact keys depend on the ``fitter``).
+        ``status`` (the exact keys depend on the ``fitter``). For a
+        source fit in a group, ``param_cov`` is only its own block of
+        the covariance matrix of the group fit, so it does not include
+        the covariances with the parameters of the other sources in
+        the group.
 
     finder_results : `~astropy.table.Table` or `None`
         The table of sources returned by the ``finder`` during the
@@ -748,17 +878,25 @@ class PSFPhotometry:
     ``fitter`` did not return parameter errors. For the latter case, one
     can try a different Astropy fitter that returns parameter errors.
 
+    Sources in the same group are fit simultaneously to the unmasked
+    pixels in the union of their ``fit_shape`` regions. A pixel in the
+    ``fit_shape`` regions of more than one source of the group is used
+    only once in the fit. The ``n_pixels_fit``, ``qfit``, ``cfit``, and
+    ``reduced_chi2`` values of each source are calculated over the
+    ``fit_shape`` region of that source.
+
     The local background value around each source is optionally
     estimated using the ``local_bkg_estimator`` or obtained from the
     ``local_bkg`` column in the input ``init_params`` table. This local
     background is then subtracted from the data over the ``fit_shape``
-    region for each source before fitting the PSF model. For sources
-    where their ``fit_shape`` regions overlap, the local background will
-    effectively be subtracted twice in the overlapping ``fit_shape``
-    regions, even if the source ``grouper`` is input. This is not an
-    issue if the sources are well-separated. However, for crowded
-    fields, please use the ``local_bkg_estimator`` (or ``local_bkg``
-    column in ``init_params``) with care.
+    region for each source before fitting the PSF model. For a pixel
+    in the ``fit_shape`` regions of more than one source of a group,
+    the mean of the local backgrounds of those sources is subtracted.
+    The local background of each source is estimated independently, so
+    in crowded fields it can include the light of neighboring sources.
+    This is not an issue if the sources are well-separated. However, for
+    crowded fields, please use the ``local_bkg_estimator`` (or
+    ``local_bkg`` column in ``init_params``) with care.
 
     Care should be taken in defining the source groups. Simultaneously
     fitting very large source groups is computationally expensive and
@@ -793,13 +931,13 @@ class PSFPhotometry:
         self.psf_model = _validate_psf_model(psf_model)
         self._param_mapper = _PSFParameterMapper(self.psf_model)
 
-        self.fit_shape = as_pair('fit_shape', fit_shape, lower_bound=(1, 1),
+        self.fit_shape = as_pair('fit_shape', fit_shape, minimum=1,
                                  check_odd=True)
-        self.finder = self._validate_callable(finder, 'finder')
-        self.grouper = self._validate_callable(grouper, 'grouper')
+        self.finder = validate_callable(finder, 'finder', allow_none=True)
+        self.grouper = validate_callable(grouper, 'grouper', allow_none=True)
         if fitter is None:
             fitter = TRFLSQFitter()
-        self.fitter = self._validate_callable(fitter, 'fitter')
+        self.fitter = validate_callable(fitter, 'fitter')
         self.fitter_maxiters = self._validate_maxiters(fitter_maxiters)
         self.xy_bounds = self._validate_bounds(xy_bounds)
         self.aperture_radius = self._validate_radius(aperture_radius)
@@ -807,12 +945,7 @@ class PSFPhotometry:
             local_bkg_estimator, 'local_bkg_estimator')
         self.group_warning_threshold = self._validate_group_threshold(
             group_warning_threshold)
-        if (isinstance(n_threads, bool)
-                or not isinstance(n_threads, (int, np.integer))
-                or n_threads < 1):
-            msg = 'n_threads must be a positive integer'
-            raise ValueError(msg)
-        self.n_threads = int(n_threads)
+        self.n_threads = validate_int(n_threads, 'n_threads')
         self.progress_bar = progress_bar
 
         self._data_processor = PSFDataProcessor(
@@ -861,6 +994,7 @@ class PSFPhotometry:
             'fit_param_errs': None,
             'fit_error_indices': None,
             'fitted_models_table': None,
+            'position_err_covariance_xy': None,
             'n_pixels_fit': None,
             'group_size': None,
             'invalid_reasons': None,
@@ -942,14 +1076,15 @@ class PSFPhotometry:
         table = QTable(param_data)
 
         # Set id column to match init_params for clean merging
-        if self.init_params is not None:
-            ids = self.init_params['id']
-            table['id'] = ids
+        table['id'] = self.init_params['id']
 
         return table
 
     def __repr__(self):
         return make_repr(self, self._attrs)
+
+    def __str__(self):
+        return make_str(self, self._attrs)
 
     @staticmethod
     def _validate_type(obj, name, expected_type):
@@ -982,34 +1117,6 @@ class PSFPhotometry:
                 expected_type = (expected_type,)
             type_name = ' or '.join(t.__name__ for t in expected_type)
             msg = f'{name} must be a {type_name} instance'
-            raise TypeError(msg)
-        return obj
-
-    @staticmethod
-    def _validate_callable(obj, name):
-        """
-        Validate that the input object is callable.
-
-        Parameters
-        ----------
-        obj : object or None
-            Object to validate.
-
-        name : str
-            Name of the parameter for error messages.
-
-        Returns
-        -------
-        obj : object or None
-            The validated callable object.
-
-        Raises
-        ------
-        TypeError
-            If obj is not None and not callable.
-        """
-        if obj is not None and not callable(obj):
-            msg = f'{name!r} must be a callable object'
             raise TypeError(msg)
         return obj
 
@@ -1080,16 +1187,14 @@ class PSFPhotometry:
 
         Raises
         ------
+        TypeError
+            If radius is not None and is not a real number.
+
         ValueError
-            If radius is not None and is not a strictly positive finite
-            scalar.
+            If radius is not None and is not a positive finite number.
         """
         if radius is not None:
-            if (isinstance(radius, bool) or np.ndim(radius) != 0
-                    or radius <= 0 or not np.isfinite(radius)):
-                msg = 'aperture_radius must be a strictly-positive scalar'
-                raise ValueError(msg)
-            radius = float(radius)
+            radius = validate_number(radius, 'aperture_radius')
         return radius
 
     @staticmethod
@@ -1109,15 +1214,13 @@ class PSFPhotometry:
 
         Raises
         ------
+        TypeError
+            If value is not an integer.
+
         ValueError
-            If value is not a positive integer.
+            If value is not positive.
         """
-        if (isinstance(value, bool)
-                or not isinstance(value, (int, np.integer))
-                or value <= 0):
-            msg = 'group_warning_threshold must be a positive integer'
-            raise ValueError(msg)
-        return int(value)
+        return validate_int(value, 'group_warning_threshold')
 
     def _validate_localbkg(self, value, name):
         """
@@ -1143,7 +1246,7 @@ class PSFPhotometry:
         """
         value = self._validate_type(value, 'local_bkg_estimator',
                                     LocalBackground)
-        return self._validate_callable(value, name)
+        return validate_callable(value, name, allow_none=True)
 
     def _validate_maxiters(self, maxiters):
         """
@@ -1162,15 +1265,13 @@ class PSFPhotometry:
 
         Raises
         ------
+        TypeError
+            If maxiters is not an integer.
+
         ValueError
-            If maxiters is not a strictly-positive integer.
+            If maxiters is not positive.
         """
-        if (isinstance(maxiters, bool)
-                or not isinstance(maxiters, (int, np.integer))
-                or maxiters <= 0):
-            msg = 'fitter_maxiters must be a strictly-positive integer'
-            raise ValueError(msg)
-        maxiters = int(maxiters)
+        maxiters = validate_int(maxiters, 'fitter_maxiters')
 
         spec = inspect.signature(self.fitter.__call__)
         if 'maxiter' not in spec.parameters:
@@ -1375,12 +1476,12 @@ class PSFPhotometry:
         self.data_unit = unit
         self._sync_data_unit()  # sync with components
 
-        data = self._data_processor.validate_array(data, 'data')
-        error = self._data_processor.validate_array(error, 'error',
-                                                    data_shape=data.shape)
-        mask = self._data_processor.validate_array(mask, 'mask',
-                                                   data_shape=data.shape)
-        mask = _make_mask(data, mask)
+        data = validate_array(data, 'data')
+        error = validate_array(error, 'error', shape=data.shape)
+        mask = validate_array(mask, 'mask', shape=data.shape)
+        # If NaNs are in the data, no actual fitting takes place
+        # https://github.com/astropy/astropy/pull/12811
+        mask = mask_nonfinite(data, mask=mask)
 
         init_params = self._data_processor.validate_init_params(init_params)
         if init_params is not None and len(init_params) == 0:
@@ -1587,6 +1688,8 @@ class PSFPhotometry:
         # Store results in state for other methods that need them
         self._state['fit_error_indices'] = fit_error_indices
         self._state['fitted_models_table'] = fitted_models_table
+        xy_cov = self._results_assembler.get_xy_covariances(self.fit_info)
+        self._state['position_err_covariance_xy'] = xy_cov
 
         return fit_params
 
@@ -1615,16 +1718,14 @@ class PSFPhotometry:
             source.
         """
         # Add row index for stable mapping
-        if '_row_index' not in init_params.colnames:
-            init_params['_row_index'] = np.arange(len(init_params))
+        init_params['_row_index'] = np.arange(len(init_params))
         self._initialize_source_state_storage(len(init_params))
 
         try:
             self._fit_source_groups(init_params, data, mask, error)
         finally:
             # Clean up temporary row index column
-            if '_row_index' in init_params.colnames:
-                init_params.remove_column('_row_index')
+            init_params.remove_column('_row_index')
 
         return self._assemble_fit_results()
 
@@ -1714,18 +1815,20 @@ class PSFPhotometry:
         error = None
         if unc is not None:
             err = unc.represent_as(StdDevUncertainty).quantity
-            if getattr(err, 'unit', None) == u.dimensionless_unscaled:
+            # NDData gives the uncertainty the unit of the data, so the
+            # uncertainty is dimensionless when the data have no unit
+            if err.unit == u.dimensionless_unscaled:
                 err = err.value
-            elif data.unit is not None:
+            else:  # data.unit is not None
                 err = err.to(data.unit)
             error = err
 
         return data_array, mask, error
 
     @staticmethod
-    def _check_nddata_kwargs(*, mask, error):
+    def _check_nddata_kwargs(*, mask, error, wcs):
         """
-        Reject explicit mask/error keywords for NDData inputs.
+        Reject explicit mask/error/wcs keywords for NDData inputs.
 
         Parameters
         ----------
@@ -1735,19 +1838,23 @@ class PSFPhotometry:
         error : 2D `~numpy.ndarray` or `None`
             The error keyword value passed to ``__call__``.
 
+        wcs : WCS object or `None`
+            The wcs keyword value passed to ``__call__``.
+
         Raises
         ------
         ValueError
-            If mask or error is not None.
+            If mask, error, or wcs is not None.
         """
-        if mask is not None or error is not None:
-            msg = ('The mask and error keywords must be None when '
-                   'data is an NDData instance. Define the mask and '
-                   'uncertainty in the NDData object instead.')
+        if mask is not None or error is not None or wcs is not None:
+            msg = ('The mask, error, and wcs keywords must be None when '
+                   'data is an NDData instance. Define the mask, '
+                   'uncertainty, and wcs in the NDData object instead.')
             raise ValueError(msg)
 
     @_create_call_docstring(iterative=False)
-    def __call__(self, data, *, mask=None, error=None, init_params=None):
+    def __call__(self, data, *, mask=None, error=None, init_params=None,
+                 wcs=None):
         # Reset state from previous runs
         self._reset_results()
 
@@ -1757,10 +1864,21 @@ class PSFPhotometry:
             raise ValueError(msg)
 
         try:
-            # Handle NDData input
+            # The WCS is checked before the sources are fit so that an
+            # invalid WCS does not raise an error only after the fit has
+            # completed.
             if isinstance(data, NDData):
-                self._check_nddata_kwargs(mask=mask, error=error)
+                self._check_nddata_kwargs(mask=mask, error=error, wcs=wcs)
+                wcs = data.wcs
                 data, mask, error = self._coerce_nddata(data)
+
+                # An invalid NDData WCS is ignored. Remove in 4.0, and
+                # validate the wcs instead.
+                wcs = ignore_invalid_wcs(wcs)
+            elif wcs is not None:
+                validate_wcs(wcs)
+
+            data, mask = split_masked_array(data, mask)
 
             # Prepare all inputs for sources to be fit
             data, mask, error, init_params = self._prepare_fit_inputs(
@@ -1779,15 +1897,21 @@ class PSFPhotometry:
 
             # Assemble the final results table
             # Note: _assemble_results_table handles _state cleanup
-            self.results = self._assemble_results_table(
+            results = self._assemble_results_table(
                 init_params, fit_params, data.shape)
+            if wcs is not None:
+                self._results_assembler.add_sky_columns(results, wcs)
 
             # Reorder fit_info to match the results table rows, which
             # are sorted by the id column during table assembly
             row_map = {src_id: idx
                        for idx, src_id in enumerate(init_params['id'])}
             self.fit_info = [self.fit_info[row_map[src_id]]
-                             for src_id in self.results['id']]
+                             for src_id in results['id']]
+
+            # The results are set last so that they stay unset if any
+            # step above fails.
+            self.results = results
 
         except Exception:
             # Ensure state cleanup even if an exception occurs
@@ -1804,11 +1928,13 @@ class PSFPhotometry:
         This ensures memory is freed even if the normal cleanup path is
         not reached due to an exception during processing.
         """
-        if hasattr(self, '_state') and self._state:
-            self._state.clear()
+        self._state.clear()
 
     @property
-    @deprecated('2.3.0', alternative='results',
+    @deprecated('2.3.0',
+                message=('The fit_params attribute was deprecated in '
+                         'version 2.3 and will be removed in version 4.0. '
+                         'Use the results attribute instead.'),
                 warning_type=PhotutilsDeprecationWarning)
     def fit_params(self):
         """
@@ -1821,12 +1947,15 @@ class PSFPhotometry:
         if self.results is None:
             return None
 
+        # The error columns are selected by name because the sky
+        # position errors also end with "_err".
+        err_colnames = self._param_mapper.err_colnames.values()
         tbl = QTable()
         for col_name in self.results.colnames:
             if (col_name == 'id'
                     or (col_name.endswith('_fit')
                         and col_name not in self._NON_PARAM_FIT_COLS)
-                    or col_name.endswith('_err')):
+                    or col_name in err_colnames):
                 tbl[col_name] = self.results[col_name]
 
         return tbl
@@ -2116,52 +2245,3 @@ class PSFPhotometry:
         return {int(id_): flags
                 for id_, flags in zip(self.results['id'], decoded,
                                       strict=True)}
-
-    def _get_model_image_params(self):
-        # Convert fitted parameters to model parameter names without
-        # filtering, so the row indices align with self.results
-        model_params = self.results_to_model_params(remove_invalid=False)
-
-        # Filter out invalid sources (those with NaN fitted values)
-        keep = np.all([np.isfinite(model_params[col])
-                       for col in model_params.colnames], axis=0)
-        model_params = model_params[keep]
-
-        # Extract local_bkg for the same valid sources
-        local_bkg = self.results['local_bkg'][keep]
-
-        return model_params, local_bkg
-
-    @deprecated_renamed_argument('include_localbkg', 'include_local_bkg',
-                                 '3.0', until='4.0')
-    @_make_model_image_docstring
-    def make_model_image(self, shape, *, psf_shape=None,
-                         include_local_bkg=False):
-        if self.results is None:
-            msg = ('No results available. Please run the PSFPhotometry '
-                   'instance first.')
-            raise ValueError(msg)
-
-        model_params, local_bkg = self._get_model_image_params()
-        maker = _ModelImageMaker(self.psf_model, model_params,
-                                 local_bkg=local_bkg,
-                                 progress_bar=self.progress_bar)
-        return maker.make_model_image(shape, psf_shape=psf_shape,
-                                      include_local_bkg=include_local_bkg)
-
-    @deprecated_renamed_argument('include_localbkg', 'include_local_bkg',
-                                 '3.0', until='4.0')
-    @_make_residual_image_docstring
-    def make_residual_image(self, data, *, psf_shape=None,
-                            include_local_bkg=False):
-        if self.results is None:
-            msg = ('No results available. Please run the PSFPhotometry '
-                   'instance first.')
-            raise ValueError(msg)
-
-        model_params, local_bkg = self._get_model_image_params()
-        maker = _ModelImageMaker(self.psf_model, model_params,
-                                 local_bkg=local_bkg,
-                                 progress_bar=self.progress_bar)
-        return maker.make_residual_image(data, psf_shape=psf_shape,
-                                         include_local_bkg=include_local_bkg)

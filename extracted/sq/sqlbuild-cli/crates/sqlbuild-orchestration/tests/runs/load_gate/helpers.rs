@@ -12,23 +12,20 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{mpsc, watch};
 use uuid::Uuid;
 
-use crate::api::models::{ApiAuthentication, ServerFacts};
+use crate::api::models::ServerFacts;
 use crate::api::tests::helpers::start_api_with_facts;
 use crate::authorization::tests::role_helpers::role_fixture;
 use crate::control_store::main::open_server_store::open_server_store;
 use crate::control_store::models::ControlPool;
 use crate::control_store::tests::store_helpers::{close_test_store, open_test_store};
 use crate::control_store::tests::store_test_types::Backend;
-use crate::health::models::ServerHealth;
 use crate::releases::constants::TEST_RELEASE;
-use crate::run_output::models::{OutputBatch, OutputStream};
 use crate::run_output::tests::helpers::{output_store, segment};
 use crate::runs::main::execution::change_run::change_run;
 use crate::runs::main::execution::observe_run::observe_run;
 use crate::runs::main::requests::request_job_run::request_job_run;
 use crate::runs::models::{
-    JobRunRequest, NodeOutcome, RunAuthority, RunChange, RunChangeRequest, RunClaim, RunOutcome,
-    RunReasonCode, RunStatus,
+    JobRunRequest, NodeOutcome, RunChange, RunChangeRequest, RunClaim, RunReasonCode,
 };
 use crate::runs::tests::group_finish_helpers::node_finished;
 use crate::runs::tests::helpers::{rows, snapshot};
@@ -39,7 +36,6 @@ use crate::runs::tests::location_sync_helpers::{
     build_history, location_client, sync_after, sync_history,
 };
 use crate::scheduler::main::run_scheduler::run_scheduler;
-use crate::scheduler::models::SchedulerState;
 use crate::snapshots::main::publication::publish_snapshot::publish_snapshot;
 use crate::snapshots::models::SnapshotInput;
 use crate::store_migrations::main::migrate_store::migrate_store;
@@ -50,6 +46,13 @@ use crate::worker::main::{
 use dagnet_auth::credentials::main::tokens::issue_token::issue_token;
 use dagnet_auth::credentials::models::{AuditContext, CredentialScope};
 use dagnet_control::scheduler::models::SchedulerLease;
+use dagnet_server::api::models::ApiAuthentication;
+use dagnet_server::groups::models::RunStatus;
+use dagnet_server::health::models::ServerHealth;
+use dagnet_server::run_output::models::{OutputBatch, OutputStream};
+use dagnet_server::runs::models::RunAuthority;
+use dagnet_server::runs::models::RunOutcome;
+use dagnet_server::scheduler::models::SchedulerState;
 use dagnet_store::store::errors::ControlError;
 use dagnet_store::store::models::{ControlStore, Parameter};
 
@@ -593,25 +596,13 @@ async fn group_end<T>(
 
 /// What the server's health recorded failing at any point: the control database, which a request's store failure marks and a later probe clears, and the scheduler.
 fn health_failures(health: &ServerHealth) -> Vec<String> {
-    let state = health.state();
-    [
-        (
-            "control database",
-            state.control_database.last_failure.as_ref(),
-        ),
-        (
-            "scheduler",
-            state
-                .scheduler
-                .as_ref()
-                .and_then(|scheduler| scheduler.last_failure.as_ref()),
-        ),
-    ]
-    .into_iter()
-    .filter_map(|(component, failure)| {
-        failure.map(|failure| format!("{component} failed: {}", failure.reason))
-    })
-    .collect()
+    let (control, scheduler) = health.last_failures();
+    [("control database", control), ("scheduler", scheduler)]
+        .into_iter()
+        .filter_map(|(component, failure)| {
+            failure.map(|failure| format!("{component} failed: {failure}"))
+        })
+        .collect()
 }
 
 /// `status` as the API spells it.

@@ -1,3 +1,10 @@
+"""APSW-backed SQLite database, table, and view API forked from `sqlite-utils`.
+
+Provides `Database`, `Table`, `View`, `Queryable`, and `SQLExpr` over `apsw` with WAL mode, foreign keys, recursive triggers, and busy timeout enabled by default. See the README for usage examples and differences from `sqlite-utils`.
+"""
+# - order: 1
+# - title: Database and tables
+
 # This file is from sqlite-utils and copyright and license is the same as that project
 __all__ = ['Database', 'Queryable', 'Table', 'View', 'SQLExpr']
 
@@ -292,8 +299,7 @@ class Database:
     @contextlib.contextmanager
     def tracer(self, tracer: Optional[Callable] = None):
         """
-        Context manager to temporarily set a tracer function - all executed SQL queries will
-        be passed to this.
+        Context manager to temporarily set a tracer function - all executed SQL queries will be passed to this.
 
         The tracer function should accept two arguments: ``sql`` and ``parameters``
 
@@ -315,8 +321,7 @@ class Database:
 
     def __getitem__(self, table_name: str) -> Union["Table", "View"]:
         """
-        ``db[table_name]`` returns a :class:`.Table` object for the table with the specified name.
-        If the table does not exist yet it will be created the first time data is inserted into it.
+        ``db[table_name]`` returns a :class:`.Table` object for the table with the specified name. If the table does not exist yet it will be created the first time data is inserted into it.
 
         :param table_name: The name of the table
         """
@@ -333,8 +338,7 @@ class Database:
         name: Optional[str] = None,
     ):
         """
-        ``fn`` will be made available as a function within SQL, with the same name and number
-        of arguments. Can be used as a decorator::
+        ``fn`` will be made available as a function within SQL, with the same name and number of arguments. Can be used as a decorator::
 
             @db.register_function
             def upper(value):
@@ -464,9 +468,7 @@ class Database:
     def __hash__(self): return hash(self.conn)
 
     def convert_lists_to_tuples(function):
-        """functool module cache decorator doesn't work with lists, sets, or dicts, so this decorator
-        converts them to tuples before calling the function, and then converts
-        any lists in the result back to tuples."""
+        """functool module cache decorator doesn't work with lists, sets, or dicts, so this decorator converts them to tuples before calling the function, and then converts any lists in the result back to tuples."""
         def wrapper(*args, **kwargs):
             def to_hashable(v):
                 if isinstance(v, (list,set)): return tuple(v)
@@ -513,9 +515,7 @@ class Database:
         """
         Escape special characters in a SQLite full-text search query.
 
-        This works by surrounding each token within the query with double
-        quotes, in order to avoid words like ``NOT`` and ``OR`` having
-        special meaning as defined by the FTS query syntax here:
+        This works by surrounding each token within the query with double quotes, in order to avoid words like ``NOT`` and ``OR`` having special meaning as defined by the FTS query syntax here:
 
         https://www.sqlite.org/fts5.html#full_text_query_syntax
 
@@ -679,8 +679,7 @@ class Database:
 
     def cached_counts(self, tables: Optional[Iterable[str]] = None) -> Dict[str, int]:
         """
-        Return ``{table_name: count}`` dictionary of cached counts for specified tables, or
-        all tables if ``tables`` not provided.
+        Return ``{table_name: count}`` dictionary of cached counts for specified tables, or all tables if ``tables`` not provided.
 
         :param tables: Subset list of tables to return counts for.
         """
@@ -712,8 +711,7 @@ class Database:
         self, name: str, foreign_keys: ForeignKeysType
     ) -> List[ForeignKey]:
         """
-        Given a list of differing foreign_keys definitions, return a list of
-        fully resolved ForeignKey() named tuples.
+        Given a list of differing foreign_keys definitions, return a list of fully resolved ForeignKey() named tuples.
 
         :param name: Name of table that foreign keys are being defined for
         :param foreign_keys: List of foreign keys, each of which can be a
@@ -1073,9 +1071,7 @@ class Database:
 
     def m2m_table_candidates(self, table: str, other_table: str) -> List[str]:
         """
-        Given two table names returns the name of tables that could define a
-        many-to-many relationship between those two tables, based on having
-        foreign keys to both of the provided tables.
+        Given two table names returns the name of tables that could define a many-to-many relationship between those two tables, based on having foreign keys to both of the provided tables.
 
         :param table: Table name
         :param other_table: Other table name
@@ -1184,9 +1180,7 @@ class Database:
 
     def init_spatialite(self, path: Optional[str] = None) -> bool:
         """
-        The ``init_spatialite`` method will load and initialize the SpatiaLite extension.
-        The ``path`` argument should be an absolute path to the compiled extension, which
-        can be found using ``find_spatialite``.
+        The ``init_spatialite`` method will load and initialize the SpatiaLite extension. The ``path`` argument should be an absolute path to the compiled extension, which can be found using ``find_spatialite``.
 
         Returns ``True`` if SpatiaLite was successfully initialized.
 
@@ -1198,8 +1192,7 @@ class Database:
             db = Database("mydb.db")
             db.init_spatialite(find_spatialite())
 
-        If you've installed SpatiaLite somewhere unexpected (for testing an alternate version, for example)
-        you can pass in an absolute path:
+        If you've installed SpatiaLite somewhere unexpected (for testing an alternate version, for example) you can pass in an absolute path:
 
         .. code-block:: python
 
@@ -1366,14 +1359,9 @@ class Queryable:
 
 class Table(Queryable):
     """
-    A Table class instance represents a table that may or may not exist
-    in the database. The Table class instance may or may not represent some of
-    the rows of the database table. After some mutations (INSERT/UPDATE/UPSERT)
-    the changed records the Table class instance can be iterated over, returning
-    during each iteration providing a `dict` representation of the current record. 
+    A Table class instance represents a table that may or may not exist in the database. The Table class instance may or may not represent some of the rows of the database table. After some mutations (INSERT/UPDATE/UPSERT) the changed records the Table class instance can be iterated over, returning during each iteration providing a `dict` representation of the current record.
 
-    Tables should usually be initialized using the ``db.table(table_name)`` or
-    ``db[table_name]`` methods.
+    Tables should usually be initialized using the ``db.table(table_name)`` or ``db[table_name]`` methods.
 
     The following optional parameters can be passed to ``db.table(table_name, ...)``:
 
@@ -1709,8 +1697,7 @@ class Table(Queryable):
         keep_table: Optional[str] = None,
     ) -> "Table":
         """
-        Apply an advanced alter table, including operations that are not supported by
-        ``ALTER TABLE`` in SQLite itself.
+        Apply an advanced alter table, including operations that are not supported by ``ALTER TABLE`` in SQLite itself.
 
         See :ref:`python_api_transform` for full details.
 
@@ -2222,11 +2209,9 @@ class Table(Queryable):
 
     def guess_foreign_table(self, column: str) -> str:
         """
-        For a given column, suggest another table that might be referenced by this
-        column should it be used as a foreign key.
+        For a given column, suggest another table that might be referenced by this column should it be used as a foreign key.
 
-        For example, a column called ``tag_id`` or ``tag`` or ``tags`` might suggest
-        a ``tag`` table, if one exists.
+        For example, a column called ``tag_id`` or ``tag`` or ``tags`` might suggest a ``tag`` table, if one exists.
 
         If no candidates can be found, raises a ``NoObviousTable`` exception.
 
@@ -2458,8 +2443,7 @@ class Table(Queryable):
 
     def populate_fts(self, columns: Iterable[str]) -> "Table":
         """
-        Update the associated SQLite full-text search index with the latest data from the
-        table for the specified columns.
+        Update the associated SQLite full-text search index with the latest data from the table for the specified columns.
 
         :param columns: Columns to populate the data for
         """
@@ -2564,8 +2548,7 @@ class Table(Queryable):
         where: Optional[str] = None,
         include_rank: bool = False,
     ) -> str:
-        """ "
-        Return SQL string that can be used to execute searches against this table.
+        """" Return SQL string that can be used to execute searches against this table.
 
         :param columns: Columns to search against
         :param order_by: Column or SQL expression to sort by
@@ -2640,8 +2623,7 @@ class Table(Queryable):
         quote: bool = False,
     ) -> Generator[dict, None, None]:
         """
-        Execute a search against this table using SQLite full-text search, returning a sequence of
-        dictionaries for each row.
+        Execute a search against this table using SQLite full-text search, returning a sequence of dictionaries for each row.
 
         :param q: Terms to search for
         :param order_by: Defaults to order by rank, or specify a column here.
@@ -2791,6 +2773,7 @@ class Table(Queryable):
         num_records_processed,
         replace,
         ignore,
+        upsert_scope=(),
     ):
         # Caching of table converted conversions from a dict to a tuple. Convert it back
         if isinstance(conversions, Tuple): conversions = dict(conversions)
@@ -2802,6 +2785,9 @@ class Table(Queryable):
         if hash_id_columns and hash_id is None:
             hash_id = "id"
         extracts = resolve_extracts(extracts)
+        pks = [pk] if isinstance(pk, str) else pk
+        if any(k in conversions or k in extracts for k in upsert_scope):
+            raise ValueError("Cannot transform upsert scope columns")
         for record in chunk:
             record_values = []
             for key in all_columns:
@@ -2822,11 +2808,7 @@ class Table(Queryable):
             values.append(record_values)
 
         queries_and_params = []
-        if upsert:
-            if isinstance(pk, str):
-                pks = [pk]
-            else:
-                pks = pk
+        if upsert and not upsert_scope:
             self.last_pk = None
             for record_values in values:
                 record = dict(zip(all_columns, record_values))
@@ -2868,28 +2850,19 @@ class Table(Queryable):
                         self.last_pk = self.last_pk[0]
 
         else:
-            or_what = ""
-            if replace:
-                or_what = "OR REPLACE "
-            elif ignore:
-                or_what = "OR IGNORE "
-            sql = """
-                INSERT {or_what}INTO [{table}] ({columns}) VALUES {rows} RETURNING *;
-            """.strip().format(
-                or_what=or_what,
-                table=self.name,
-                columns=", ".join("[{}]".format(c) for c in all_columns),
-                rows=", ".join(
-                    "({placeholders})".format(
-                        placeholders=", ".join(
-                            [conversions.get(col, "?") for col in all_columns]
-                        )
-                    )
-                    for record in chunk
-                ),
-            )
-            flat_values = list(itertools.chain(*values))
-            queries_and_params = [(sql, flat_values)]
+            or_what = "OR REPLACE " if replace else "OR IGNORE " if ignore else ""
+            cols = ", ".join(f"[{col}]" for col in all_columns)
+            params = ", ".join(conversions.get(col, "?") for col in all_columns)
+            rows = ", ".join(f"({params})" for _ in values)
+            sql = f"INSERT {or_what}INTO [{self.name}] ({cols}) VALUES {rows}"
+            if upsert_scope:
+                for col in (*pks, *upsert_scope):
+                    if col not in all_columns: raise KeyError(col)
+                target = ", ".join(f"[{col}]" for col in pks)
+                changes = ", ".join(f"[{col}] = excluded.[{col}]" for col in all_columns)
+                scope = " AND ".join(f"[{col}] IS excluded.[{col}]" for col in upsert_scope)
+                sql += f" ON CONFLICT ({target}) DO UPDATE SET {changes} WHERE {scope}"
+            queries_and_params = [(sql + " RETURNING *;", list(itertools.chain(*values)))]
         return queries_and_params
 
     def insert_chunk(
@@ -2907,6 +2880,7 @@ class Table(Queryable):
         num_records_processed,
         replace,
         ignore,
+        upsert_scope=(),
     ) -> List[Dict]:
         queries_and_params = self.build_insert_queries_and_params(
             extracts,
@@ -2921,6 +2895,7 @@ class Table(Queryable):
             num_records_processed,
             replace,
             ignore,
+            upsert_scope,
         )
 
         records = []
@@ -2954,6 +2929,7 @@ class Table(Queryable):
                         num_records_processed,
                         replace,
                         ignore,
+                        upsert_scope,
                     ))
 
                     records.extend(self.insert_chunk(
@@ -2970,10 +2946,14 @@ class Table(Queryable):
                         num_records_processed,
                         replace,
                         ignore,
+                        upsert_scope,
                     ))
 
                 else:
                     raise
+            if upsert_scope and not records:
+                self.result = []
+                raise NotFoundError(self.name)
             if num_records_processed == 1:
                 if upsert and isinstance(pk, (List, Tuple)) and len(records) == 1:
                     self.last_pk = tuple([y for x,y in records[0].items() if x in pk])
@@ -3015,16 +2995,13 @@ class Table(Queryable):
         strict: Optional[Union[bool, Default]] = DEFAULT,
     ) -> "Table":
         """
-        Insert a single record into the table. The table will be created with a schema that matches
-        the inserted record if it does not already exist, see :ref:`python_api_creating_tables`.
+        Insert a single record into the table. The table will be created with a schema that matches the inserted record if it does not already exist, see :ref:`python_api_creating_tables`.
 
         - ``record`` - required: a dictionary representing the record to be inserted.
 
-        The other parameters are optional, and mostly influence how the new table will be created if
-        that table does not exist yet.
+        The other parameters are optional, and mostly influence how the new table will be created if that table does not exist yet.
 
-        Each of them defaults to ``DEFAULT``, which indicates that the default setting for the current
-        ``Table`` object (specified in the table constructor) should be used.
+        Each of them defaults to ``DEFAULT``, which indicates that the default setting for the current ``Table`` object (specified in the table constructor) should be used.
 
         :param record: Dictionary record to be inserted
         :param pk: If creating the table, which column should be the primary key.
@@ -3086,11 +3063,12 @@ class Table(Queryable):
         upsert=False,
         analyze=False,
         strict=DEFAULT,
+        upsert_scope=(),
     ) -> "Table":
         """
-        Like ``.insert()`` but takes a list of records and ensures that the table
-        that it creates (if table does not exist) has columns for ALL of that data.
+        Like ``.insert()`` but takes a list of records and ensures that the table that it creates (if table does not exist) has columns for ALL of that data.
 
+        With ``upsert=True``, pass ``upsert_scope`` column names to require matching values on conflict. Scoped upserts accept one row and raise ``NotFoundError`` on a mismatch.
         Use ``analyze=True`` to run ``ANALYZE`` after the insert has completed.
         """
         pk = self.value_or_default("pk", pk)
@@ -3137,6 +3115,10 @@ class Table(Queryable):
             first_record = next(records)
         except StopIteration:
             return self  # It was an empty list
+        if upsert_scope:
+            if not upsert or truncate or replace or ignore:
+                raise ValueError("upsert_scope requires upsert=True without truncate, replace or ignore")
+            if next(records, None) is not None: raise NotImplementedError("Scoped upserts accept only one row")
         num_columns = len(first_record.keys())
         assert (
             num_columns <= SQLITE_MAX_VARS
@@ -3195,6 +3177,7 @@ class Table(Queryable):
                 num_records_processed,
                 replace,
                 ignore,
+                upsert_scope,
             ))
 
         if analyze:
@@ -3227,8 +3210,7 @@ class Table(Queryable):
         strict=DEFAULT,
     ) -> "Table":
         """
-        Like ``.insert()`` but performs an ``UPSERT``, where records are inserted if they do
-        not exist and updated if they DO exist, based on matching against their primary key.
+        Like ``.insert()`` but performs an ``UPSERT``, where records are inserted if they do not exist and updated if they DO exist, based on matching against their primary key.
 
         See :ref:`python_api_upsert`.
         """
@@ -3313,17 +3295,11 @@ class Table(Queryable):
         """
         Create or populate a lookup table with the specified values.
 
-        ``db["Species"].lookup({"name": "Palm"})`` will create a table called ``Species``
-        (if one does not already exist) with two columns: ``id`` and ``name``. It will
-        set up a unique constraint on the ``name`` column to guarantee it will not
-        contain duplicate rows.
+        ``db["Species"].lookup({"name": "Palm"})`` will create a table called ``Species`` (if one does not already exist) with two columns: ``id`` and ``name``. It will set up a unique constraint on the ``name`` column to guarantee it will not contain duplicate rows.
 
-        It will then insert a new row with the ``name`` set to ``Palm`` and return the
-        new integer primary key value.
+        It will then insert a new row with the ``name`` set to ``Palm`` and return the new integer primary key value.
 
-        An optional second argument can be provided with more ``name: value`` pairs to
-        be included only if the record is being created for the first time. These will
-        be ignored on subsequent lookup calls for records that already exist.
+        An optional second argument can be provided with more ``name: value`` pairs to be included only if the record is being created for the first time. These will be ignored on subsequent lookup calls for records that already exist.
 
         All other keyword arguments are passed through to ``.insert()``.
 
@@ -3393,9 +3369,7 @@ class Table(Queryable):
         alter: bool = False,
     ):
         """
-        After inserting a record in a table, create one or more records in some other
-        table and then create many-to-many records linking the original record and the
-        newly created records together.
+        After inserting a record in a table, create one or more records in some other table and then create many-to-many records linking the original record and the newly created records together.
 
         For example::
 
@@ -3572,12 +3546,9 @@ class Table(Queryable):
         not_null: bool = False,
     ) -> bool:
         """
-        In SpatiaLite, a geometry column can only be added to an existing table.
-        To do so, use ``table.add_geometry_column``, passing in a geometry type.
+        In SpatiaLite, a geometry column can only be added to an existing table. To do so, use ``table.add_geometry_column``, passing in a geometry type.
 
-        By default, this will add a nullable column using
-        `SRID 4326 <https://spatialreference.org/ref/epsg/wgs-84/>`__. This can
-        be customized using the ``column_name``, ``srid`` and ``not_null`` arguments.
+        By default, this will add a nullable column using `SRID 4326 <https://spatialreference.org/ref/epsg/wgs-84/>`__. This can be customized using the ``column_name``, ``srid`` and ``not_null`` arguments.
 
         Returns ``True`` if the column was successfully added, ``False`` if not.
 
@@ -3616,11 +3587,9 @@ class Table(Queryable):
 
     def create_spatial_index(self, column_name) -> bool:
         """
-        A spatial index allows for significantly faster bounding box queries.
-        To create one, use ``create_spatial_index`` with the name of an existing geometry column.
+        A spatial index allows for significantly faster bounding box queries. To create one, use ``create_spatial_index`` with the name of an existing geometry column.
 
-        Returns ``True`` if the index was successfully created, ``False`` if not. Calling this
-        function if an index already exists is a no-op.
+        Returns ``True`` if the index was successfully created, ``False`` if not. Calling this function if an index already exists is a no-op.
 
         .. code-block:: python
 

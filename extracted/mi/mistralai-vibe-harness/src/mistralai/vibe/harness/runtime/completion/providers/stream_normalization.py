@@ -34,6 +34,8 @@ class ProviderToolCallDelta(RuntimeModel):
     id: str | None = None
     function_name: str | None = None
     arguments_delta: str | None = None
+    # Metadata the provider wants back with the call, kept in the call's `_meta`.
+    meta: core_protocol.JsonObject | None = None
 
 
 class ProviderCompletionChunk(RuntimeModel):
@@ -96,12 +98,18 @@ ANTHROPIC_CALL_ID_META_KEY = f"{RUNTIME_META_KEY_PREFIX}anthropic-call-id"
 MISTRAL_CALL_ID_META_KEY = f"{RUNTIME_META_KEY_PREFIX}mistral-call-id"
 OPENAI_CALL_ID_META_KEY = f"{RUNTIME_META_KEY_PREFIX}openai-call-id"
 OPENAI_RESPONSES_CALL_ID_META_KEY = f"{RUNTIME_META_KEY_PREFIX}openai-responses-call-id"
-PROVIDER_CALL_ID_META_KEYS = frozenset(
+GEMINI_CALL_ID_META_KEY = f"{RUNTIME_META_KEY_PREFIX}gemini-call-id"
+# The thought signature Gemini gave a call, which Gemini needs back with the call.
+GEMINI_THOUGHT_SIGNATURE_META_KEY = f"{RUNTIME_META_KEY_PREFIX}gemini-thought-signature"
+# The `_meta` keys a provider keeps on a tool call for itself; another provider leaves them out.
+PROVIDER_CALL_META_KEYS = frozenset(
     {
         ANTHROPIC_CALL_ID_META_KEY,
         MISTRAL_CALL_ID_META_KEY,
         OPENAI_CALL_ID_META_KEY,
         OPENAI_RESPONSES_CALL_ID_META_KEY,
+        GEMINI_CALL_ID_META_KEY,
+        GEMINI_THOUGHT_SIGNATURE_META_KEY,
     }
 )
 
@@ -159,6 +167,7 @@ class _ToolCallState:
     def __init__(self, call_id: str) -> None:
         self.call_id = call_id
         self.provider_call_id: str | None = None
+        self.meta: core_protocol.JsonObject = {}
         self.name: str | None = None
         self.started = False
         self.pending_arguments: list[str] = []
@@ -197,7 +206,8 @@ async def provider_events_to_completion_stream(
     `model_tool_call_id(action_id, index, taken)`, where `taken` holds the IDs of `history` (the
     request's messages) and of the reply's earlier calls. The ID the provider gave the call, if
     any, is kept in the call's `_meta` under `provider_call_id_key`, so the adapter sends it back
-    to that provider (see `provider_call_ids`). `None` keeps no provider ID.
+    to that provider (see `provider_call_ids`). `None` keeps no provider ID. The call's `_meta`
+    also keeps the `meta` of its deltas until the call starts.
 
     An event that carries reasoning and starts the answer is preceded by an
     `"answer_started"` progress item, so its reasoning is not counted against a
@@ -247,22 +257,22 @@ async def provider_events_to_completion_stream(
                 taken.add(state.call_id)
             if delta.id:
                 state.provider_call_id = delta.id
+            if delta.meta:
+                state.meta.update(delta.meta)
             if delta.function_name:
                 state.name = delta.function_name
             if delta.arguments_delta:
                 state.pending_arguments.append(delta.arguments_delta)
             if not state.started and state.name:
                 state.started = True
+                meta = dict(state.meta)
+                if provider_call_id_key is not None and state.provider_call_id is not None:
+                    meta[provider_call_id_key] = state.provider_call_id
                 yield ModelToolCallStartedDelta.model_validate(
                     {
                         "call_id": state.call_id,
                         "name": state.name,
-                        **(
-                            {"_meta": {provider_call_id_key: state.provider_call_id}}
-                            if provider_call_id_key is not None
-                            and state.provider_call_id is not None
-                            else {}
-                        ),
+                        **({"_meta": meta} if meta else {}),
                     }
                 )
                 for fragment in state.pending_arguments:
@@ -339,10 +349,12 @@ __all__ = [
     "ProviderEvent",
     "ProviderToolCallDelta",
     "ANTHROPIC_CALL_ID_META_KEY",
+    "GEMINI_CALL_ID_META_KEY",
+    "GEMINI_THOUGHT_SIGNATURE_META_KEY",
     "MISTRAL_CALL_ID_META_KEY",
     "OPENAI_CALL_ID_META_KEY",
     "OPENAI_RESPONSES_CALL_ID_META_KEY",
-    "PROVIDER_CALL_ID_META_KEYS",
+    "PROVIDER_CALL_META_KEYS",
     "history_tool_call_ids",
     "model_tool_call_id",
     "provider_events_to_completion_stream",

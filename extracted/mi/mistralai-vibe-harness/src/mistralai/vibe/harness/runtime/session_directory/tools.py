@@ -10,9 +10,10 @@ handler's output against the output schema: an output that does not match fails 
 ``runtime_builtin_output_schema_mismatch``. So every conversion here builds only the values that
 schema allows. A ``SessionDirectoryError`` becomes a tool failure with the same code.
 
-The defaults and limits copied here (``DEFAULT_LIST_PAGE_SIZE``, ``DEFAULT_READ_PAGE_SIZE``,
+The defaults and limits copied here (``_DEFAULT_LIST_PAGE_SIZE``, ``_DEFAULT_READ_PAGE_SIZE``,
 ``MAX_ENTRY_TEXT_LENGTH``) mirror ``harness/core/src/core/features/sessions/tools.rs``; change
-them together.
+them together. Core applies no default and the native binding does not expose the schema's, so
+no test reads them from Core: only this note ties them.
 """
 
 from collections.abc import Sequence
@@ -159,7 +160,7 @@ class SessionToolsHandler(BuiltinToolHandler):
             result = await self._directory.read_session(request)
         except SessionDirectoryError as error:
             return _build_directory_failure(error, session_id=arguments.session_id)
-        entries = build_read_entries(
+        entries = _build_read_entries(
             result.history.items,
             include_tool_calls=arguments.include_tool_calls,
             policy=self._policy,
@@ -185,19 +186,21 @@ class SessionToolsHandler(BuiltinToolHandler):
             # An open set in Core: a status a newer Host added passes through as its text.
             status=str(session.status),
             termination=_build_listed_termination(session),
-            created_at=format_rfc3339_utc(session.created_at),
-            updated_at=format_rfc3339_utc(session.updated_at),
+            created_at=_format_rfc3339_utc(session.created_at),
+            updated_at=_format_rfc3339_utc(session.updated_at),
             archived_at=(
-                format_rfc3339_utc(session.archived_at) if session.archived_at is not None else None
+                _format_rfc3339_utc(session.archived_at)
+                if session.archived_at is not None
+                else None
             ),
             content_encrypted=session.content_encrypted,
             is_current=session.id == self._current_session_id,
         )
 
 
-DEFAULT_LIST_PAGE_SIZE: Final = 20
+_DEFAULT_LIST_PAGE_SIZE: Final = 20
 """The ``limit`` default of ``sessions.list``: ``default_page_size`` in Core."""
-DEFAULT_READ_PAGE_SIZE: Final = 10
+_DEFAULT_READ_PAGE_SIZE: Final = 10
 """The ``limit`` default of ``sessions.read``: ``default_read_page_size`` in Core. Smaller than a
 list page, since each entry can hold ``MAX_ENTRY_TEXT_LENGTH`` characters."""
 
@@ -214,18 +217,18 @@ class _ToolArguments(RuntimeModel):
 class _ListArguments(_ToolArguments):
     scope: SessionListScope = "roots"
     include_archived: bool = False
-    limit: _PageSize = DEFAULT_LIST_PAGE_SIZE
+    limit: _PageSize = _DEFAULT_LIST_PAGE_SIZE
     cursor: _Cursor | None = None
 
 
 class _ReadArguments(_ToolArguments):
     session_id: Annotated[str, Field(min_length=1)]
     include_tool_calls: bool = False
-    limit: _PageSize = DEFAULT_READ_PAGE_SIZE
+    limit: _PageSize = _DEFAULT_READ_PAGE_SIZE
     cursor: _Cursor | None = None
 
 
-type ReadEntryKind = Literal[
+type _ReadEntryKind = Literal[
     "user_message", "assistant_message", "error", "compaction", "tool_call", "tool_result"
 ]
 
@@ -254,11 +257,11 @@ class _ListOutput(RuntimeModel):
     next_cursor: str | None
 
 
-class ReadEntry(RuntimeModel):
+class _ReadEntry(RuntimeModel):
     """One entry of a ``sessions.read`` page, in the Core output schema's shape."""
 
     turn_id: str | None
-    kind: ReadEntryKind
+    kind: _ReadEntryKind
     text: Annotated[str, Field(max_length=MAX_ENTRY_TEXT_LENGTH)]
     truncated: bool
     created_at: str
@@ -266,17 +269,17 @@ class ReadEntry(RuntimeModel):
 
 class _ReadOutput(RuntimeModel):
     session: _ListedSession
-    entries: list[ReadEntry]
+    entries: list[_ReadEntry]
     omitted: Annotated[int, Field(ge=0)]
     next_cursor: str | None
 
 
-def build_read_entries(
+def _build_read_entries(
     history: Sequence[HistoryEntry],
     *,
     include_tool_calls: bool,
     policy: SessionToolsPolicy,
-) -> list[ReadEntry]:
+) -> list[_ReadEntry]:
     """The entries a read shows of one history page, in the page's order.
 
     By default: user and assistant messages, errors, and compaction points. With
@@ -285,7 +288,7 @@ def build_read_entries(
     and counts in ``omitted``.
     """
 
-    entries: list[ReadEntry] = []
+    entries: list[_ReadEntry] = []
     for entry in history:
         read_entry = _build_read_entry(entry, include_tool_calls=include_tool_calls, policy=policy)
         if read_entry is not None:
@@ -293,7 +296,7 @@ def build_read_entries(
     return entries
 
 
-def format_rfc3339_utc(value: UnixMs) -> str:
+def _format_rfc3339_utc(value: UnixMs) -> str:
     """A Session API time, in unix milliseconds, as an RFC 3339 UTC timestamp."""
 
     moment = _UNIX_EPOCH + timedelta(milliseconds=value)
@@ -318,6 +321,15 @@ _FAILURE_MESSAGES: Final[dict[SessionDirectoryErrorCode, str]] = {
 """The model-facing message of each failure code. The adapter's own message is for operators:
 it can name hosts or procedures that the model must not see, so it goes to the log only."""
 
+_EXPECTED_REFUSALS: Final[frozenset[str]] = frozenset(
+    {"session_not_found", "cursor_invalid", "content_encrypted"}
+)
+"""Refusals that a model's own call causes; logged at INFO, the others at WARNING."""
+
+_LOGGED_SESSION_ID_CHARS: Final = 64
+"""The most characters of a model-given Session id that a log line keeps: a Session id is a
+UUID (36 characters)."""
+
 _UNKNOWN_FAILURE_MESSAGE: Final = "The Sessions could not be read."
 """For a code outside ``SessionDirectoryErrorCode``, which the type does not stop at run time."""
 
@@ -338,10 +350,10 @@ def _build_read_entry(
     *,
     include_tool_calls: bool,
     policy: SessionToolsPolicy,
-) -> ReadEntry | None:
+) -> _ReadEntry | None:
     match entry:
         case MessageHistoryEntry(role="user" | "assistant" as role, outcome=None):
-            kind: ReadEntryKind = "user_message" if role == "user" else "assistant_message"
+            kind: _ReadEntryKind = "user_message" if role == "user" else "assistant_message"
             return _build_text_entry(entry, kind, _content_text(entry.content), policy)
         case ErrorHistoryEntry():
             return _build_text_entry(entry, "error", _error_text(entry), policy)
@@ -369,19 +381,19 @@ def _is_compaction_point(entry: CheckpointHistoryEntry) -> bool:
 
 def _build_text_entry(
     entry: MessageHistoryEntry | ErrorHistoryEntry | CheckpointHistoryEntry,
-    kind: ReadEntryKind,
+    kind: _ReadEntryKind,
     text: str,
     policy: SessionToolsPolicy,
-) -> ReadEntry:
+) -> _ReadEntry:
     return _build_cut_entry(entry.turn_id, entry.created_at, kind, text, policy.max_entry_chars)
 
 
 def _build_tool_line_entry(
     entry: ToolCallHistoryEntry | ToolResultHistoryEntry,
-    kind: ReadEntryKind,
+    kind: _ReadEntryKind,
     line: str,
     policy: SessionToolsPolicy,
-) -> ReadEntry:
+) -> _ReadEntry:
     one_line = " ".join(line.split())
     return _build_cut_entry(
         entry.turn_id, entry.created_at, kind, one_line, policy.max_tool_line_chars
@@ -391,16 +403,16 @@ def _build_tool_line_entry(
 def _build_cut_entry(
     turn_id: str | None,
     created_at: UnixMs,
-    kind: ReadEntryKind,
+    kind: _ReadEntryKind,
     text: str,
     max_chars: int,
-) -> ReadEntry:
-    return ReadEntry(
+) -> _ReadEntry:
+    return _ReadEntry(
         turn_id=turn_id,
         kind=kind,
         text=text[:max_chars],
         truncated=len(text) > max_chars,
-        created_at=format_rfc3339_utc(created_at),
+        created_at=_format_rfc3339_utc(created_at),
     )
 
 
@@ -447,11 +459,15 @@ def _build_invalid_arguments_failure(
 def _build_directory_failure(
     error: SessionDirectoryError, *, session_id: SessionId | None
 ) -> ToolExecutionResult:
-    logger.warning(
+    # A model asks now and then for an id it guessed or mistyped, with an old cursor, or for an
+    # encrypted Session it listed: those are expected answers. The others say the Host failed.
+    log = logger.info if error.code in _EXPECTED_REFUSALS else logger.warning
+    log(
         "session_directory_refused",
         code=error.code,
         adapter_message=str(error),
-        session_id=session_id,
+        # The model writes the id, with no length limit.
+        session_id=session_id[:_LOGGED_SESSION_ID_CHARS] if session_id is not None else None,
     )
     template = _FAILURE_MESSAGES.get(error.code, _UNKNOWN_FAILURE_MESSAGE)
     message = template.format(session_id=session_id or "")
@@ -459,15 +475,10 @@ def _build_directory_failure(
 
 
 __all__ = [
-    "DEFAULT_LIST_PAGE_SIZE",
-    "DEFAULT_READ_PAGE_SIZE",
     "DEFAULT_SESSION_TOOLS_POLICY",
     "MAX_ENTRY_TEXT_LENGTH",
     "SESSIONS_LIST_TOOL_NAME",
     "SESSIONS_READ_TOOL_NAME",
-    "ReadEntry",
     "SessionToolsHandler",
     "SessionToolsPolicy",
-    "build_read_entries",
-    "format_rfc3339_utc",
 ]

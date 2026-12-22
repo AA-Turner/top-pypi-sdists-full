@@ -1,7 +1,10 @@
 mod access_methods;
 mod aggregates;
+mod arrays;
+mod bit_strings;
 mod bools;
 mod builtins;
+mod byteas;
 mod casts;
 mod collations;
 mod comments;
@@ -26,6 +29,7 @@ mod floats;
 mod foreign_data;
 mod function_overloads;
 mod functions;
+mod grouping;
 mod indexes;
 mod inheritance;
 mod insert;
@@ -109,8 +113,8 @@ fn check(sql: &str) -> String {
             for note in &diagnostic.notes {
                 group = group.element(Level::NOTE.message(note.as_ref()));
             }
-            if let Some(hint) = &diagnostic.hint {
-                group = group.element(Level::HELP.with_name("hint").message(hint.as_ref()));
+            if let Some(help) = &diagnostic.help {
+                group = group.element(Level::HELP.message(help.as_ref()));
             }
             let Some(suggestion) = &diagnostic.suggestion else {
                 return renderer.render(&[group]);

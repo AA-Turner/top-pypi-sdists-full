@@ -12,10 +12,11 @@ from typing import Literal, cast
 # `process_write` and `process_stop` take the caller's `owner`. A version 2 server would
 # ignore them: give a clean child the server's environment, and show the model the stdio
 # MCP servers' processes.
-PROTOCOL_VERSION = 3
+# 4: `process_start` takes optional `baseEnv` for `inherit` starts and shell resolution.
+PROTOCOL_VERSION = 4
 # A sandbox keeps its process server for as long as it lives, so a newer Runtime meets the
-# server an older one started. Version 3 speaks version 2 both ways: a request whose
-# version 3 fields are at their defaults means the same thing in version 2.
+# server an older one started. Version 4 speaks versions 2 and 3 both ways: a request whose
+# newer fields are absent or at their defaults means the same thing in the older version.
 OLDEST_PROTOCOL_VERSION = 2
 _VERSION_3_FIELD_DEFAULTS: dict[str, str] = {"envBase": "inherit", "owner": "model"}
 MAX_FRAME_BYTES = 1_000_000
@@ -260,38 +261,45 @@ def operation_for_server(
 ) -> tuple[int, JsonObject]:
     """The protocol version and payload that tell ``server_version`` what ``payload`` means.
 
-    A version 2 server gets the request without its version 3 fields when they hold their
+    An older server gets the request without newer fields that are absent or hold their
     defaults, and a refusal when they don't: it would ignore them. A server outside the
     versions this client speaks gets the request as is, and refuses it.
     """
     if server_version == PROTOCOL_VERSION or not speaks_protocol_version(server_version):
         return PROTOCOL_VERSION, payload
-    needed = {
+    needed: JsonObject = {
         field: payload[field]
         for field, default in _VERSION_3_FIELD_DEFAULTS.items()
-        if payload.get(field, default) != default
+        if server_version < 3 and payload.get(field, default) != default
     }
+    if "baseEnv" in payload:
+        needed["baseEnv"] = "<redacted>"
     if needed:
+        required = 4 if "baseEnv" in needed else 3
         raise ProcessProtocolError(
             "incompatible_process_server",
-            f"{operation} needs process-server protocol {PROTOCOL_VERSION}, and this "
-            f"sandbox runs protocol {server_version}; it works in a new sandbox",
+            f"{operation} needs process-server protocol {required}, and this "
+            f"process server runs protocol {server_version}; it works after the process "
+            "server restarts or in a new sandbox",
             details={
                 "clientProtocolVersion": PROTOCOL_VERSION,
                 "serverProtocolVersion": server_version,
                 "fields": needed,
             },
         )
+    if server_version >= 3:
+        return server_version, payload
     return server_version, {
         key: value for key, value in payload.items() if key not in _VERSION_3_FIELD_DEFAULTS
     }
 
 
 def require_version_payload(protocol_version: int, payload: JsonObject) -> None:
-    """Refuse a version 2 frame that carries version 3 fields: no version 2 client sends them."""
-    if protocol_version >= 3:
+    """Refuse a frame carrying fields introduced in a newer protocol version."""
+    if protocol_version >= PROTOCOL_VERSION:
         return
-    present = sorted(field for field in _VERSION_3_FIELD_DEFAULTS if field in payload)
+    forbidden = ("baseEnv", *(_VERSION_3_FIELD_DEFAULTS if protocol_version < 3 else ()))
+    present = sorted(field for field in forbidden if field in payload)
     if present:
         raise ProcessProtocolError(
             "invalid_request",

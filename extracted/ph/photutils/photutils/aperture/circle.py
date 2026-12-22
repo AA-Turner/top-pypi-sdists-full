@@ -26,10 +26,12 @@ from photutils.aperture.mask import ApertureMask
 from photutils.aperture.polygon import PolygonAperture, SkyPolygonAperture
 from photutils.geometry import circular_overlap_grid
 from photutils.utils._deprecation import deprecated
+from photutils.utils._validation import validate_int
 from photutils.utils._wcs_helpers import (pixel_to_sky_mean_scale,
                                           pixel_to_sky_svd_scales,
                                           sky_to_pixel_mean_scale,
-                                          sky_to_pixel_svd_scales)
+                                          sky_to_pixel_svd_scales,
+                                          validate_wcs)
 
 __all__ = [
     'CircularAnnulus',
@@ -65,16 +67,13 @@ def _circular_polygon_offsets(r, n_vertices):
         ``(x, y)`` offsets. The offsets are in the same units as the
         input ``r``.
     """
-    n_vertices = int(n_vertices)
-    if n_vertices < 3:
-        msg = f'n_vertices must be at least 3, got {n_vertices}'
-        raise ValueError(msg)
+    n_vertices = validate_int(n_vertices, 'n_vertices', minimum=3)
 
     theta = np.linspace(0.0, 2.0 * np.pi, n_vertices, endpoint=False)
     return np.column_stack([np.cos(theta), np.sin(theta)]) * r
 
 
-@deprecated('3.0', until='3.2')
+@deprecated('3.0', until='4.0')
 class CircularMaskMixin:  # pragma: no cover
     """
     Mixin class to create masks for circular and circular-annulus
@@ -155,6 +154,10 @@ class CircularAperture(PixelAperture):
     ValueError : `ValueError`
         If the input radius, ``r``, is not positive.
 
+    See Also
+    --------
+    CircularAnnulus, SkyCircularAperture, SkyCircularAnnulus
+
     Examples
     --------
     >>> from photutils.aperture import CircularAperture
@@ -197,8 +200,9 @@ class CircularAperture(PixelAperture):
         Parameters
         ----------
         origin : array_like, optional
-            The ``(x, y)`` position of the origin of the displayed
-            image.
+            The ``(x, y)`` pixel position of the ``(0, 0)`` pixel of the
+            displayed image. The aperture positions are shifted by
+            ``-origin``.
 
         **kwargs : dict, optional
             Any keyword arguments accepted by
@@ -212,6 +216,7 @@ class CircularAperture(PixelAperture):
             single `~matplotlib.patches.Patch` is returned, otherwise a
             list of `~matplotlib.patches.Patch` is returned.
         """
+        # matplotlib is an optional dependency
         import matplotlib.patches as mpatches
 
         xy_positions, patch_kwargs = self._define_patch_params(origin=origin,
@@ -247,7 +252,8 @@ class CircularAperture(PixelAperture):
             A world coordinate system (WCS) transformation that
             supports the `astropy shared interface for WCS
             <https://docs.astropy.org/en/stable/wcs/wcsapi.html>`_
-            (e.g., `astropy.wcs.WCS`, `gwcs.wcs.WCS`).
+            (e.g., `astropy.wcs.WCS`, `gwcs.wcs.WCS`). The WCS must be a
+            two-dimensional celestial WCS.
 
         as_ellipse : bool, optional
             If `True`, return the image of the circle under the local
@@ -262,6 +268,10 @@ class CircularAperture(PixelAperture):
             The sky aperture. A `SkyEllipticalAperture` is returned if
             ``as_ellipse`` is `True`.
 
+        See Also
+        --------
+        SkyCircularAperture.to_pixel
+
         Notes
         -----
         The aperture shape parameters are converted using the local
@@ -272,6 +282,8 @@ class CircularAperture(PixelAperture):
         spatially-varying distortions, this may produce inaccurate
         results for positions far from the first position.
         """
+        validate_wcs(wcs)
+
         xpos, ypos = np.transpose(self.positions)
         positions = wcs.pixel_to_world(xpos, ypos)
 
@@ -342,6 +354,10 @@ class CircularAnnulus(PixelAperture):
     ValueError : `ValueError`
         If either radius (``r_in`` or ``r_out``) is not positive.
 
+    See Also
+    --------
+    CircularAperture, SkyCircularAperture, SkyCircularAnnulus
+
     Examples
     --------
     >>> from photutils.aperture import CircularAnnulus
@@ -387,8 +403,9 @@ class CircularAnnulus(PixelAperture):
         Parameters
         ----------
         origin : array_like, optional
-            The ``(x, y)`` position of the origin of the displayed
-            image.
+            The ``(x, y)`` pixel position of the ``(0, 0)`` pixel of the
+            displayed image. The aperture positions are shifted by
+            ``-origin``.
 
         **kwargs : dict, optional
             Any keyword arguments accepted by
@@ -402,6 +419,7 @@ class CircularAnnulus(PixelAperture):
             single `~matplotlib.patches.Patch` is returned, otherwise a
             list of `~matplotlib.patches.Patch` is returned.
         """
+        # matplotlib is an optional dependency
         import matplotlib.patches as mpatches
 
         xy_positions, patch_kwargs = self._define_patch_params(origin=origin,
@@ -448,7 +466,8 @@ class CircularAnnulus(PixelAperture):
             A world coordinate system (WCS) transformation that
             supports the `astropy shared interface for WCS
             <https://docs.astropy.org/en/stable/wcs/wcsapi.html>`_
-            (e.g., `astropy.wcs.WCS`, `gwcs.wcs.WCS`).
+            (e.g., `astropy.wcs.WCS`, `gwcs.wcs.WCS`). The WCS must be a
+            two-dimensional celestial WCS.
 
         as_ellipse : bool, optional
             If `True`, return the image of the circular annulus under
@@ -464,6 +483,10 @@ class CircularAnnulus(PixelAperture):
             The sky aperture. A `SkyEllipticalAnnulus` is returned if
             ``as_ellipse`` is `True`.
 
+        See Also
+        --------
+        SkyCircularAnnulus.to_pixel
+
         Notes
         -----
         The aperture shape parameters are converted using the local
@@ -474,6 +497,8 @@ class CircularAnnulus(PixelAperture):
         spatially-varying distortions, this may produce inaccurate
         results for positions far from the first position.
         """
+        validate_wcs(wcs)
+
         xpos, ypos = np.transpose(self.positions)
         positions = wcs.pixel_to_world(xpos, ypos)
 
@@ -521,6 +546,10 @@ class SkyCircularAperture(SkyAperture):
     ValueError : `ValueError`
         If the input radius, ``r``, is not positive.
 
+    See Also
+    --------
+    CircularAperture, CircularAnnulus, SkyCircularAnnulus
+
     Examples
     --------
     >>> from astropy.coordinates import SkyCoord
@@ -549,7 +578,8 @@ class SkyCircularAperture(SkyAperture):
             A world coordinate system (WCS) transformation that
             supports the `astropy shared interface for WCS
             <https://docs.astropy.org/en/stable/wcs/wcsapi.html>`_
-            (e.g., `astropy.wcs.WCS`, `gwcs.wcs.WCS`).
+            (e.g., `astropy.wcs.WCS`, `gwcs.wcs.WCS`). The WCS must be a
+            two-dimensional celestial WCS.
 
         as_ellipse : bool, optional
             If `True`, return the image of the circle under the local
@@ -564,6 +594,10 @@ class SkyCircularAperture(SkyAperture):
             The pixel aperture. An `EllipticalAperture` is returned if
             ``as_ellipse`` is `True`.
 
+        See Also
+        --------
+        CircularAperture.to_sky
+
         Notes
         -----
         The aperture shape parameters are converted using the local
@@ -574,6 +608,8 @@ class SkyCircularAperture(SkyAperture):
         spatially-varying distortions, this may produce inaccurate
         results for positions far from the first position.
         """
+        validate_wcs(wcs)
+
         xpos, ypos = wcs.world_to_pixel(self.positions)
         positions = np.transpose((xpos, ypos))
 
@@ -645,6 +681,10 @@ class SkyCircularAnnulus(SkyAperture):
     ValueError : `ValueError`
         If either radius (``r_in`` or ``r_out``) is not positive.
 
+    See Also
+    --------
+    CircularAperture, CircularAnnulus, SkyCircularAperture
+
     Examples
     --------
     >>> from astropy.coordinates import SkyCoord
@@ -676,7 +716,8 @@ class SkyCircularAnnulus(SkyAperture):
             A world coordinate system (WCS) transformation that
             supports the `astropy shared interface for WCS
             <https://docs.astropy.org/en/stable/wcs/wcsapi.html>`_
-            (e.g., `astropy.wcs.WCS`, `gwcs.wcs.WCS`).
+            (e.g., `astropy.wcs.WCS`, `gwcs.wcs.WCS`). The WCS must be a
+            two-dimensional celestial WCS.
 
         as_ellipse : bool, optional
             If `True`, return the image of the circular annulus under
@@ -692,6 +733,10 @@ class SkyCircularAnnulus(SkyAperture):
             The pixel aperture. An `EllipticalAnnulus` is returned if
             ``as_ellipse`` is `True`.
 
+        See Also
+        --------
+        CircularAnnulus.to_sky
+
         Notes
         -----
         The aperture shape parameters are converted using the local
@@ -702,6 +747,8 @@ class SkyCircularAnnulus(SkyAperture):
         spatially-varying distortions, this may produce inaccurate
         results for positions far from the first position.
         """
+        validate_wcs(wcs)
+
         xpos, ypos = wcs.world_to_pixel(self.positions)
         positions = np.transpose((xpos, ypos))
 

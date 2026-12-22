@@ -10,7 +10,7 @@ from pgqueuer.core.buffers import HeartbeatBuffer, HeartbeatSink
 from pgqueuer.core.heartbeat import Heartbeat
 from pgqueuer.core.qm import QueueManager
 from pgqueuer.domain.models import Job
-from pgqueuer.types import JobId
+from pgqueuer.types import JobId, QueueManagerId
 
 
 class _FakeHeartbeatSink:
@@ -19,7 +19,12 @@ class _FakeHeartbeatSink:
     def __init__(self, fn: Callable[[list[JobId]], Awaitable[None]]) -> None:
         self._fn = fn
 
-    async def update_heartbeat(self, job_ids: list[JobId]) -> None:
+    async def update_heartbeat(
+        self,
+        job_ids: list[JobId],
+        *,
+        queue_manager_id: QueueManagerId | None = None,
+    ) -> None:
         await self._fn(job_ids)
 
 
@@ -54,31 +59,6 @@ async def test_heartbeat_interval(interval: timedelta) -> None:
     assert len(callbacks) >= 2
 
 
-@pytest.mark.parametrize("max_size", (10, 100))
-async def test_heartbeat_max_size(max_size: int) -> None:
-    callbacks = list[tuple[list[JobId], datetime]]()
-
-    async def callback(jids: list[JobId]) -> None:
-        nonlocal callbacks
-        callbacks.append((jids, datetime.now(UTC)))
-
-    async with (
-        HeartbeatBuffer(
-            max_size=max_size,
-            timeout=timedelta(seconds=0.01),
-            repository=_FakeHeartbeatSink(callback),
-        ) as buffer,
-        Heartbeat(
-            JobId(1),
-            interval=timedelta(seconds=0.001),
-            buffer=buffer,
-        ),
-    ):
-        await asyncio.sleep(timedelta(seconds=0.1).total_seconds())
-
-    assert len(callbacks) >= 2
-
-
 async def test_no_heartbeat_when_job_completes_before_interval() -> None:
     """Fast-completing jobs must never write to the heartbeat buffer.
 
@@ -87,7 +67,12 @@ async def test_no_heartbeat_when_job_completes_before_interval() -> None:
     """
 
     class _NoopSink:
-        async def update_heartbeat(self, _: list[JobId]) -> None:
+        async def update_heartbeat(
+            self,
+            job_ids: list[JobId],
+            *,
+            queue_manager_id: QueueManagerId | None = None,
+        ) -> None:
             pass
 
     class DummyBuffer(HeartbeatBuffer):
@@ -99,7 +84,7 @@ async def test_no_heartbeat_when_job_completes_before_interval() -> None:
             )
             self.received = 0
 
-        async def add(self, _: object) -> None:
+        async def add(self, item: object) -> None:
             self.received += 1
 
     hbuf = DummyBuffer()
@@ -118,12 +103,17 @@ async def test_heartbeat_exit_propagates_caller_cancel() -> None:
         def __init__(self) -> None:
             super().__init__(max_size=10, timeout=timedelta(seconds=0), repository=_FakeSink())
 
-        async def add(self, _: object) -> None:
+        async def add(self, item: object) -> None:
             adding.set()
             await release.wait()
 
     class _FakeSink:
-        async def update_heartbeat(self, _: list[JobId]) -> None:
+        async def update_heartbeat(
+            self,
+            job_ids: list[JobId],
+            *,
+            queue_manager_id: QueueManagerId | None = None,
+        ) -> None:
             pass
 
     beat = Heartbeat(JobId(1), timedelta(milliseconds=10), BlockingBuffer())
@@ -147,29 +137,6 @@ async def test_heartbeat_exit_propagates_caller_cancel() -> None:
         await asyncio.wait({beat.heartbeat_task})
 
 
-async def test_heartbeat_keeps_buffer_ticking() -> None:
-    class _NoopSink:
-        async def update_heartbeat(self, _: list[JobId]) -> None:
-            pass
-
-    class DummyBuffer(HeartbeatBuffer):
-        def __init__(self) -> None:
-            super().__init__(
-                max_size=10,
-                timeout=timedelta(seconds=0),
-                repository=_NoopSink(),
-            )
-            self.received = 0
-
-        async def add(self, _: object) -> None:
-            self.received += 1
-
-    hbuf = DummyBuffer()
-    async with Heartbeat(JobId(1), timedelta(seconds=0.1), hbuf):
-        await asyncio.sleep(0.35)
-    assert hbuf.received >= 3  # ~1 beat per 0.1 s
-
-
 async def test_cadence_keeps_a_live_job_through_one_failed_flush(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -183,10 +150,19 @@ async def test_cadence_keeps_a_live_job_through_one_failed_flush(
         return Heartbeat(job_id, interval, buffer)
 
     def spy_buffer(
-        *, max_size: int, timeout: timedelta, repository: HeartbeatSink
+        *,
+        max_size: int,
+        timeout: timedelta,
+        repository: HeartbeatSink,
+        queue_manager_id: QueueManagerId | None = None,
     ) -> HeartbeatBuffer:
         flushes.append(timeout)
-        return HeartbeatBuffer(max_size=max_size, timeout=timeout, repository=repository)
+        return HeartbeatBuffer(
+            max_size=max_size,
+            timeout=timeout,
+            repository=repository,
+            queue_manager_id=queue_manager_id,
+        )
 
     monkeypatch.setattr(heartbeat, "Heartbeat", spy_heartbeat)
     monkeypatch.setattr(buffers, "HeartbeatBuffer", spy_buffer)
@@ -202,3 +178,14 @@ async def test_cadence_keeps_a_live_job_through_one_failed_flush(
     (beat,) = beats
     (flush,) = flushes
     assert beat + 1.2 * 2 * flush <= 0.8 * heartbeat_timeout
+
+
+@pytest.mark.parametrize("heartbeat_timeout", [timedelta(0), timedelta(seconds=-1)])
+async def test_run_rejects_a_heartbeat_timeout_that_is_not_positive(
+    heartbeat_timeout: timedelta,
+) -> None:
+    """A zero timeout makes every running job stale, so another worker runs it again."""
+    qm = QueueManager(InMemoryQueries(InMemoryDriver()))
+
+    with pytest.raises(ValueError, match="heartbeat_timeout"):
+        await asyncio.wait_for(qm.run(heartbeat_timeout=heartbeat_timeout), timeout=5)

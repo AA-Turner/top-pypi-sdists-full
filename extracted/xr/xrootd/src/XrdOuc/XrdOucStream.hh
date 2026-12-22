@@ -80,6 +80,14 @@ int          Detach() {int oldFD = FD; FD = FE = -1; return oldFD;}
 //
 int          Drain();
 
+// Send the signal sig to the process group of the command of Exec(), without
+// a wait for its end. Drain() then gets the ending status. The caller must
+// make sure that no Drain() runs at the same time: after Drain(), the system
+// can give the process ID to another process. Returns 0 upon success or -1
+// with errno set (ESRCH when no command runs).
+//
+int          Kill(int sig);
+
 // Display last valid line if variable substitution enabled. Fully formed
 // input lines are displayed if 'set -v' was encountered (only when using
 // the GetxxxWord() methods),
@@ -92,7 +100,8 @@ void         Echo(bool capture);
 // will return the standard output of the executed command. If inrd=1 then
 // standardin is redirected so that subqseuent Put() calls write to the
 // process via standard in. When inrd=-1 then the current attached FD's are
-// used to redirect STDIN and STDOUT of the child process. Standard error
+// used to redirect STDIN and STDOUT of the child process; the stream keeps
+// them open. Standard error
 // is handled as determined by the efd argument:
 // efd < 0 -> How to handle the current stderr file decriptor:
 //            -1 The current stderr file decriptor is unchanged.

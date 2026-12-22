@@ -80,6 +80,51 @@ private:
 // an object at the given path. However, it could be a directory, so we
 // issue a directory listing request to see if it is a directory.
 // This is the response handler for that directory listing request.
+class StatHandlerDirectory;
+
+// Response handler for the listing of RmDir. S3 has no directories, and the
+// removal of the sentinel does not remove the other keys of the directory.
+// Thus, as POSIX does, refuse to remove a directory which has entries. The
+// listing does not have the sentinel.
+class RmDirHandler : public XrdCl::ResponseHandler {
+public:
+    RmDirHandler(XrdCl::FileSystem *fs, const std::string &sentinel_path,
+                 XrdCl::ResponseHandler *handler, time_t timeout) :
+        m_fs(fs), m_sentinel_path(sentinel_path), m_handler(handler), m_timeout(timeout)
+    {}
+
+    virtual void HandleResponse(XrdCl::XRootDStatus *status, XrdCl::AnyObject *response) override
+    {
+        std::unique_ptr<RmDirHandler> self(this);
+        std::unique_ptr<XrdCl::XRootDStatus> status_holder(status);
+        std::unique_ptr<XrdCl::AnyObject> response_holder(response);
+
+        if (!status || !status->IsOK()) {
+            return Done(status_holder.release());
+        }
+        XrdCl::DirectoryList *list = nullptr;
+        if (response) response->Get(list);
+        if (list && list->GetSize()) {
+            return Done(new XrdCl::XRootDStatus(XrdCl::stError, XrdCl::errErrorResponse,
+                                                kXR_ItExists, "Directory is not empty"));
+        }
+        auto st = m_fs->Rm(m_sentinel_path, m_handler, m_timeout);
+        if (!st.IsOK()) Done(new XrdCl::XRootDStatus(st));
+    }
+
+private:
+    void Done(XrdCl::XRootDStatus *status)
+    {
+        if (m_handler) m_handler->HandleResponse(status, nullptr);
+        else delete status;
+    }
+
+    XrdCl::FileSystem *m_fs;
+    std::string m_sentinel_path;
+    XrdCl::ResponseHandler *m_handler;
+    time_t m_timeout;
+};
+
 class StatHandlerDirectory : public XrdCl::ResponseHandler {
 public:
     StatHandlerDirectory(XrdCl::ResponseHandler *handler) :
@@ -162,11 +207,12 @@ StatHandler::HandleResponse(XrdCl::XRootDStatus *status_raw, XrdCl::AnyObject *r
 
     // We got a "file not found" type of response.  In this case, we could interpret
     // this as a directory.
-    std::string https_url, err_msg;
+    std::string https_url;
     const auto s3_url = XrdOucUtils::JoinUrl(m_s3_url, m_path);
     std::string obj;
-    if (!Factory::GenerateHttpUrl(s3_url, https_url, &obj, err_msg)) {
-        if (m_handler) return m_handler->HandleResponse(new XrdCl::XRootDStatus(XrdCl::stError, XrdCl::errInvalidAddr, 0, err_msg), nullptr);
+    auto st = Factory::GenerateHttpUrl(s3_url, https_url, &obj);
+    if (!st.IsOK()) {
+        if (m_handler) return m_handler->HandleResponse(new XrdCl::XRootDStatus(st), nullptr);
         else return;
     }
     obj = obj.substr(0, obj.find('?'));
@@ -183,18 +229,18 @@ StatHandler::HandleResponse(XrdCl::XRootDStatus *status_raw, XrdCl::AnyObject *r
 
     auto expiry = time(NULL) + m_timeout;
 
-    auto st = DownloadUrl(
-        https_url,
-        m_header_callout,
-        new DirListResponseHandler(
-            true, https_url, obj, m_header_callout, new StatHandlerDirectory(m_handler), expiry, m_logger
-        ),
-        m_timeout
-    );
+    // The handlers stay with this function when the download fails at once
+    std::unique_ptr<StatHandlerDirectory> directory_handler(new StatHandlerDirectory(m_handler));
+    std::unique_ptr<DirListResponseHandler> list_handler(new DirListResponseHandler(
+        true, https_url, obj, m_header_callout, directory_handler.get(), expiry, m_logger
+    ));
+    st = DownloadUrl(https_url, m_header_callout, list_handler.get(), m_timeout);
     if (!st.IsOK()) {
-        if (m_handler) return m_handler->HandleResponse(new XrdCl::XRootDStatus(st), response_holder.release());
+        if (m_handler) return m_handler->HandleResponse(new XrdCl::XRootDStatus(st), nullptr);
         else return;
     }
+    list_handler.release();
+    directory_handler.release();
 }
 
 void
@@ -311,8 +357,16 @@ DirListResponseHandler::HandleResponse(XrdCl::XRootDStatus *status_raw, XrdCl::A
 	bool isTruncated = false;
     std::string ct;
     bool found_prefix_marker = false;
+    // The request asks for encoding-type=url, but some services ignore it
+    // and send raw keys without the element EncodingType
+    auto encodingType = elem->FirstChildElement("EncodingType");
+    const bool urlEncoded = encodingType && encodingType->GetText() &&
+                            !strcasecmp(encodingType->GetText(), "url");
     auto relativeName = [&](std::string_view encoded) {
-        std::string name = XrdOucUtils::UrlDecode(std::string(encoded));
+        std::string name(encoded);
+        if (urlEncoded) {
+            name = XrdOucUtils::UrlDecode(name);
+        }
         if (!m_prefix.empty() &&
             name.compare(0, m_prefix.size(), m_prefix) == 0) {
             name.erase(0, m_prefix.size());
@@ -370,6 +424,13 @@ DirListResponseHandler::HandleResponse(XrdCl::XRootDStatus *status_raw, XrdCl::A
                 found_prefix_marker = true;
                 if (m_existence_check) break;
                 else continue;
+            }
+            // The placeholder which MkDir writes is not an entry of the
+            // directory. A stat keeps it, for the time of the directory.
+            const auto &sentinel = Factory::GetMkdirSentinel();
+            if (!sentinel.empty() && name == sentinel) {
+                found_prefix_marker = true;
+                if (!m_existence_check) continue;
             }
 			int64_t size = -1;
 			bool goodSize = false;
@@ -512,11 +573,12 @@ Filesystem::DirList(const std::string          &path,
                     XrdCl::ResponseHandler     *handler,
                     time_t                      timeout)
 {
-    std::string https_url, err_msg;
+    std::string https_url;
     const auto s3_url = XrdOucUtils::JoinUrl(m_url.GetURL(), path);
     std::string obj;
-    if (!Factory::GenerateHttpUrl(s3_url, https_url, &obj, err_msg)) {
-        return XrdCl::XRootDStatus(XrdCl::stError, XrdCl::errInvalidAddr, 0, err_msg);
+    auto st = Factory::GenerateHttpUrl(s3_url, https_url, &obj);
+    if (!st.IsOK()) {
+        return st;
     }
     obj = obj.substr(0, obj.find('?'));
     if (!obj.empty() && obj.back() != '/') {
@@ -540,22 +602,24 @@ Filesystem::DirList(const std::string          &path,
     }
     auto expiry = time(NULL) + timeout;
 
-    return DownloadUrl(
-        https_url,
-        &m_header_callout,
-        new DirListResponseHandler(
-            false, https_url, obj, &m_header_callout, handler, expiry, *m_logger
-        ), 
-        timeout
-    );
+    // The handler stays with this function when the download fails at once
+    std::unique_ptr<DirListResponseHandler> list_handler(new DirListResponseHandler(
+        false, https_url, obj, &m_header_callout, handler, expiry, *m_logger
+    ));
+    st = DownloadUrl(https_url, &m_header_callout, list_handler.get(), timeout);
+    if (st.IsOK()) {
+        list_handler.release();
+    }
+    return st;
 }
 
 std::pair<XrdCl::XRootDStatus, XrdCl::FileSystem*>
 Filesystem::GetFSHandle(const std::string &path) {
     const auto s3_url = XrdOucUtils::JoinUrl(m_url.GetURL(), path);
-    std::string https_url, err_msg;
-    if (!Factory::GenerateHttpUrl(s3_url, https_url, nullptr, err_msg)) {
-        return std::make_pair(XrdCl::XRootDStatus(XrdCl::stError, XrdCl::errInvalidAddr, 0, err_msg), nullptr);
+    std::string https_url;
+    auto st = Factory::GenerateHttpUrl(s3_url, https_url, nullptr);
+    if (!st.IsOK()) {
+        return std::make_pair(st, nullptr);
     }
     auto loc = https_url.find('/', 8); // strlen("https://") -> 8
     if (loc == std::string::npos) {
@@ -639,10 +703,11 @@ Filesystem::MkDir(const std::string        &input_path,
     }
 
     // Try creating a zero-sized sentinel.
-    std::string https_url, err_msg;
+    std::string https_url;
     const auto s3_url = XrdOucUtils::JoinUrl(m_url.GetURL(), path);
-    if (!Factory::GenerateHttpUrl(s3_url, https_url, nullptr, err_msg)) {
-        return XrdCl::XRootDStatus(XrdCl::stError, XrdCl::errInvalidAddr, 0, err_msg);
+    auto st = Factory::GenerateHttpUrl(s3_url, https_url, nullptr);
+    if (!st.IsOK()) {
+        return st;
     }
 
     XrdCl::File *http_file(new XrdCl::File(https_url));
@@ -711,7 +776,16 @@ Filesystem::RmDir(const std::string      &input_path,
     if (loc != std::string::npos) {
         path += input_path.substr(loc);
     }
-    return Rm(path, handler, timeout);
+    auto cleaned_path = Factory::CleanObjectName(path);
+    auto [st, fs] = GetFSHandle(cleaned_path);
+    if (!st.IsOK()) {
+        return st;
+    }
+    auto rmdir_handler = new RmDirHandler(fs, cleaned_path, handler, timeout);
+    auto list_st = DirList(input_path, XrdCl::DirListFlags::None, rmdir_handler, timeout);
+    // A failure to start the listing does not call the handler
+    if (!list_st.IsOK()) delete rmdir_handler;
+    return list_st;
 }
 
 
@@ -730,29 +804,33 @@ Filesystem::Stat(const std::string      &path,
                  time_t                  timeout)
 {
     auto cleaned_path = Factory::CleanObjectName(path);
-    std::string https_url, err_msg, obj;
+    std::string https_url, obj;
     const auto s3_url = XrdOucUtils::JoinUrl(m_url.GetURL(), cleaned_path);
-    if (!Factory::GenerateHttpUrl(s3_url, https_url, &obj, err_msg)) {
-        return XrdCl::XRootDStatus(XrdCl::stError, XrdCl::errInvalidAddr, 0, err_msg);
+    if (auto st = Factory::GenerateHttpUrl(s3_url, https_url, &obj); !st.IsOK()) {
+        return st;
     }
     auto query = obj.find('?');
     if (query != std::string::npos) {
         obj.erase(query);
     }
-    // HEAD of the bucket returns a zero-byte success. List it instead.
+    // HEAD of the bucket returns a zero-byte success. List it instead; a
+    // successful list of one key is enough.
     if (obj.empty()) {
         auto query_loc = https_url.find('?');
         https_url += (query_loc == std::string::npos) ? "?" : "&";
-        https_url += "list-type=2&delimiter=/&encoding-type=url";
+        https_url += "list-type=2&delimiter=/&encoding-type=url&max-keys=1";
         auto expiry = time(NULL) + timeout;
-        return DownloadUrl(
-            https_url,
-            &m_header_callout,
-            new DirListResponseHandler(
-                true, https_url, "", &m_header_callout, new StatHandlerDirectory(handler), expiry, *m_logger
-            ),
-            timeout
-        );
+        // The handlers stay with this function when the download fails at once
+        std::unique_ptr<StatHandlerDirectory> directory_handler(new StatHandlerDirectory(handler));
+        std::unique_ptr<DirListResponseHandler> list_handler(new DirListResponseHandler(
+            true, https_url, "", &m_header_callout, directory_handler.get(), expiry, *m_logger
+        ));
+        auto st = DownloadUrl(https_url, &m_header_callout, list_handler.get(), timeout);
+        if (st.IsOK()) {
+            list_handler.release();
+            directory_handler.release();
+        }
+        return st;
     }
     auto [st, fs] = GetFSHandle(cleaned_path);
     if (!st.IsOK()) {

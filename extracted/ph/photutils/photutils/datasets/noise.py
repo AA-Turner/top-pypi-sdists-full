@@ -5,11 +5,17 @@ Tools for including noise in simulated data.
 
 import numpy as np
 
-from photutils.utils._deprecation import deprecated_positional_kwargs
+from photutils.utils._deprecation import (deprecated,
+                                          deprecated_positional_kwargs)
+from photutils.utils._validation import validate_choice
 
 __all__ = ['apply_poisson_noise', 'make_noise_image']
 
+__doctest_skip__ = ['*']
 
+
+@deprecated('3.2', alternative='photutils.simulation.apply_poisson_noise',
+            until='4.0')
 @deprecated_positional_kwargs(since='3.0', until='4.0')
 def apply_poisson_noise(data, seed=None):
     """
@@ -47,8 +53,7 @@ def apply_poisson_noise(data, seed=None):
 
     Examples
     --------
-    .. plot::
-        :include-source:
+    .. code-block:: python
 
         import matplotlib.pyplot as plt
         from photutils.datasets import (apply_poisson_noise,
@@ -77,6 +82,9 @@ def apply_poisson_noise(data, seed=None):
     return rng.poisson(data).astype(data.dtype)
 
 
+@deprecated('3.2', alternative=('photutils.simulation.make_gaussian_noise or '
+                                'photutils.simulation.apply_poisson_noise'),
+            until='4.0')
 @deprecated_positional_kwargs(since='3.0', until='4.0')
 def make_noise_image(shape, distribution='gaussian', mean=None, stddev=None,
                      seed=None):
@@ -130,8 +138,7 @@ def make_noise_image(shape, distribution='gaussian', mean=None, stddev=None,
 
     Examples
     --------
-    .. plot::
-        :include-source:
+    .. code-block:: python
 
         import matplotlib.pyplot as plt
         from photutils.datasets import make_noise_image
@@ -153,6 +160,7 @@ def make_noise_image(shape, distribution='gaussian', mean=None, stddev=None,
         msg = "'mean' must be input"
         raise ValueError(msg)
 
+    validate_choice(distribution, 'distribution', ('gaussian', 'poisson'))
     rng = np.random.default_rng(seed)
 
     if distribution == 'gaussian':
@@ -160,11 +168,7 @@ def make_noise_image(shape, distribution='gaussian', mean=None, stddev=None,
             msg = "'stddev' must be input for Gaussian noise"
             raise ValueError(msg)
         image = rng.normal(loc=mean, scale=stddev, size=shape)
-    elif distribution == 'poisson':
-        image = rng.poisson(lam=mean, size=shape)
     else:
-        msg = (f'Invalid distribution: {distribution}. Use either '
-               "'gaussian' or 'poisson'.")
-        raise ValueError(msg)
+        image = rng.poisson(lam=mean, size=shape)
 
     return image

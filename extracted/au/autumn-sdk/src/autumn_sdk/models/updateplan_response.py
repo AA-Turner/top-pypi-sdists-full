@@ -3,11 +3,11 @@
 from __future__ import annotations
 from .creditdimension_union import CreditDimensionUnion, CreditDimensionUnionTypedDict
 from .plan import Plan, PlanTypedDict
-from .updateplan_item_markups_response import (
+from .updateplan_credit_schema_item_feature_override_response_1 import (
     UpdatePlanPriceResponse,
     UpdatePlanPriceResponseTypedDict,
 )
-from .updateplan_variant_details_customize import (
+from .updateplan_variant_details_upsert_license_remove_item_billing_method import (
     UpdatePlanBillingControlsResponse,
     UpdatePlanBillingControlsResponseTypedDict,
     UpdatePlanConfigResponse,
@@ -16,13 +16,26 @@ from .updateplan_variant_details_customize import (
     UpdatePlanCustomerEligibilityTypedDict,
     UpdatePlanEnv,
     UpdatePlanFreeTrial,
+    UpdatePlanFreeTrialParamsResponse,
+    UpdatePlanFreeTrialParamsResponseTypedDict,
     UpdatePlanFreeTrialTypedDict,
     UpdatePlanItem,
     UpdatePlanItemTypedDict,
     UpdatePlanProcessors,
     UpdatePlanProcessorsTypedDict,
-    UpdatePlanVariantDetailsCustomize,
-    UpdatePlanVariantDetailsCustomizeTypedDict,
+    UpdatePlanVariantDetailsBasePrice,
+    UpdatePlanVariantDetailsBasePriceTypedDict,
+    UpdatePlanVariantDetailsBillingControls,
+    UpdatePlanVariantDetailsBillingControlsTypedDict,
+    UpdatePlanVariantDetailsPlanItem,
+    UpdatePlanVariantDetailsPlanItemFilter,
+    UpdatePlanVariantDetailsPlanItemFilterTypedDict,
+    UpdatePlanVariantDetailsPlanItemTypedDict,
+    UpdatePlanVariantDetailsUpsertLicenseBasePrice,
+    UpdatePlanVariantDetailsUpsertLicenseBasePriceTypedDict,
+    UpdatePlanVariantDetailsUpsertLicensePlanItem,
+    UpdatePlanVariantDetailsUpsertLicensePlanItemTypedDict,
+    UpdatePlanVariantDetailsUpsertLicenseRemoveItemBillingMethod,
 )
 from autumn_sdk.types import (
     BaseModel,
@@ -38,6 +51,295 @@ from pydantic import model_serializer
 from pydantic.functional_validators import AfterValidator
 from typing import Any, Dict, List, Literal, Optional, Union
 from typing_extensions import Annotated, NotRequired, TypeAliasType, TypedDict
+
+
+UpdatePlanIntervalVariantDetailsUpsertLicenseRemoveItemEnum2 = Union[
+    Literal[
+        "one_off",
+        "minute",
+        "hour",
+        "day",
+        "week",
+        "month",
+        "quarter",
+        "semi_annual",
+        "year",
+    ],
+    UnrecognizedStr,
+]
+
+
+UpdatePlanIntervalVariantDetailsUpsertLicenseRemoveItemEnum1 = Union[
+    Literal[
+        "one_off",
+        "week",
+        "month",
+        "quarter",
+        "semi_annual",
+        "year",
+    ],
+    UnrecognizedStr,
+]
+
+
+UpdatePlanVariantDetailsUpsertLicenseIntervalUnionTypedDict = TypeAliasType(
+    "UpdatePlanVariantDetailsUpsertLicenseIntervalUnionTypedDict",
+    Union[
+        UpdatePlanIntervalVariantDetailsUpsertLicenseRemoveItemEnum1,
+        UpdatePlanIntervalVariantDetailsUpsertLicenseRemoveItemEnum2,
+    ],
+)
+r"""Match items with this interval. Accepts either a BillingInterval (price-side) or a ResetInterval (reset-side, includes day/hour/minute) so price-less items keyed by reset.interval can be disambiguated."""
+
+
+UpdatePlanVariantDetailsUpsertLicenseIntervalUnion = TypeAliasType(
+    "UpdatePlanVariantDetailsUpsertLicenseIntervalUnion",
+    Union[
+        UpdatePlanIntervalVariantDetailsUpsertLicenseRemoveItemEnum1,
+        UpdatePlanIntervalVariantDetailsUpsertLicenseRemoveItemEnum2,
+    ],
+)
+r"""Match items with this interval. Accepts either a BillingInterval (price-side) or a ResetInterval (reset-side, includes day/hour/minute) so price-less items keyed by reset.interval can be disambiguated."""
+
+
+class UpdatePlanVariantDetailsUpsertLicensePlanItemFilterTypedDict(TypedDict):
+    r"""Filter for matching plan items. All provided fields must match (AND)."""
+
+    feature_id: NotRequired[str]
+    r"""Match items linked to this feature."""
+    billing_method: NotRequired[
+        UpdatePlanVariantDetailsUpsertLicenseRemoveItemBillingMethod
+    ]
+    r"""Match items with this billing method (prepaid or usage_based)."""
+    interval: NotRequired[UpdatePlanVariantDetailsUpsertLicenseIntervalUnionTypedDict]
+    r"""Match items with this interval. Accepts either a BillingInterval (price-side) or a ResetInterval (reset-side, includes day/hour/minute) so price-less items keyed by reset.interval can be disambiguated."""
+    interval_count: NotRequired[int]
+    r"""Match items with this interval_count. Disambiguates between items that share an interval but differ in count."""
+    included: NotRequired[float]
+    r"""Match items whose grant equals this included usage. Omitted is a wildcard."""
+
+
+class UpdatePlanVariantDetailsUpsertLicensePlanItemFilter(BaseModel):
+    r"""Filter for matching plan items. All provided fields must match (AND)."""
+
+    feature_id: Optional[str] = None
+    r"""Match items linked to this feature."""
+
+    billing_method: Optional[
+        UpdatePlanVariantDetailsUpsertLicenseRemoveItemBillingMethod
+    ] = None
+    r"""Match items with this billing method (prepaid or usage_based)."""
+
+    interval: Optional[UpdatePlanVariantDetailsUpsertLicenseIntervalUnion] = None
+    r"""Match items with this interval. Accepts either a BillingInterval (price-side) or a ResetInterval (reset-side, includes day/hour/minute) so price-less items keyed by reset.interval can be disambiguated."""
+
+    interval_count: Optional[int] = None
+    r"""Match items with this interval_count. Disambiguates between items that share an interval but differ in count."""
+
+    included: Optional[float] = None
+    r"""Match items whose grant equals this included usage. Omitted is a wildcard."""
+
+    @model_serializer(mode="wrap")
+    def serialize_model(self, handler):
+        optional_fields = set(
+            ["feature_id", "billing_method", "interval", "interval_count", "included"]
+        )
+        serialized = handler(self)
+        m = {}
+
+        for n, f in type(self).model_fields.items():
+            k = f.alias or n
+            val = serialized.get(k, serialized.get(n))
+
+            if val != UNSET_SENTINEL:
+                if val is not None or k not in optional_fields:
+                    m[k] = val
+
+        return m
+
+
+class UpdatePlanVariantDetailsUpsertLicenseCustomizeTypedDict(TypedDict):
+    price: NotRequired[
+        Nullable[UpdatePlanVariantDetailsUpsertLicenseBasePriceTypedDict]
+    ]
+    add_items: NotRequired[List[UpdatePlanVariantDetailsUpsertLicensePlanItemTypedDict]]
+    remove_items: NotRequired[
+        List[UpdatePlanVariantDetailsUpsertLicensePlanItemFilterTypedDict]
+    ]
+
+
+class UpdatePlanVariantDetailsUpsertLicenseCustomize(BaseModel):
+    price: OptionalNullable[UpdatePlanVariantDetailsUpsertLicenseBasePrice] = UNSET
+
+    add_items: Optional[List[UpdatePlanVariantDetailsUpsertLicensePlanItem]] = None
+
+    remove_items: Optional[
+        List[UpdatePlanVariantDetailsUpsertLicensePlanItemFilter]
+    ] = None
+
+    @model_serializer(mode="wrap")
+    def serialize_model(self, handler):
+        optional_fields = set(["price", "add_items", "remove_items"])
+        nullable_fields = set(["price"])
+        serialized = handler(self)
+        m = {}
+
+        for n, f in type(self).model_fields.items():
+            k = f.alias or n
+            val = serialized.get(k, serialized.get(n))
+            is_nullable_and_explicitly_set = (
+                k in nullable_fields
+                and (self.__pydantic_fields_set__.intersection({n}))  # pylint: disable=no-member
+            )
+
+            if val != UNSET_SENTINEL:
+                if (
+                    val is not None
+                    or k not in optional_fields
+                    or is_nullable_and_explicitly_set
+                ):
+                    m[k] = val
+
+        return m
+
+
+class UpdatePlanUpsertLicenseResponseTypedDict(TypedDict):
+    license_plan_id: str
+    version_slug: NotRequired[str]
+    included: NotRequired[int]
+    prepaid_only: NotRequired[bool]
+    customize: NotRequired[
+        Nullable[UpdatePlanVariantDetailsUpsertLicenseCustomizeTypedDict]
+    ]
+    metadata: NotRequired[Dict[str, Any]]
+
+
+class UpdatePlanUpsertLicenseResponse(BaseModel):
+    license_plan_id: str
+
+    version_slug: Optional[str] = None
+
+    included: Optional[int] = None
+
+    prepaid_only: Optional[bool] = None
+
+    customize: OptionalNullable[UpdatePlanVariantDetailsUpsertLicenseCustomize] = UNSET
+
+    metadata: Optional[Dict[str, Any]] = None
+
+    @model_serializer(mode="wrap")
+    def serialize_model(self, handler):
+        optional_fields = set(
+            ["version_slug", "included", "prepaid_only", "customize", "metadata"]
+        )
+        nullable_fields = set(["customize"])
+        serialized = handler(self)
+        m = {}
+
+        for n, f in type(self).model_fields.items():
+            k = f.alias or n
+            val = serialized.get(k, serialized.get(n))
+            is_nullable_and_explicitly_set = (
+                k in nullable_fields
+                and (self.__pydantic_fields_set__.intersection({n}))  # pylint: disable=no-member
+            )
+
+            if val != UNSET_SENTINEL:
+                if (
+                    val is not None
+                    or k not in optional_fields
+                    or is_nullable_and_explicitly_set
+                ):
+                    m[k] = val
+
+        return m
+
+
+class UpdatePlanRemoveLicenseResponseTypedDict(TypedDict):
+    license_plan_id: str
+
+
+class UpdatePlanRemoveLicenseResponse(BaseModel):
+    license_plan_id: str
+
+
+class UpdatePlanVariantDetailsCustomizeTypedDict(TypedDict):
+    r"""The customization that transforms the base plan into this variant."""
+
+    price: NotRequired[Nullable[UpdatePlanVariantDetailsBasePriceTypedDict]]
+    r"""Override the base price of the plan. Pass null to remove the base price."""
+    add_items: NotRequired[List[UpdatePlanVariantDetailsPlanItemTypedDict]]
+    r"""Items to add to the plan."""
+    remove_items: NotRequired[List[UpdatePlanVariantDetailsPlanItemFilterTypedDict]]
+    r"""Filters selecting items to remove from the plan."""
+    free_trial: NotRequired[Nullable[UpdatePlanFreeTrialParamsResponseTypedDict]]
+    r"""Override the plan's default free trial. Pass an object to set a custom trial, or null to remove the trial entirely."""
+    billing_controls: NotRequired[UpdatePlanVariantDetailsBillingControlsTypedDict]
+    r"""Override the plan's billing controls (auto top-ups, spend limits, usage limits, usage alerts, overage allowed) for this customer."""
+    upsert_licenses: NotRequired[List[UpdatePlanUpsertLicenseResponseTypedDict]]
+    r"""License links to add or override for this customer, keyed by license_plan_id. Omitted fields inherit the plan catalog link (included defaults to 1 when the license is not in the catalog). A bare entry restores the license to pure catalog inheritance."""
+    remove_licenses: NotRequired[List[UpdatePlanRemoveLicenseResponseTypedDict]]
+    r"""License links to drop, keyed by license_plan_id. Parallel to remove_items."""
+
+
+class UpdatePlanVariantDetailsCustomize(BaseModel):
+    r"""The customization that transforms the base plan into this variant."""
+
+    price: OptionalNullable[UpdatePlanVariantDetailsBasePrice] = UNSET
+    r"""Override the base price of the plan. Pass null to remove the base price."""
+
+    add_items: Optional[List[UpdatePlanVariantDetailsPlanItem]] = None
+    r"""Items to add to the plan."""
+
+    remove_items: Optional[List[UpdatePlanVariantDetailsPlanItemFilter]] = None
+    r"""Filters selecting items to remove from the plan."""
+
+    free_trial: OptionalNullable[UpdatePlanFreeTrialParamsResponse] = UNSET
+    r"""Override the plan's default free trial. Pass an object to set a custom trial, or null to remove the trial entirely."""
+
+    billing_controls: Optional[UpdatePlanVariantDetailsBillingControls] = None
+    r"""Override the plan's billing controls (auto top-ups, spend limits, usage limits, usage alerts, overage allowed) for this customer."""
+
+    upsert_licenses: Optional[List[UpdatePlanUpsertLicenseResponse]] = None
+    r"""License links to add or override for this customer, keyed by license_plan_id. Omitted fields inherit the plan catalog link (included defaults to 1 when the license is not in the catalog). A bare entry restores the license to pure catalog inheritance."""
+
+    remove_licenses: Optional[List[UpdatePlanRemoveLicenseResponse]] = None
+    r"""License links to drop, keyed by license_plan_id. Parallel to remove_items."""
+
+    @model_serializer(mode="wrap")
+    def serialize_model(self, handler):
+        optional_fields = set(
+            [
+                "price",
+                "add_items",
+                "remove_items",
+                "free_trial",
+                "billing_controls",
+                "upsert_licenses",
+                "remove_licenses",
+            ]
+        )
+        nullable_fields = set(["price", "free_trial"])
+        serialized = handler(self)
+        m = {}
+
+        for n, f in type(self).model_fields.items():
+            k = f.alias or n
+            val = serialized.get(k, serialized.get(n))
+            is_nullable_and_explicitly_set = (
+                k in nullable_fields
+                and (self.__pydantic_fields_set__.intersection({n}))  # pylint: disable=no-member
+            )
+
+            if val != UNSET_SENTINEL:
+                if (
+                    val is not None
+                    or k not in optional_fields
+                    or is_nullable_and_explicitly_set
+                ):
+                    m[k] = val
+
+        return m
 
 
 class UpdatePlanVariantDetailsTypedDict(TypedDict):

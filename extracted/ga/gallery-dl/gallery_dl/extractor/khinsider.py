@@ -24,13 +24,10 @@ class KhinsiderSoundtrackExtractor(Extractor):
                r"/game-soundtracks/album/([^/?#]+)")
     example = ("https://downloads.khinsider.com"
                "/game-soundtracks/album/TITLE")
-
-    def __init__(self, match):
-        Extractor.__init__(self, match)
-        self.album = match[1]
+    browser = "chrome"
 
     def items(self):
-        url = self.root + "/game-soundtracks/album/" + self.album
+        url = f"{self.root}/game-soundtracks/album/{self.groups[0]}"
         page = self.request(url, encoding="utf-8").text
         if "Download all songs at once:" not in page:
             raise self.exc.NotFoundError("soundtrack")
@@ -77,12 +74,13 @@ class KhinsiderSoundtrackExtractor(Extractor):
 
         page = text.extr(page, '<table id="songlist">', '</table>')
         for num, url in enumerate(text.extract_iter(
-                page, '<td class="clickable-row"><a href="', '"'), 1):
+                page, '="clickable-row album-track-title"><a href="', '"'), 1):
             url = text.urljoin(self.root, url)
             page = self.request(url, encoding="utf-8").text
             track = first = None
 
-            for url in text.extract_iter(page, '<p><a href="', '"'):
+            for url in text.extract_iter(
+                    page, '<p class="song-format"><a href="', '"'):
                 track = text.nameext_from_url(url, {"num": num, "url": url})
                 if first is None:
                     first = track

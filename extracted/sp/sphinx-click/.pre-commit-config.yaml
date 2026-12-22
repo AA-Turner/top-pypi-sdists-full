@@ -16,19 +16,7 @@ repos:
         files: .*\.(yaml|yml)$
       - id: check-added-large-files
   - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.13.0
+    rev: v0.17.8
     hooks:
-      - id: ruff
+      - id: ruff-check
       - id: ruff-format
-  - repo: https://github.com/pre-commit/mirrors-mypy
-    rev: v1.17.1
-    hooks:
-      - id: mypy
-        additional_dependencies:
-          - types-docutils
-        args: ['--explicit-package-bases']
-        exclude: |
-          (?x)(
-            docs/.* \
-            | tests/.*
-          )

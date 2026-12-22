@@ -35,7 +35,7 @@ class RawFollowersClient:
         """
         Returns the list of followers for the specified issue.
 
-        **Rate limit:** 300 requests per minute
+        **Rate limit:** 600 requests per minute
 
         Parameters
         ----------
@@ -152,7 +152,7 @@ class RawFollowersClient:
         """
         By default, adds followers. To remove followers, set the operation field to "remove".
 
-        **Rate limit:** 120 requests per minute
+        **Rate limit:** 180 requests per minute
 
         Parameters
         ----------
@@ -289,7 +289,7 @@ class AsyncRawFollowersClient:
         """
         Returns the list of followers for the specified issue.
 
-        **Rate limit:** 300 requests per minute
+        **Rate limit:** 600 requests per minute
 
         Parameters
         ----------
@@ -406,7 +406,7 @@ class AsyncRawFollowersClient:
         """
         By default, adds followers. To remove followers, set the operation field to "remove".
 
-        **Rate limit:** 120 requests per minute
+        **Rate limit:** 180 requests per minute
 
         Parameters
         ----------

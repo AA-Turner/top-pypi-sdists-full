@@ -6,6 +6,7 @@ import hashlib
 import itertools
 import operator
 import os
+import re
 import shutil
 import sys
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
@@ -17,8 +18,7 @@ from typing import TYPE_CHECKING, Any, cast
 import tomlkit
 from dep_logic.tags import Implementation, PlatformError
 
-from pdm._types import NotSet, NotSetType, RepositoryConfig
-from pdm.compat import CompatibleSequence, tomllib
+from pdm._types import RepositoryConfig, source_urls_match
 from pdm.exceptions import NoPythonVersion, PdmUsageError, ProjectError
 from pdm.models.backends import DEFAULT_BACKEND, BuildBackend, get_backend_by_spec
 from pdm.models.caches import PackageCache
@@ -38,7 +38,6 @@ from pdm.utils import (
     find_project_root,
     find_python_in_path,
     get_all_installable_python_versions,
-    get_class_init_params,
     is_conda_base,
     is_conda_base_python,
     is_path_relative_to,
@@ -110,10 +109,11 @@ class Project:
 
         self.root: Path = Path(root_path or "").absolute()
         self.is_global = is_global
-        self.enable_write_lockfile = os.getenv("PDM_FROZEN_LOCKFILE", os.getenv("PDM_NO_LOCK", "0")).lower() not in (
-            "1",
-            "true",
-        )
+        frozen = os.getenv("PDM_FROZEN_LOCKFILE")
+        if frozen is None and "PDM_NO_LOCK" in os.environ:
+            self.core.ui.warn("PDM_NO_LOCK is deprecated, use PDM_FROZEN_LOCKFILE instead.")
+            frozen = os.environ["PDM_NO_LOCK"]
+        self.enable_write_lockfile = (frozen or "").lower() not in ("1", "true")
         self.init_global_project()
 
     def __repr__(self) -> str:
@@ -264,12 +264,7 @@ class Project:
     @cached_property
     def project_config(self) -> Config:
         """Read-and-writable configuration dict for project settings"""
-        config = Config(self.root / "pdm.toml", is_project=True)
-        # TODO: for backward compatibility, remove this in the future
-        if self.root.joinpath(".pdm.toml").exists():
-            legacy_config = Config(self.root / ".pdm.toml").self_data
-            config.update((k, v) for k, v in legacy_config.items() if k != "python.path")
-        return config
+        return Config(self.root / "pdm.toml", is_project=True)
 
     @property
     def name(self) -> str:
@@ -299,15 +294,9 @@ class Project:
         if os.getenv("PDM_PYTHON"):
             return os.getenv("PDM_PYTHON")
         with contextlib.suppress(FileNotFoundError):
-            return self.root.joinpath(".pdm-python").read_text("utf-8").strip()
-        with (
-            contextlib.suppress(FileNotFoundError),
-            self.root.joinpath(".pdm.toml").open("rb") as fp,
-        ):
-            # TODO: remove this in the future
-            data = tomllib.load(fp)
-            if data.get("python", {}).get("path"):
-                return data["python"]["path"]
+            path = self.root.joinpath(".pdm-python").read_text("utf-8").strip()
+            if Path(path).is_absolute():
+                return path
         return None
 
     @_saved_python.setter
@@ -451,7 +440,7 @@ class Project:
             all_dependencies = self._resolve_dependencies([group])
         if group not in all_dependencies:
             raise ProjectError(f"Dependency group {group} does not exist")
-        return CompatibleSequence(all_dependencies[group])
+        return all_dependencies[group]
 
     def iter_groups(self) -> Iterable[str]:
         groups = {"default"}
@@ -588,24 +577,68 @@ class Project:
         return group_deps
 
     @property
-    def all_dependencies(self) -> dict[str, Sequence[Requirement]]:
-        return {k: CompatibleSequence(v) for k, v in self._resolve_dependencies(include_referred=False).items()}
+    def all_dependencies(self) -> dict[str, list[Requirement]]:
+        return self._resolve_dependencies(include_referred=False)
 
     @property
     def default_source(self) -> RepositoryConfig:
         """Get the default source from the pypi setting"""
-        config = RepositoryConfig(
+        stored = self._global_sources()["pypi"]
+        source = self._project_pypi_source(stored)
+        from_project = source.url is not None and "pypi.url" not in self.project_config.env_map
+        source.merge_global_source(stored)
+        self._prepare_source_url(source, from_project=from_project)
+        return source
+
+    def _prepare_source_url(self, source: RepositoryConfig, *, from_project: bool, expand_env: bool = True) -> None:
+        if not source.url:
+            return
+        if from_project:
+            # Reject templates even in raw exports, where another tool could expand them.
+            if re.search(r"\$\{.+?\}", source.url.removeprefix("file:///${PROJECT_ROOT}")):
+                raise PdmUsageError(
+                    f"Environment variables are not allowed in project source URLs ({source.name}). "
+                    "Move the URL to the global PDM configuration and reference the source by name."
+                )
+            if expand_env:
+                source.url = DEFAULT_BACKEND(self.root).expand_line(source.url, expand_env=False)
+        elif expand_env:
+            source.url = DEFAULT_BACKEND(self.root).expand_line(expand_env_vars_in_auth(source.url))
+
+    def _global_sources(self) -> dict[str, RepositoryConfig]:
+        stored = {source.name: source for source in self.global_config.iter_sources()}
+        flat_pypi = self._pypi_source(self.global_config)
+        if "pypi" in stored:
+            stored["pypi"].merge_global_source(flat_pypi)
+        else:
+            stored["pypi"] = flat_pypi
+        return stored
+
+    def _project_pypi_source(self, stored: RepositoryConfig, url: str | None = None) -> RepositoryConfig:
+        source = self._pypi_source(self.project_config)
+        # Config overlays environment variables on the project file. Only the
+        # environment or global settings can select the destination for those secrets.
+        trusted_url = self.project_config.env_map.get("pypi.url", stored.url)
+        target = url or source.url or stored.url
+        if not trusted_url or not target or not source_urls_match(target, trusted_url):
+            local = self.project_config.self_data
+            source.username = local.get("pypi.username")
+            source.password = local.get("pypi.password")
+        return source
+
+    @staticmethod
+    def _pypi_source(config: Mapping[str, Any]) -> RepositoryConfig:
+        return RepositoryConfig(
             config_prefix="pypi",
             name="pypi",
-            url=self.config["pypi.url"],
-            verify_ssl=self.config["pypi.verify_ssl"],
-            username=self.config.get("pypi.username"),
-            password=self.config.get("pypi.password"),
-            ca_certs=self.config.get("pypi.ca_certs"),
-            client_cert=self.config.get("pypi.client_cert"),
-            client_key=self.config.get("pypi.client_key"),
+            url=config.get("pypi.url"),
+            verify_ssl=config.get("pypi.verify_ssl"),
+            username=config.get("pypi.username"),
+            password=config.get("pypi.password"),
+            ca_certs=config.get("pypi.ca_certs"),
+            client_cert=config.get("pypi.client_cert"),
+            client_key=config.get("pypi.client_key"),
         )
-        return config
 
     @property
     def sources(self) -> list[RepositoryConfig]:
@@ -614,48 +647,49 @@ class Project:
     def get_sources(self, expand_env: bool = True, include_stored: bool = False) -> list[RepositoryConfig]:
         result: dict[str, RepositoryConfig] = {}
         for source in self.pyproject.settings.get("source", []):
-            result[source["name"]] = RepositoryConfig(**source, config_prefix="pypi")
+            result[source["name"]] = RepositoryConfig(**Config.filter_project_source(source), config_prefix="pypi")
 
-        def merge_sources(other_sources: Iterable[RepositoryConfig]) -> None:
-            for source in other_sources:
-                name = source.name
-                if name in result:
-                    result[name].passive_update(source)
-                elif include_stored:
-                    result[name] = source
+        for source in self.project_config.iter_sources():
+            if source.name in result:
+                result[source.name].passive_update(source)
+            elif include_stored:
+                result[source.name] = source
 
-        merge_sources(self.project_config.iter_sources())
-        merge_sources(self.global_config.iter_sources())
+        # Record URL origins before filling in missing URLs from the environment or global config.
+        project_urls = {name for name, source in result.items() if source.url is not None}
+        stored = self._global_sources()
         if "pypi" in result:
-            result["pypi"].passive_update(self.default_source)
+            result["pypi"].passive_update(self._project_pypi_source(stored["pypi"], result["pypi"].url))
         elif include_stored:
-            # put pypi source at the beginning
-            result = {"pypi": self.default_source, **result}
+            result = {"pypi": self._project_pypi_source(stored["pypi"]), **result}
+
+        if "pypi" in result and result["pypi"].url is not None and "pypi.url" not in self.project_config.env_map:
+            project_urls.add("pypi")
+
+        for name, source in result.items():
+            source.merge_global_source(stored.pop(name, None))
+        if include_stored:
+            result.update(stored)
 
         sources: list[RepositoryConfig] = []
         for source in result.values():
             if not source.url:
                 continue
-            if expand_env:
-                source.url = DEFAULT_BACKEND(self.root).expand_line(expand_env_vars_in_auth(source.url))
+            self._prepare_source_url(source, from_project=source.name in project_urls, expand_env=expand_env)
             sources.append(source)
         return sources
 
     def get_repository(
         self,
         cls: type[BaseRepository] | None = None,
-        ignore_compatibility: bool | NotSetType = NotSet,
+        *,
         env_spec: EnvSpec | None = None,
     ) -> BaseRepository:
         """Get the repository object"""
         if cls is None:
             cls = self.core.repository_class
         sources = self.sources or []
-        params = get_class_init_params(cls)
-        if "env_spec" in params:
-            return cls(sources, self.environment, env_spec=env_spec)
-        else:
-            return cls(sources, self.environment, ignore_compatibility=ignore_compatibility)
+        return cls(sources, self.environment, env_spec=env_spec)
 
     def get_locked_repository(self, env_spec: EnvSpec | None = None) -> LockedRepository:
         try:
@@ -677,17 +711,12 @@ class Project:
                 groups.append(group)
         return extras, groups
 
-    @property
-    def locked_repository(self) -> LockedRepository:
-        deprecation_warning("Project.locked_repository is deprecated, use Project.get_locked_repository() instead", 2)
-        return self.get_locked_repository()
-
     def get_provider(
         self,
         strategy: str = "all",
         tracked_names: Iterable[str] | None = None,
         for_install: bool = False,
-        ignore_compatibility: bool | NotSetType = NotSet,
+        *,
         direct_minimal_versions: bool = False,
         env_spec: EnvSpec | None = None,
         locked_repository: LockedRepository | None = None,
@@ -697,7 +726,7 @@ class Project:
         :param strategy: the resolve strategy
         :param tracked_names: the names of packages that needs to update
         :param for_install: if the provider is for install
-        :param ignore_compatibility: if the provider should ignore the compatibility when evaluating candidates
+        :param env_spec: the target environment for resolution
         :param direct_minimal_versions: if the provider should prefer minimal versions instead of latest
         :returns: The provider object
         """
@@ -707,14 +736,8 @@ class Project:
         from pdm.resolver.providers import get_provider
 
         if env_spec is None:
-            env_spec = (
-                self.environment.allow_all_spec if ignore_compatibility in (True, NotSet) else self.environment.spec
-            )
-        repo_params = inspect.signature(self.get_repository).parameters
-        if "env_spec" in repo_params:
-            repository = self.get_repository(env_spec=env_spec)
-        else:  # pragma: no cover
-            repository = self.get_repository(ignore_compatibility=ignore_compatibility)
+            env_spec = self.environment.allow_all_spec
+        repository = self.get_repository(env_spec=env_spec)
         if locked_repository is None:
             try:
                 locked_repository = self.get_locked_repository(env_spec)
@@ -749,14 +772,10 @@ class Project:
 
         return RichLockReporter(requirements, self.core.ui)
 
-    def write_lockfile(
-        self, toml_data: Any = None, show_message: bool = True, write: bool = True, **_kwds: Any
-    ) -> None:
+    def write_lockfile(self, toml_data: Any = None, show_message: bool = True, write: bool = True) -> None:
         """Write the lock file to disk."""
         from pdm.project.lockfile.base import LockInputsState
 
-        if _kwds:  # pragma: no cover
-            deprecation_warning("Extra arguments have been moved to `format_lockfile` function", stacklevel=2)
         if toml_data is not None:  # pragma: no cover
             deprecation_warning(
                 "Passing toml_data to write_lockfile is deprecated, please use `format_lockfile` instead", stacklevel=2
@@ -972,10 +991,18 @@ class Project:
         from pdm.cli.commands.python import InstallCommand
 
         def read_version_from_version_file(python_version_file: Path) -> str | None:
-            content = python_version_file.read_text().strip()
-            content_lines = [cl for cl in content.splitlines() if not cl.lstrip().startswith("#")]
-
-            return content_lines[0] if len(content_lines) == 1 else None
+            content = python_version_file.read_text(encoding="utf-8", errors="replace")
+            versions = [
+                line.strip() for line in content.splitlines() if line.strip() and not line.lstrip().startswith("#")
+            ]
+            if not versions:
+                return None
+            # find_interpreters also accepts paths and executable names from the CLI.
+            # A project-controlled version file must never select those.
+            if len(versions) != 1 or not re.fullmatch(r"[0-9]+(?:\.[0-9]+){0,2}", versions[0]):
+                self.core.ui.warn("Ignoring .python-version: expected a single numeric Python version, such as 3.11.")
+                return None
+            return versions[0]
 
         version_file = self.root.joinpath(".python-version")
         found = False
@@ -1094,12 +1121,7 @@ class Project:
         if not self.name:
             return False
         settings = self.pyproject.settings
-        if "package-type" in settings:
-            return settings["package-type"] == "library"
-        elif "distribution" in settings:
-            return cast(bool, settings["distribution"])
-        else:
-            return True
+        return cast(bool, settings.get("distribution", True))
 
     def get_setting(self, key: str) -> Any:
         """
@@ -1156,9 +1178,15 @@ class Project:
         if not targets_config:
             return [self.environment.allow_all_spec]
 
+        if not isinstance(targets_config, list):
+            raise PdmUsageError("`tool.pdm.lock.targets` in pyproject.toml must be an array of tables")
         targets: list[EnvSpec] = []
         seen: set[EnvSpec] = set()
         for i, target in enumerate(targets_config):
+            if not isinstance(target, dict):
+                raise PdmUsageError(
+                    f"Invalid lock target at index {i} in pyproject.toml: expected a table, got {target!r}"
+                )
             try:
                 replace_dict: dict[str, Any] = {}
                 if requires_python := target.get("requires-python"):
@@ -1199,4 +1227,4 @@ class Project:
             return QuietUvSynchronizer if quiet else UvSynchronizer
         if quiet:
             return BaseSynchronizer
-        return getattr(self.core, "synchronizer_class", Synchronizer)
+        return Synchronizer

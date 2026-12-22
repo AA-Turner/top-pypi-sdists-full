@@ -258,6 +258,10 @@ class BoundingBox:
         result : `matplotlib.patches.Rectangle`
             A matplotlib rectangular patch.
 
+        See Also
+        --------
+        plot
+
         Examples
         --------
         .. plot::
@@ -275,6 +279,7 @@ class BoundingBox:
             ax.add_patch(bbox.as_artist(facecolor='none', edgecolor='white',
                          lw=2.0))
         """
+        # matplotlib is an optional dependency
         from matplotlib.patches import Rectangle
 
         return Rectangle(xy=(self.extent[0], self.extent[2]),
@@ -290,7 +295,7 @@ class BoundingBox:
         aperture : `~photutils.aperture.RectangularAperture`
             A rectangular aperture.
         """
-        # Prevent circular import
+        # Avoid a circular import with photutils.aperture.rectangle
         from photutils.aperture.rectangle import RectangularAperture
 
         xypos = self.center[::-1]  # xy order
@@ -310,8 +315,17 @@ class BoundingBox:
             current `~matplotlib.axes.Axes` instance is used.
 
         origin : array_like, optional
-            The ``(x, y)`` position of the origin of the displayed
-            image.
+            The ``(x, y)`` pixel position of the ``(0, 0)`` pixel of the
+            displayed image, in the same pixel frame as the bounding
+            box. The bounding box is shifted by ``-origin`` before
+            plotting, which is useful when the displayed image is a
+            cutout of a larger image. For a slice
+            ``data[y0:y1, x0:x1]``, use ``(x0, y0)``. For a
+            `~photutils.utils.CutoutImage`, use its ``xyorigin``
+            attribute. For an `~astropy.nddata.Cutout2D`, use its
+            ``origin_original`` attribute minus its ``origin_cutout``
+            attribute. It must contain two finite real numbers, which do
+            not need to be integers.
 
         **kwargs : dict, optional
             Any keyword arguments accepted by `matplotlib.patches.Patch`.
@@ -322,6 +336,10 @@ class BoundingBox:
             The matplotlib patch object for the plotted bounding box.
             The patch can be used, for example, when adding a plot
             legend.
+
+        See Also
+        --------
+        as_artist
         """
         aper = self.to_aperture()
         return aper.plot(ax=ax, origin=origin, **kwargs)[0]
@@ -341,6 +359,10 @@ class BoundingBox:
         result : `BoundingBox`
             The smallest `BoundingBox` that contains both the input
             `BoundingBox` and this one.
+
+        See Also
+        --------
+        intersection
         """
         if not isinstance(other, BoundingBox):
             msg = 'BoundingBox can be joined only with another BoundingBox.'
@@ -369,6 +391,10 @@ class BoundingBox:
             A `BoundingBox` representing the intersection of the input
             `BoundingBox` with this one. `None` is returned if the two
             bounding boxes do not overlap.
+
+        See Also
+        --------
+        union
         """
         if not isinstance(other, BoundingBox):
             msg = ('BoundingBox can be intersected only with another '

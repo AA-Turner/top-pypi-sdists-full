@@ -1,7 +1,7 @@
 # Copyright (c) 2025-2026 Datalayer, Inc.
 # Distributed under the terms of the Modified BSD License.
 
-"""Your agents on Datalayer: `agent ls`, `agent get`, `agent share`.
+"""Your agents on Datalayer: `agent ls`, `agent get`, `agent share`, `agent limits`.
 
 Reads ``GET /api/runtimes/v1/agents`` (`AgentClient.list_agents`), the
 Operator's `Agent` objects, and keeps yours (the Operator says `access:
@@ -21,6 +21,9 @@ at, or its address (``https://<slug>.agent.datalayer.ai``). Who it runs for and
 who it is shared with are the Operator's object's; its address, always on and
 its spend limit are its deployment's, kept by ai-agents
 (`agent_runtimes.agents.hosted`).
+
+`agent limits` says how many agents you hold as drafts, running and paused,
+each against its limit (``GET /api/runtimes/v1/agents/limits``).
 """
 
 from __future__ import annotations
@@ -205,6 +208,146 @@ def list_agents_command(
         )
         return
     print_rows(rows)
+
+
+#: The kinds `agent limits` says, in order.
+LIMIT_KINDS = ("drafts", "running", "paused")
+
+
+def limits_command(
+    as_json: bool = _json_option("the limits"),
+    token: Optional[str] = _API_KEY,
+    iam_url: Optional[str] = _IAM_URL,
+    runtimes_url: Optional[str] = _RUNTIMES_URL,
+) -> None:
+    """Show how many agents you hold as drafts, running and paused, against each limit.
+
+    Counted by the Operator: a limit reached refuses one more of that kind
+    (a draft, a launch, a pause) with its sentence, said under the table.
+    """
+    try:
+        client = _make_client(token=token, iam_url=iam_url, runtimes_url=runtimes_url)
+        limits = client.agent_limits()
+    except AgentRefusedError as refused:
+        _refuse(f"Your agent limits could not be read: {refused.reason}")
+        return
+    if as_json:
+        _print_json({"limits": limits})
+        return
+    kinds = [kind for kind in LIMIT_KINDS if kind in limits] + sorted(
+        kind for kind in limits if kind not in LIMIT_KINDS
+    )
+    cells = [
+        (
+            kind,
+            str(limits[kind].get("count", "")),
+            str(limits[kind].get("max", "")),
+            "yes" if limits[kind].get("reached") else "no",
+        )
+        for kind in kinds
+    ]
+    for line in _markdown_table(("Agents", "Count", "Max", "Reached"), cells):
+        console.print(line, markup=False, highlight=False)
+    for kind in kinds:
+        if limits[kind].get("reached") and limits[kind].get("message"):
+            console.print(limits[kind]["message"], markup=False, highlight=False)
+
+
+def to_remove(
+    agents: List[Dict[str, Any]], named: List[str], phase: Optional[str]
+) -> Tuple[List[Dict[str, Any]], List[str]]:
+    """The caller's own agents to delete, and the names said that are none of them.
+
+    By uid (any case), or every agent of ``phase``: never one shared with the
+    caller, nor a demo.
+    """
+    mine = own_agents(agents)
+    if phase:
+        return [a for a in mine if str(a.get("phase") or "") == phase], []
+    by_uid = {str(a.get("uid") or "").upper(): a for a in mine}
+    chosen: List[Dict[str, Any]] = []
+    unknown: List[str] = []
+    for said in named:
+        agent = by_uid.get(said.strip().upper())
+        if agent is None:
+            unknown.append(said)
+        elif agent not in chosen:
+            chosen.append(agent)
+    return chosen, unknown
+
+
+def remove_agents_command(
+    agents: List[str] = typer.Argument(
+        None, help="The agents to delete, by uid (`agent ls` lists them)."
+    ),
+    phase: Optional[str] = typer.Option(
+        None,
+        "--phase",
+        help="Every agent of yours in this phase instead: draft, running, paused or failed.",
+    ),
+    yes: bool = typer.Option(
+        False, "--yes", "-y", help="Delete without asking: there is no undo."
+    ),
+    token: Optional[str] = _API_KEY,
+    iam_url: Optional[str] = _IAM_URL,
+    runtimes_url: Optional[str] = _RUNTIMES_URL,
+) -> None:
+    """Delete agents of yours, as the Studio's Delete: their runtimes end, their definition goes.
+
+    By uid, or every agent of one phase with --phase (``agent rm --phase
+    draft`` removes your drafts). Yours only: an agent shared with you, or a
+    demo, is never deleted. Asks once for all of them, unless --yes.
+    """
+    said = str(phase or "").strip().lower()
+    if said and said not in AGENT_PHASES:
+        _refuse(f"An agent's phase is one of {', '.join(AGENT_PHASES)}.")
+        return
+    named = list(agents or [])
+    if bool(said) == bool(named):
+        _refuse("Name the agents by uid, or give --phase: one or the other.")
+        return
+    try:
+        client = _make_client(token=token, iam_url=iam_url, runtimes_url=runtimes_url)
+        chosen, unknown = to_remove(
+            client.list_agents(phase=said or None), named, said or None
+        )
+    except AgentRefusedError as refused:
+        _refuse(f"Your agents could not be listed: {refused.reason}")
+        return
+    if unknown:
+        _refuse(
+            f"None of your agents has the uid {', '.join(unknown)}: `agent ls` lists them."
+        )
+        return
+    if not chosen:
+        console.print(f"No agent of yours is {said}.", markup=False)
+        return
+    for agent in chosen:
+        console.print(
+            f"  {agent.get('uid')}  {agent.get('name') or ''}  ({agent.get('phase') or ''})",
+            markup=False,
+            highlight=False,
+        )
+    if not yes and not typer.confirm(
+        f"Delete these {len(chosen)} agent(s)? There is no undo.", default=False
+    ):
+        raise typer.Exit(1)
+    failed = 0
+    for agent in chosen:
+        uid = str(agent.get("uid") or "")
+        try:
+            client.delete_agent(uid)
+        except AgentRefusedError as refused:
+            failed += 1
+            _say(f"{uid} could not be deleted: {refused.reason}")
+            continue
+        console.print(
+            f"Deleted {agent.get('name') or uid} ({uid}).",
+            markup=False,
+            highlight=False,
+        )
+    if failed:
+        raise typer.Exit(1)
 
 
 def _where_and_who(

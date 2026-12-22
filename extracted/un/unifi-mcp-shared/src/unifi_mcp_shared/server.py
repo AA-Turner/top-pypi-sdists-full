@@ -27,9 +27,26 @@ class UniFiMCPServer(StrictKwargFastMCP):
         **kwargs: Any,
     ) -> None:
         transport_security = kwargs.pop("transport_security", None)
+        self._unlisted_tools: set[str] = set()
         super().__init__(*args, **kwargs)
         self._mcp_content_mode = mcp_content_mode
         self.transport_security = _normalize_transport_security(transport_security)
+
+    def unlist_tool(self, name: str) -> None:
+        """Keep answering a registered tool by name without offering it in tools/list.
+
+        The manifest lists only offered tools, so its arguments are taken from
+        the tool itself. Without them, strict dispatch would refuse the call
+        when more than one console is configured.
+        """
+        self._unlisted_tools.add(name)
+        tool = self._tool_manager.get_tool(name)
+        if tool is None:
+            raise ValueError(f"{name} must be registered before it is unlisted")
+        self._allowed_kwargs.setdefault(name, frozenset(tool.parameters.get("properties", {})))
+
+    async def list_tools(self) -> list[Any]:
+        return [tool for tool in await super().list_tools() if tool.name not in self._unlisted_tools]
 
     async def read_resource(self, uri: Any, context: Context | None = None) -> Any:
         """Read a resource; a miss with several consoles is refused with Core's code when it can be."""

@@ -71,6 +71,7 @@ from coord.models import (
     trust_issue_closed_for,
 )
 from coord.pr_body_lint import downgrade_closing_keywords, find_closing_references
+from coord.smoke_tags import _parse_fanout_manifest
 from coord.state import (
     COORD_DIR,
     baseline_red_merge_blocked,
@@ -2514,7 +2515,17 @@ def scoped_review_block_reason(
 # gets its own kind rather than collapsing into SMOKE_MISSING. Checked ONLY
 # against the latest (most-recently-dispatched) row in the chain — an older
 # row's own stale/unknown/failed reading never pre-empts it, since that is
-# the one a merge attempt is actually asking about.
+# the one a merge attempt is actually asking about. #4467: a FAILED row
+# whose own `test_reason` carries a `[[smoke-fanout:...]]` manifest (i.e.
+# the verdict is a #3182 fan-out aggregate, the only shape that ever
+# legitimately anchors `test_head_sha` on a failure) AND whose `test_head_
+# sha` disagrees with the branch's live head reports SMOKE_STALE instead —
+# a recorded fan-out failure is not exempt from the same #1479 staleness
+# math every OTHER terminal verdict gets, once there is a provably-fresh
+# anchor to check it against. A non-fan-out failed row (a single-leg
+# dispatch, or an explicit operator `coord test --fail`) never carries that
+# manifest, so it always reports SMOKE_FAILED regardless of what `test_head_
+# sha` happens to hold from an earlier, unrelated pass.
 SMOKE_OK = "ok"
 SMOKE_MISSING = "missing"
 SMOKE_STALE = "stale"
@@ -4960,19 +4971,88 @@ def evaluate_smoke_verdict(
     # authoritative — so an older row's own passed/failed verdict never
     # pre-empts what the branch is actually asking to merge right now.
     latest_work = branch_work[0]
+    current_base_sha = getattr(entry, "target_branch_head_sha", None)
+    current_branch_sha = getattr(entry, "branch_head_sha", None)
+    current_patch_id = getattr(entry, "branch_patch_id", None)
+    repo_github = getattr(entry, "repo_github", None)
+    entry_branch = getattr(entry, "branch", None)
     if getattr(latest_work, "test_state", None) == "failed":
+        # #4467: a recorded FAILURE is not automatically fresh just because
+        # a failure, once recorded, already blocks the merge on its own —
+        # `coord.smoke._dispatch_smoke_fanout` anchors `test_head_sha` on a
+        # #3182 fan-out's aggregate parent at dispatch time (not only on a
+        # passed/skipped fold), so a verdict recorded `failed` against a
+        # head the branch has since moved past (a #241 conflict-fix push)
+        # is distinguishable from one that genuinely describes the branch's
+        # CURRENT head. Without this, such a row reads `SMOKE_FAILED`
+        # forever — `--revalidate` (`revalidation_candidates`) only ever
+        # re-tests `SMOKE_STALE`, so a stale-but-labelled-failed verdict had
+        # no supported remedy at all (operator note: "no entry is blocked
+        # solely on a stale test verdict").
+        #
+        # Gated on the row's own `test_reason` carrying a parseable
+        # `[[smoke-fanout:...]]` manifest (`coord.smoke_tags.
+        # _parse_fanout_manifest`) — the ONLY shape that ever legitimately
+        # anchors `test_head_sha` on a FAILED verdict
+        # (`finalize_smoke_fanout` folds the aggregate without touching the
+        # anchor `_dispatch_smoke_fanout` stamped at dispatch time, so it
+        # stays attached to the head the failure actually describes). A
+        # single-leg row's `test_head_sha` is stamped ONLY for a
+        # passed/skipped verdict (`coord.state._record_test_verdict_local`)
+        # and is never cleared or re-stamped on a later re-dispatch, so a
+        # row that passed at an old head, then genuinely failed at a NEWER
+        # one, still carries the OLD anchor — without this gate that failure
+        # would misread as stale and `dispatch_pending_smoke` would clear
+        # and re-dispatch it forever (the exact loop this gate exists to
+        # rule out). Same reasoning for an explicit operator `coord test
+        # --fail`: its own `test_reason` never carries the manifest prefix,
+        # so it is never reclassified out from under the operator by a
+        # leftover anchor from an earlier pass.
+        #
+        # Fails open exactly like every other #1479 staleness check: a row
+        # whose `test_head_sha` was never anchored for its failure (every
+        # row predating #4467, every non-fan-out row, or a single-leg Test
+        # dispatch whose anchor predates this specific failure) falls
+        # straight through to the unconditional `SMOKE_FAILED` below,
+        # unchanged from before this.
+        failed_head_sha = getattr(latest_work, "test_head_sha", None)
+        is_fanout_failure = (
+            _parse_fanout_manifest(getattr(latest_work, "test_reason", None)) is not None
+        )
+        if (
+            is_fanout_failure
+            and failed_head_sha is not None
+            and gh_ops is not None
+            and repo_github
+            and entry_branch
+        ):
+            live_branch_sha, failed_probe_failed, failed_probe_error = _gh_get_branch_sha(
+                gh_ops, repo_github, entry_branch,
+            )
+            if failed_probe_failed:
+                return SmokeVerdictStatus(
+                    ok=False,
+                    kind=SMOKE_UNKNOWN,
+                    assignment_id=getattr(latest_work, "assignment_id", None),
+                    anchor="branch",
+                    recorded_sha=failed_head_sha,
+                    probe_error=failed_probe_error,
+                )
+            if live_branch_sha is not None and live_branch_sha != failed_head_sha:
+                return SmokeVerdictStatus(
+                    ok=False,
+                    kind=SMOKE_STALE,
+                    assignment_id=getattr(latest_work, "assignment_id", None),
+                    anchor="branch",
+                    recorded_sha=failed_head_sha,
+                    current_sha=live_branch_sha,
+                )
         return SmokeVerdictStatus(
             ok=False,
             kind=SMOKE_FAILED,
             assignment_id=getattr(latest_work, "assignment_id", None),
             test_reason=getattr(latest_work, "test_reason", None),
         )
-
-    current_base_sha = getattr(entry, "target_branch_head_sha", None)
-    current_branch_sha = getattr(entry, "branch_head_sha", None)
-    current_patch_id = getattr(entry, "branch_patch_id", None)
-    repo_github = getattr(entry, "repo_github", None)
-    entry_branch = getattr(entry, "branch", None)
     target_branch = getattr(entry, "target_branch", None)
     base_sha_attempted = current_base_sha is not None
     branch_sha_attempted = current_branch_sha is not None

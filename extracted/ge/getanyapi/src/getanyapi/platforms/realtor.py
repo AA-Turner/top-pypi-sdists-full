@@ -261,7 +261,7 @@ class RealtorNamespace:
         (price, address, beds, baths) as normalized JSON.
 
         Example:
-            res = client.realtor.search(bedsMin=4, limit=3, location="Austin, TX", propertyTypes=["single_family"], searchStatuses=["pending"])
+            res = client.realtor.search(limit=3, location="Austin, TX")
         """
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "realtor.search", dict(input), options
@@ -288,7 +288,7 @@ class AsyncRealtorNamespace:
         (price, address, beds, baths) as normalized JSON.
 
         Example:
-            res = client.realtor.search(bedsMin=4, limit=3, location="Austin, TX", propertyTypes=["single_family"], searchStatuses=["pending"])
+            res = client.realtor.search(limit=3, location="Austin, TX")
         """
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "realtor.search", dict(input), options

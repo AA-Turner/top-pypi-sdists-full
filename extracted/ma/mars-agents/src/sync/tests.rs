@@ -124,6 +124,7 @@ fn make_graph_config(
                 filter,
                 rename: mars_schema::names::RenameMap::new(),
                 dialect: None,
+                items_only: false,
             },
         );
     }
@@ -205,7 +206,7 @@ fn build_target_prunes_unmanaged_collision_before_rewriting_refs() {
             dropped: crate::lock::LockFile::empty(),
             hosts: BTreeMap::new(),
             host_skills: Default::default(),
-            user_layer: Default::default(),
+            extra_layers: Vec::new(),
             dependency_changes: Vec::new(),
             sync_lock: Some(sync_lock),
         },
@@ -266,7 +267,7 @@ fn build_target_warns_when_skill_overlay_references_explicitly_renamed_skill() {
             dropped: crate::lock::LockFile::empty(),
             hosts: BTreeMap::new(),
             host_skills: Default::default(),
-            user_layer: Default::default(),
+            extra_layers: Vec::new(),
             dependency_changes: Vec::new(),
             sync_lock: Some(sync_lock),
         },

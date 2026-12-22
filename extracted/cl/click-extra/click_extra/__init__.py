@@ -30,9 +30,9 @@ unconditionally.
 ```
 
 ```{todo}
-Delete `_DEPRECATED_CLICK_EXPORTS`, the loop dropping its bindings and its
+Delete `_DEPRECATED_CLICK_EXPORTS`, its use in the copy of Cloup's names and its
 branch in `__getattr__` once the Click floor reaches `9.0`, which removes the
-five names it forwards.
+five names it forwards, and Cloup no longer lists them in its `__all__`.
 ```
 
 ```{todo}
@@ -68,12 +68,14 @@ Move its entry in `docs/upstream.md` to the upstreamed section.
 from __future__ import annotations
 
 TYPE_CHECKING = False
-# Mypy override: the `from click import *` / `from cloup import *` star imports
-# below make mypy resolve these re-implemented names to the click or cloup original,
-# which hides click-extra's own attributes and signatures. Declaring the correct
-# types here first, before the star imports, makes mypy treat the later bindings as
-# no-redefs and keeps click-extra's classes and decorators canonical for consumers
-# of this package. tests/test_commands.py names any re-implemented name missing here.
+# The `from click import *` / `from cloup import *` star imports below bind the click
+# or cloup original of each name re-implemented here, before the package imports its
+# own. A type checker that keeps the first binding of a name, like mypy, would then
+# hide click-extra's own attributes and signatures. Declaring the correct types here,
+# ahead of the star imports, keeps click-extra's classes and decorators canonical for
+# consumers of this package who type-check with such a checker. ty keeps the last
+# binding, so its run on this repository cannot catch a missing entry:
+# tests/test_commands.py names any re-implemented name missing here.
 # The .bug_report, .capture, .markdown, .progress, .project, .test_suite, .testing
 # and .trail entries have no runtime counterpart: those symbols are served lazily
 # by the module __getattr__ hook at the bottom of this file, so this block is also
@@ -129,25 +131,44 @@ if TYPE_CHECKING:
     from .theme import HelpTheme
     from .trail import OperationTrail, trail_line
 
-import warnings
-
 # Import all click's module-level content to allow for drop-in replacement.
-# Mypy handles star imports poorly, reporting "Module 'X' has no attribute 'Y'":
-# see https://github.com/python/mypy/issues/4930. The ignore mirrors the cloup
-# star import below: the names pre-declared in the TYPE_CHECKING block above are
-# re-implemented by click-extra, so click's originals arrive here as incompatible
-# redefinitions.
-from click import *  # type: ignore[assignment]
+from click import *
 from click._utils import UNSET
 from click.core import ParameterSource
 
-# Overrides click helpers with cloup's. Cloup lists Click's deprecated names in its
-# `__all__` and serves them through its own `__getattr__`, so this star import
-# resolves each of them and Click warns: silence that here, then drop the bindings
-# further down, where _DEPRECATED_CLICK_EXPORTS takes them over.
-with warnings.catch_warnings():
-    warnings.simplefilter("ignore", DeprecationWarning)
-    from cloup import *  # type: ignore[no-redef, assignment]
+_DEPRECATED_CLICK_EXPORTS = frozenset({
+    "BaseCommand",
+    "MultiCommand",
+    "OptionParser",
+    "get_binary_stream",
+    "get_text_stream",
+})
+"""Click symbols deprecated for removal in Click `9.0`, forwarded on access instead.
+
+Click serves these only through its own module `__getattr__`, which warns on
+access. A star import never consults that hook, so `from click import *` binds
+none of them, and `__all__` declares none of them either: a star import of
+click-extra would otherwise fetch each one and set off the warning. Cloup lists
+all five in its own `__all__`, so its names are copied without them: a star import
+of Cloup would fetch each one, and fails on a Click that no longer serves one of
+them. Forwarding each access keeps click-extra a drop-in for as long as Click
+serves them, and warns exactly when Click does: the value is never cached, so
+every access reaches Click's shim.
+"""
+
+# Overrides click helpers with cloup's, except the deprecated names of Click that
+# Cloup lists in its `__all__`: see _DEPRECATED_CLICK_EXPORTS.
+if TYPE_CHECKING:
+    from cloup import *
+else:
+    import cloup as _cloup
+
+    # At module level, `vars()` is this namespace. `globals` names the
+    # `click.globals` module here, which the star import of Click bound.
+    for _name in _cloup.__all__:
+        if _name not in _DEPRECATED_CLICK_EXPORTS:
+            vars()[_name] = getattr(_cloup, _name)
+    del _cloup, _name
 
 # Imported for its registration side effect: defining the module registers the
 # `carapace` shell completion class (see click_extra.carapace.CarapaceComplete),
@@ -279,6 +300,7 @@ from .execution import (
     format_cli_prompt,
     highlight_bin_name,
     install_interrupt_handler,
+    mask_secrets,
     run_cli,
     terminate_live_processes,
 )
@@ -344,6 +366,7 @@ from .styling import (
 from .table import (
     AUTO_WIDTH,
     SERIALIZATION_FORMATS,
+    CornerHeader,
     TableFormat,
     corner_header,
     print_data,
@@ -451,6 +474,7 @@ __all__ = [
     "ConfigValidator",
     "ConstraintMixin",
     "Context",
+    "CornerHeader",
     "DateTime",
     "DebugOption",
     "Duration",
@@ -610,6 +634,7 @@ __all__ = [
     "make_pass_decorator",
     "make_schema_callable",
     "man_option",
+    "mask_secrets",
     "multicall_group",
     "new_logger",
     "no_color_option",
@@ -715,9 +740,8 @@ def _scrub_foreign_modules() -> None:
     its own `__init__` binds (`click.core`, `click.globals`, `click.termui`,
     ...). These bindings are traps: `click_extra.core.Group` would resolve to
     click's original class instead of click-extra's override, and `globals`
-    even shadows the builtin. The stdlib `warnings` module this file imports
-    goes the same way. The package's genuine submodules, bound by the relative
-    imports above, are kept. A unittest checks none of this regresses.
+    even shadows the builtin. The package's genuine submodules, bound by the
+    relative imports above, are kept. A unittest checks none of this regresses.
     """
     # Imported here, so no `ModuleType` binding joins the public namespace. The
     # namespace is read through `sys.modules`: until this scrub, `globals` names
@@ -739,13 +763,13 @@ _scrub_foreign_modules()
 del _scrub_foreign_modules
 
 
-__version__ = "10.5.0"
+__version__ = "10.6.0"
 __git_branch__ = ""
 __git_date__ = ""
 __git_long_hash__ = ""
 __git_short_hash__ = ""
 __git_tag__ = ""
-__git_tag_sha__ = "81ca741e86a596cde43d22eede6f666b9d84889b"
+__git_tag_sha__ = "92b0865513ec7059b4ed45ef1dfdc086de15fc7d"
 
 
 _LAZY_TEST_TOOLING = {
@@ -828,30 +852,6 @@ _LAZY_BUG_REPORT = {
 A CLI needs {mod}`click_extra.bug_report` only on the run that hits an error it has
 no rule for: serving these lazily keeps it off the startup path.
 """
-
-
-_DEPRECATED_CLICK_EXPORTS = frozenset({
-    "BaseCommand",
-    "MultiCommand",
-    "OptionParser",
-    "get_binary_stream",
-    "get_text_stream",
-})
-"""Click symbols deprecated for removal in Click `9.0`, forwarded on access instead.
-
-Click serves these only through its own module `__getattr__`, which warns on
-access. A star import never consults that hook, so `from click import *` binds
-none of them, and `__all__` declares none of them either: a star import of
-click-extra would otherwise fetch each one and set off the warning. Cloup lists
-all five in its own `__all__`, whose star import resolves each one: the bindings
-it leaves are deleted right below. Forwarding each access keeps click-extra a
-drop-in for as long as Click serves them, and warns exactly when Click does: the
-value is never cached, so every access reaches Click's shim.
-"""
-
-for _name in _DEPRECATED_CLICK_EXPORTS:
-    globals().pop(_name, None)
-del _name
 
 
 def _lazy_module(path: str) -> ModuleType:

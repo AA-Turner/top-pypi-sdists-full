@@ -23,6 +23,7 @@ import salt.crypt
 import salt.defaults.exitcodes
 import salt.engines
 import salt.loader
+import salt.loader.lazy
 import salt.minion
 import salt.payload
 import salt.pillar
@@ -59,6 +60,54 @@ from salt.utils.process import SignalHandlingProcess, default_signals
 log = logging.getLogger(__name__)
 
 
+def attach_req_channel(proxy_minion, proxy_opts, io_loop):
+    """
+    Give a sub-proxy its request channel, and the token that goes with it.
+
+    A sub-proxy is constructed directly rather than going through
+    ``connect_master``, which is where an ordinary minion picks up
+    ``self.tok``.  Without it every read of ``self.tok`` raises
+    ``AttributeError`` -- in practice from
+    ``_register_resources_with_master``, which ``pillar_refresh`` calls, so a
+    sub-proxy's resources never reach the master.  Derive the token from the
+    channel's auth the same way ``connect_master`` does.
+    """
+    proxy_minion.req_channel = salt.channel.client.AsyncReqChannel.factory(
+        proxy_opts, io_loop=io_loop
+    )
+    auth = getattr(proxy_minion.req_channel, "auth", None)
+    if auth is not None:
+        proxy_minion.tok = auth.gen_token(b"salt")
+    return proxy_minion.req_channel
+
+
+async def gather_subproxies(waitfor, ids):
+    """
+    Await every sub-proxy initialisation coroutine and return the results of
+    the ones that succeeded.
+
+    A sub-proxy that fails to initialise must not stop its siblings from
+    loading.  Without ``return_exceptions=True`` a single bad ``proxytype``
+    raises ``KeyError`` out of the proxy loader, propagates through
+    ``asyncio.gather``, and aborts the control proxy's ``post_master_init``,
+    which kills the salt-proxy daemon and takes every healthy sub-proxy down
+    with it.  The non-parallel startup path has always caught per sub-proxy
+    and carried on; this keeps the parallel path equivalent.
+    """
+    results = await asyncio.gather(*waitfor, return_exceptions=True)
+    collected = []
+    for _id, result in zip(ids, results):
+        if isinstance(result, BaseException):
+            log.error(
+                "An exception occured during initialization for %s, skipping: %s",
+                _id,
+                result,
+            )
+            continue
+        collected.append(result)
+    return collected
+
+
 async def post_master_init(self, master):
     """
     Function to finish init after a deltaproxy proxy
@@ -75,6 +124,7 @@ async def post_master_init(self, master):
             self.opts["id"],
             saltenv=self.opts["saltenv"],
             pillarenv=self.opts.get("pillarenv"),
+            snapshot=True,
         ).compile_pillar()
 
         # Ensure that the value of master is the one we passed in.
@@ -96,17 +146,37 @@ async def post_master_init(self, master):
 
     if "proxy" not in self.opts:
         self.opts["proxy"] = self.opts["pillar"]["proxy"]
+    elif "proxy" in self.opts["pillar"] and not self.opts.get(
+        "proxy_merge_pillar_in_opts"
+    ):
+        # The control proxy's proxytype and ids are documented to live in its
+        # pillar, and deltaproxy has always let the pillar proxy block win over
+        # one in opts. Keep doing that for this key when the rest of the pillar
+        # is not merged below.
+        self.opts = salt.utils.dictupdate.merge(
+            self.opts,
+            {"proxy": copy.deepcopy(self.opts["pillar"]["proxy"])},
+            strategy=self.opts.get("proxy_merge_pillar_in_opts_strategy"),
+            merge_lists=self.opts.get("proxy_deep_merge_pillar_in_opts", False),
+        )
 
-    pillar = copy.deepcopy(self.opts["pillar"])
-    pillar.pop("master", None)
-    self.opts = salt.utils.dictupdate.merge(
-        self.opts,
-        pillar,
-        strategy=self.opts.get("proxy_merge_pillar_in_opts_strategy"),
-        merge_lists=self.opts.get("proxy_deep_merge_pillar_in_opts", False),
-    )
-
-    if self.opts.get("proxy_mines_pillar"):
+    if self.opts.get("proxy_merge_pillar_in_opts"):
+        # Override proxy opts with pillar data when the user required. But do
+        # not override master in opts.
+        #
+        # This is guarded in salt/metaproxy/proxy.py and was not here, so the
+        # documented option (default False) was ignored and the control proxy's
+        # pillar always won over its opts.  Sub-proxy opts start life as a copy
+        # of the control proxy's, so that leaked fleet-wide.
+        pillar = copy.deepcopy(self.opts["pillar"])
+        pillar.pop("master", None)
+        self.opts = salt.utils.dictupdate.merge(
+            self.opts,
+            pillar,
+            strategy=self.opts.get("proxy_merge_pillar_in_opts_strategy"),
+            merge_lists=self.opts.get("proxy_deep_merge_pillar_in_opts", False),
+        )
+    elif self.opts.get("proxy_mines_pillar"):
         # Even when not required, some details such as mine configuration
         # should be merged anyway whenever possible.
         if "mine_interval" in self.opts["pillar"]:
@@ -116,7 +186,7 @@ async def post_master_init(self, master):
             specific_proxy_mines = self.opts["pillar"]["mine_functions"]
             try:
                 self.opts["mine_functions"] = general_proxy_mines + specific_proxy_mines
-            except TypeError as terr:
+            except TypeError:
                 log.error(
                     "Unable to merge mine functions from the pillar in the opts, for proxy %s",
                     self.opts["id"],
@@ -335,6 +405,9 @@ async def post_master_init(self, master):
     self.functions["saltutil.sync_grains"](saltenv="base")
     self.grains_cache = self.opts["grains"]
     # Now setup the deltaproxies
+    startup_task = getattr(self, "_subproxy_startup_task", None)
+    if startup_task is not None:
+        startup_task.cancel()
     self.deltaproxy = {}
     self.deltaproxy_opts = {}
     self.deltaproxy_objs = {}
@@ -343,74 +416,102 @@ async def post_master_init(self, master):
     self.proxy_context = {}
     self.add_periodic_callback("cleanup", self.cleanup_subprocesses)
 
-    _failed = list()
+    ids = list(dict.fromkeys(self.opts["proxy"].get("ids", [])))
+    init_subproxy = functools.partial(
+        subproxy_post_master_init,
+        uid=uid,
+        opts=self.opts,
+        main_proxy=self.proxy,
+        main_utils=self.utils,
+    )
     if self.opts["proxy"].get("parallel_startup"):
         log.debug("Initiating parallel startup for proxies")
-        waitfor = []
-        for _id in self.opts["proxy"].get("ids", []):
-            waitfor.append(
-                subproxy_post_master_init(
-                    _id,
-                    uid,
-                    self.opts,
-                    self.proxy,
-                    self.utils,
-                )
-            )
-
-        try:
-            results = await asyncio.gather(*waitfor)
-        except Exception as exc:  # pylint: disable=broad-except
-            log.error("Errors loading sub proxies: %s", exc)
-            raise
-
-        _failed = self.opts["proxy"].get("ids", [])[:]
-        for sub_proxy_data in results:
-            minion_id = sub_proxy_data["proxy_opts"].get("id")
-            if minion_id in _failed:
-                _failed.remove(minion_id)
-
-            if sub_proxy_data["proxy_minion"]:
-                self.deltaproxy_opts[minion_id] = sub_proxy_data["proxy_opts"]
-                self.deltaproxy_objs[minion_id] = sub_proxy_data["proxy_minion"]
-
-                if self.deltaproxy_opts[minion_id] and self.deltaproxy_objs[minion_id]:
-                    self.deltaproxy_objs[minion_id].req_channel = (
-                        salt.channel.client.AsyncReqChannel.factory(
-                            sub_proxy_data["proxy_opts"], io_loop=self.io_loop
-                        )
-                    )
+        results = await gather_subproxies(
+            [init_subproxy(minion_id) for minion_id in ids], ids
+        )
+        for result in results:
+            _register_subproxy(self, result)
     else:
         log.debug("Initiating non-parallel startup for proxies")
-        for _id in self.opts["proxy"].get("ids", []):
-            try:
-                sub_proxy_data = await subproxy_post_master_init(
-                    _id, uid, self.opts, self.proxy, self.utils
-                )
-            except Exception as exc:  # pylint: disable=broad-except
-                log.info(
-                    "An exception occured during initialization for %s, skipping: %s",
-                    _id,
-                    exc,
-                )
-                _failed.append(_id)
-                continue
-            minion_id = sub_proxy_data["proxy_opts"].get("id")
+        for minion_id in ids:
+            await _try_subproxy(self, init_subproxy, minion_id)
 
-            if sub_proxy_data["proxy_minion"]:
-                self.deltaproxy_opts[minion_id] = sub_proxy_data["proxy_opts"]
-                self.deltaproxy_objs[minion_id] = sub_proxy_data["proxy_minion"]
-
-                if self.deltaproxy_opts[minion_id] and self.deltaproxy_objs[minion_id]:
-                    self.deltaproxy_objs[minion_id].req_channel = (
-                        salt.channel.client.AsyncReqChannel.factory(
-                            sub_proxy_data["proxy_opts"], io_loop=self.io_loop
-                        )
-                    )
-
-    if _failed:
-        log.info("Following sub proxies failed %s", _failed)
+    pending = [minion_id for minion_id in ids if minion_id not in self.deltaproxy_objs]
+    if pending:
+        log.error("The following sub proxies failed to initialize: %s", pending)
+    if self.opts.get("transport", "zeromq") == "zeromq" and self.opts.get(
+        "zmq_filtering"
+    ):
+        self.pub_channel.transport.add_subscriptions(list(self.deltaproxy_objs))
     self.ready = True
+    if pending:
+        retry_interval = max(1, self.opts["proxy"].get("startup_retry_interval", 30))
+        self._subproxy_startup_task = self._spawn_background(
+            _retry_subproxies(self, init_subproxy, pending, retry_interval)
+        )
+
+
+def _register_subproxy(self, result, *, late=False):
+    child = result["proxy_minion"]
+    if child is None:
+        return False
+    proxy_opts = result["proxy_opts"]
+    minion_id = proxy_opts["id"]
+    try:
+        attach_req_channel(child, proxy_opts, self.io_loop)
+        if late:
+            subproxy_tune_in(child)
+            if self.opts.get("transport", "zeromq") == "zeromq" and self.opts.get(
+                "zmq_filtering"
+            ):
+                self.pub_channel.transport.add_subscriptions([minion_id])
+    except Exception:  # pylint: disable=broad-except
+        log.exception("Unable to register sub proxy %s", minion_id)
+        _discard_subproxy(child)
+        return False
+    self.deltaproxy_opts[minion_id] = proxy_opts
+    self.deltaproxy_objs[minion_id] = child
+    return True
+
+
+def _discard_subproxy(child):
+    try:
+        proxy = getattr(child, "proxy", None)
+        if proxy is not None:
+            shutdown = proxy.get(f"{child.opts['proxy']['proxytype']}.shutdown")
+            if shutdown is not None:
+                shutdown(child.opts)
+    except Exception:  # pylint: disable=broad-except
+        log.warning("Unable to shut down sub proxy %s", child.opts["id"], exc_info=True)
+    try:
+        child.destroy()
+    except Exception:  # pylint: disable=broad-except
+        log.warning("Unable to tear down sub proxy %s", child.opts["id"], exc_info=True)
+
+
+async def _try_subproxy(self, init_subproxy, minion_id, *, late=False):
+    try:
+        result = await init_subproxy(minion_id)
+    except Exception as exc:  # pylint: disable=broad-except
+        log.error(
+            "An exception occured during initialization for %s, skipping: %s",
+            minion_id,
+            exc,
+        )
+        return False
+    return _register_subproxy(self, result, late=late)
+
+
+async def _retry_subproxies(self, init_subproxy, pending, interval):
+    while pending:
+        await asyncio.sleep(interval)
+        still_pending = []
+        for minion_id in pending:
+            if await _try_subproxy(self, init_subproxy, minion_id, late=True):
+                log.info("Sub proxy %s started after retry", minion_id)
+            else:
+                still_pending.append(minion_id)
+        pending = still_pending
 
 
 async def subproxy_post_master_init(minion_id, uid, opts, main_proxy, main_utils):
@@ -421,9 +522,6 @@ async def subproxy_post_master_init(minion_id, uid, opts, main_proxy, main_utils
     This is primarily loading modules, pillars, etc. (since they need
     to know which master they connected to) for the sub proxy minions.
     """
-
-    proxy_grains = {}
-    proxy_pillar = {}
 
     proxyopts = opts.copy()
     proxyopts["id"] = minion_id
@@ -440,13 +538,36 @@ async def subproxy_post_master_init(minion_id, uid, opts, main_proxy, main_utils
     proxy_grains = salt.loader.grains(
         proxyopts, proxy=main_proxy, context=proxy_context
     )
-    proxy_pillar = await salt.pillar.get_async_pillar(
-        proxyopts,
-        proxy_grains,
-        minion_id,
-        saltenv=proxyopts["saltenv"],
-        pillarenv=proxyopts.get("pillarenv"),
-    ).compile_pillar()
+    # Limit sign-in attempts for startup pillar only. An accepted child keeps
+    # its ordinary authentication policy once it has started.
+    auth_retries = proxyopts.get("auth_retries", 0)  # 0 means retry indefinitely.
+    startup_retries = max(1, opts["proxy"].get("startup_auth_retries", 3))
+    proxyopts["auth_retries"] = (
+        min(auth_retries, startup_retries) if auth_retries > 0 else startup_retries
+    )
+    pillar_timeout = max(1, opts["proxy"].get("startup_pillar_timeout", 30))
+    try:
+        pillar = salt.pillar.get_async_pillar(
+            proxyopts,
+            proxy_grains,
+            minion_id,
+            saltenv=proxyopts["saltenv"],
+            pillarenv=proxyopts.get("pillarenv"),
+            snapshot=True,
+        )
+        try:
+            proxy_pillar = await asyncio.wait_for(
+                pillar.compile_pillar(), timeout=pillar_timeout
+            )
+        # Older Python versions raise asyncio's separate TimeoutError class.
+        except asyncio.TimeoutError as exc:  # noqa: UP041
+            raise SaltInvocationError(
+                f"Startup pillar request for {minion_id} timed out after {pillar_timeout}s"
+            ) from exc
+        finally:
+            await pillar.aclose()
+    finally:
+        proxyopts["auth_retries"] = auth_retries
 
     proxyopts["proxy"] = proxy_pillar.get("proxy", {})
     if not proxyopts["proxy"]:
@@ -466,9 +587,29 @@ async def subproxy_post_master_init(minion_id, uid, opts, main_proxy, main_utils
         }
     )
 
-    _proxy_minion = ProxyMinion(proxyopts)
-    _proxy_minion.proc_dir = salt.minion.get_proc_dir(proxyopts["cachedir"], uid=uid)
+    # Give every sub-proxy its own loader namespace.  Without this, all
+    # sub-proxies in a deltaproxy share one module namespace, so the loader
+    # hands them the *same* module objects and whichever sub-proxy packs a
+    # module last owns its ``__opts__`` for the life of the process.  See
+    # #70144.
+    _proxy_minion = ProxyMinion(
+        proxyopts,
+        loaded_base_name=f"{minion_id}.{salt.loader.lazy.LOADED_BASE_NAME}",
+    )
+    try:
+        _proxy_minion.proc_dir = salt.minion.get_proc_dir(
+            proxyopts["cachedir"], uid=uid
+        )
+        _configure_subproxy(
+            _proxy_minion, proxyopts, proxy_context, main_utils, opts["saltenv"]
+        )
+    except Exception:
+        _discard_subproxy(_proxy_minion)
+        raise
+    return {"proxy_minion": _proxy_minion, "proxy_opts": proxyopts}
 
+
+def _configure_subproxy(_proxy_minion, proxyopts, proxy_context, main_utils, saltenv):
     # And load the modules
     (
         _proxy_minion.functions,
@@ -484,7 +625,7 @@ async def subproxy_post_master_init(minion_id, uid, opts, main_proxy, main_utils
     # we can then sync any proxymodules down from the master
     # we do a sync_all here in case proxy code was installed by
     # SPM or was manually placed in /srv/salt/_modules etc.
-    _proxy_minion.functions["saltutil.sync_all"](saltenv=opts["saltenv"])
+    _proxy_minion.functions["saltutil.sync_all"](saltenv=saltenv)
 
     # And re-load the modules so the __proxy__ variable gets injected
     (
@@ -501,8 +642,13 @@ async def subproxy_post_master_init(minion_id, uid, opts, main_proxy, main_utils
     # Create this after modules are synced to ensure
     # any custom modules, eg. custom proxy modules
     # are avaiable.
+    # Proxy modules keep device connections in globals, so they need the
+    # same per-sub-proxy namespace as the execution modules. See #70760.
     _proxy_minion.proxy = salt.loader.proxy(
-        proxyopts, utils=main_utils, context=proxy_context
+        proxyopts,
+        utils=main_utils,
+        context=proxy_context,
+        loaded_base_name=_proxy_minion.loaded_base_name,
     )
 
     _proxy_minion.functions.pack["__proxy__"] = _proxy_minion.proxy
@@ -525,17 +671,16 @@ async def subproxy_post_master_init(minion_id, uid, opts, main_proxy, main_utils
 
     _fq_proxyname = proxyopts["proxy"]["proxytype"]
 
-    proxy_init_fn = _proxy_minion.proxy[_fq_proxyname + ".init"]
-    try:
-        proxy_init_fn(proxyopts)
-    except Exception as exc:  # pylint: disable=broad-except
-        log.error(
-            "An exception occured during the initialization of minion %s: %s",
-            minion_id,
-            exc,
-            exc_info=True,
-        )
-        return {"proxy_minion": None, "proxy_opts": {}}
+    # A proxymodule may declare the executors its functions must run through.
+    # ``post_master_init`` reads this for the control proxy, but sub-proxies
+    # never had it set, so ``thread_return`` fell through to the opts default
+    # and the proxymodule's declaration was silently ignored for every
+    # sub-proxy.  The single-proxy metaproxy honours it.
+    _proxy_minion.module_executors = _proxy_minion.proxy.get(
+        f"{_fq_proxyname}.module_executors", lambda: []
+    )()
+
+    _proxy_minion.proxy[_fq_proxyname + ".init"](proxyopts)
 
     # Reload the grains
     proxy_grains = salt.loader.grains(
@@ -595,8 +740,6 @@ async def subproxy_post_master_init(minion_id, uid, opts, main_proxy, main_utils
             "__proxy_keepalive", persist=True, fire_event=False
         )
 
-    return {"proxy_minion": _proxy_minion, "proxy_opts": proxyopts}
-
 
 def target(cls, minion_instance, opts, data, connected, creds_map):
     """
@@ -618,7 +761,7 @@ def target(cls, minion_instance, opts, data, connected, creds_map):
         uid = salt.utils.user.get_uid(user=opts.get("user", None))
         minion_instance.proc_dir = salt.minion.get_proc_dir(opts["cachedir"], uid=uid)
 
-    if isinstance(data["fun"], tuple) or isinstance(data["fun"], list):
+    if isinstance(data["fun"], (tuple, list)):
         ProxyMinion._thread_multi_return(minion_instance, opts, data)
     else:
         ProxyMinion._thread_return(minion_instance, opts, data)
@@ -631,17 +774,8 @@ def thread_return(cls, minion_instance, opts, data):
     """
     fn_ = os.path.join(minion_instance.proc_dir, data["jid"])
 
-    if opts["multiprocessing"] and not salt.utils.platform.spawning_platform():
-
-        # Shutdown the multiprocessing before daemonizing
-        salt._logging.shutdown_logging()
-
-        salt.utils.process.daemonize_if(opts)
-
-        # Reconfigure multiprocessing logging after daemonizing
-        salt._logging.setup_logging()
-
-    salt.utils.process.appendproctitle(f"{cls.__name__}._thread_return")
+    if opts.get("multiprocessing", True):
+        salt.utils.process.appendproctitle(f"{cls.__name__}._thread_return")
 
     sdata = {"pid": os.getpid()}
     sdata.update(data)
@@ -650,6 +784,12 @@ def thread_return(cls, minion_instance, opts, data):
         fp_.write(salt.payload.dumps(sdata))
     ret = {"success": False}
     function_name = data["fun"]
+    # Own the loaders for the length of this job so the func lookup, the
+    # executor, the retcode reset and the retcode read all resolve against the
+    # same generation, even if a concurrent sys.reload_modules rebinds
+    # minion_instance.functions and minion_instance.executors. See #61830.
+    functions = minion_instance.functions
+    executor_loader = minion_instance.executors
     executors = (
         data.get("module_executors")
         or getattr(minion_instance, "module_executors", [])
@@ -657,12 +797,12 @@ def thread_return(cls, minion_instance, opts, data):
     )
     allow_missing_funcs = any(
         [
-            minion_instance.executors[f"{executor}.allow_missing_func"](function_name)
+            executor_loader[f"{executor}.allow_missing_func"](function_name)
             for executor in executors
-            if f"{executor}.allow_missing_func" in minion_instance.executors
+            if f"{executor}.allow_missing_func" in executor_loader
         ]
     )
-    if function_name in minion_instance.functions or allow_missing_funcs is True:
+    if function_name in functions or allow_missing_funcs is True:
         try:
             minion_blackout_violation = False
             if minion_instance.connected and minion_instance.opts["pillar"].get(
@@ -694,15 +834,15 @@ def thread_return(cls, minion_instance, opts, data):
                     "saltutil.refresh_pillar allowed in blackout mode."
                 )
 
-            if function_name in minion_instance.functions:
-                func = minion_instance.functions[function_name]
+            if function_name in functions:
+                func = functions[function_name]
                 args, kwargs = salt.minion.load_args_and_kwargs(func, data["arg"], data)
             else:
                 # only run if function_name is not in minion_instance.functions and allow_missing_funcs is True
                 func = function_name
                 args, kwargs = data["arg"], data
-            minion_instance.functions.pack["__context__"]["retcode"] = 0
-            minion_instance.functions.pack["__opts__"] = opts
+            functions.pack["__context__"]["retcode"] = 0
+            functions.pack["__opts__"] = opts
             if isinstance(executors, str):
                 executors = [executors]
             elif not isinstance(executors, list) or not executors:
@@ -717,12 +857,10 @@ def thread_return(cls, minion_instance, opts, data):
 
             for name in executors:
                 fname = f"{name}.execute"
-                if fname not in minion_instance.executors:
+                if fname not in executor_loader:
                     raise SaltInvocationError(f"Executor '{name}' is not available")
 
-                return_data = minion_instance.executors[fname](
-                    opts, data, func, args, kwargs
-                )
+                return_data = executor_loader[fname](opts, data, func, args, kwargs)
                 if return_data is not None:
                     break
 
@@ -744,7 +882,7 @@ def thread_return(cls, minion_instance, opts, data):
             else:
                 ret["return"] = return_data
 
-            retcode = minion_instance.functions.pack["__context__"].get(
+            retcode = functions.pack["__context__"].get(
                 "retcode", salt.defaults.exitcodes.EX_OK
             )
             if retcode == salt.defaults.exitcodes.EX_OK:
@@ -845,20 +983,29 @@ def thread_return(cls, minion_instance, opts, data):
 
     # Add default returners from minion config
     # Should have been coverted to comma-delimited string already
+    #
+    # ``data`` is the publish load, and ``handle_payload`` hands the *same*
+    # dict to the control proxy and to every sub-proxy the job matched.  With
+    # ``multiprocessing: False`` those all run as threads in one process, so
+    # writing the merged returner list back into ``data["ret"]`` leaks this
+    # sub-proxy's ``return`` config onto its siblings -- a sub-proxy with no
+    # returner configured would send its job return to another one's returner.
+    # Keep the merge local to this job.
+    job_returners = data["ret"]
     if isinstance(opts.get("return"), str):
-        if data["ret"]:
-            data["ret"] = ",".join((data["ret"], opts["return"]))
+        if job_returners:
+            job_returners = ",".join((job_returners, opts["return"]))
         else:
-            data["ret"] = opts["return"]
+            job_returners = opts["return"]
 
     # TODO: make a list? Seems odd to split it this late :/
-    if data["ret"] and isinstance(data["ret"], str):
+    if job_returners and isinstance(job_returners, str):
         if "ret_config" in data:
             ret["ret_config"] = data["ret_config"]
         if "ret_kwargs" in data:
             ret["ret_kwargs"] = data["ret_kwargs"]
         ret["id"] = opts["id"]
-        for returner in set(data["ret"].split(",")):
+        for returner in set(job_returners.split(",")):
             try:
                 returner_str = f"{returner}.returner"
                 if returner_str in minion_instance.returners:
@@ -883,16 +1030,8 @@ def thread_multi_return(cls, minion_instance, opts, data):
     """
     fn_ = os.path.join(minion_instance.proc_dir, data["jid"])
 
-    if opts["multiprocessing"] and not salt.utils.platform.spawning_platform():
-        # Shutdown the multiprocessing before daemonizing
-        salt._logging.shutdown_logging()
-
-        salt.utils.process.daemonize_if(opts)
-
-        # Reconfigure multiprocessing logging after daemonizing
-        salt._logging.setup_logging()
-
-    salt.utils.process.appendproctitle(f"{cls.__name__}._thread_multi_return")
+    if opts.get("multiprocessing", True):
+        salt.utils.process.appendproctitle(f"{cls.__name__}._thread_multi_return")
 
     sdata = {"pid": os.getpid()}
     sdata.update(data)
@@ -911,6 +1050,10 @@ def thread_multi_return(cls, minion_instance, opts, data):
     else:
         ret = {"return": {}, "retcode": {}, "success": {}}
 
+    # Own the loader for the length of this job so every func's lookup, retcode
+    # reset and retcode read resolve against the same generation, even if a
+    # concurrent sys.reload_modules rebinds minion_instance.functions. See #61830.
+    functions = minion_instance.functions
     for ind in range(0, num_funcs):
         if not multifunc_ordered:
             ret["success"][data["fun"][ind]] = False
@@ -944,15 +1087,15 @@ def thread_multi_return(cls, minion_instance, opts, data):
                     "saltutil.refresh_pillar allowed in blackout mode."
                 )
 
-            func = minion_instance.functions[data["fun"][ind]]
+            func = functions[data["fun"][ind]]
 
             args, kwargs = salt.minion.load_args_and_kwargs(
                 func, data["arg"][ind], data
             )
-            minion_instance.functions.pack["__context__"]["retcode"] = 0
+            functions.pack["__context__"]["retcode"] = 0
             key = ind if multifunc_ordered else data["fun"][ind]
             ret["return"][key] = func(*args, **kwargs)
-            retcode = minion_instance.functions.pack["__context__"].get("retcode", 0)
+            retcode = functions.pack["__context__"].get("retcode", 0)
             if retcode == 0:
                 # No nonzero retcode in __context__ dunder. Check if return
                 # is a dictionary with a "result" or "success" key.
@@ -1178,15 +1321,34 @@ def threaded_subproxy_tune_in(proxy_minion):
     """
     loop = asyncio.new_event_loop()
     asyncio.set_event_loop(loop)
-    return subproxy_tune_in(proxy_minion)
+    try:
+        return subproxy_tune_in(proxy_minion)
+    finally:
+        # The worker thread is about to go away.  Drop the throwaway loop
+        # instead of leaking its file descriptors for the life of the
+        # process, once per sub-proxy.
+        asyncio.set_event_loop(None)
+        loop.close()
 
 
 def subproxy_tune_in(proxy_minion, start=True):
     """
     Tunein sub proxy minions
     """
-    proxy_minion.setup_scheduler()
-    proxy_minion.setup_beacons()
-    proxy_minion.add_periodic_callback("cleanup", proxy_minion.cleanup_subprocesses)
+
+    def _start_periodics():
+        proxy_minion.setup_scheduler()
+        proxy_minion.setup_beacons()
+        proxy_minion.add_periodic_callback("cleanup", proxy_minion.cleanup_subprocesses)
+
+    # ``PeriodicCallback.start()`` binds to ``IOLoop.current()``.  Under
+    # ``parallel_startup`` this function runs on a ThreadPoolExecutor worker
+    # whose current loop is a throwaway that is never run, so starting the
+    # timers here would bind every one of them to a dead loop and the
+    # sub-proxy would silently get no schedule, no beacons and no subprocess
+    # cleanup.  Hand the registration to the sub-proxy's own io_loop -- the
+    # loop that is actually run -- via the thread-safe
+    # ``call_soon_threadsafe``, so the timers bind to that loop instead.
     proxy_minion._state_run()
+    proxy_minion.io_loop.call_soon_threadsafe(_start_periodics)
     return proxy_minion

@@ -19,6 +19,7 @@
 /******************************************************************************/
 
 #include "XrdClHttpFile.hh"
+#include "XrdClHttpFork.hh"
 #include "XrdClHttpOps.hh"
 #include "XrdClHttpOptionsCache.hh"
 #include "XrdClHttpUtil.hh"
@@ -108,6 +109,68 @@ pid_t getthreadid() {
 #endif
 }
 
+}
+
+namespace {
+
+// The month of an HTTP date, from 0 for "Jan" to 11 for "Dec", or -1
+int
+HttpDateMonth(const char *name)
+{
+    static const char months[] = "JanFebMarAprMayJunJulAugSepOctNovDec";
+    for (int i = 0; i < 12; i++) {
+        if (!strncmp(name, months + 3 * i, 3) && name[3] == '\0') {
+            return i;
+        }
+    }
+    return -1;
+}
+
+}
+
+// The three formats of RFC 7231, section 7.1.1.1. The names of the days and
+// the months are in English, thus the parse does not use strptime(), whose
+// %a and %b depend on the locale of the program:
+//
+//   IMF-fixdate  Sun, 06 Nov 1994 08:49:37 GMT
+//   RFC 850      Sunday, 06-Nov-94 08:49:37 GMT
+//   asctime      Sun Nov  6 08:49:37 1994
+bool
+XrdClHttp::ParseHttpDate(const char *text, time_t &result)
+{
+    if (!text) {
+        return false;
+    }
+
+    char month[4] = {};
+    int day, year, hour, min, sec;
+    if (sscanf(text, "%*[A-Za-z], %d %3[A-Za-z] %d %d:%d:%d",
+               &day, month, &year, &hour, &min, &sec) != 6 &&
+        sscanf(text, "%*[A-Za-z], %d-%3[A-Za-z]-%d %d:%d:%d",
+               &day, month, &year, &hour, &min, &sec) != 6 &&
+        sscanf(text, "%*[A-Za-z] %3[A-Za-z] %d %d:%d:%d %d",
+               month, &day, &hour, &min, &sec, &year) != 6) {
+        return false;
+    }
+
+    // RFC 850 has a year of two digits
+    if (year >= 0 && year < 100) {
+        year += year < 70 ? 2000 : 1900;
+    }
+
+    struct tm tm{};
+    tm.tm_mon = HttpDateMonth(month);
+    if (tm.tm_mon < 0 || day < 1 || day > 31 || year < 1900 || hour < 0 ||
+        hour > 23 || min < 0 || min > 59 || sec < 0 || sec > 60) {
+        return false;
+    }
+    tm.tm_mday = day;
+    tm.tm_year = year - 1900;
+    tm.tm_hour = hour;
+    tm.tm_min = min;
+    tm.tm_sec = sec;
+    result = timegm(&tm);
+    return true;
 }
 
 bool XrdClHttp::HTTPStatusIsError(unsigned status) {
@@ -459,9 +522,9 @@ bool HeaderParser::Parse(const std::string &header_line)
             m_allow_verbs = static_cast<VerbsCache::HttpVerb>(static_cast<unsigned>(m_allow_verbs) & ~static_cast<unsigned>(VerbsCache::HttpVerb::kUnknown));
         }
     } else if (header_name == "Last-Modified") {
-        struct tm tm;
-        if (strptime(header_value.c_str(), "%a, %d %b %Y %H:%M:%S", &tm) != nullptr) {
-            m_modtime = timegm(&tm);
+        time_t modtime;
+        if (ParseHttpDate(header_value.c_str(), modtime)) {
+            m_modtime = modtime;
         }
     } else if (header_name == "Content-Length") {
          try {
@@ -1210,6 +1273,8 @@ CurlWorker::Start(std::unique_ptr<XrdClHttp::CurlWorker> self, std::thread tid)
         std::unique_lock lock(m_workers_mutex);
         m_workers.emplace_back(std::move(self));
         m_self_tid = std::move(tid);
+        m_pid = getpid();
+        m_workers_pid = m_pid;
     }
     std::unique_lock lock(m_start_lock);
     m_start_complete = true;
@@ -1237,10 +1302,11 @@ CurlWorker::RunStatic(CurlWorker *myself)
 
 void
 CurlWorker::Run() {
-    int max_pending = 50;
-    XrdCl::DefaultEnv::GetEnv()->GetInt("HttpMaxPendingOps", max_pending);
-    m_continue_queue.reset(new HandlerQueue(max_pending));
+    // The factory checked the limit of the global queue. The entry in the
+    // environment can still hold an invalid value from the shell, because
+    // PutInt does not change an imported entry.
     auto &queue = *m_queue.get();
+    m_continue_queue.reset(new HandlerQueue(queue.GetMaxPendingOps()));
     m_logger->Debug(kLogXrdClHttp, "Started a curl worker");
 
     CURLM *multi_handle = curl_multi_init();
@@ -1856,8 +1922,17 @@ CurlWorker::Run() {
 }
 
 void
+HandlerQueue::ResetInForkChild()
+{
+    XrdClHttp::ResetInForkChild(m_consumer_cv);
+    XrdClHttp::ResetInForkChild(m_producer_cv);
+}
+
+void
 CurlWorker::Shutdown()
 {
+    if (ReleaseInForkChild(m_self_tid, m_pid))
+        return;
     m_queue->Shutdown();
     if (m_shutdown_pipe_w == -1) {
         m_logger->Debug(kLogXrdClHttp, "Curl worker shutdown prior to launch of thread");
@@ -1880,6 +1955,14 @@ CurlWorker::Shutdown()
 void
 CurlWorker::ShutdownAll()
 {
+    // In the child of a fork, the workers run only in the parent, and their
+    // lock can be a copy which a thread of the parent held
+    pid_t starter = m_workers_pid;
+    if (starter != 0 && starter != getpid()) {
+        for (auto &worker : m_workers)
+            ReleaseInForkChild(worker->m_self_tid, worker->m_pid);
+        return;
+    }
     std::unique_lock lock(m_workers_mutex);
     for (auto &worker : m_workers) {
         worker->Shutdown();

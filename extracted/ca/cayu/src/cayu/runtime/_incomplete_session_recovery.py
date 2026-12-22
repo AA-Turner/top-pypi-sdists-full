@@ -35,6 +35,7 @@ from cayu.approvals.user_input import (
     PendingUserInput,
     UserInputPauseState,
     ambiguous_pending_user_input_from_checkpoint,
+    pause_belongs_to_invocation,
     pending_user_input_interruption_payload,
     public_pending_user_input_event_payload,
     user_input_lifecycle_authority_from_checkpoint,
@@ -51,6 +52,7 @@ from cayu.budgets.base import (
     copy_budget_policy,
 )
 from cayu.collaboration.access import CollaborationAccessContext
+from cayu.context.structured_output_checks import StructuredOutputChecks
 from cayu.deadlines import (
     ExecutionDeadlineExceeded,
     task_event_deadline_from_metadata,
@@ -129,7 +131,10 @@ from cayu.runtime._model_completion_contracts import (
     ModelCompletionManualRecoveryRequired,
     model_completion_recovery_context_from_stage,
 )
-from cayu.runtime._model_completion_recovery import ModelCompletionRecovery
+from cayu.runtime._model_completion_recovery import (
+    ModelCompletionRecovery,
+    published_pending_tool_round,
+)
 from cayu.runtime._pending_profile_adoption import CLOSED_APPROVAL_REPLAY_DEFERRED_CLASSES
 from cayu.runtime._pending_tool_round_recovery import (
     PendingToolRoundRecovery,
@@ -182,6 +187,7 @@ from cayu.runtime._session_finalization import (
 )
 from cayu.runtime._session_task_lifecycle import SessionTaskLifecycle
 from cayu.runtime._structured_output_tool_round import has_recoverable_structured_output_round
+from cayu.runtime._terminal_event_publication import _bind_terminal_event_to_run_operation
 from cayu.runtime._terminal_evidence_finalization import (
     _RECOVERY_RESUMABLE_SESSION_STATUSES,
     TerminalEvidenceFinalization,
@@ -272,6 +278,7 @@ from cayu.sessions._terminal_evidence import (
     _INTERRUPTION_TYPE_RUNTIME_INTERRUPTED,
     _INTERRUPTION_TYPE_TOOL_APPROVAL_REQUIRED,
     _INTERRUPTION_TYPE_USER_INPUT_REQUIRED,
+    _session_run_operation_from_checkpoint,
 )
 from cayu.sessions.authority import SessionRunFenced
 from cayu.sessions.event_queries import EventOrder, EventQuery
@@ -304,6 +311,7 @@ from cayu.sessions.recovery import (
     _incomplete_recovery_claim_from_checkpoint,
 )
 from cayu.sessions.store import SessionStore
+from cayu.tasks.cancellation import _task_cancellation_requested
 from cayu.tasks.dispatch import (
     _new_prepared_subagent_dispatch_envelope,
     _require_dispatch_task_authority,
@@ -383,6 +391,25 @@ class _ClosedApprovalAwaitingModel:
     close_sequence: int
     receipt: RuntimePublicationReceipt
     identity: ApprovalTaskFailureIdentity
+
+    def task_id(self, session: Session, stage: ModelCompletionStage | None) -> str | None:
+        """Recover the attachment from the round the model published before the pause."""
+
+        if stage is None or stage.publication is None:
+            return session_task_id(session)
+        # Closing clears the live round. Its original publication still names the
+        # task of this turn, which may have attached after session creation.
+        publication = stage.publication
+        source_round = published_pending_tool_round(publication)
+        if (
+            source_round is None
+            or publication.interaction_id != self.close_event.interaction_id
+            or not pending_rounds.pending_tool_round_identity(source_round).matches_payload(
+                self.receipt.intent
+            )
+        ):
+            raise RuntimeError("Closed approval conflicts with its published tool round.")
+        return source_round.task_id
 
 
 # The coordinator's closed-approval failure path (``_finish_closed_approval_failure``).
@@ -719,6 +746,7 @@ class IncompleteSessionRecovery:
         resolve_registered_provider: Callable[[str], runtime_records.RegisteredProvider],
         runtime_hooks: tuple[runtime_records.RegisteredRuntimeHook, ...],
         secret_redactor: SecretRedactor,
+        structured_output_checks: StructuredOutputChecks,
         session_control: SessionControl[SessionUsageTracker],
         session_finalization: SessionFinalization,
         session_store: SessionStore,
@@ -753,6 +781,7 @@ class IncompleteSessionRecovery:
         self._resolve_registered_provider = resolve_registered_provider
         self._runtime_hooks = runtime_hooks
         self._secret_redactor = secret_redactor
+        self._structured_output_checks = structured_output_checks
         self._session_control = session_control
         self._session_finalization = session_finalization
         self._session_store = session_store
@@ -2528,6 +2557,7 @@ class IncompleteSessionRecovery:
         execution_profile_snapshot = None
         budget_policy_snapshot: BudgetPolicy | None = None
         closed_approval: _ClosedApprovalAwaitingModel | None = None
+        published_stage: ModelCompletionStage | None = None
         if requires_execution_profile:
             published_model = model_completion_publication.model_step_publication_from_checkpoint(
                 checkpoint
@@ -2541,7 +2571,10 @@ class IncompleteSessionRecovery:
                 # unadmitted, so subsequent writes still stop preflight.
                 # Real recovery settles first.
                 with contextlib.suppress(_RecoveryPreflightMutationRequired):
-                    await self._model_completion_recovery.reconcile_published_model_budget(
+                    (
+                        _,
+                        published_stage,
+                    ) = await self._model_completion_recovery.reconcile_published_model_budget(
                         session=session,
                         pointer=published_model,
                         before_mutation=admit_before_mutation,
@@ -2746,8 +2779,10 @@ class IncompleteSessionRecovery:
                     != pending_completion_finalization["execution_profile_fingerprint"]
                 ):
                     raise RuntimeError("Pending completion finalization execution profile changed.")
+        approval_task_id = None
         if closed_approval is not None:
-            approval_task = await self._closed_approval_task(session)
+            approval_task_id = closed_approval.task_id(session, published_stage)
+            approval_task = await self._closed_approval_task(session, approval_task_id)
             if (
                 approval_task is not None
                 and approval_task.status is TaskStatus.RUNNING
@@ -2766,6 +2801,19 @@ class IncompleteSessionRecovery:
                         f"{approval_task.lease_expires_at.isoformat()}."
                     ),
                 )
+        if (
+            active_model_completion is not None
+            and session.status is not SessionStatus.INTERRUPTING
+            and (
+                pending_provider_disposition is None
+                or pending_provider_disposition[0].action
+                is not ProviderOperationResolutionAction.FAIL
+            )
+        ):
+            # Refuse before the claim fences the session or the provider is contacted: a
+            # process that has the check can still recover the answer. An interruption
+            # doesn't wait for one: it stops the session whatever the answer is.
+            await self._require_structured_output_check(active_model_completion.stage)
         claim: _IncompleteRecoveryClaim | None = None
         invocation_context: InvocationContext | None = None
         authoritative_failure: BaseException | None = None
@@ -2880,6 +2928,7 @@ class IncompleteSessionRecovery:
                     return await self._settle_closed_approval_failure(
                         session=claim.session,
                         closed_approval=closed_approval,
+                        task_id=approval_task_id,
                         previous_status=previous_status,
                         registered_agent=registered_agent,
                         registered_environment=registered_environment,
@@ -3408,6 +3457,30 @@ class IncompleteSessionRecovery:
                     retain_invocation_context=retain_invocation_context,
                 )
 
+    async def _require_structured_output_check(self, stage: ModelCompletionStage) -> None:
+        """Refuse a background operation whose answer needs a check this process lacks.
+
+        A stage with a recorded completion has its verdict, and one that isn't a
+        background operation has no answer left to judge.
+        """
+
+        if stage.state != "in_flight":
+            return
+        context = model_completion_recovery_context_from_stage(stage)
+        if (
+            context is None
+            or context.structured_output is None
+            or context.structured_output.check is None
+        ):
+            return
+        if (
+            stage.intent.get("provider_operation_start") is not None
+            or await load_recoverable_provider_operation(self._session_store, stage) is not None
+            or await load_recoverable_provider_operation_start(self._session_store, stage)
+            is not None
+        ):
+            self._structured_output_checks.require(context.structured_output)
+
     async def _closed_approval_awaiting_model(
         self, session: Session, *, interaction_id: str
     ) -> _ClosedApprovalAwaitingModel | None:
@@ -3478,10 +3551,9 @@ class IncompleteSessionRecovery:
             )
         )
 
-    async def _closed_approval_task(self, session: Session) -> Task | None:
-        """The task this session incarnation runs attached to, if any."""
+    async def _closed_approval_task(self, session: Session, task_id: str | None) -> Task | None:
+        """Load the approval's task only while attached to this session incarnation."""
 
-        task_id = session_task_id(session)
         if self._task_store is None or task_id is None:
             return None
         task = await self._task_store.load_task(task_id)
@@ -3498,6 +3570,7 @@ class IncompleteSessionRecovery:
         *,
         session: Session,
         closed_approval: _ClosedApprovalAwaitingModel,
+        task_id: str | None,
         previous_status: SessionStatus,
         registered_agent: runtime_records.RegisteredAgentState,
         registered_environment: runtime_records.RegisteredEnvironment | None,
@@ -3517,9 +3590,12 @@ class IncompleteSessionRecovery:
         await self._deferred_input.materialize_for_receipt(closed_approval.receipt)
         identity = closed_approval.identity
         failure = approval_task_failure_payload(session_id=session.id, identity=identity)
-        task = await self._closed_approval_task(session)
-        if task is not None and task.status is not TaskStatus.RUNNING and task.error != failure:
-            # Settled some other way; only the session is left to fail.
+        task = await self._closed_approval_task(session, task_id)
+        if task is not None and (
+            _task_cancellation_requested(task)
+            or (task.status is not TaskStatus.RUNNING and task.error != failure)
+        ):
+            # Leave pending cancellation to the worker once the session has failed.
             task = None
 
         async def fail_task() -> Task:
@@ -4763,7 +4839,19 @@ class IncompleteSessionRecovery:
                     },
                 )
             )
+            run_operation = _session_run_operation_from_checkpoint(checkpoint)
+            if run_operation is not None:
+                interrupted_event = _bind_terminal_event_to_run_operation(
+                    interrupted_event, run_operation, expected_run_epoch=session.run_epoch
+                )
             persisted_interrupted = await self._event_writer.persist_exact_replay(interrupted_event)
+            if run_operation is not None:
+                await self.terminal_finalization.clear_run_operation(
+                    session_id=session.id,
+                    operation=run_operation,
+                    required_claim_id=claim_id,
+                    terminal_evidence_durable=True,
+                )
             [interrupted_event] = await self._event_writer.fan_out_persisted(
                 [persisted_interrupted]
             )
@@ -7268,8 +7356,19 @@ class IncompleteSessionRecovery:
         ):
             raise SessionStatusConflict("Lost session's retained work changed.")
         pending = approval or user_input or round_now
-        if pending is not None and (
-            pending.execution_profile_fingerprint != invocation_context.profile.fingerprint
+        active = active_invocation_execution_profile_from_checkpoint(checkpoint)
+        if (
+            pending is not None
+            and pending.execution_profile_fingerprint != invocation_context.profile.fingerprint
+            # A question or wake keeps the profile it opened under when its
+            # interrupted continuation adopted another.
+            and not (
+                active is not None
+                and active.profile == invocation_context.profile
+                and pending is user_input
+                and user_input is not None
+                and pause_belongs_to_invocation(user_input, active)
+            )
         ):
             raise SessionStatusConflict("Lost retained work lacks its exact invocation profile.")
         children = (

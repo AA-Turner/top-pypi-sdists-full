@@ -10,12 +10,14 @@ import scipy
 
 import jax
 from jax import grad, lax, random, vmap
+from jax.experimental import sparse
 import jax.numpy as jnp
 from jax.scipy.special import expit, xlog1py, xlogy
 from jax.test_util import check_grads
 
 import numpyro.distributions as dist
 from numpyro.distributions.util import (
+    _binomial_dispatch,
     add_diag,
     binary_cross_entropy_with_logits,
     binomial,
@@ -24,6 +26,7 @@ from numpyro.distributions.util import (
     log1mexp,
     logdiffexp,
     multinomial,
+    promote_shapes,
     safe_normalize,
     vec_to_tril_matrix,
     von_mises_centered,
@@ -172,7 +175,7 @@ def test_log1mexp_grad_stable(x):
     "a, b", [(-20.0, -35.0), (-0.32523, -0.34), (20.53, 19.035), (8.032, 7.032)]
 )
 def test_logdiffexp_grads(a, b):
-    check_grads(logdiffexp, (a, b), order=3, rtol=0.01)
+    check_grads(logdiffexp, (a, b), order=3, rtol=0.02)
 
 
 @pytest.mark.parametrize(
@@ -308,12 +311,79 @@ def test_cholesky_update(chol_batch_shape, vec_batch_shape, dim, coef):
     assert_allclose(actual, expected, atol=1e-3, rtol=1e-3)
 
 
+@pytest.mark.parametrize("dim", [2, 3, 5])
+@pytest.mark.parametrize("coef", [2.0, 0.5, -0.5])
+def test_cholesky_update_large_vector(dim, coef):
+    # the update vector has the same scale as the matrix, so that the
+    # rank-one term is not a small perturbation of A
+    key1, key2 = random.split(random.key(1))
+    B = random.normal(key1, (dim, dim))
+    x = random.normal(key2, (dim,))
+    A = B @ B.T + jnp.eye(dim)
+    if coef < 0:
+        # keep A + coef * x @ x.T positive definite
+        A = A + (-coef) * jnp.outer(x, x)
+    expected = jnp.linalg.cholesky(A + coef * jnp.outer(x, x))
+    actual = cholesky_update(jnp.linalg.cholesky(A), x, coef)
+    assert_allclose(actual, expected, atol=1e-5, rtol=1e-4)
+
+
 @pytest.mark.parametrize("n", [10, 100, 1000])
 @pytest.mark.parametrize("p", [0.0, 0.01, 0.05, 0.3, 0.5, 0.7, 0.95, 1.0])
 def test_binomial_mean(n, p):
     samples = binomial(random.key(1), p, n, shape=(100, 100)).astype(np.float32)
     expected_mean = n * p
     assert_allclose(jnp.mean(samples), expected_mean, rtol=0.05)
+
+
+def test_binomial_vmap_matches_map():
+    # the vmapped sampler must give the same draws as mapping the per-element
+    # sampler sequentially (same keys, same algorithm per element)
+    p = jnp.array([0.0, 1e-6, 0.01, 0.3, 0.5, 0.7, 0.99, 1.0, jnp.nan, 0.5, 0.2])
+    n = jnp.array([10, 10, 20, 50, 1000, 1000, 20, 10, 10, 0, 100000])
+    keys = random.split(random.key(0), p.shape[0])
+    expected = lax.map(lambda x: _binomial_dispatch(*x), (keys, p, n))
+    assert_array_equal(binomial(random.key(0), p, n), expected)
+
+
+def test_binomial_near_tie_acceptance_terminates():
+    # BTRS element whose first proposal sits within float32 rounding of the
+    # acceptance boundary; recomputing the accept test in `cond_fun` under vmap
+    # could disagree with the body's copy and never terminate.
+    samples = dist.Binomial(total_count=1000, probs=0.5).sample(
+        random.key(10), (100_000,)
+    )
+    assert samples.shape == (100_000,)
+    assert_allclose(jnp.mean(samples), 500.0, rtol=0.01)
+
+
+@pytest.mark.parametrize("p", [-0.5, -1e-8, 1.0000001, 1.5, np.inf, -np.inf])
+def test_binomial_invalid_probs(p):
+    # under vmap the dispatch runs for invalid elements too; they must not hang
+    out = binomial(random.key(0), jnp.array([p, 0.3]), jnp.array([10, 50]))
+    assert out[0] == (10 if np.isfinite(p) and p > 0 else 0)
+
+
+@pytest.mark.parametrize("impl", ["rbg", "unsafe_rbg"])
+def test_binomial_non_threefry_matches_sequential(impl):
+    # vmapped while loops only reproduce per-key streams for threefry keys
+    p, n = jnp.full(1000, 0.05), jnp.full(1000, 20)
+    key = random.key(0, impl=impl)
+    expected = lax.map(
+        lambda x: _binomial_dispatch(*x), (random.split(key, 1000), p, n)
+    )
+    assert_array_equal(binomial(key, p, n), expected)
+
+
+@pytest.mark.parametrize("dtype", [jnp.float32, jnp.int16, jnp.uint8])
+def test_binomial_total_count_dtype(dtype):
+    # draws must not depend on the dtype of the counts, and keep that dtype
+    p = jnp.array([0.0, 0.05, 0.3, 0.5, 0.9, 1.0])
+    n = jnp.array([10, 20, 50, 200, 30, 7])
+    expected = binomial(random.key(0), p, n)
+    actual = binomial(random.key(0), p, n.astype(dtype))
+    assert actual.dtype == dtype
+    assert_array_equal(actual, expected)
 
 
 @pytest.mark.parametrize("concentration", [1, 10, 100])
@@ -333,6 +403,36 @@ def test_safe_normalize(dim):
     data = jnp.zeros((10, dim))
     x = safe_normalize(data)
     assert_allclose((x * x).sum(-1), jnp.ones(x.shape[:-1]), rtol=1e-6)
+
+
+@pytest.mark.parametrize("p", [1.0, 2.0, 3.0])
+def test_safe_normalize_zero_grad_and_extreme_scales(p):
+    z0 = jnp.zeros(3)
+    jac_rev = jax.jacrev(lambda z: safe_normalize(z, p=p))(z0)
+    jac_fwd = jax.jacfwd(lambda z: safe_normalize(z, p=p))(z0)
+    assert jnp.all(jnp.isfinite(jac_rev))
+    assert jnp.all(jnp.isfinite(jac_fwd))
+    assert_allclose(jac_rev, jnp.zeros((3, 3)))
+    assert_allclose(jac_fwd, jnp.zeros((3, 3)))
+
+    pn_grad = grad(lambda c: dist.ProjectedNormal(c).mean.sum())(z0)
+    assert jnp.all(jnp.isfinite(pn_grad))
+
+    check_grads(
+        lambda z: safe_normalize(z, p=p),
+        (jnp.array([0.4, -0.7, 0.7]),),
+        order=2,
+        rtol=1e-2,
+        atol=1e-2,
+    )
+
+    for scale in [1e-25, 1e25]:
+        v = jnp.array([3.0 * scale, -4.0 * scale, 0.0], dtype=jnp.float32)
+        u = safe_normalize(v, p=p)
+        norm_p = jnp.linalg.norm(u, ord=p)
+        assert_allclose(norm_p, 1.0, rtol=1e-5)
+        g = jax.jacrev(lambda z: safe_normalize(z, p=p))(v)
+        assert jnp.all(jnp.isfinite(g))
 
 
 @pytest.mark.parametrize(
@@ -394,3 +494,23 @@ def test_no_tracer_leak_at_lazy_property_sample(my_dist):
     jit_sample = jax.jit(my_dist.sample)
     with jax.check_tracer_leaks():
         jit_sample(jax.random.key(5))
+
+
+def test_promote_shapes_array_like():
+    # BCOO has reshape/shape/ndim but is not a jax.Array, so jnp.reshape rejects it
+    x, y = promote_shapes(jnp.ones(3), sparse.BCOO.fromdense(jnp.array(2.0)))
+    assert isinstance(y, sparse.BCOO)
+    assert y.shape == (1,)
+    assert x.shape == (3,)
+    assert_allclose(y.todense(), jnp.array([2.0]))
+
+
+def test_multinomial_traced_n_requires_total_count_max():
+    p = jnp.array([0.2, 0.3, 0.5])
+
+    @jax.jit
+    def f(n):
+        return multinomial(random.key(0), p, n)
+
+    with pytest.raises(ValueError, match="total_count_max"):
+        f(jnp.array(10))

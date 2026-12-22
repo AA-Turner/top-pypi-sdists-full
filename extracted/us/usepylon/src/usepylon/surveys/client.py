@@ -41,7 +41,7 @@ class SurveysClient:
         """
         Returns all surveys for the organization.
 
-        **Rate limit:** 300 requests per minute
+        **Rate limit:** 600 requests per minute
 
         Parameters
         ----------
@@ -88,7 +88,7 @@ class SurveysClient:
 
         Timestamp values use RFC 3339 format, such as `2026-10-01T00:00:00Z`.
 
-        **Rate limit:** 120 requests per minute
+        **Rate limit:** 240 requests per minute
 
         Parameters
         ----------
@@ -128,7 +128,7 @@ class SurveysClient:
         """
         Returns a single survey by ID.
 
-        **Rate limit:** 300 requests per minute
+        **Rate limit:** 600 requests per minute
 
         Parameters
         ----------
@@ -187,7 +187,7 @@ class AsyncSurveysClient:
         """
         Returns all surveys for the organization.
 
-        **Rate limit:** 300 requests per minute
+        **Rate limit:** 600 requests per minute
 
         Parameters
         ----------
@@ -242,7 +242,7 @@ class AsyncSurveysClient:
 
         Timestamp values use RFC 3339 format, such as `2026-10-01T00:00:00Z`.
 
-        **Rate limit:** 120 requests per minute
+        **Rate limit:** 240 requests per minute
 
         Parameters
         ----------
@@ -291,7 +291,7 @@ class AsyncSurveysClient:
         """
         Returns a single survey by ID.
 
-        **Rate limit:** 300 requests per minute
+        **Rate limit:** 600 requests per minute
 
         Parameters
         ----------

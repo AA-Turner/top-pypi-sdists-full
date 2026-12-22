@@ -4,26 +4,32 @@ A DataSet (ds) describes the data of pubsub
 
 from __future__ import annotations
 
+import asyncio
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, Self
 
 from ..common import instantiate_util
+from ..common.events import Event
 from ..common.methods import uamethod
 from ..common.node import Node
 from ..pubsub.information_model import PubSubInformationModel
-from ..ua import DataSetMetaDataType, FieldMetaData, LocalizedText, ObjectIds, String
+from ..ua import DataSetMetaDataType, FieldMetaData, LocalizedText, NodeIds, String
 from ..ua.attribute_ids import AttributeIds
 from ..ua.status_codes import StatusCodes
 from ..ua.ua_binary import pack_uatype
-from ..ua.uaerrors import UaStatusCodeError
+from ..ua.uaerrors import UaError, UaStatusCodeError
 from ..ua.uaprotocol_auto import (
     ConfigurationVersionDataType,
+    ContentFilter,
     DataSetFieldFlags,
+    EventFilter,
     PublishedDataItemsDataType,
     PublishedDataSetDataType,
+    PublishedEventsDataType,
     PublishedVariableDataType,
+    SimpleAttributeOperand,
 )
 from ..ua.uatypes import (
     Boolean,
@@ -34,6 +40,7 @@ from ..ua.uatypes import (
     Int16,
     Int32,
     NodeId,
+    QualifiedName,
     StatusCode,
     UInt32,
     ValueRank,
@@ -41,7 +48,7 @@ from ..ua.uatypes import (
     VariantType,
     extension_objects_by_datatype,
 )
-from .utils import version_time_now
+from .utils import browse_name, version_time_now
 
 if TYPE_CHECKING:
     from ..server.server import Server
@@ -81,7 +88,7 @@ class DataSetField:
             self._meta = meta
 
     @classmethod
-    def CreateScalar(cls, name: String, datatype: NodeId | VariantType):
+    def CreateScalar(cls, name: String, datatype: NodeId | VariantType | int) -> Self:
         """
         Creates a scalar Field with datatype and name
         """
@@ -97,7 +104,7 @@ class DataSetField:
         return cls(meta)
 
     @classmethod
-    def CreateArray(cls, name: String, datatype: NodeId | VariantType):
+    def CreateArray(cls, name: String, datatype: NodeId | VariantType | int) -> Self:
         """
         Creates a scalar Field with datatype and name
         """
@@ -130,11 +137,11 @@ class DataSetField:
         return self._meta.DataSetFieldId
 
     @property
-    def Name(self) -> String:
+    def Name(self) -> String | None:
         return self._meta.Name
 
     @property
-    def ArrayDimensions(self) -> list[UInt32]:
+    def ArrayDimensions(self) -> list[UInt32] | None:
         return self._meta.ArrayDimensions
 
     @property
@@ -188,7 +195,7 @@ class DataSetMeta:
         name: String,
         description: LocalizedText | None = None,
         dataset_fields: list[DataSetField] | None = None,
-    ):
+    ) -> Self:
         """creates a datasetmeta"""
         meta = DataSetMetaDataType()
         if description is not None:
@@ -200,7 +207,7 @@ class DataSetMeta:
         return cls(meta, dataset_fields)
 
     @property
-    def Name(self) -> String:
+    def Name(self) -> String | None:
         return self._meta.Name
 
     @property
@@ -213,22 +220,18 @@ class DataSetMeta:
         self._fields.append(ds_field)
         self._meta.Fields.append(ds_field._meta)
 
-    def add_scalar(self, name: String, datatype: NodeId | VariantType):
+    def add_scalar(self, name: String, datatype: NodeId | VariantType | int) -> None:
         self.add_field(DataSetField.CreateScalar(name, datatype))
 
-    def add_array(self, name: String, datatype: NodeId | VariantType):
+    def add_array(self, name: String, datatype: NodeId | VariantType | int) -> None:
         self.add_field(DataSetField.CreateArray(name, datatype))
 
-    def get_field(self, name) -> DataSetField | None:
+    def get_field(self, name: String | None) -> DataSetField | None:
         return next((f for f in self._fields if f.Name == name), None)
 
     def remove_field(self, field_name: str) -> None:
-        f = next((f for f in self._fields if f.Name == field_name), None)
-        if f is not None:
-            del f
-            f = next((f for f in self._meta.Fields if f.Name == field_name), None)
-            if f is not None:
-                del f
+        self._fields = [f for f in self._fields if f.Name != field_name]
+        self._meta.Fields = [f for f in self._meta.Fields if f.Name != field_name]
 
     def get_config(self) -> DataSetMetaDataType:
         return self._meta
@@ -239,13 +242,13 @@ class PubSubDataSource:
     Baseclass for all DataSources
     """
 
-    async def get_variant(self) -> tuple[list[Variant | None], StatusCode, DateTime]:
+    async def get_variant(self) -> tuple[list[Variant], StatusCode, DateTime]:
         """
         return all variants for a dataset as Variant
         """
         dt = DateTime.now(UTC)
         vars = await self.on_get_value()
-        ret = [v.Value for v in vars]
+        ret = [Variant(None, VariantType.Null) if v.Value is None else v.Value for v in vars]
         st = StatusCode(UInt32(StatusCodes.Good))
         for v in vars:
             if v.StatusCode is not None and not v.StatusCode.is_good():
@@ -257,14 +260,20 @@ class PubSubDataSource:
         returns all values for a dataset as DataValues
         """
         vars = await self.on_get_value()
+        ret = []
         for v in vars:
+            # Work on a copy so masking fields never mutates the DataValues
+            # returned by on_get_value(). Those may be the caller's objects and,
+            # for PubSubDataSourceServer, live references into the address space.
+            v = replace(v)
             if not status:
                 v.StatusCode = None
             if not server_timestamp:
                 v.ServerTimestamp = None
             if not source_timestamp:
                 v.SourceTimestamp = None
-        return vars
+            ret.append(v)
+        return ret
 
     async def get_raw(self) -> tuple[list[bytes], StatusCode, DateTime]:
         """
@@ -292,7 +301,7 @@ class PubSubDataSourceDict(PubSubDataSource):
     Implements getting the values to publishing.
     """
 
-    datasources: dict[String, dict[String, DataValue]]
+    datasources: dict[String | None, dict[String | None, DataValue]]
 
     def __init__(self, ds: DataSetMeta) -> None:
         super().__init__()
@@ -347,8 +356,48 @@ class PubSubDataSourceServer(PubSubDataSource):
             ret.append(dv)
         return ret
 
-    async def add_variable(self, published_variable: PublishedVariableDataType):
+    async def add_variable(self, published_variable: PublishedVariableDataType) -> None:
         self.data_items.PublishedData.append(published_variable)
+
+
+class PubSubDataSourceEvents(PubSubDataSource):
+    def __init__(self, server: Server, config: PublishedEventsDataType) -> None:
+        super().__init__()
+        self._server = server
+        self._config = config
+        self._subscription: Any | None = None
+        self._events: asyncio.Queue[Event] = asyncio.Queue(maxsize=1024)
+
+    async def start(self) -> None:
+        if self._subscription is not None:
+            return
+        self._subscription = await self._server.create_subscription(100, self, queue_maxsize=1024)
+        event_filter = EventFilter(SelectClauses=self._config.SelectedFields, WhereClause=self._config.Filter)
+        try:
+            await self._subscription.subscribe_events_with_filter(
+                self._config.EventNotifier, event_filter, queuesize=1024
+            )
+        except BaseException:
+            await self._subscription.delete()
+            self._subscription = None
+            raise
+
+    async def event_notification(self, event: Event) -> None:
+        await self._events.put(event)
+
+    async def drain_events(self) -> list[Event]:
+        events: list[Event] = []
+        while not self._events.empty():
+            events.append(self._events.get_nowait())
+        return events
+
+    async def stop(self) -> None:
+        subscription = self._subscription
+        self._subscription = None
+        if subscription is not None:
+            await subscription.delete()
+        while not self._events.empty():
+            self._events.get_nowait()
 
 
 class PublishedDataSet(PubSubInformationModel):
@@ -375,31 +424,35 @@ class PublishedDataSet(PubSubInformationModel):
             self._source = PubSubDataSourceDict(self.dataset)
 
     async def _init_information_model(self, parent: Node, server: Server) -> None:
-        pds_type = server.get_node(NodeId(Int32(ObjectIds.PublishedDataItemsType)))
+        is_events = isinstance(self._data.DataSetSource, PublishedEventsDataType)
+        source_type_id = NodeIds.PublishedEventsType if is_events else NodeIds.PublishedDataItemsType
+        pds_type = server.get_node(source_type_id)
         instance = await instantiate_util.instantiate(
             parent,
             pds_type,
-            idx=1,
-            bname=self._data.Name,
+            ns=1,
+            bname=browse_name(self._data.Name),
             instantiate_optional=False,
             dname=LocalizedText(self._data.Name, ""),
         )
         pds_obj = instance[0]
         await self._init_node(pds_obj, server)
-        await self.set_node_value("0:DataSetMetaData", self.dataset)
+        await self.set_node_value("0:DataSetMetaData", self.dataset.get_config())
         if self._node is not None:
-            await self._node.add_variable(
+            await self._node.add_variable_with_id(
                 NodeId(NamespaceIndex=Int16(1)),
-                "0:DataSetClassId",
-                self.dataset._meta.DataSetClassId,
+                QualifiedName("DataSetClassId", 0),
+                Variant.from_python(self.dataset._meta.DataSetClassId),
             )
         else:
             raise RuntimeError("self._node is not initialized")
-        await self._node.add_variable(
-            NodeId(NamespaceIndex=Int16(1)),
-            "0:DataSetClassId",
-            self.dataset._meta.DataSetClassId,
-        )
+        if is_events:
+            event_source = self._data.DataSetSource
+            if not isinstance(event_source, PublishedEventsDataType):
+                raise RuntimeError("Event DataSet has invalid source settings")
+            await self.set_node_value("0:EventNotifier", event_source.EventNotifier)
+            await self.set_node_value("0:SelectedFields", event_source.SelectedFields)
+            await self.set_node_value("0:Filter", event_source.Filter)
         # @TODO ExtensionFields
         # @TODO fill method
         # await self.set_node_value("0:PublishedData", self._pubdata)
@@ -412,19 +465,19 @@ class PublishedDataSet(PubSubInformationModel):
         name: String,
         dataset: DataSetMeta,
         source: PubSubDataSource | None = None,
-    ):
+    ) -> Self:
         """Allows to construct a PublishDataSet without using the ua structures."""
         s = cls(PublishedDataSetDataType(Name=name), source, dataset)
         return s
 
-    def set_source_custom(self, source: PubSubDataSource):
+    def set_source_custom(self, source: PubSubDataSource) -> None:
         """Set the source as custom user defined one"""
         self._source = source
 
     def get_source(self) -> PubSubDataSource:
         return self._source
 
-    def get_name(self) -> String:
+    def get_name(self) -> String | None:
         # @TODO return node value
         return self._data.Name
 
@@ -434,6 +487,73 @@ class PublishedDataSet(PubSubInformationModel):
     async def get_meta(self) -> DataSetMeta:
         # @TODO return node value
         return self.dataset
+
+
+class PublishedEvents(PublishedDataSet):
+    def __init__(self, cfg: PublishedDataSetDataType, server: Server) -> None:
+        if not isinstance(cfg.DataSetSource, PublishedEventsDataType):
+            raise UaError("PublishedEvents requires PublishedEventsDataType as DataSetSource")
+        source = PubSubDataSourceEvents(server, cfg.DataSetSource)
+        super().__init__(cfg, source)
+        self._events_server = server
+
+    @classmethod
+    def CreateEvents(
+        cls,
+        name: String,
+        server: Server,
+        event_notifier: NodeId,
+        selected_fields: list[SimpleAttributeOperand],
+        event_filter: ContentFilter | None = None,
+    ) -> Self:
+        if not selected_fields:
+            raise UaError("PublishedEvents requires at least one selected field")
+        field_names = [Event.select_clause_name(item) for item in selected_fields]
+        if len(field_names) != len(set(field_names)):
+            raise UaError("PublishedEvents selected field names must be unique")
+        meta_fields = [
+            FieldMetaData(
+                Name=field_name,
+                FieldFlags=DataSetFieldFlags(0),
+                BuiltInType=Byte(VariantType.Variant),
+                DataType=NodeId(Int32(VariantType.Variant)),
+                ValueRank=Int32(-2),
+            )
+            for field_name in field_names
+        ]
+        metadata = DataSetMetaDataType(
+            Name=name,
+            Fields=meta_fields,
+            DataSetClassId=uuid.uuid4(),
+            ConfigurationVersion=ConfigurationVersionDataType(
+                MajorVersion=version_time_now(), MinorVersion=version_time_now()
+            ),
+        )
+        source = PublishedEventsDataType(
+            EventNotifier=event_notifier,
+            SelectedFields=selected_fields,
+            Filter=event_filter or ContentFilter(),
+        )
+        return cls(PublishedDataSetDataType(Name=name, DataSetMetaData=metadata, DataSetSource=source), server)
+
+    async def start(self) -> None:
+        source = self.get_source()
+        if not isinstance(source, PubSubDataSourceEvents):
+            raise RuntimeError("PublishedEvents source is not initialized")
+        if not self.dataset._meta.Namespaces:
+            self.dataset._meta.Namespaces = await self._events_server.get_namespace_array()
+        await source.start()
+
+    async def stop(self) -> None:
+        source = self.get_source()
+        if isinstance(source, PubSubDataSourceEvents):
+            await source.stop()
+
+    async def drain_events(self) -> list[Event]:
+        source = self.get_source()
+        if not isinstance(source, PubSubDataSourceEvents):
+            raise RuntimeError("PublishedEvents source is not initialized")
+        return await source.drain_events()
 
 
 @dataclass
@@ -453,8 +573,8 @@ class TargetVariable:
     :vartype Promoted: Bool
     """
 
-    Name: String = None
-    SourceNode: NodeId = None
+    Name: String | None = None
+    SourceNode: NodeId | None = None
     ValueRank: ValueRank = ValueRank.Scalar
     DataType: NodeId | None = None
     SubstituteValue: Variant = field(default_factory=Variant)
@@ -479,36 +599,48 @@ class PublishedDataItems(PubSubInformationModel):
             self._data.DataSetMetaData = dataset.get_config()
         else:
             self.dataset = DataSetMeta(self._data.DataSetMetaData)
-        self._published_data: PublishedDataItemsDataType = self._data.DataSetSource
+        source = self._data.DataSetSource
+        if not isinstance(source, PublishedDataItemsDataType):
+            raise UaError(f"PublishedDataItems needs a PublishedDataItemsDataType source, got {source}")
+        self._published_data = source
         self._source = PubSubDataSourceServer(server, self.dataset, self._published_data)
         self._server = server
 
     async def _init_information_model(self, parent: Node, server: Server) -> None:
-        pds_type = server.get_node(NodeId(Int32(ObjectIds.PublishedDataItemsType)))
+        is_events = isinstance(self._data.DataSetSource, PublishedEventsDataType)
+        source_type_id = NodeIds.PublishedEventsType if is_events else NodeIds.PublishedDataItemsType
+        pds_type = server.get_node(source_type_id)
         instance = await instantiate_util.instantiate(
             parent,
             pds_type,
-            idx=1,
-            bname=self._data.Name,
+            ns=1,
+            bname=browse_name(self._data.Name),
             instantiate_optional=False,
             dname=LocalizedText(self._data.Name, ""),
         )
         pds_obj = instance[0]
         await self._init_node(pds_obj, server)
-        await self.set_node_value("0:DataSetMetaData", self.dataset)
+        await self.set_node_value("0:DataSetMetaData", self.dataset.get_config())
         await self.set_node_value("0:ConfigurationVersion", self.dataset._meta.ConfigurationVersion)
         if self._node is not None:
-            await self._node.add_variable(
+            await self._node.add_variable_with_id(
                 NodeId(NamespaceIndex=Int16(1)),
-                "0:DataSetClassId",
-                self.dataset._meta.DataSetClassId,
+                QualifiedName("DataSetClassId", 0),
+                Variant.from_python(self.dataset._meta.DataSetClassId),
             )
         else:
             raise RuntimeError("self._node is not initialized")
+        if is_events:
+            event_source = self._data.DataSetSource
+            if not isinstance(event_source, PublishedEventsDataType):
+                raise RuntimeError("Event DataSet has invalid source settings")
+            await self.set_node_value("0:EventNotifier", event_source.EventNotifier)
+            await self.set_node_value("0:SelectedFields", event_source.SelectedFields)
+            await self.set_node_value("0:Filter", event_source.Filter)
         # @TODO ExtensionFields
         # @TODO fill method
         await self.set_node_value(
-            ["0:PublishedData"],
+            "0:PublishedData",
             Variant(
                 self._published_data.PublishedData,
                 VariantType=VariantType.ExtensionObject,
@@ -516,17 +648,17 @@ class PublishedDataItems(PubSubInformationModel):
         )
         meth = await instantiate_util.instantiate(
             pds_obj,
-            server.get_node(NodeId(Int32(ObjectIds.PublishedDataItemsType_AddVariables))),
-            idx=1,
-            bname="0:AddVariables",
+            server.get_node(NodeIds.PublishedDataItemsType_AddVariables),
+            ns=1,
+            bname=QualifiedName("AddVariables", 0),
             dname=LocalizedText("AddVariables"),
         )
         server.link_method(meth[0], self._add_variables)
         meth = await instantiate_util.instantiate(
             pds_obj,
-            server.get_node(NodeId(Int32(ObjectIds.PublishedDataItemsType_RemoveVariables))),
-            idx=1,
-            bname="0:RemoveVariables",
+            server.get_node(NodeIds.PublishedDataItemsType_RemoveVariables),
+            ns=1,
+            bname=QualifiedName("RemoveVariables", 0),
             dname=LocalizedText("RemoveVariables"),
         )
         server.link_method(meth[0], self._remove_variables)
@@ -534,6 +666,7 @@ class PublishedDataItems(PubSubInformationModel):
     @uamethod
     async def _add_variables(
         self,
+        parent: NodeId,
         config_version: ConfigurationVersionDataType,
         field_name_aliases: list[String],
         promoted_fields: list[Boolean],
@@ -548,7 +681,7 @@ class PublishedDataItems(PubSubInformationModel):
             # If no source then no variables can be added
             raise UaStatusCodeError(StatusCodes.BadNotWritable)
         self._source
-        self._results = []
+        self._results: list[StatusCode] = []
         if len(field_name_aliases) != len(promoted_fields) or len(promoted_fields) != len(published_variable_data_type):
             raise UaStatusCodeError(StatusCodes.BadInvalidArgument)
         raise UaStatusCodeError(StatusCodes.BadNotImplemented)
@@ -556,6 +689,7 @@ class PublishedDataItems(PubSubInformationModel):
     @uamethod
     async def _remove_variables(
         self,
+        parent: NodeId,
         config_version: ConfigurationVersionDataType,
         variables_to_remove: list[UInt32],
     ) -> tuple[ConfigurationVersionDataType, list[StatusCodes]]:
@@ -570,15 +704,17 @@ class PublishedDataItems(PubSubInformationModel):
         raise UaStatusCodeError(StatusCodes.BadNotImplemented)
 
     @classmethod
-    async def Create(cls, name: String, server: Server, variables: list[TargetVariable]):
+    async def Create(cls, name: String, server: Server, variables: list[TargetVariable]) -> Self:
         """Allows to construct a PublishedDataItems without using the ua structures."""
         items = PublishedDataItemsDataType()
         fields = []
         for v in variables:
+            if v.SourceNode is None:
+                raise UaError(f"TargetVariable {v.Name} needs a SourceNode")
             items.PublishedData.append(
                 PublishedVariableDataType(v.SourceNode, AttributeIds.Value, SubstituteValue=v.SubstituteValue)
             )
-            flags = DataSetFieldFlags(0) if v.Promoted else DataSetFieldFlags.PromotedField
+            flags = DataSetFieldFlags.PromotedField if v.Promoted else DataSetFieldFlags(0)
             meta = FieldMetaData(
                 Name=v.Name,
                 DataSetFieldId=uuid.uuid4(),
@@ -591,9 +727,11 @@ class PublishedDataItems(PubSubInformationModel):
                 datatype = await server.get_node(v.SourceNode).read_data_type()
             meta.DataType, meta.BuiltInType = _get_datatype_or_built_in(datatype)
             fields.append(DataSetField(meta))
-        meta = DataSetMetaDataType(Name=name, Fields=fields, DataSetClassId=uuid.uuid4())
+        dataset_meta = DataSetMetaDataType(
+            Name=name, Fields=[f.get_config() for f in fields], DataSetClassId=uuid.uuid4()
+        )
         s = cls(
-            PublishedDataSetDataType(Name=name, DataSetSource=items, DataSetMetaData=meta),
+            PublishedDataSetDataType(Name=name, DataSetSource=items, DataSetMetaData=dataset_meta),
             server,
         )
         return s
@@ -601,9 +739,12 @@ class PublishedDataItems(PubSubInformationModel):
     def get_source(self) -> PubSubDataSource:
         return self._source
 
-    def get_name(self) -> String:
+    def get_name(self) -> String | None:
         # @TODO return node value
         return self._data.Name
+
+    def get_config(self) -> PublishedDataSetDataType:
+        return self._data
 
     async def get_meta(self) -> DataSetMeta:
         # @TODO return node value
@@ -614,6 +755,6 @@ class PublishedDataItems(PubSubInformationModel):
 class DataSetValue:
     """Value of a subscribed value, with all infos need to process it"""
 
-    Name: String
+    Name: String | None
     Value: DataValue
     Meta: DataSetField

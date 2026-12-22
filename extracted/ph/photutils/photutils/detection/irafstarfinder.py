@@ -16,8 +16,10 @@ from photutils.detection.core import (_DEPR_DEFAULT, StarFinderBase,
 from photutils.utils._convolution import _filter_data
 from photutils.utils._deprecation import (deprecated_positional_kwargs,
                                           deprecated_renamed_argument)
+from photutils.utils._misc import split_masked_array
 from photutils.utils._quantity_helpers import check_units, isscalar
-from photutils.utils._repr import make_repr
+from photutils.utils._repr import make_repr, make_str
+from photutils.utils._validation import validate_int, validate_number
 from photutils.utils.exceptions import (NoDetectionsWarning,
                                         PhotutilsDeprecationWarning)
 
@@ -140,6 +142,13 @@ class IRAFStarFinder(StarFinderBase):
         kernel footprint. Note that large values may result in long run
         times.
 
+        A star is not detected if the convolved image has a brighter
+        pixel within ``min_separation`` of its peak, e.g., from a
+        brighter neighbor, even if the two stars are resolved. In
+        crowded fields, such as star clusters, the default can therefore
+        miss many resolved stars. Set ``min_separation=0`` to keep them,
+        at the cost of more detections of noise peaks.
+
         .. versionchanged:: 3.0
             The default ``min_separation`` changed from ``max(2,
             int(fwhm * 2.5 + 0.5))`` to ``2.5 * fwhm``. To recover the
@@ -178,6 +187,21 @@ class IRAFStarFinder(StarFinderBase):
     For the convolution step, this routine sets pixels beyond the image
     borders to 0.0. The equivalent parameters in IRAF's starfind are
     ``boundary='constant'`` and ``constant=0.0``.
+
+    The ``mask`` is used only to find the peaks of the convolved data.
+    Masked pixels cannot be detected as stars, but their data values
+    are still used to convolve the data and to measure the properties
+    of nearby stars (e.g., the centroid, sharpness, and roundness). The
+    ``mask`` is not used if ``xycoords`` is input.
+
+    Nonfinite (NaN or inf) data values, even if they are masked,
+    propagate through the convolution and into the star properties. A
+    star near such a value can be missed or have nonfinite properties,
+    which removes it from the results. Replace the nonfinite values
+    before finding stars, e.g., with the background level of the data
+    (zero for background-subtracted data)::
+
+        data = np.where(np.isfinite(data), data, 0.0)
 
     IRAF's starfind uses ``hwhmpsf``, ``fradius``, and ``sepmin`` as
     input parameters. The equivalent input values for `IRAFStarFinder`
@@ -220,6 +244,10 @@ class IRAFStarFinder(StarFinderBase):
     image line. With ``min_separation=0``, this routine keeps every
     pixel that is tied for the maximum within the kernel footprint.
     """
+
+    _repr_params = ('threshold', 'fwhm', 'sigma_radius', 'sharpness_range',
+                    'roundness_range', 'exclude_border', 'n_brightest',
+                    'peak_max', 'xycoords', 'min_separation', 'min_n_pixels')
 
     @deprecated_positional_kwargs(since='3.0', until='4.0')
     @deprecated_renamed_argument('brightest', 'n_brightest', '3.0',
@@ -266,8 +294,8 @@ class IRAFStarFinder(StarFinderBase):
 
         # Handle deprecated minsep_fwhm parameter
         if minsep_fwhm is not _DEPR_DEFAULT:
-            msg = ("The 'minsep_fwhm' parameter is deprecated "
-                   'and will be removed in version 4.0. Use '
+            msg = ("The 'minsep_fwhm' parameter was deprecated in "
+                   'version 3.0 and will be removed in version 4.0. Use '
                    "'min_separation' instead.")
             warnings.warn(msg, PhotutilsDeprecationWarning)
             if minsep_fwhm < 0:
@@ -287,10 +315,8 @@ class IRAFStarFinder(StarFinderBase):
         self.n_brightest = _validate_n_brightest(n_brightest)
         self.peak_max = peak_max
 
-        if min_n_pixels < 1:
-            msg = 'min_n_pixels must be >= 1'
-            raise ValueError(msg)
-        self.min_n_pixels = min_n_pixels
+        self.min_n_pixels = validate_int(min_n_pixels,
+                                         'min_n_pixels')
 
         if xycoords is not None:
             xycoords = np.asarray(xycoords)
@@ -303,33 +329,17 @@ class IRAFStarFinder(StarFinderBase):
                                         sigma_radius=self.sigma_radius)
 
         if min_separation is not None:
-            if min_separation < 0:
-                msg = 'min_separation must be >= 0'
-                raise ValueError(msg)
+            validate_number(min_separation, 'min_separation',
+                            allow_zero=True)
             self.min_separation = min_separation
         else:
             self.min_separation = 2.5 * self.fwhm
 
-    def _repr_str_params(self):
-        params = ('threshold', 'fwhm', 'sigma_radius',
-                  'sharpness_range', 'roundness_range',
-                  'exclude_border', 'n_brightest', 'peak_max', 'xycoords',
-                  'min_separation', 'min_n_pixels')
-        overrides = {}
-        if not isscalar(self.threshold):
-            overrides['threshold'] = (
-                f'<array; shape={np.shape(self.threshold)}>')
-        if self.xycoords is not None:
-            overrides['xycoords'] = f'<array; shape={self.xycoords.shape}>'
-        return params, overrides
-
     def __repr__(self):
-        params, overrides = self._repr_str_params()
-        return make_repr(self, params, overrides=overrides)
+        return make_repr(self, self._repr_params)
 
     def __str__(self):
-        params, overrides = self._repr_str_params()
-        return make_repr(self, params, overrides=overrides, long=True)
+        return make_str(self, self._repr_params)
 
     def _get_raw_catalog(self, data, *, mask=None):
         """
@@ -391,15 +401,19 @@ class IRAFStarFinder(StarFinderBase):
 
         Parameters
         ----------
-        data : 2D `~numpy.ndarray` or `~astropy.units.Quantity`
+        data : 2D `~numpy.ndarray`, `~numpy.ma.MaskedArray`, \
+                `~astropy.utils.masked.Masked`, or `~astropy.units.Quantity`
             The 2D image array. The image should be
-            background-subtracted.
+            background-subtracted. If ``data`` is a
+            `~numpy.ma.MaskedArray` or an `~astropy.utils.masked.Masked`
+            array, its mask is combined with the input ``mask``.
 
         mask : 2D bool array, optional
             A boolean mask with the same shape as ``data``, where a
             `True` value indicates the corresponding element of ``data``
-            is masked. Masked pixels are ignored when searching for
-            stars.
+            is masked. Masked pixels cannot be detected as stars, but
+            their data values are still used to convolve the data and
+            to measure the star properties (see Notes).
 
         Returns
         -------
@@ -408,23 +422,34 @@ class IRAFStarFinder(StarFinderBase):
             found. The table contains the following parameters:
 
             * ``id``: unique object identification number.
+
             * ``x_centroid, y_centroid``: object centroid.
+
             * ``fwhm``: object FWHM.
+
             * ``sharpness``: object sharpness.
+
             * ``roundness``: object roundness.
+
             * ``orientation``: the angle between the x-axis and the
               major axis of the source, measured counterclockwise, in
               the range (-90, 90] degrees.
+
             * ``n_pixels``: the total number of (positive) unmasked
               pixels.
+
             * ``peak``: the peak sky-subtracted pixel value of the
               object within the kernel footprint.
+
             * ``flux``: the object instrumental flux calculated as the
               sum of the positive sky-subtracted data values within the
               kernel footprint.
+
             * ``mag``: the object instrumental magnitude calculated as
               ``-2.5 * log10(flux)``.
         """
+        data, mask = split_masked_array(data, mask)
+
         inputs = (data, self.threshold, self.peak_max)
         names = ('data', 'threshold', 'peak_max')
         check_units(inputs, names)

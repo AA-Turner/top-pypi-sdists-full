@@ -1,6 +1,6 @@
 Metadata-Version: 2.3
 Name: trycourier
-Version: 10.6.2
+Version: 10.6.3
 Summary: The official Python library for the Courier API
 Project-URL: Homepage, https://github.com/trycourier/courier-python
 Project-URL: Repository, https://github.com/trycourier/courier-python
@@ -43,7 +43,7 @@ The Courier Python SDK provides typed access to the Courier REST API from Python
 pip install trycourier
 ```
 
-Requires Python 3.8+.
+Requires Python 3.9+.
 
 ## Quick Start
 

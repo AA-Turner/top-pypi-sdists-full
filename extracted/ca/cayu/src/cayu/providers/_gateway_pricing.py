@@ -4,10 +4,22 @@ from __future__ import annotations
 
 import hashlib
 import re
+from collections import Counter
 from decimal import ROUND_CEILING, Decimal, localcontext
-from typing import Any, TypeGuard
+from fractions import Fraction
+from typing import Any, TypeGuard, cast
 
-from cayu.budgets.pricing import ModelCatalog, ModelInfo, ModelPrice, PriceBook, Provenance
+from cayu.budgets.pricing import (
+    ModelCatalog,
+    ModelInfo,
+    ModelPrice,
+    PriceBook,
+    PriceSchedule,
+    PriceTier,
+    PricingContextSelector,
+    Provenance,
+    TieredPricing,
+)
 
 _TOKEN_FIELDS = {
     "input_tokens": "input_per_million",
@@ -15,7 +27,19 @@ _TOKEN_FIELDS = {
     "cached_input_tokens": "cache_read_input_per_million",
     "cache_write_tokens": "cache_write_input_per_million",
 }
-_DIMENSIONS = {*_TOKEN_FIELDS, "reasoning_tokens", "requests", "provider_tool_calls"}
+# The service tiers the Gateway prices apart, each on its own token dimensions: the
+# default tier's names with the tier's as a prefix (``priority_input_tokens``). A price
+# for one is the book's ``service_tier`` pricing context, which the Gateway provider
+# gives a request that asks for that tier.
+SERVICE_TIERS = ("flex", "priority")
+_DIMENSIONS = {
+    *_TOKEN_FIELDS,
+    "cache_write_1h_tokens",
+    "reasoning_tokens",
+    "requests",
+    "provider_tool_calls",
+    *(f"{tier}_{dimension}" for tier in SERVICE_TIERS for dimension in _TOKEN_FIELDS),
+}
 _MAX_QUANTITY = (1 << 53) - 1
 
 
@@ -28,7 +52,14 @@ def _version(value: dict[str, Any]) -> bool:
     return type(version) is int and version == 1
 
 
-def _price(row: dict[str, Any], *, url: str) -> ModelPrice | None:
+def _prices(
+    row: dict[str, Any], *, url: str, source: str = "Gateway catalog"
+) -> tuple[ModelPrice, ...]:
+    """The row's prices: its default tier's and each service tier's it prices in full.
+
+    A tier needs input and output rates of its own; one without them is left out. A row
+    with a dimension the book can't hold, or a charge per request or tool call, gives none.
+    """
     metadata = row.get("cayu")
     if (
         not _version(row)
@@ -38,10 +69,10 @@ def _price(row: dict[str, Any], *, url: str) -> ModelPrice | None:
         or metadata.get("currency") != "USD"
         or not _identity(metadata.get("price_id"))
     ):
-        return None
+        return ()
     components = metadata.get("components")
     if type(components) is not list or not 1 <= len(components) <= 16:
-        return None
+        return ()
     rates: dict[str, Decimal] = {}
     for part in components:
         if (
@@ -49,7 +80,7 @@ def _price(row: dict[str, Any], *, url: str) -> ModelPrice | None:
             or not _version(part)
             or set(part) - {"schema_version", "dimension", "nano_usd", "per_units"}
         ):
-            return None
+            return ()
         dimension = part.get("dimension")
         amount, units = part.get("nano_usd"), part.get("per_units")
         if (
@@ -61,29 +92,137 @@ def _price(row: dict[str, Any], *, url: str) -> ModelPrice | None:
             or type(units) is not int
             or not 1 <= units <= _MAX_QUANTITY
         ):
-            return None
+            return ()
         # Round repeating rational prices upward, independently of caller context.
         with localcontext() as context:
             context.prec = 50
             context.rounding = ROUND_CEILING
             rates[dimension] = Decimal(amount) / Decimal(units * 1000)
-    if not {"input_tokens", "output_tokens"} <= rates.keys():
-        return None
     if rates.get("requests", 0) or rates.get("provider_tool_calls", 0):
-        return None
-    rates["output_tokens"] = max(rates["output_tokens"], rates.get("reasoning_tokens", Decimal(0)))
-    return ModelPrice.fixed(
-        provider_name="cayu_gateway",
-        model=row["id"],
-        match="exact",
-        input_per_million=rates["input_tokens"],
-        output_per_million=rates["output_tokens"],
-        cache_read_input_per_million=rates.get("cached_input_tokens"),
-        cache_write_input_per_million=rates.get("cache_write_tokens"),
-        provenance=Provenance(
-            source=f"Gateway catalog price_id={metadata['price_id']}", url=url, as_of="unspecified"
-        ),
+        return ()
+    provenance = Provenance(
+        source=f"{source} price_id={metadata['price_id']}", url=url, as_of="unspecified"
     )
+    prices = []
+    for tier in (None, *SERVICE_TIERS):
+        rate = {
+            dimension: rates.get(dimension if tier is None else f"{tier}_{dimension}")
+            for dimension in _TOKEN_FIELDS
+        }
+        input_rate, output_rate = rate["input_tokens"], rate["output_tokens"]
+        if input_rate is None or output_rate is None:
+            continue
+        # Reasoning counts as output at every tier; the Gateway has no tier reasoning rate.
+        output = max(output_rate, rates.get("reasoning_tokens", Decimal(0)))
+        pricing = TieredPricing(
+            standard=(
+                PriceTier(
+                    input_per_million=input_rate,
+                    output_per_million=output,
+                    cache_read_input_per_million=rate["cached_input_tokens"],
+                    cache_write_input_per_million=rate["cache_write_tokens"],
+                ),
+            ),
+            # The Gateway prices one-hour cache writes at the default tier only.
+            cache_write_1h_per_million=(
+                rates.get("cache_write_1h_tokens") if tier is None else None
+            ),
+        )
+        prices.append(
+            ModelPrice(
+                provider_name="cayu_gateway",
+                model=row["id"],
+                match="exact",
+                pricing_context=(
+                    None
+                    if tier is None
+                    else PricingContextSelector(dimensions={"service_tier": (tier,)})
+                ),
+                schedules=(PriceSchedule(pricing=pricing, provenance=provenance),),
+            )
+        )
+    return tuple(prices)
+
+
+def _planning_row(row: dict[str, Any]) -> dict[str, Any]:
+    """A grouped model has no single route price. Plan for any eligible Chat route.
+
+    Validate each provider before combining it. Preserve the original row for
+    discovery and use the receipt for actual spend. Missing cache rates cost
+    ordinary input on that provider.
+    """
+    if "provider_capabilities" not in row:
+        return row
+    providers = row.get("providers")
+    grouped = row["provider_capabilities"]
+    invalid = {"id": row["id"]}
+    if (
+        row.get("cayu") is not None
+        or type(grouped) is not dict
+        or type(providers) is not list
+        or not 2 <= len(providers) <= 256
+        or not all(_identity(name) for name in providers)
+        or len(set(providers)) != len(providers)
+        or set(providers) != grouped.keys()
+    ):
+        return invalid
+    chat: list[dict[str, Any]] = []
+    for name in sorted(providers):
+        item = grouped[name]
+        if type(item) is not dict or not _version(item):
+            return invalid
+        apis = item.get("wire_apis")
+        if type(apis) is not list or not apis or not all(type(a) is str for a in apis):
+            return invalid
+        if "chat_completions" in apis:
+            chat.append(item)
+    if not chat:
+        return invalid
+    metadata: dict[str, Any] = {"protocol": "chat_completions", "currency": "USD"}
+    for field in ("max_input_tokens", "max_output_tokens"):
+        limits = [_limit(item.get(field)) for item in chat]
+        if None not in limits:
+            metadata[field] = min(value for value in limits if value is not None)
+    for field in ("capability_id", "price_id"):
+        ids = [item.get(field) for item in chat]
+        if all(_identity(value) for value in ids):
+            metadata[field] = (
+                "providers-"
+                + hashlib.sha256("\n".join(str(value) for value in ids).encode()).hexdigest()
+            )
+    if all(_prices({**row, "cayu": item}, url=_LIMITS_SOURCE_URL) for item in chat):
+        metadata["components"] = _planning_components(chat)
+    return {**row, "cayu": metadata}
+
+
+def _planning_components(chat: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Only price tiers complete on every eligible route. Never splice two partial tiers."""
+    rates = [{part["dimension"]: part for part in item["components"]} for item in chat]
+    components = []
+
+    def add(dimension: str, *, missing: str | None = None) -> None:
+        if not any(dimension in rate for rate in rates):
+            return
+        options = [
+            rate[dimension] if dimension in rate else rate[missing]
+            for rate in rates
+            if dimension in rate or missing is not None
+        ]
+        highest = max(options, key=lambda part: Fraction(part["nano_usd"], part["per_units"]))
+        components.append({**highest, "dimension": dimension})
+
+    for prefix in ("", *(tier + "_" for tier in SERVICE_TIERS)):
+        input_key, output_key = prefix + "input_tokens", prefix + "output_tokens"
+        if not all(input_key in rate and output_key in rate for rate in rates):
+            continue
+        add(input_key)
+        add(output_key)
+        for cache in ("cached_input_tokens", "cache_write_tokens"):
+            add(prefix + cache, missing=input_key)
+        if not prefix:
+            add("cache_write_1h_tokens", missing=input_key)
+    add("reasoning_tokens")
+    return components
 
 
 def _checked_rows(models: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -95,23 +234,53 @@ def _checked_rows(models: list[dict[str, Any]]) -> list[dict[str, Any]]:
         if not _identity(model) or model in seen:
             raise ValueError("Gateway catalog has invalid or duplicate model identities.")
         seen.add(model)
-    return models
+    return [_planning_row(row) for row in models]
 
 
-def catalog_price_book(models: list[dict[str, Any]], *, url: str) -> PriceBook:
-    """Build one detached snapshot; unsupported rows never become zero prices."""
+def catalog_price_book(
+    models: list[dict[str, Any]],
+    *,
+    url: str,
+    retired: object = None,
+    retired_url: str | None = None,
+) -> PriceBook:
+    """Build one detached snapshot; unsupported rows never become zero prices.
+
+    ``retired`` is ``/v1/retired-models``'s ``data``, read from ``retired_url``: ids the
+    Gateway no longer serves, each priced as the Gateway says (a renamed id at the price
+    of the id it is served under now, a removed one at its last price), so usage
+    recorded under them can still be priced. They only add prices: a malformed list or row, an id listed twice or one
+    the Gateway also serves is left out, and a catalog needs a served price of its own.
+    A book with them is for recorded usage, never for a budget's admission of new work.
+    """
     # The catalog supplies no authoritative timestamp. Local fetch time would
     # change ordinary budget/profile identities even when prices are unchanged.
     prices = []
     for row in _checked_rows(models):
-        price = _price(row, url=url)
-        if price is not None:
-            prices.append(price)
+        prices.extend(_prices(row, url=url))
     if not prices:
         raise ValueError("Gateway catalog has no supported token prices.")
+    prices.extend(
+        _retired_prices(retired, served={row["id"] for row in models}, url=retired_url or url)
+    )
     prices.sort(key=lambda price: price.model)
     digest = hashlib.sha256("\n".join(p.model_dump_json() for p in prices).encode()).hexdigest()
     return PriceBook(price_book_version=f"gateway-catalog:{digest}", prices=tuple(prices))
+
+
+def _retired_prices(retired: object, *, served: set[str], url: str) -> list[ModelPrice]:
+    if type(retired) is not list:
+        return []
+    rows = [
+        row for row in cast("list[Any]", retired) if type(row) is dict and _identity(row.get("id"))
+    ]
+    listed = Counter(row["id"] for row in rows)
+    prices = []
+    for row in rows:
+        if row["id"] in served or listed[row["id"]] > 1:
+            continue
+        prices.extend(_prices(row, url=url, source="Gateway catalog retired id"))
+    return prices
 
 
 def _limit(value: Any) -> int | None:

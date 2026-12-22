@@ -32,6 +32,7 @@ from render.workflows._models.step import (
     StepCompleteResponse,
     StepKey,
     StepOutcome,
+    StepRecord,
     StepResult,
     StepSuccess,
     StepType,
@@ -44,8 +45,8 @@ from render.workflows._models.task import (
     TaskErrorReason,
 )
 from render.workflows._models.wait import FinishedStep, WaitResult
-from render.workflows._models.wire import parse_time
-from render.workflows._utils import clock
+from render.workflows._models.wire import UNSET, parse_payload, parse_time, zstd
+from render.workflows._utils import clock, serializers
 from render.workflows.app import Workflows
 from render.workflows.client import CallbackRequest, Status, UDSClient
 from render.workflows.context import FlowRunMetadata
@@ -58,6 +59,7 @@ from render.workflows.executor import TaskExecutor
 from render.workflows.flow import FlowDefinition
 from render.workflows.runner import register_async, run_async
 from render.workflows.task import Retry
+from render.workflows.tests.flow_loop_harness import on_flow_loop
 
 
 @pytest.fixture
@@ -173,7 +175,7 @@ async def test_registration_sends_the_workflow_flag(mocker, app):
 # The flow context
 
 
-@pytest.mark.asyncio
+@on_flow_loop
 async def test_invoke_takes_a_registered_task(ctx):
     def charge(order_id: str) -> str:
         return order_id
@@ -182,7 +184,7 @@ async def test_invoke_takes_a_registered_task(ctx):
         await ctx.invoke(charge, "o-1")
 
 
-@pytest.mark.asyncio
+@on_flow_loop
 async def test_step_takes_a_plain_function(app, ctx):
     @app.task
     def charge(ctx, order_id: str) -> str:
@@ -192,19 +194,17 @@ async def test_step_takes_a_plain_function(app, ctx):
         await ctx.step("charge", charge, "o-1")
 
 
-@pytest.mark.asyncio
-async def test_a_flow_cannot_run_a_flow(app, ctx):
+@on_flow_loop
+async def test_a_flow_cannot_run_a_flow_as_a_step(app, ctx):
     @app.flow
     async def other(ctx) -> None:
         pass
 
-    with pytest.raises(TypeError, match="can't invoke another flow"):
-        await ctx.invoke(other)
-    with pytest.raises(TypeError, match="can't run another flow"):
+    with pytest.raises(TypeError, match="Use ctx.invoke to run it as a child flow"):
         await ctx.step("other", other)
 
 
-@pytest.mark.asyncio
+@on_flow_loop
 async def test_a_step_takes_its_name_first(ctx):
     def charge(order_id: str) -> str:
         return order_id
@@ -213,13 +213,13 @@ async def test_a_step_takes_its_name_first(ctx):
         await ctx.step(charge, "o-1")
 
 
-@pytest.mark.asyncio
+@on_flow_loop
 async def test_a_step_name_cannot_be_empty(ctx):
     with pytest.raises(ValueError, match="non-empty step name"):
         await ctx.step("", lambda: 1)
 
 
-@pytest.mark.asyncio
+@on_flow_loop
 async def test_a_step_is_recorded_under_its_given_name(ctx, mock_client):
     def charge() -> str:
         return "ok"
@@ -230,7 +230,7 @@ async def test_a_step_is_recorded_under_its_given_name(ctx, mock_client):
     assert start["task_name"] == "charge_card"
 
 
-@pytest.mark.asyncio
+@on_flow_loop
 async def test_function_arguments_must_be_positional(ctx):
     def charge(order_id: str) -> str:
         return order_id
@@ -256,12 +256,98 @@ def decode(value):
     return json.loads(base64.b64decode(value))
 
 
-def final_error(complete):
-    """The StepError of a completion's final attempt."""
-    return decode(complete["outcome"]["final_attempt"]["error"]["data"])
+def decode_payload(value, serializer):
+    return json.loads(parse_payload(value, serializer))
+
+
+def encode_zstd(data: bytes) -> str:
+    """The base64 of zstd-compressed bytes, as the wire carries them."""
+    return base64.b64encode(zstd().compress(data)).decode()
+
+
+@pytest.mark.parametrize(
+    ("value", "serializer"),
+    [
+        ("", 1),
+        ("x" * (serializers.MIN_COMPRESSED_BYTES - 1), 1),
+        ("x" * serializers.MIN_COMPRESSED_BYTES, 2),
+        # Sizes count bytes, not characters.
+        ("\u00e9" * (serializers.MIN_COMPRESSED_BYTES // 2), 2),
+    ],
+    ids=["empty", "below-limit", "at-limit", "multibyte"],
+)
+def test_only_large_payloads_are_compressed(value, serializer):
+    payload = serializers.step_payload(value)
+    assert payload.serializer == serializer
+    assert payload.size == len(value.encode())
+    assert parse_payload(payload.data, payload.serializer) == (value or None)
+
+
+@pytest.fixture
+def no_zstd(monkeypatch):
+    """A Python built without zstd, where importing it fails."""
+
+    def missing():
+        raise ModuleNotFoundError("No module named '_zstd'")
+
+    serializers.require_zstd.cache_clear()
+    monkeypatch.setattr(serializers, "zstd", missing)
+    yield
+    serializers.require_zstd.cache_clear()
+
+
+def test_without_zstd_only_small_payloads_encode(no_zstd):
+    small = serializers.step_payload("x" * (serializers.MIN_COMPRESSED_BYTES - 1))
+    assert small.serializer == 1
+
+    with pytest.raises(TerminalFlowError, match="need zstd"):
+        serializers.step_payload("x" * serializers.MIN_COMPRESSED_BYTES)
 
 
 @pytest.mark.asyncio
+async def test_without_zstd_a_flow_fails_before_it_starts(no_zstd, app, mock_client):
+    @app.flow
+    async def wf(ctx) -> None:
+        raise AssertionError("the flow ran")
+
+    with pytest.raises(TerminalFlowError, match="need zstd"):
+        await execute_flow(app, mock_client)
+
+    assert requests(mock_client) == []
+    callback = mock_client.post_callback.call_args.args[0]
+    assert callback.status == Status.ERROR
+    assert "need zstd" in callback.error
+
+
+@pytest.mark.parametrize(
+    "value",
+    # zstd splits its input into blocks of at most 128 KiB, so the last two
+    # values span several blocks.
+    [
+        "x" * serializers.MIN_COMPRESSED_BYTES,
+        "x" * 200_000,
+        bytes(range(256)).hex() * 1_000,
+    ],
+    ids=["at-limit", "repetitive", "many-blocks"],
+)
+def test_a_compressed_payload_is_one_frame_that_declares_its_size(value):
+    payload = serializers.step_payload(value)
+    assert payload.serializer == 2
+    data = base64.b64decode(payload.data)
+
+    assert zstd().get_frame_size(data) == len(data)
+    frame = zstd().get_frame_info(data)
+    assert frame.decompressed_size == payload.size == len(value.encode())
+
+
+def final_error(complete):
+    """The StepError of a completion's final attempt."""
+    payload = complete["outcome"]["final_attempt"]["error"]
+    assert payload["serializer"] == 1
+    return decode(payload["data"])
+
+
+@on_flow_loop
 @pytest.mark.parametrize("circular", [False, True], ids=["datetime", "circular"])
 async def test_invalid_step_arguments_are_recorded_as_a_catchable_failure(
     ctx, mock_client, mocker, circular
@@ -305,6 +391,7 @@ async def test_invalid_step_arguments_are_recorded_as_a_catchable_failure(
     assert start["step_key"] == {"seq": 0, "sub_key": ""}
     assert start["task_name"] == "charge"
     assert "input" not in start
+    assert "input_serializer" not in start
     assert complete["kind"] == "complete"
     assert complete["session_id"] == "trn-1"
     assert complete["key"] == {"seq": 0, "sub_key": ""}
@@ -326,7 +413,7 @@ async def test_invalid_step_arguments_are_recorded_as_a_catchable_failure(
     assert len(requests(mock_client)) == 4
 
 
-@pytest.mark.asyncio
+@on_flow_loop
 async def test_steps_run_in_the_order_the_flow_calls_them(ctx, mock_client):
     async def wf() -> list[str]:
         return [
@@ -346,7 +433,8 @@ async def test_steps_run_in_the_order_the_flow_calls_them(ctx, mock_client):
     ]
 
 
-def test_steps_are_numbered_in_the_order_they_start(ctx):
+@on_flow_loop
+async def test_steps_are_numbered_in_the_order_they_start(ctx):
     with ctx.start_step("first", None) as (first, _):
         pass
     with ctx.start_step("second", None) as (second, _):
@@ -362,7 +450,7 @@ def sleeps(mocker):
     return mocker.patch("render.workflows.durable_context.time").sleep
 
 
-@pytest.mark.asyncio
+@on_flow_loop
 async def test_inline_step_records_its_start_and_outcome(ctx, mock_client):
     def charge(order_id: str, total: int) -> dict:
         return {"id": f"ch-{order_id}", "total": total}
@@ -373,6 +461,8 @@ async def test_inline_step_records_its_start_and_outcome(ctx, mock_client):
     start, complete = requests(mock_client)
     assert start["kind"] == "start"
     assert start["task_name"] == "charge"
+    assert start["input_serializer"] == 1
+    assert start["input_size"] == len(json.dumps(["o-1", 30]).encode())
     assert decode(start["input"]) == ["o-1", 30]
     assert "started_at" in start
     assert complete["kind"] == "complete"
@@ -384,7 +474,7 @@ async def test_inline_step_records_its_start_and_outcome(ctx, mock_client):
     assert "final_attempt" not in complete["outcome"]
 
 
-@pytest.mark.asyncio
+@on_flow_loop
 async def test_losing_completion_returns_the_recorded_output(ctx, mock_client):
     mock_client.step_complete.return_value = StepCompleteResponse(
         applied=False, outcome=StepResult(output='{"id": "ch-first"}')
@@ -395,7 +485,7 @@ async def test_losing_completion_returns_the_recorded_output(ctx, mock_client):
     assert step.output == '{"id": "ch-first"}'
 
 
-@pytest.mark.asyncio
+@on_flow_loop
 async def test_losing_completion_raises_the_recorded_error(ctx, mock_client):
     mock_client.step_complete.return_value = StepCompleteResponse(
         applied=False,
@@ -407,7 +497,7 @@ async def test_losing_completion_raises_the_recorded_error(ctx, mock_client):
     assert ctx.run_failure is None
 
 
-@pytest.mark.asyncio
+@on_flow_loop
 async def test_losing_failure_returns_the_recorded_output(ctx, mock_client):
     mock_client.step_complete.return_value = StepCompleteResponse(
         applied=False, outcome=StepResult(output='"recorded"')
@@ -417,11 +507,41 @@ async def test_losing_failure_returns_the_recorded_output(ctx, mock_client):
     assert ctx.run_failure is None
 
 
-def test_step_complete_response_parses_the_recorded_outcome():
+@pytest.mark.parametrize("serializer", [None, 0])
+def test_a_missing_serializer_reads_as_json(serializer):
+    result = StepResult.from_dict(
+        {
+            "output": base64.b64encode(b'{"a": 1}').decode(),
+            "output_serializer": serializer,
+        }
+    )
+    record = StepRecord.from_dict(
+        recorded_step(
+            0,
+            "charge",
+            ["o-1"],
+            output={"a": 1},
+            input_serializer=serializer,
+            output_serializer=serializer,
+        )
+    )
+    assert result.output == '{"a": 1}'
+    assert (record.input_, record.output) == ('["o-1"]', '{"a": 1}')
+
+
+@pytest.mark.parametrize("compressed", [False, True])
+def test_step_complete_response_parses_the_recorded_outcome(compressed):
+    data = b'{"a": 1}'
+    outcome = {"output": base64.b64encode(data).decode()}
+    if compressed:
+        outcome = {
+            "output": encode_zstd(data),
+            "output_serializer": 2,
+        }
     response = StepCompleteResponse.from_dict(
         {
             "applied": False,
-            "outcome": {"output": base64.b64encode(b'{"a": 1}').decode()},
+            "outcome": outcome,
         }
     )
     assert response.outcome == StepResult(output='{"a": 1}')
@@ -430,7 +550,7 @@ def test_step_complete_response_parses_the_recorded_outcome():
     assert empty.outcome == StepResult()
 
 
-@pytest.mark.asyncio
+@on_flow_loop
 async def test_losing_completion_without_an_outcome_fails_the_run(ctx, mock_client):
     mock_client.step_complete.return_value = StepCompleteResponse(applied=False)
 
@@ -444,15 +564,22 @@ def test_success_without_an_output_sends_only_its_completion_time():
     assert outcome.to_dict() == {"completed_at": "2026-10-12T10:00:01Z"}
 
 
-@pytest.mark.asyncio
+@on_flow_loop
 async def test_lambda_step_uses_its_name(ctx, mock_client):
     await ctx.step("receipt_id", lambda: "r-1")
     assert requests(mock_client)[0]["task_name"] == "receipt_id"
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize("value", [None, "YWJj", {"items": [None, "caf\u00e9", 3]}])
-async def test_inline_step_sends_base64_payloads(monkeypatch, tmp_path, value):
+@on_flow_loop
+@pytest.mark.parametrize(
+    ("value", "serializer"),
+    [
+        ({"items": [None, "caf\u00e9", 3]}, 1),
+        ({"items": [None, "caf\u00e9", 3], "notes": "caf\u00e9" * 1_000}, 2),
+    ],
+    ids=["small", "large"],
+)
+async def test_inline_step_sends_its_payloads(monkeypatch, tmp_path, value, serializer):
     client = UDSClient(str(tmp_path / "test.sock"))
     writes = []
 
@@ -466,26 +593,22 @@ async def test_inline_step_sends_base64_payloads(monkeypatch, tmp_path, value):
 
     start, complete = writes
     assert start[:2] == ("POST", "/step-inline/start")
-    assert decode(start[2]["input"]) == [value]
-    completed_at = complete[2]["outcome"]["completed_at"]
-    assert complete == (
-        "POST",
-        "/step-inline/complete",
-        {
-            "session_id": "trn-1",
-            "key": {"seq": 0, "sub_key": ""},
-            "outcome": {
-                "completed_at": completed_at,
-                "output": {
-                    "serializer": 1,
-                    "data": base64.b64encode(json.dumps(value).encode()).decode(),
-                },
-            },
-        },
-    )
+    # Sizes count the JSON's bytes before compression, not its characters.
+    assert start[2]["input_size"] == len(json.dumps([value]).encode())
+    assert start[2]["input_serializer"] == serializer
+    assert decode_payload(start[2]["input"], serializer) == [value]
+    assert complete[:2] == ("POST", "/step-inline/complete")
+    assert complete[2]["session_id"] == "trn-1"
+    assert complete[2]["key"] == {"seq": 0, "sub_key": ""}
+    outcome = complete[2]["outcome"]
+    assert set(outcome) == {"completed_at", "output"}
+    output = outcome["output"]
+    assert output["size"] == len(json.dumps(value).encode())
+    assert output["serializer"] == serializer
+    assert decode_payload(output["data"], serializer) == value
 
 
-@pytest.mark.asyncio
+@on_flow_loop
 async def test_result_is_returned_as_a_replay_would_see_it(ctx):
     def pair() -> tuple:
         return (1, 2)
@@ -523,7 +646,7 @@ def test_step_attempt_response_requires_applied():
         StepAttemptResponse.from_dict({})
 
 
-@pytest.mark.asyncio
+@on_flow_loop
 @pytest.mark.parametrize("applied", [True, False], ids=["applied", "duplicate"])
 async def test_retry_records_each_failure_before_retrying(
     ctx, mock_client, sleeps, mocker, applied
@@ -561,7 +684,7 @@ async def test_retry_records_each_failure_before_retrying(
     assert [call.args[0] for call in sleeps.call_args_list] == [0.1, 0.2]
 
 
-@pytest.mark.asyncio
+@on_flow_loop
 async def test_step_function_sees_its_step_context(ctx, sleeps):
     seen = []
 
@@ -578,7 +701,7 @@ async def test_step_function_sees_its_step_context(ctx, sleeps):
     assert _current_step_context() is None
 
 
-@pytest.mark.asyncio
+@on_flow_loop
 async def test_step_context_is_read_only(ctx):
     def tamper():
         step = _current_step_context()
@@ -615,7 +738,7 @@ def unencodable_result():
     ],
     ids=["unencodable-arg", "out-of-retries", "unencodable-result"],
 )
-@pytest.mark.asyncio
+@on_flow_loop
 async def test_unacknowledged_failure_stops_the_attempt(
     ctx, mock_client, sleeps, fn, args, error_name
 ):
@@ -638,7 +761,7 @@ async def test_unacknowledged_failure_stops_the_attempt(
     "fn, args",
     [(out_of_retries, ()), (unencodable_arg, (object(),)), (unencodable_result, ())],
 )
-@pytest.mark.asyncio
+@on_flow_loop
 async def test_step_failure_becomes_catchable_only_after_completion_ack(
     ctx, mock_client, fn, args
 ):
@@ -656,7 +779,7 @@ async def test_step_failure_becomes_catchable_only_after_completion_ack(
     assert await ctx.step("fallback", lambda: "fallback") == "fallback"
 
 
-@pytest.mark.asyncio
+@on_flow_loop
 @pytest.mark.parametrize("error_type", [TerminalFlowError, FlowUnreachableError])
 async def test_runtime_failure_stops_without_recording(
     ctx, mock_client, sleeps, error_type
@@ -691,7 +814,7 @@ def flaky_once():
     return flaky
 
 
-@pytest.mark.asyncio
+@on_flow_loop
 @pytest.mark.parametrize("write", ["step_start", "step_attempt", "step_complete"])
 async def test_failed_step_write_fails_the_run(ctx, mock_client, sleeps, write):
     getattr(mock_client, write).side_effect = ServerError("write was not acknowledged")
@@ -709,7 +832,7 @@ async def test_failed_step_write_fails_the_run(ctx, mock_client, sleeps, write):
     assert len(requests(mock_client)) == sent
 
 
-@pytest.mark.asyncio
+@on_flow_loop
 async def test_failed_attempt_write_does_not_retry(ctx, mock_client, sleeps):
     calls = 0
 
@@ -731,7 +854,7 @@ async def test_failed_attempt_write_does_not_retry(ctx, mock_client, sleeps):
     sleeps.assert_not_called()
 
 
-@pytest.mark.asyncio
+@on_flow_loop
 @pytest.mark.parametrize("max_retries", [0, -1])
 async def test_inline_step_raises_step_error_after_its_last_attempt(
     ctx, mock_client, sleeps, max_retries
@@ -765,7 +888,7 @@ async def test_inline_step_raises_step_error_after_its_last_attempt(
     assert "output" not in writes[-1]["outcome"]
 
 
-@pytest.mark.asyncio
+@on_flow_loop
 @pytest.mark.parametrize("character", ["x", "界"])
 async def test_failed_step_records_the_end_of_a_long_stack(ctx, mock_client, character):
     message = "card declined " + character * 20_000
@@ -791,7 +914,7 @@ class CardDeclined(Exception):
         self.retry_after = retry_after
 
 
-@pytest.mark.asyncio
+@on_flow_loop
 async def test_failed_step_records_the_fields_its_error_set(ctx, mock_client):
     def charge() -> None:
         error = CardDeclined("insufficient_funds")
@@ -815,7 +938,7 @@ async def test_failed_step_records_the_fields_its_error_set(ctx, mock_client):
     [ValueError("plain"), CardDeclined(object(), retry_after=datetime(2026, 10, 30))],
     ids=["no-fields", "unencodable"],
 )
-@pytest.mark.asyncio
+@on_flow_loop
 async def test_failed_step_without_encodable_fields_records_no_data(
     ctx, mock_client, error
 ):
@@ -846,7 +969,7 @@ async def test_failed_step_without_encodable_fields_records_no_data(
     ],
     ids=["mixed-fields", "oversized-field", "total-budget", "unicode-budget"],
 )
-@pytest.mark.asyncio
+@on_flow_loop
 async def test_failed_step_preserves_fields_that_encode_and_fit(
     ctx, mock_client, fields, expected
 ):
@@ -865,7 +988,7 @@ async def test_failed_step_preserves_fields_that_encode_and_fit(
     assert json.loads(data) == expected
 
 
-@pytest.mark.asyncio
+@on_flow_loop
 async def test_missing_validated_step_input_is_terminal(ctx, mock_client, monkeypatch):
     monkeypatch.setattr(ctx, "_checked_args", lambda *args: None)
 
@@ -881,7 +1004,7 @@ async def test_missing_validated_step_input_is_terminal(ctx, mock_client, monkey
     [('{"code": "expired"}', {"code": "expired"}), ("not json", "not json")],
     ids=["json", "raw"],
 )
-@pytest.mark.asyncio
+@on_flow_loop
 async def test_replayed_step_failure_carries_its_recorded_data(
     mock_client, data, expected
 ):
@@ -895,7 +1018,7 @@ async def test_replayed_step_failure_carries_its_recorded_data(
     assert requests(mock_client) == []
 
 
-@pytest.mark.asyncio
+@on_flow_loop
 async def test_inline_step_fails_once_its_retries_max_out(ctx, mock_client, sleeps):
     calls = 0
 
@@ -945,7 +1068,7 @@ def test_task_run_error_is_an_execution_error():
     )
 
 
-@pytest.mark.asyncio
+@on_flow_loop
 async def test_inline_step_without_retry_runs_once(ctx, mock_client, sleeps):
     def declined() -> None:
         raise ValueError("card declined")
@@ -957,7 +1080,7 @@ async def test_inline_step_without_retry_runs_once(ctx, mock_client, sleeps):
     sleeps.assert_not_called()
 
 
-@pytest.mark.asyncio
+@on_flow_loop
 async def test_inline_step_with_an_unencodable_result_is_not_retried(
     ctx, mock_client, sleeps
 ):
@@ -981,7 +1104,7 @@ async def test_inline_step_with_an_unencodable_result_is_not_retried(
     sleeps.assert_not_called()
 
 
-@pytest.mark.asyncio
+@on_flow_loop
 async def test_inline_step_gets_its_arguments_through_the_wire_encoding(ctx):
     items = ["a"]
     received = []
@@ -995,7 +1118,7 @@ async def test_inline_step_gets_its_arguments_through_the_wire_encoding(ctx):
     assert received == [[1, 2]]
 
 
-@pytest.mark.asyncio
+@on_flow_loop
 async def test_ctx_call_inside_a_step_fails_without_retrying(ctx, mock_client, sleeps):
     calls = 0
     inner_calls = 0
@@ -1025,7 +1148,7 @@ async def test_ctx_call_inside_a_step_fails_without_retrying(ctx, mock_client, s
     sleeps.assert_not_called()
 
 
-@pytest.mark.asyncio
+@on_flow_loop
 async def test_a_step_that_replaces_a_terminal_error_fails_without_retrying(
     ctx, mock_client, sleeps
 ):
@@ -1051,7 +1174,7 @@ async def test_a_step_that_replaces_a_terminal_error_fails_without_retrying(
     sleeps.assert_not_called()
 
 
-@pytest.mark.asyncio
+@on_flow_loop
 async def test_ctx_call_inside_a_step_fails_the_run_even_if_the_step_catches_it(
     ctx, mock_client, sleeps
 ):
@@ -1074,7 +1197,7 @@ async def test_ctx_call_inside_a_step_fails_the_run_even_if_the_step_catches_it(
     assert later.value is raised.value
 
 
-@pytest.mark.asyncio
+@on_flow_loop
 async def test_terminal_error_fails_without_retrying(ctx, mock_client, sleeps):
     calls = 0
     fatal = TerminalFlowError("card declined")
@@ -1109,7 +1232,7 @@ async def test_caught_step_failure_succeeds(app, mock_client, sleeps, fn):
     assert callback.status is Status.SUCCESS
 
 
-@pytest.mark.asyncio
+@on_flow_loop
 @pytest.mark.parametrize("retries", [None, 0, 2])
 async def test_caught_exhausted_step_runs_fallback_and_replays(
     ctx, mock_client, sleeps, retries
@@ -1154,7 +1277,7 @@ async def test_caught_exhausted_step_runs_fallback_and_replays(
     assert requests(mock_client) == []
 
 
-@pytest.mark.asyncio
+@on_flow_loop
 @pytest.mark.parametrize("encoding", ["input", "output"])
 async def test_caught_encoding_failure_replays_without_reexecuting(
     ctx, mock_client, encoding
@@ -1194,7 +1317,7 @@ async def test_caught_encoding_failure_replays_without_reexecuting(
         "TerminalFlowError",
     ],
 )
-@pytest.mark.asyncio
+@on_flow_loop
 async def test_user_step_error_names_are_catchable_on_first_run_and_replay(
     ctx, mock_client, error_name
 ):
@@ -1217,7 +1340,7 @@ async def test_user_step_error_names_are_catchable_on_first_run_and_replay(
     assert requests(mock_client) == []
 
 
-@pytest.mark.asyncio
+@on_flow_loop
 async def test_raising_a_caught_step_error_records_the_current_step(
     ctx, mock_client, sleeps
 ):
@@ -1259,7 +1382,7 @@ async def test_raising_a_caught_step_error_records_the_current_step(
     assert await ctx.step("fallback", lambda: "fallback") == "fallback"
 
 
-@pytest.mark.asyncio
+@on_flow_loop
 async def test_replay_after_failed_step_ack_runs_caught_fallback(mock_client):
     history = [recorded_step(0, "declined", [], error=("ValueError", "card declined"))]
     with replay_ctx(mock_client, history) as context:
@@ -1269,7 +1392,7 @@ async def test_replay_after_failed_step_ack_runs_caught_fallback(mock_client):
     assert step_seqs(mock_client) == {1}
 
 
-@pytest.mark.asyncio
+@on_flow_loop
 async def test_failed_write_stops_the_step(ctx, mock_client):
     lost = ServerError("record step failed to connect")
     mock_client.step_start.side_effect = lost
@@ -1625,12 +1748,52 @@ def test_flow_input_needs_a_task_run_id(mock_client):
         DurableFlowContext(mock_client, flow_input(task_run_id=""))
 
 
-def test_flow_metadata_has_the_flow_run_id(mock_client):
-    ctx = DurableFlowContext(mock_client, flow_input(task_run_id="frn-1"))
-    assert ctx.metadata == FlowRunMetadata(flow_run_id="frn-1")
+@pytest.mark.parametrize(
+    "overrides, expected",
+    [
+        (
+            {"task_run_id": "frn-1", "root_task_run_id": "frn-1"},
+            FlowRunMetadata(flow_run_id="frn-1", root_flow_run_id="frn-1"),
+        ),
+        (
+            {
+                "task_run_id": "frn-1",
+                "root_task_run_id": "",
+                "parent_task_run_id": "",
+            },
+            FlowRunMetadata(flow_run_id="frn-1", root_flow_run_id="frn-1"),
+        ),
+        (
+            {"task_run_id": "frn-1", "root_task_run_id": UNSET},
+            FlowRunMetadata(flow_run_id="frn-1", root_flow_run_id="frn-1"),
+        ),
+        (
+            {
+                "task_run_id": "frn-child",
+                "root_task_run_id": "frn-root",
+                "parent_task_run_id": "frn-parent",
+            },
+            FlowRunMetadata(
+                flow_run_id="frn-child",
+                root_flow_run_id="frn-root",
+                parent_flow_run_id="frn-parent",
+            ),
+        ),
+    ],
+    ids=["top-level", "empty-ids", "missing-root", "child"],
+)
+def test_flow_metadata_has_the_run_lineage(mock_client, overrides, expected):
+    ctx = DurableFlowContext(mock_client, flow_input(**overrides))
+    assert ctx.metadata == expected
 
 
-@pytest.mark.asyncio
+def test_flow_metadata_with_only_a_run_id_is_its_own_root():
+    metadata = FlowRunMetadata("frn-1")
+    assert metadata.root_flow_run_id == "frn-1"
+    assert metadata.parent_flow_run_id is None
+
+
+@on_flow_loop
 async def test_retry_without_history_starts_from_the_first_step(ctx, mock_client):
     assert await ctx.step("first", lambda: "ran") == "ran"
     assert [
@@ -1696,11 +1859,15 @@ def must_not_run(*args):
     raise AssertionError("a finished step ran again")
 
 
-@pytest.mark.asyncio
-async def test_finished_step_returns_its_recorded_output(mock_client):
-    ctx = replay_ctx(
-        mock_client, [recorded_step(0, "charge", ["o-1"], output={"id": 1})]
-    )
+@on_flow_loop
+@pytest.mark.parametrize("compressed", [False, True])
+async def test_finished_step_returns_its_recorded_output(mock_client, compressed):
+    step = recorded_step(0, "charge", ["o-1"], output={"id": 1})
+    if compressed:
+        for field in ("input", "output"):
+            step[field] = encode_zstd(base64.b64decode(step[field]))
+            step[f"{field}_serializer"] = 2
+    ctx = replay_ctx(mock_client, [step])
 
     def charge(order_id):
         must_not_run()
@@ -1709,7 +1876,7 @@ async def test_finished_step_returns_its_recorded_output(mock_client):
     assert requests(mock_client) == []
 
 
-@pytest.mark.asyncio
+@on_flow_loop
 async def test_failed_step_fails_the_replay_with_the_same_error(mock_client, sleeps):
     def declined(order_id):
         raise ValueError("card declined")
@@ -1739,7 +1906,7 @@ async def test_failed_step_fails_the_replay_with_the_same_error(mock_client, sle
     ],
     ids=["finished", "open"],
 )
-@pytest.mark.asyncio
+@on_flow_loop
 async def test_unencodable_replay_args_diverge_from_recorded_args(
     mock_client, recorded, failures
 ):
@@ -1763,7 +1930,7 @@ async def test_unencodable_replay_args_diverge_from_recorded_args(
     ],
     ids=["encoding-failure", "divergence"],
 )
-@pytest.mark.asyncio
+@on_flow_loop
 async def test_recorded_error_is_raised_at_its_step_without_trusting_its_name(
     mock_client, error, has_input
 ):
@@ -1817,7 +1984,7 @@ async def test_executor_replays_failed_step_before_reporting_uncaught_error(
         ("sleep", "charge", "charge", DeterminismKind.TYPE),
     ],
 )
-@pytest.mark.asyncio
+@on_flow_loop
 async def test_cut_off_encoding_failure_still_checks_name_and_type(
     mock_client, recorded_type, recorded_name, call_name, kind
 ):
@@ -1837,7 +2004,7 @@ async def test_cut_off_encoding_failure_still_checks_name_and_type(
     assert ctx.run_failure is raised.value
 
 
-@pytest.mark.asyncio
+@on_flow_loop
 async def test_divergence_fails_without_closing_the_open_step(mock_client):
     ctx = replay_ctx(mock_client, [recorded_step(0, "charge", ["o-1"], done=False)])
     mock_client.step_complete.side_effect = ServerError("write was not acknowledged")
@@ -1886,7 +2053,7 @@ async def test_unencodable_changed_input_is_a_sticky_determinism_failure(
     assert callback.determinism is raised.value.details
 
 
-@pytest.mark.asyncio
+@on_flow_loop
 async def test_object_key_order_does_not_change_the_input(mock_client):
     ctx = replay_ctx(
         mock_client, [recorded_step(0, "charge", [{"b": 1, "a": [1, 2]}], output="ok")]
@@ -1898,7 +2065,7 @@ async def test_object_key_order_does_not_change_the_input(mock_client):
     assert await ctx.step("charge", charge, {"a": (1, 2), "b": 1}) == "ok"
 
 
-@pytest.mark.asyncio
+@on_flow_loop
 async def test_steps_after_the_history_run_normally(mock_client):
     ctx = replay_ctx(mock_client, [recorded_step(0, "first", [], output=1)])
 
@@ -1919,7 +2086,7 @@ async def test_steps_after_the_history_run_normally(mock_client):
     ]
 
 
-@pytest.mark.asyncio
+@on_flow_loop
 @pytest.mark.parametrize("recorded", [0, 25], ids=["first-run", "replay"])
 async def test_history_keeps_only_a_window_of_past_steps(mock_client, recorded):
     ctx = replay_ctx(
@@ -1950,7 +2117,7 @@ async def test_history_keeps_only_a_window_of_past_steps(mock_client, recorded):
     ]
 
 
-@pytest.mark.asyncio
+@on_flow_loop
 async def test_same_function_at_distinct_seqs_skips_only_the_completed_call(
     mock_client,
 ):
@@ -2003,7 +2170,7 @@ async def test_same_function_at_distinct_seqs_skips_only_the_completed_call(
         ),
     ],
 )
-@pytest.mark.asyncio
+@on_flow_loop
 async def test_a_diverging_call_is_a_determinism_error(
     mock_client, recorded, call_name, call_args, kind
 ):
@@ -2022,7 +2189,7 @@ async def test_a_diverging_call_is_a_determinism_error(
     assert requests(mock_client) == []
 
 
-@pytest.mark.asyncio
+@on_flow_loop
 async def test_a_determinism_error_cannot_be_caught(mock_client):
     ctx = replay_ctx(mock_client, [recorded_step(0, "charge", ["o-1"], output=1)])
 
@@ -2143,7 +2310,7 @@ async def test_limit_callback_carries_the_reason_and_limit(mocker):
     }
 
 
-@pytest.mark.asyncio
+@on_flow_loop
 async def test_later_steps_fail_with_the_first_determinism_error(mock_client):
     ctx = replay_ctx(mock_client, [recorded_step(0, "charge", ["o-1"], output=1)])
 
@@ -2200,7 +2367,7 @@ async def test_consuming_all_history_can_succeed(app, mock_client):
     assert mock_client.post_callback.call_args.args[0].status == Status.SUCCESS
 
 
-@pytest.mark.asyncio
+@on_flow_loop
 @pytest.mark.parametrize("recorded_input", [None, ""])
 async def test_missing_recorded_input_cannot_match_a_replay(
     mock_client, recorded_input
@@ -2225,7 +2392,7 @@ async def test_missing_recorded_input_cannot_match_a_replay(
     [([], 1), ([0, 1], 2), ([1], 2)],
     ids=["cut-off-first-attempt", "after-failures", "after-a-gap"],
 )
-@pytest.mark.asyncio
+@on_flow_loop
 async def test_open_step_resumes_after_its_recorded_attempts(
     mock_client, sleeps, recorded, resumed
 ):
@@ -2252,7 +2419,8 @@ async def test_open_step_resumes_after_its_recorded_attempts(
     ]
 
 
-def test_start_step_yields_the_attempt_a_replay_resumes_at(mock_client):
+@on_flow_loop
+async def test_start_step_yields_the_attempt_a_replay_resumes_at(mock_client):
     step = recorded_step(0, "flaky", [], done=False)
     ctx = replay_ctx(mock_client, [step], [recorded_attempt(0, 0)])
 
@@ -2261,7 +2429,7 @@ def test_start_step_yields_the_attempt_a_replay_resumes_at(mock_client):
         assert recorded.step_key == step_ctx.step_key
 
 
-@pytest.mark.asyncio
+@on_flow_loop
 async def test_each_replay_counts_on_from_the_attempts_before_it(mock_client, sleeps):
     def flaky():
         raise ConnectionError("timeout")
@@ -2293,7 +2461,7 @@ async def test_each_replay_counts_on_from_the_attempts_before_it(mock_client, sl
     assert complete["outcome"]["final_attempt"]["attempt"] == 3
 
 
-@pytest.mark.asyncio
+@on_flow_loop
 async def test_open_step_past_its_retries_records_a_catchable_failure(
     mock_client, sleeps
 ):
@@ -2315,7 +2483,7 @@ async def test_open_step_past_its_retries_records_a_catchable_failure(
     assert await ctx.step("fallback", lambda: "recovered") == "recovered"
 
 
-@pytest.mark.asyncio
+@on_flow_loop
 async def test_interrupted_step_without_a_recorded_error_is_terminal(
     mocker, mock_client, sleeps
 ):
@@ -2345,7 +2513,7 @@ async def test_interrupted_step_without_a_recorded_error_is_terminal(
     assert later.value is raised.value
 
 
-@pytest.mark.asyncio
+@on_flow_loop
 async def test_interrupted_step_adopts_a_competing_success(mock_client, sleeps):
     ctx = replay_ctx(mock_client, [recorded_step(0, "flaky", [], done=False)])
     mock_client.step_complete.return_value = StepCompleteResponse(
@@ -2361,7 +2529,7 @@ async def test_interrupted_step_adopts_a_competing_success(mock_client, sleeps):
     sleeps.assert_not_called()
 
 
-@pytest.mark.asyncio
+@on_flow_loop
 async def test_interrupted_step_adopts_a_competing_failure(mock_client, sleeps):
     ctx = replay_ctx(mock_client, [recorded_step(0, "flaky", [], done=False)])
     error = WireStepError(name="ValueError", message="winner error")
@@ -2381,7 +2549,7 @@ async def test_interrupted_step_adopts_a_competing_failure(mock_client, sleeps):
     assert await ctx.step("fallback", lambda: "recovered") == "recovered"
 
 
-@pytest.mark.asyncio
+@on_flow_loop
 async def test_open_step_past_its_retries_stops_on_an_unacknowledged_failure(
     mock_client,
 ):
@@ -2405,7 +2573,7 @@ async def test_open_step_past_its_retries_stops_on_an_unacknowledged_failure(
     assert later.value is raised.value
 
 
-@pytest.mark.asyncio
+@on_flow_loop
 async def test_a_cancelled_close_out_overrides_the_run_failure(mock_client):
     ctx = replay_ctx(
         mock_client,
@@ -2427,13 +2595,13 @@ async def test_a_cancelled_close_out_overrides_the_run_failure(mock_client):
     assert later.value is raised.value
 
 
-@pytest.mark.asyncio
+@on_flow_loop
 async def test_new_step_with_a_negative_retry_policy_runs(ctx):
     retry = Retry(max_retries=-1, wait_duration_ms=10)
     assert await ctx.step("charge", lambda: "ok", retry=retry) == "ok"
 
 
-@pytest.mark.asyncio
+@on_flow_loop
 async def test_history_tracks_the_attempts_own_writes(ctx, mock_client, sleeps):
     mock_client.step_attempt.return_value = StepAttemptResponse(applied=True)
     seen = []
@@ -2462,7 +2630,7 @@ async def test_history_tracks_the_attempts_own_writes(ctx, mock_client, sleeps):
     ctx._journal._history.validate()
 
 
-@pytest.mark.asyncio
+@on_flow_loop
 async def test_history_tracks_a_failed_step(ctx, mock_client):
     def declined():
         raise ValueError("card declined")
@@ -2476,7 +2644,7 @@ async def test_history_tracks_a_failed_step(ctx, mock_client):
     assert step.completed_at is not None
 
 
-@pytest.mark.asyncio
+@on_flow_loop
 async def test_history_records_a_write_before_it_is_sent(ctx, mock_client):
     recorded = []
     mock_client.step_start.side_effect = lambda request: recorded.append(
@@ -2493,7 +2661,7 @@ async def test_history_records_a_write_before_it_is_sent(ctx, mock_client):
     )
 
 
-@pytest.mark.asyncio
+@on_flow_loop
 @pytest.mark.parametrize("fails", [False, True], ids=["succeeds", "fails"])
 async def test_resumed_step_never_completes_before_its_recorded_start(
     mock_client, fails
@@ -2523,7 +2691,7 @@ async def test_resumed_step_never_completes_before_its_recorded_start(
     assert ctx._journal._history.steps[0].completed_at == completed_at
 
 
-@pytest.mark.asyncio
+@on_flow_loop
 async def test_exhausted_replay_completes_the_actual_last_attempt(mock_client):
     final = recorded_attempt(0, 2)
     final["started_at"] = "2026-10-13T21:00:00.200Z"
@@ -2565,7 +2733,7 @@ def sleep_requests(mock_client):
     ]
 
 
-def recorded_sleep(seq, duration_ms, *, done=True):
+def recorded_sleep(seq, duration_ms, *, done=True, batch=None):
     step = {
         "step_key": {"seq": seq},
         "type": "sleep",
@@ -2576,17 +2744,19 @@ def recorded_sleep(seq, duration_ms, *, done=True):
     }
     if done:
         step["completed_at"] = "2026-10-13T21:01:01Z"
+    if batch is not None:
+        step["completion_batch"] = batch
     return step
 
 
 def wake_every_sleep(mock_client):
     """/wait answers every target as finished."""
-    mock_client.wait.side_effect = lambda targets: WaitResult(
+    mock_client.wait.side_effect = lambda targets, batch: WaitResult(
         action="proceed", finished=tuple(FinishedStep(step_key=k) for k in targets)
     )
 
 
-@pytest.mark.asyncio
+@on_flow_loop
 async def test_sleep_takes_the_next_seq_and_posts_its_duration(ctx, mock_client):
     wake_every_sleep(mock_client)
 
@@ -2600,7 +2770,7 @@ async def test_sleep_takes_the_next_seq_and_posts_its_duration(ctx, mock_client)
     assert step_seqs(mock_client) == {0, 2}
 
 
-@pytest.mark.asyncio
+@on_flow_loop
 @pytest.mark.filterwarnings("ignore:coroutine .* was never awaited")
 async def test_an_unawaited_sleep_records_no_step(ctx, mock_client):
     ctx.sleep("1m")
@@ -2610,7 +2780,7 @@ async def test_an_unawaited_sleep_records_no_step(ctx, mock_client):
     assert step_seqs(mock_client) == {0}
 
 
-@pytest.mark.asyncio
+@on_flow_loop
 async def test_sleep_rejects_an_invalid_duration_before_posting(ctx, mock_client):
     with pytest.raises(ValueError, match="at least 5 seconds"):
         await ctx.sleep("4s")
@@ -2618,7 +2788,7 @@ async def test_sleep_rejects_an_invalid_duration_before_posting(ctx, mock_client
     assert ctx._next_seq == 0
 
 
-@pytest.mark.asyncio
+@on_flow_loop
 @pytest.mark.parametrize("duration", ["90m", timedelta(minutes=90)])
 async def test_a_string_and_a_timedelta_of_the_same_length_replay_the_same_sleep(
     mock_client, duration
@@ -2634,7 +2804,7 @@ def suspend_at_wait(mock_client):
     mock_client.wait.return_value = WaitResult(action="suspending")
 
 
-@pytest.mark.asyncio
+@on_flow_loop
 async def test_sleep_waits_on_an_open_sleep_by_its_step_key(ctx, mock_client):
     mock_client.step_sleep.return_value = None
     mock_client.wait.return_value = WaitResult(
@@ -2643,7 +2813,7 @@ async def test_sleep_waits_on_an_open_sleep_by_its_step_key(ctx, mock_client):
     assert await ctx.step("charge", succeeds) == "ok"
 
     assert await ctx.sleep(timedelta(days=2)) is None
-    mock_client.wait.assert_called_once_with([StepKey(seq=1)])
+    mock_client.wait.assert_called_once_with([StepKey(seq=1)], 1)
 
 
 @pytest.mark.parametrize(
@@ -2654,7 +2824,7 @@ async def test_sleep_waits_on_an_open_sleep_by_its_step_key(ctx, mock_client):
     ],
     ids=["step", "sleep"],
 )
-@pytest.mark.asyncio
+@on_flow_loop
 async def test_later_ctx_calls_raise_the_original_suspension(
     ctx, mock_client, later_call
 ):
@@ -2672,16 +2842,16 @@ async def test_later_ctx_calls_raise_the_original_suspension(
     assert mock_client.wait.call_count == 1
 
 
-@pytest.mark.asyncio
+@on_flow_loop
 async def test_an_open_sleep_suspends_at_its_wait(ctx, mock_client):
     suspend_at_wait(mock_client)
 
     with pytest.raises(FlowSuspended):
         await ctx.sleep(timedelta(days=2))
-    mock_client.wait.assert_called_once_with([StepKey(seq=0)])
+    mock_client.wait.assert_called_once_with([StepKey(seq=0)], 1)
 
 
-@pytest.mark.asyncio
+@on_flow_loop
 async def test_a_flow_cannot_catch_a_suspension_as_an_exception(ctx, mock_client):
     suspend_at_wait(mock_client)
 
@@ -2838,7 +3008,7 @@ async def test_a_cancelled_run_stops_a_sleep_without_a_callback(
     mock_client.post_callback.assert_not_awaited()
 
 
-@pytest.mark.asyncio
+@on_flow_loop
 async def test_finished_sleep_returns_without_posting_on_replay(mock_client):
     ctx = replay_ctx(
         mock_client,
@@ -2850,7 +3020,7 @@ async def test_finished_sleep_returns_without_posting_on_replay(mock_client):
     assert sleep_requests(mock_client) == []
 
 
-@pytest.mark.asyncio
+@on_flow_loop
 async def test_open_sleep_posts_again_on_replay(mock_client):
     wake_every_sleep(mock_client)
     ctx = replay_ctx(mock_client, [recorded_sleep(0, 60_000, done=False)])
@@ -2884,7 +3054,7 @@ async def test_open_sleep_posts_again_on_replay(mock_client):
     ],
     ids=["duration", "missing-input", "inline", "unknown"],
 )
-@pytest.mark.asyncio
+@on_flow_loop
 async def test_a_diverging_sleep_is_a_determinism_error(
     mock_client, recorded, kind, expected
 ):
@@ -2902,7 +3072,7 @@ async def test_a_diverging_sleep_is_a_determinism_error(
         await ctx.step("later", must_not_run)
 
 
-@pytest.mark.asyncio
+@on_flow_loop
 async def test_a_step_where_history_recorded_a_sleep_is_a_determinism_error(
     mock_client,
 ):
@@ -2919,7 +3089,7 @@ async def test_a_step_where_history_recorded_a_sleep_is_a_determinism_error(
     )
 
 
-@pytest.mark.asyncio
+@on_flow_loop
 async def test_a_sleep_inside_a_step_fails_the_run(ctx, mock_client):
     async def step():
         await ctx.sleep(timedelta(seconds=10))

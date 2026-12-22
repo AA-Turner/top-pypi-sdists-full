@@ -331,8 +331,8 @@ _DEFAULT_MODELS = {
     "openai": "gpt-5.6-luna",
     "anthropic": "claude-sonnet-4-6",
     "openai-subscription": "gpt-6-luna",
-    # The "primary" model slot's default; Cayu Cloud binds the slot to an approved model.
-    "cayu-gateway": "bedrock/claude-sonnet-4-5",
+    # A Cloud model binding takes precedence when the agent declares a slot.
+    "cayu-gateway": "openai/gpt-6-luna",
 }
 
 
@@ -392,9 +392,8 @@ def resolve_configured_agent(agent: AgentSpec) -> AgentSpec:
 def configured_model_override() -> str:
     """Return CAYU_MODEL, a fallback default kept until the model slots replace it.
 
-    The starter agent's model is the default of its "primary" model slot, so a
-    deployed Agent's model is bound in Cayu Cloud, which overrides this default.
-    Locally, set the model in agents/agent.py.
+    A Cayu Cloud binding overrides this default for agents that use a model slot.
+    Agents without a slot use the configured model directly.
     """
 
     return (os.environ.get("CAYU_MODEL") or "").strip()
@@ -452,6 +451,17 @@ def configured_openrouter_router_metadata_enabled() -> bool:
 
 def configured_public_authority_alias_codec() -> PublicAuthorityAliasCodec | None:
     return public_authority_alias_codec_from_environment()
+
+
+def configured_data_volume() -> Path | None:
+    """Return the persistent directory the host gives this application, if any.
+
+    Cayu Cloud sets CAYU_DATA_VOLUME to /data in the web process, the worker and every
+    schedule run. Files kept in the project folder are lost at the next deploy.
+    """
+
+    volume = os.environ.get("CAYU_DATA_VOLUME", "").strip()
+    return Path(volume) if volume else None
 
 
 def configured_memory_evidence_key() -> str:
@@ -801,6 +811,7 @@ from cayu.context import (
 )
 from cayu.evals import ScriptedModelProvider
 from cayu.connections import ModelSlot
+from cayu.tools import current_time_tool
 import warnings
 
 from agents.agent import AGENT
@@ -892,6 +903,9 @@ def register_agents(
     """Register every agent and its explicitly constructed capabilities."""
 
     starter_tools = list(build_agent_tools())
+    # Tells the model the time; the app.timezone managed setting names its people's
+    # timezone. Delete this line, and its import, to leave the tool out.
+    starter_tools.append(current_time_tool(app))
     # Every tool named here pauses for human approval before each call, or is
     # denied without the approvals capability (see policies/tools.py). Resolve
     # pauses on the Developer dashboard's Pending page.
@@ -1481,6 +1495,8 @@ from cayu.environments import Environment, EnvironmentSpec
 from cayu.runtime import ExecutionProfileBehaviorIdentity
 from cayu.storage import KnowledgeAccessScope, KnowledgeStore
 
+from configuration.settings import configured_data_volume
+
 _PROJECT_ROOT = Path(__file__).parents[1]
 _LOCAL_ENVIRONMENT_IDENTITY = (
     ExecutionProfileBehaviorIdentity(
@@ -1508,7 +1524,7 @@ def build_local_environment(
         raise ValueError("knowledge collaborators require the knowledge capability")
     if __ARTIFACTS_ENABLED__ and selected_artifacts is None:
         selected_artifacts = LocalArtifactStore(
-            _PROJECT_ROOT / "data" / "artifacts",
+            (configured_data_volume() or _PROJECT_ROOT / "data") / "artifacts",
             store_id="standard-local-artifacts",
         )
     if selected_artifacts is None and knowledge_store is None:
@@ -2427,13 +2443,18 @@ database as the app.
 __APPLICATION_TABLES__- `data/` locally and `/data` in a deployment hold files: artifacts, uploads,
   and fixtures. Do not open SQLite files there for durable application state; a
   deployment's `/data` may be a network filesystem.
-- Deployments set `CAYU_DATABASE_URL` to a migrated PostgreSQL database
+__ARTIFACT_FILES__- Deployments set `CAYU_DATABASE_URL` to a migrated PostgreSQL database
   (`cayu storage migrate` is a deploy step; running apps only validate the
   schema) and set `CAYU_REQUIRE_POSTGRES=1`, which makes every Cayu SQLite store
   refuse to open instead of silently writing local files.
 - `CAYU_DATABASE_POOL_MAX` (default 5) bounds the shared connection pool. Behind
   a transaction-pooling proxy such as PgBouncer, set `CAYU_DATABASE_DIRECT_URL`
   to a direct server address for the task-admission `LISTEN` connection.
+"""
+
+_ARTIFACT_FILES_GUIDANCE = """- The generated artifact store keeps its files in `__ARTIFACT_ROOT__` under the
+  directory `CAYU_DATA_VOLUME` names (`/data` on Cayu Cloud), which deploys keep and
+  the web and worker processes share, and in `__LOCAL_ARTIFACT_ROOT__` when it is unset.
 """
 
 _MEMORY_KEY_GUIDANCE = """- A deployment needs `CAYU_MEMORY_EVIDENCE_KEY`, because the local
@@ -2800,6 +2821,13 @@ def application_guidance(plan: ApplicationPlan) -> str:
     storage = storage.replace(
         "__APPLICATION_TABLES__",
         APP_DATABASE_TABLES if APP_DATABASE in plan.capabilities else _APPLICATION_TABLES,
+    )
+    coding = plan.preset == "coding"
+    artifact_files = _ARTIFACT_FILES_GUIDANCE.replace(
+        "__ARTIFACT_ROOT__", ".cayu/runtime/artifacts" if coding else "artifacts"
+    ).replace("__LOCAL_ARTIFACT_ROOT__", ".cayu/runtime/artifacts" if coding else "data/artifacts")
+    storage = storage.replace(
+        "__ARTIFACT_FILES__", artifact_files if "artifacts" in plan.capabilities else ""
     )
     if "memory" in plan.capabilities:
         storage += _MEMORY_KEY_GUIDANCE

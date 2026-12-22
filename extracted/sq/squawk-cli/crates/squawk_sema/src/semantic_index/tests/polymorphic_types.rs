@@ -12,18 +12,20 @@ create function g(x anynonarray) returns int language sql return 1;
 create table t (a ints, b posint);
 select f(a), f(b), g(a), g(b) from t;
 "), @"
-    error: argument 1 of `f` has type `posint`, expected `anyarray`
+    error: mismatched types for argument `$1` of `f`
       ╭▸ 
     7 │ select f(a), f(b), g(a), g(b) from t;
       │                ━
       │
-      ╰ hint: consider adding explicit type casts
-    error: argument 1 of `g` has type `ints`, expected `anynonarray`
+      ├ note: expected `anyarray`, found `posint`
+      ╰ help: consider adding explicit type casts
+    error: mismatched types for argument `$1` of `g`
       ╭▸ 
     7 │ select f(a), f(b), g(a), g(b) from t;
       │                      ━
       │
-      ╰ hint: consider adding explicit type casts
+      ├ note: expected `anynonarray`, found `ints`
+      ╰ help: consider adding explicit type casts
     ");
 }
 
@@ -45,18 +47,18 @@ create function f(x anyelement, y anyelement) returns int language sql return 1;
 create table t (a int, b text, c posint);
 select f(a, a), f(a, b), f(a, '1'), f(a, c) from t;
 "), @"
-    error: function `f(int4, text)` does not exist
+    error: cannot find function `f(int4, text)`
       ╭▸ 
     5 │ select f(a, a), f(a, b), f(a, '1'), f(a, c) from t;
       │                 ━
       │
-      ╰ hint: consider adding explicit type casts
-    error: function `f(int4, posint)` does not exist
+      ╰ help: consider adding explicit type casts
+    error: cannot find function `f(int4, posint)`
       ╭▸ 
     5 │ select f(a, a), f(a, b), f(a, '1'), f(a, c) from t;
       │                                     ━
       │
-      ╰ hint: consider adding explicit type casts
+      ╰ help: consider adding explicit type casts
     ");
 }
 
@@ -67,18 +69,18 @@ create function f(x anyarray, y anyelement) returns int language sql return 1;
 create table t (a int[], b int, c text, d int2vector, e smallint);
 select f(a, b), f(a, c), f(d, e), f(d, b) from t;
 "), @"
-    error: function `f(int4[], text)` does not exist
+    error: cannot find function `f(int4[], text)`
       ╭▸ 
     4 │ select f(a, b), f(a, c), f(d, e), f(d, b) from t;
       │                 ━
       │
-      ╰ hint: consider adding explicit type casts
-    error: function `f(int2vector, int4)` does not exist
+      ╰ help: consider adding explicit type casts
+    error: cannot find function `f(int2vector, int4)`
       ╭▸ 
     4 │ select f(a, b), f(a, c), f(d, e), f(d, b) from t;
       │                                   ━
       │
-      ╰ hint: consider adding explicit type casts
+      ╰ help: consider adding explicit type casts
     ");
 }
 
@@ -91,12 +93,12 @@ create function g(x anyenum, y anyelement) returns int language sql return 1;
 create table t (a int, b int[], m mood);
 select f(a, b), g(m, m), g(m, a) from t;
 "), @"
-    error: function `g(mood, int4)` does not exist
+    error: cannot find function `g(mood, int4)`
       ╭▸ 
     6 │ select f(a, b), g(m, m), g(m, a) from t;
       │                          ━
       │
-      ╰ hint: consider adding explicit type casts
+      ╰ help: consider adding explicit type casts
     ");
 }
 
@@ -108,18 +110,18 @@ create function g(x anymultirange, y anyrange) returns int language sql return 1
 create table t (r int4range, m int4multirange, n nummultirange, a int, b text);
 select f(r, a), f(r, b), g(m, r), g(n, r) from t;
 "), @"
-    error: function `f(int4range, text)` does not exist
+    error: cannot find function `f(int4range, text)`
       ╭▸ 
     5 │ select f(r, a), f(r, b), g(m, r), g(n, r) from t;
       │                 ━
       │
-      ╰ hint: consider adding explicit type casts
-    error: function `g(nummultirange, int4range)` does not exist
+      ╰ help: consider adding explicit type casts
+    error: cannot find function `g(nummultirange, int4range)`
       ╭▸ 
     5 │ select f(r, a), f(r, b), g(m, r), g(n, r) from t;
       │                                   ━
       │
-      ╰ hint: consider adding explicit type casts
+      ╰ help: consider adding explicit type casts
     ");
 }
 
@@ -130,12 +132,12 @@ create function f(variadic x anyarray) returns int language sql return 1;
 create table t (a int, b text);
 select f(a, a), f(a, b), f(a, '1') from t;
 "), @"
-    error: function `f(int4, text)` does not exist
+    error: cannot find function `f(int4, text)`
       ╭▸ 
     4 │ select f(a, a), f(a, b), f(a, '1') from t;
       │                 ━
       │
-      ╰ hint: consider adding explicit type casts
+      ╰ help: consider adding explicit type casts
     ");
 }
 
@@ -148,24 +150,25 @@ create function h(x anycompatiblenonarray, y anycompatible) returns int language
 create table t (a int, b bigint, c text, d int[], e int[]);
 select f(a, b), f(a, c), f(a, '1'), g(d, b), g(d, c), h(a, b), h(d, e) from t;
 "), @"
-    error: function `f(int4, text)` does not exist
+    error: cannot find function `f(int4, text)`
       ╭▸ 
     6 │ select f(a, b), f(a, c), f(a, '1'), g(d, b), g(d, c), h(a, b), h(d, e) from t;
       │                 ━
       │
-      ╰ hint: consider adding explicit type casts
-    error: function `g(int4[], text)` does not exist
+      ╰ help: consider adding explicit type casts
+    error: cannot find function `g(int4[], text)`
       ╭▸ 
     6 │ select f(a, b), f(a, c), f(a, '1'), g(d, b), g(d, c), h(a, b), h(d, e) from t;
       │                                              ━
       │
-      ╰ hint: consider adding explicit type casts
-    error: argument 1 of `h` has type `int4[]`, expected `anycompatiblenonarray`
+      ╰ help: consider adding explicit type casts
+    error: mismatched types for argument `$1` of `h`
       ╭▸ 
     6 │ select f(a, b), f(a, c), f(a, '1'), g(d, b), g(d, c), h(a, b), h(d, e) from t;
       │                                                                  ━
       │
-      ╰ hint: consider adding explicit type casts
+      ├ note: expected `anycompatiblenonarray`, found `int4[]`
+      ╰ help: consider adding explicit type casts
     ");
 }
 
@@ -177,18 +180,18 @@ create function g(x anycompatiblemultirange, y anycompatiblerange) returns int l
 create table t (r int4range, m int4multirange, n nummultirange, a smallint, b bigint);
 select f(r, a), f(r, b), g(m, r), g(n, r) from t;
 "), @"
-    error: function `f(int4range, int8)` does not exist
+    error: cannot find function `f(int4range, int8)`
       ╭▸ 
     5 │ select f(r, a), f(r, b), g(m, r), g(n, r) from t;
       │                 ━
       │
-      ╰ hint: consider adding explicit type casts
-    error: function `g(nummultirange, int4range)` does not exist
+      ╰ help: consider adding explicit type casts
+    error: cannot find function `g(nummultirange, int4range)`
       ╭▸ 
     5 │ select f(r, a), f(r, b), g(m, r), g(n, r) from t;
       │                                   ━
       │
-      ╰ hint: consider adding explicit type casts
+      ╰ help: consider adding explicit type casts
     ");
 }
 
@@ -199,12 +202,12 @@ create function f(variadic x anycompatiblearray) returns int language sql return
 create table t (a int, b bigint, c text);
 select f(a, b), f(a, c) from t;
 "), @"
-    error: function `f(int4, text)` does not exist
+    error: cannot find function `f(int4, text)`
       ╭▸ 
     4 │ select f(a, b), f(a, c) from t;
       │                 ━
       │
-      ╰ hint: consider adding explicit type casts
+      ╰ help: consider adding explicit type casts
     ");
 }
 
@@ -223,24 +226,27 @@ create table t (a int, b bigint, d int[]);
 select is_int(id(a)), is_ints(wrap(a)), is_int(first(d)), is_bigint(pick(a, b)),
   is_text(id(a)), is_text(first(d)), is_int(pick(a, b)) from t;
 "), @"
-    error: argument 1 of `is_text` has type `int4`, expected `text`
+    error: mismatched types for argument `$1` of `is_text`
        ╭▸ 
     12 │   is_text(id(a)), is_text(first(d)), is_int(pick(a, b)) from t;
        │           ━━━━━
        │
-       ╰ hint: consider adding explicit type casts
-    error: argument 1 of `is_text` has type `int4`, expected `text`
+       ├ note: expected `text`, found `int4`
+       ╰ help: consider adding explicit type casts
+    error: mismatched types for argument `$1` of `is_text`
        ╭▸ 
     12 │   is_text(id(a)), is_text(first(d)), is_int(pick(a, b)) from t;
        │                           ━━━━━━━━
        │
-       ╰ hint: consider adding explicit type casts
-    error: argument 1 of `is_int` has type `int8`, expected `int4`
+       ├ note: expected `text`, found `int4`
+       ╰ help: consider adding explicit type casts
+    error: mismatched types for argument `$1` of `is_int`
        ╭▸ 
     12 │   is_text(id(a)), is_text(first(d)), is_int(pick(a, b)) from t;
        │                                             ━━━━━━━━━━
        │
-       ╰ hint: consider adding explicit type casts
+       ├ note: expected `int4`, found `int8`
+       ╰ help: consider adding explicit type casts
     ");
 }
 
@@ -253,12 +259,13 @@ create function is_text(x text) returns int language sql return 1;
 create table t (r int4range);
 select is_int(lower(r)), is_mr(multirange(r)), is_text(lower(r)) from t;
 "), @"
-    error: argument 1 of `is_text` has type `int4`, expected `text`
+    error: mismatched types for argument `$1` of `is_text`
       ╭▸ 
     6 │ select is_int(lower(r)), is_mr(multirange(r)), is_text(lower(r)) from t;
       │                                                        ━━━━━━━━
       │
-      ╰ hint: consider adding explicit type casts
+      ├ note: expected `text`, found `int4`
+      ╰ help: consider adding explicit type casts
     ");
 }
 
@@ -270,12 +277,13 @@ create function is_text(x text) returns int language sql return 1;
 create function is_int(x int) returns int language sql return 1;
 select is_text(pick('a', 'b')), is_int(pick('a', 'b'));
 "), @"
-    error: argument 1 of `is_int` has type `text`, expected `int4`
+    error: mismatched types for argument `$1` of `is_int`
       ╭▸ 
     5 │ select is_text(pick('a', 'b')), is_int(pick('a', 'b'));
       │                                        ━━━━━━━━━━━━━━
       │
-      ╰ hint: consider adding explicit type casts
+      ├ note: expected `int4`, found `text`
+      ╰ help: consider adding explicit type casts
     ");
 }
 
@@ -288,13 +296,77 @@ create function is_int(x int) returns int language sql return 1;
 create table t (a int);
 select is_ints(f(a, a)), is_int(f(a, a)) from t;
 "), @"
-    error: argument 1 of `is_int` has type `int4[]`, expected `int4`
+    error: mismatched types for argument `$1` of `is_int`
       ╭▸ 
     6 │ select is_ints(f(a, a)), is_int(f(a, a)) from t;
       │                                 ━━━━━━━
       │
-      ╰ hint: consider adding explicit type casts
+      ├ note: expected `int4`, found `int4[]`
+      ╰ help: consider adding explicit type casts
     ");
+}
+
+#[test]
+fn polymorphic_output_array_of_array() {
+    assert_snapshot!(check("
+create function dup(x anyelement, out a anyelement, out b anyarray)
+  language sql
+  as $$ select $1, array[$1] $$;
+create function tab(x anyelement) returns table (a anyelement, b anyarray)
+  language sql
+  as $$ select $1, array[$1] $$;
+create function compat(
+  x anycompatible
+) returns table (a anycompatible, b anycompatiblearray)
+  language sql
+  as $$ select $1, array[$1] $$;
+
+select (dup(array[1])).b;
+select ((array[1]).dup).b;
+
+select (tab(array[1])).b;
+select b from tab(array[1]);
+
+select (compat(array[1])).b;
+"), @"
+    error: type `int4[]` has no array type
+       ╭▸ 
+    14 │ select (dup(array[1])).b;
+       ╰╴        ━━━
+    error: type `int4[]` has no array type
+       ╭▸ 
+    15 │ select ((array[1]).dup).b;
+       ╰╴                   ━━━
+    error: type `int4[]` has no array type
+       ╭▸ 
+    17 │ select (tab(array[1])).b;
+       ╰╴        ━━━
+    error: type `int4[]` has no array type
+       ╭▸ 
+    18 │ select b from tab(array[1]);
+       ╰╴              ━━━
+    error: type `int4[]` has no array type
+       ╭▸ 
+    20 │ select (compat(array[1])).b;
+       ╰╴        ━━━━━━
+    ");
+}
+
+#[test]
+fn polymorphic_output_array_valid_elements() {
+    assert_snapshot!(check("
+create function dup(x anyelement, out a anyelement, out b anyarray)
+  language sql
+  as $$ select $1, array[$1] $$;
+create function first(x anyarray, out a anyelement, out b anyarray)
+  language sql
+  as $$ select $1[1], $1 $$;
+
+select (dup(1)).b;
+select ((1).dup).b;
+select (first(array[1])).a;
+select b from first(array[1]);
+"), @"no diagnostics");
 }
 
 #[test]
@@ -307,15 +379,15 @@ create function k(x anyelement, y anyarray) returns anyarray language sql return
 create table t (a int, c int[]);
 select f(c), f(variadic c), g(c), h(c), h(a), k(a, c) from t;
 "), @"
-    error: could not find array type for type `int4[]`
+    error: type `int4[]` has no array type
       ╭▸ 
     7 │ select f(c), f(variadic c), g(c), h(c), h(a), k(a, c) from t;
       ╰╴       ━
-    error: could not find array type for type `int4[]`
+    error: type `int4[]` has no array type
       ╭▸ 
     7 │ select f(c), f(variadic c), g(c), h(c), h(a), k(a, c) from t;
       ╰╴                            ━
-    error: could not find array type for type `int4[]`
+    error: type `int4[]` has no array type
       ╭▸ 
     7 │ select f(c), f(variadic c), g(c), h(c), h(a), k(a, c) from t;
       ╰╴                                  ━
@@ -343,11 +415,11 @@ select array_append(array['1 4'::int2vector], '1 2'::int2vector);
 select array_append('1 4'::int2vector, 1::int2);
 select array_fill('{}'::d[], array[1]);
 "), @"
-    error: could not find array type for type `int4[]`
+    error: type `int4[]` has no array type
       ╭▸ 
     7 │ select array_fill(null::int[], array[1]);
       ╰╴       ━━━━━━━━━━
-    error: could not find array type for type `d[]`
+    error: type `d[]` has no array type
        ╭▸ 
     10 │ select array_fill('{}'::d[], array[1]);
        ╰╴       ━━━━━━━━━━
@@ -371,14 +443,14 @@ select f(2.5, 1.5);
       │        ━
       │
       ├ note: expected `numeric`, found `int4` from the default for `b`
-      ╰ hint: pass the parameter explicitly, or cast the arguments to the default's type
+      ╰ help: pass the parameter explicitly, or cast the arguments to the default's type
     error: mismatched types for `anyelement`
       ╭▸ 
     6 │ select f('x'::text);
       │        ━
       │
       ├ note: expected `text`, found `int4` from the default for `b`
-      ╰ hint: pass the parameter explicitly, or cast the arguments to the default's type
+      ╰ help: pass the parameter explicitly, or cast the arguments to the default's type
     ");
 }
 
@@ -396,7 +468,7 @@ select f(2.5);
       │        ━
       │
       ├ note: expected `numeric`, found `int4` from the default for `$2`
-      ╰ hint: pass the parameter explicitly, or cast the arguments to the default's type
+      ╰ help: pass the parameter explicitly, or cast the arguments to the default's type
     ");
 }
 
@@ -415,7 +487,7 @@ select f(array['y'::text]);
       │        ━
       │
       ├ note: expected `int4`, found `text` from the default for `b`
-      ╰ hint: pass the parameter explicitly, or cast the arguments to the default's type
+      ╰ help: pass the parameter explicitly, or cast the arguments to the default's type
     ");
 }
 
@@ -437,7 +509,7 @@ select f(2.5);
       │        ━
       │
       ├ note: expected `text`, found `int4` from the default for `b`
-      ╰ hint: pass the parameter explicitly, or cast the arguments to the default's type
+      ╰ help: pass the parameter explicitly, or cast the arguments to the default's type
     ");
 }
 
@@ -454,4 +526,211 @@ create function f3(anyelement, anyarray) returns anyarray
   language sql
   as 'select array[$1] || $2';
 "), @"no diagnostics");
+}
+
+#[test]
+fn polymorphic_enum_domain_compatible_range_and_return_constraints() {
+    assert_snapshot!(check("
+create type mood as enum (
+  'sad',
+  'happy'
+);
+create domain my_mood as mood;
+select enum_first(null::my_mood);
+
+create type textrange as range (subtype = text);
+create type bpcharrange as range (subtype = bpchar);
+create domain myint as int;
+create type myintrange as range (subtype = myint);
+create function fc(x anycompatible, r anycompatiblerange) returns anycompatible
+  language sql
+  return x;
+create function fc2(r anycompatiblerange, x anycompatible) returns anycompatible
+  language sql
+  return x;
+select fc('a'::varchar, textrange('a', 'z'));
+select fc('a'::text, bpcharrange('a', 'z'));
+select fc2(myintrange(1::myint, 5::myint), 2::int);
+select fc2(null, 'a');
+
+create function r_nonarray(x anyelement) returns anynonarray
+  language sql
+  return x;
+create function r_enum(x anyelement) returns anyenum
+  language sql
+  return x;
+create function r_compat_nonarray(x anycompatible) returns anycompatiblenonarray
+  language sql
+  return x;
+select r_nonarray(array[1]);
+select r_enum(1);
+select r_compat_nonarray(array[1]);
+"), @"
+    error: mismatched types for argument `$1` of `enum_first`
+      ╭▸ 
+    7 │ select enum_first(null::my_mood);
+      │                   ━━━━━━━━━━━━━
+      │
+      ├ note: expected `anyenum`, found `my_mood`
+      ╰ help: consider adding explicit type casts
+    error: cannot find function `fc(varchar, textrange)`
+       ╭▸ 
+    19 │ select fc('a'::varchar, textrange('a', 'z'));
+       │        ━━
+       │
+       ╰ help: consider adding explicit type casts
+    error: cannot find function `fc(text, bpcharrange)`
+       ╭▸ 
+    20 │ select fc('a'::text, bpcharrange('a', 'z'));
+       │        ━━
+       │
+       ╰ help: consider adding explicit type casts
+    error: cannot find function `fc2(myintrange, int4)`
+       ╭▸ 
+    21 │ select fc2(myintrange(1::myint, 5::myint), 2::int);
+       │        ━━━
+       │
+       ╰ help: consider adding explicit type casts
+    error: cannot infer type for `anycompatiblerange`
+       ╭▸ 
+    22 │ select fc2(null, 'a');
+       │        ━━━
+       │
+       ╰ help: add an explicit type cast to the argument
+    error: mismatched types for `anynonarray`
+       ╭▸ 
+    33 │ select r_nonarray(array[1]);
+       │        ━━━━━━━━━━
+       │
+       ╰ note: `int4[]` is an array type
+    error: mismatched types for `anyenum`
+       ╭▸ 
+    34 │ select r_enum(1);
+       │        ━━━━━━
+       │
+       ╰ note: `int4` is not an enum type
+    error: mismatched types for `anycompatiblenonarray`
+       ╭▸ 
+    35 │ select r_compat_nonarray(array[1]);
+       │        ━━━━━━━━━━━━━━━━━
+       │
+       ╰ note: `int4[]` is an array type
+    ");
+}
+
+#[test]
+fn polymorphic_defaults_dotted_and_missing_arrays() {
+    assert_snapshot!(check("
+create function f(a anyelement, b anyelement default 1) returns anyelement
+  language sql
+  return a;
+create function pg_catalog.pf(
+  a anyelement,
+  b anyelement default 1
+) returns anyelement
+  language sql
+  return a;
+select (2.5).f;
+select treat(2.5 as pf);
+select f('not_an_int');
+
+create function dc1(
+  a anycompatible default 1,
+  b anycompatible default 'x'::text
+) returns anycompatible
+  language sql
+  return a;
+create function dc2(
+  a anyelement default 1,
+  b anyelement default 'x'::text
+) returns anyelement
+  language sql
+  return a;
+create function dc3(
+  a anyelement,
+  b anyrange default int4range(1, 2)
+) returns anyelement
+  language sql
+  return a;
+select dc1();
+select dc2();
+select dc3('x'::text);
+
+create function ma1(x anyelement default array[1]) returns anyarray
+  language sql
+  return array[x];
+create function ma2(
+  x anyelement default array[1],
+  out a anyelement,
+  out b anyarray
+)
+  language sql
+  as 'select x, array[x]';
+create function ma3(x anyelement, y anyarray) returns anyelement
+  language sql
+  return x;
+create function ma4(x anycompatible, y anycompatiblearray) returns anycompatible
+  language sql
+  return x;
+select ma1();
+select (ma2()).b;
+select ma3(array[1], null);
+select ma4(array[1], null);
+"), @"
+    error: mismatched types for `anyelement`
+       ╭▸ 
+    11 │ select (2.5).f;
+       │              ━
+       │
+       ├ note: expected `numeric`, found `int4` from the default for `b`
+       ╰ help: pass the parameter explicitly, or cast the arguments to the default's type
+    error: mismatched types for `anyelement`
+       ╭▸ 
+    12 │ select treat(2.5 as pf);
+       │                     ━━
+       │
+       ├ note: expected `numeric`, found `int4` from the default for `b`
+       ╰ help: pass the parameter explicitly, or cast the arguments to the default's type
+    error: invalid input value `not_an_int` for type `int4`
+       ╭▸ 
+    13 │ select f('not_an_int');
+       ╰╴         ━━━━━━━━━━━━
+    error: mismatched types for `anycompatible`
+       ╭▸ 
+    33 │ select dc1();
+       │        ━━━
+       │
+       ├ note: expected `int4`, found `text` from the default for `b`
+       ╰ help: pass the parameter explicitly, or cast the arguments to the default's type
+    error: mismatched types for `anyelement`
+       ╭▸ 
+    34 │ select dc2();
+       │        ━━━
+       │
+       ├ note: expected `int4`, found `text` from the default for `b`
+       ╰ help: pass the parameter explicitly, or cast the arguments to the default's type
+    error: mismatched types for `anyrange`
+       ╭▸ 
+    35 │ select dc3('x'::text);
+       │        ━━━
+       │
+       ├ note: expected `text`, found `int4` from the default for `b`
+       ╰ help: pass the parameter explicitly, or cast the arguments to the default's type
+    error: type `int4[]` has no array type
+       ╭▸ 
+    53 │ select ma1();
+       ╰╴       ━━━
+    error: type `int4[]` has no array type
+       ╭▸ 
+    54 │ select (ma2()).b;
+       ╰╴        ━━━
+    error: type `int4[]` has no array type
+       ╭▸ 
+    55 │ select ma3(array[1], null);
+       ╰╴       ━━━
+    error: type `int4[]` has no array type
+       ╭▸ 
+    56 │ select ma4(array[1], null);
+       ╰╴       ━━━
+    ");
 }

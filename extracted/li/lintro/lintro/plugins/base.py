@@ -23,7 +23,7 @@ from __future__ import annotations
 
 import copy
 from abc import ABC, abstractmethod
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Self
 
@@ -31,7 +31,10 @@ import click
 from loguru import logger
 
 from lintro.config.lintro_config import LintroConfig
+from lintro.enums.cache_state import CacheState
+from lintro.enums.option_kind import OptionKind
 from lintro.exceptions.errors import UnsafeCommandError
+from lintro.models.core.run_facts import RunFacts, cache_state_for_dir
 from lintro.models.core.tool_result import ToolResult
 from lintro.plugins.execution_preparation import (
     DEFAULT_TIMEOUT,
@@ -63,6 +66,13 @@ from lintro.plugins.subprocess_executor import (
     validate_subprocess_command,
 )
 from lintro.utils.config_priority import INHERITED_LINE_LENGTH_OPTION
+from lintro.utils.native_cache import (
+    CacheRoute,
+    NativeCache,
+    active_cache_root,
+    ensure_cache_dir,
+    route_native_cache,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Sequence
@@ -145,6 +155,11 @@ class BaseToolPlugin(ABC):
         exclude_patterns: Patterns to exclude from file discovery.
         include_venv: Whether to include virtual environment files.
         command_refusal: First command this instance refused to spawn, or None.
+        run_facts: Timeout, version, file count and cache state of this
+            instance's prepared run, or None before preparation.
+        cache_route: Directory under the unified cache root this run's own
+            cache is pointed at, or None when it is left where the tool
+            puts it.
         incremental_pending: Files ``--incremental`` handed this instance,
             not yet recorded as checked.
         incremental_checked: Discovered paths stated as handed to the tool
@@ -158,6 +173,22 @@ class BaseToolPlugin(ABC):
     #: executor reads it after the run, so a refusal is reported as an
     #: execution failure however the plugin handled the ``ValueError``.
     command_refusal: UnsafeCommandError | None = field(
+        default=None,
+        init=False,
+        repr=False,
+        compare=False,
+    )
+    #: Timeout, version and file count of this instance's prepared run, for
+    #: the timing observations. The executor copies it onto the result.
+    run_facts: RunFacts | None = field(
+        default=None,
+        init=False,
+        repr=False,
+        compare=False,
+    )
+    #: Where ``--cache-dir`` / ``LINTRO_CACHE_DIR`` points this run's own
+    #: cache (#3830). Set by preparation, applied to every spawn.
+    cache_route: CacheRoute | None = field(
         default=None,
         init=False,
         repr=False,
@@ -274,6 +305,8 @@ class BaseToolPlugin(ABC):
         clone.include_venv = self.include_venv
         clone.command_refusal = None
         clone.incremental_pending = []
+        clone.run_facts = None
+        clone.cache_route = None
         clone.incremental_checked = set()
         clone._isolate_execution_state()
         return clone
@@ -492,6 +525,7 @@ class BaseToolPlugin(ABC):
             extra["decode_errors"] = decode_errors
         if redact_urls:
             extra["redact_urls"] = tuple(redact_urls)
+        env = self._cache_env(env)
         try:
             return run_subprocess(cmd, effective_timeout, cwd, env, stdin, **extra)
         except UnsafeCommandError as exc:
@@ -571,6 +605,7 @@ class BaseToolPlugin(ABC):
         """
         effective_timeout = self._get_effective_timeout(timeout)
         self._validate_subprocess_command(cmd)
+        env = self._cache_env(env)
         try:
             return run_subprocess_streaming(
                 cmd,
@@ -729,6 +764,13 @@ class BaseToolPlugin(ABC):
             return ExecutionContext(early_result=result)
         if result.incremental is not None:
             self.incremental_pending.append(result.incremental)
+        self.cache_route = self._route_cache(result, options)
+        self.run_facts = RunFacts(
+            timeout_budget_seconds=result.timeout,
+            tool_version=result.tool_version,
+            file_count=len(result.files),
+            cache_state=self._cache_state(result.cwd),
+        )
 
         logger.debug(
             f"[{self.name}] Ready: {len(result.files)} files, "
@@ -742,6 +784,111 @@ class BaseToolPlugin(ABC):
             timeout=result.timeout,
             resolved_commands=dict(result.resolved_commands),
         )
+
+    def _cache_state(self, cwd: str) -> CacheState:
+        """Report the state of this tool's own cache before it runs.
+
+        Override only where lintro knows which directory the tool will use.
+
+        Args:
+            cwd: Directory the tool will execute in.
+
+        Returns:
+            The state of the directory the unified cache root routes this
+            run to, otherwise ``UNKNOWN``: a state is never assumed.
+        """
+        if self.cache_route is None:
+            return CacheState.UNKNOWN
+        return cache_state_for_dir(self.cache_route.path)
+
+    def _native_cache(self, prepared: PreparedExecution) -> NativeCache | None:
+        """Describe this tool's own cache for the unified cache root.
+
+        Override in a plugin whose tool reads its cache directory from an
+        environment variable.
+
+        Args:
+            prepared: The prepared execution: the files the tool is handed
+                and the directory it runs in.
+
+        Returns:
+            ``None``: lintro cannot move this tool's cache.
+        """
+        return None
+
+    def _route_cache(
+        self,
+        prepared: PreparedExecution,
+        options: dict[str, object],
+    ) -> CacheRoute | None:
+        """Point this run's own cache under the unified cache root (#3830).
+
+        Args:
+            prepared: The prepared execution.
+            options: Runtime options given to this run.
+
+        Returns:
+            The route, or None without a cache root, for a tool whose cache
+            lintro cannot move, or when the tool's own cache setting wins.
+        """
+        root = active_cache_root()
+        native = self._native_cache(prepared) if root is not None else None
+        if root is None or native is None:
+            return None
+        definition = self.definition
+        kinds = definition.option_kinds
+        # Only an option the tool classifies as a rule changes a cache entry.
+        # A run option such as the timeout does not, and neither do the scope
+        # options lintro sets on every tool, such as the ``--diff`` base.
+        rules = {
+            name: value
+            for name, value in {**self.options, **options}.items()
+            if name in kinds and kinds[name].kind is not OptionKind.RUN
+        }
+        return route_native_cache(
+            root=root,
+            tool=definition.name,
+            native=native,
+            tool_version=prepared.tool_version,
+            settings={"options": rules, "enforced": self._build_config_args()},
+        )
+
+    def _cache_env(self, env: dict[str, str] | None) -> dict[str, str] | None:
+        """Add the routed cache directory to a spawn's environment.
+
+        Args:
+            env: Environment the caller passes, or None.
+
+        Returns:
+            ``env`` unchanged without a route, and when the caller sets the
+            tool's cache variable itself: no directory is created then.
+            Otherwise ``env`` plus the tool's cache variable.
+        """
+        route = self.cache_route
+        if route is None:
+            return env
+        if env is not None and route.env_var in env:
+            # The caller's cache is used, so the routed one is not created.
+            self._forget_cache_state()
+            return env
+        if not ensure_cache_dir(route.path):
+            logger.warning(
+                f"[{self.name}] Cannot use {route.path}; default cache kept",
+            )
+            self.cache_route = None
+            self._forget_cache_state()
+            return env
+        return {**(env or {}), route.env_var: str(route.path)}
+
+    def _forget_cache_state(self) -> None:
+        """Report the cache state as unknown once a spawn leaves the route.
+
+        Preparation read the state off the routed directory. A spawn that
+        uses another cache makes that reading describe a directory the tool
+        did not use, so it must not be published.
+        """
+        if self.run_facts is not None:
+            self.run_facts = replace(self.run_facts, cache_state=CacheState.UNKNOWN)
 
     def prepare(
         self,

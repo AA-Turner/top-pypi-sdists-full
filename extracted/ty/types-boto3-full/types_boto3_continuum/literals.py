@@ -25,6 +25,7 @@ else:
 __all__ = (
     "ArtifactHttpMethodType",
     "CodeScanSucceededWaiterName",
+    "CodeSourceRepositoryProviderType",
     "CollectorStatusType",
     "CollectorTypeType",
     "ContinuumServiceName",
@@ -146,6 +147,7 @@ __all__ = (
 
 ArtifactHttpMethodType = Literal["DELETE", "GET", "HEAD", "OPTIONS", "PATCH", "POST", "PUT"]
 CodeScanSucceededWaiterName = Literal["code_scan_succeeded"]
+CodeSourceRepositoryProviderType = Literal["GITHUB", "GITLAB", "S3"]
 CollectorStatusType = Literal["ACTIVE", "PENDING_DELETION"]
 CollectorTypeType = Literal["AWS_COLLECTOR"]
 DecisionReasonType = Literal["MALICIOUS_PACKAGE", "NO_DENY_MATCH", "POLICY_RULE_MATCHED"]

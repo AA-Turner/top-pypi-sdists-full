@@ -43,14 +43,14 @@ new = ["multi-repo-automation", "ruamel-yaml"]
 validation = ["jsonschema-validator-new"]
 
 [tool.poetry.group.dev.dependencies]
-prospector = { version = "1.19.1", extras = ["with_bandit", "with_mypy", "with_pyroma", "with_ruff"] }
+prospector = { version = "1.21.0", extras = ["with_bandit", "with_mypy", "with_pyroma", "with_ruff"] }
 prospector-profile-duplicated = "1.12.0"
 prospector-profile-utils = "1.27.0"
 types-requests = "2.33.0.20261030"
 types-pyyaml = "6.0.12.20261122"
 pytest = "9.2.0"
-ruff = "0.15.21"
-pylint = "4.0.9"
+ruff = "0.17.7"
+pylint = "4.2.0"
 
 [tool.poetry-dynamic-versioning]
 enable = false
@@ -81,7 +81,6 @@ classifiers = [
     'Development Status :: 5 - Production/Stable',
     'Environment :: Console',
     'Intended Audience :: Developers',
-    'License :: OSI Approved :: MIT License',
     'Operating System :: OS Independent',
     'Programming Language :: Python',
     'Programming Language :: Python :: 3',
@@ -95,7 +94,7 @@ name = "tag-publish"
 description = "Tools used to publish Python packages, Docker images and Helm charts for GitHub tag and branch"
 readme = "README.md"
 keywords = ["ci"]
-license = "FreeBSD"
+license = "BSD-2-Clause"
 authors = [{name = "Camptocamp", email = "info@camptocamp.com"}]
 packages = [{ include = "tag_publish" }]
 include = [
@@ -104,7 +103,7 @@ include = [
 ]
 requires-python = ">=3.11"
 dependencies = ["PyYAML<7,>=6", "security-md<2,>=1", "githubkit<1,>=0.17.1", "githubkit-schemas<27,>=26"]
-version = "1.6.1"
+version = "1.6.4"
 
 [project.optional-dependencies]
 pypi = ["requests<3,>=2", "twine<7,>=6", "id<2,>=1", "pypi-attestations<1,>=0"]

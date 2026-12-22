@@ -8,6 +8,7 @@ import pytest
 import tomlkit
 
 from pdm.compat import tomllib
+from pdm.exceptions import PdmUsageError
 from pdm.formats import MetaConvertError, flit, pipfile, poetry, requirements, setup_py
 from pdm.formats.uv import uv_file_builder
 from pdm.models.repositories import LockedRepository
@@ -563,6 +564,89 @@ def test_build_uv_lock_with_local_path_wheel(project):
     assert "url" not in wheel_entry
     assert wheel_entry["filename"] == wheel_name
     assert wheel_entry["hash"] == "sha256:dummy"
+
+
+def test_build_uv_lock_selects_pylock_variant_by_package_marker(project):
+    lockfile = {
+        "lock-version": "1.0",
+        "created-by": "pdm",
+        "packages": [
+            {
+                "name": "pkg",
+                "version": "1.0.0",
+                "marker": "sys_platform == 'win32'",
+            },
+            {
+                "name": "pkg",
+                "version": "2.0.0",
+                "marker": "sys_platform == 'linux'",
+            },
+        ],
+    }
+    locked_repo = LockedRepository(lockfile, project.sources, project.environment)
+    req = parse_requirement("pkg; sys_platform == 'linux'")
+    req.groups = ["default"]
+
+    with uv_file_builder(project, ">=3.10", [req], locked_repo) as builder:
+        path = builder.build_uv_lock()
+        with path.open("rb") as fp:
+            data = tomllib.load(fp)
+
+    root_pkg = next(p for p in data["package"] if p["name"] != "pkg")
+    assert root_pkg["dependencies"] == [
+        {
+            "name": "pkg",
+            "version": "2.0.0",
+            "source": {"registry": "https://pypi.org/simple"},
+            "marker": 'sys_platform == "linux"',
+        }
+    ]
+
+
+def test_build_uv_lock_selects_pylock_variant_per_group(project):
+    project.pyproject.settings["dev-dependencies"] = {"dev": ["pkg"]}
+    lockfile = {
+        "lock-version": "1.0",
+        "created-by": "pdm",
+        "packages": [
+            {
+                "name": "pkg",
+                "version": "2.0.0",
+                "marker": "'dev' in dependency_groups",
+            },
+            {
+                "name": "pkg",
+                "version": "1.0.0",
+                "marker": "'default' in dependency_groups and 'dev' not in dependency_groups",
+            },
+        ],
+    }
+    locked_repo = LockedRepository(lockfile, project.sources, project.environment)
+    req = parse_requirement("pkg")
+    req.groups = ["default", "dev"]
+
+    with uv_file_builder(project, ">=3.10", [req], locked_repo) as builder:
+        path = builder.build_uv_lock()
+        with path.open("rb") as fp:
+            data = tomllib.load(fp)
+
+    root_pkg = next(p for p in data["package"] if p["name"] != "pkg")
+    assert root_pkg["dependencies"] == [
+        {
+            "name": "pkg",
+            "version": "1.0.0",
+            "source": {"registry": "https://pypi.org/simple"},
+        }
+    ]
+    assert root_pkg["optional-dependencies"] == {
+        "dev": [
+            {
+                "name": "pkg",
+                "version": "2.0.0",
+                "source": {"registry": "https://pypi.org/simple"},
+            }
+        ]
+    }
 
 
 def test_convert_poetry(project):
@@ -1202,20 +1286,21 @@ def test_export_requirements_with_editable_self(project):
     assert result.strip().splitlines()[-1] == "-e .  # this package"
 
 
-def test_keep_env_vars_in_source(project, monkeypatch):
-    monkeypatch.setenv("USER", "foo")
-    monkeypatch.setenv("PASSWORD", "bar")
+@pytest.mark.parametrize("expandvars", [True, False])
+def test_export_rejects_project_source_env_vars(project, expandvars):
     project.pyproject.settings["source"] = [{"url": "https://${USER}:${PASSWORD}@test.pypi.org/simple", "name": "pypi"}]
-    result = requirements.export(project, [], ns())
-    assert result.strip().splitlines()[-1] == "--index-url https://${USER}:${PASSWORD}@test.pypi.org/simple"
+    with pytest.raises(PdmUsageError, match="global PDM configuration"):
+        requirements.export(project, [], ns(expandvars=expandvars))
 
 
-def test_expand_env_vars_in_source(project, monkeypatch):
-    monkeypatch.setenv("USER", "foo")
-    monkeypatch.setenv("PASSWORD", "bar")
-    project.pyproject.settings["source"] = [{"url": "https://foo:bar@test.pypi.org/simple", "name": "pypi"}]
-    result = requirements.export(project, [], ns(expandvars=True))
-    assert result.strip().splitlines()[-1] == "--index-url https://foo:bar@test.pypi.org/simple"
+@pytest.mark.parametrize("expandvars", [True, False])
+def test_export_global_source_env_vars(project, monkeypatch, expandvars):
+    monkeypatch.setenv("TOKEN", "secret")
+    project.global_config["pypi.private.url"] = "https://user:${TOKEN}@example.org/simple"
+    project.pyproject.settings["source"] = [{"name": "private"}]
+    result = requirements.export(project, [], ns(expandvars=expandvars))
+    password = "secret" if expandvars else "${TOKEN}"
+    assert result.strip().splitlines()[-1] == f"--extra-index-url https://user:{password}@example.org/simple"
 
 
 def test_export_find_links(project, monkeypatch):
@@ -1423,6 +1508,48 @@ def test_export_from_pylock_not_empty(core, pdm):
     # Should contain expected packages
     output = result.stdout
     assert any(pkg in output for pkg in ["chardet", "idna"]), "Expected at least some packages in output"
+
+
+def test_export_requirements_from_pylock_compound_markers(project, pdm):
+    project.pyproject.settings["dev-dependencies"] = {"dev": ["pkg-a", "pkg-b"]}
+    (project.root / "pylock.toml").write_text(
+        """
+lock-version = "1.0"
+created-by = "pdm"
+
+[[packages]]
+name = "pkg-a"
+version = "1.0.0"
+marker = "'dev' in dependency_groups or sys_platform == 'win32'"
+
+[[packages]]
+name = "pkg-b"
+version = "1.0.0"
+marker = "('dev' in dependency_groups and sys_platform == 'darwin') or ('default' in dependency_groups and sys_platform == 'linux')"
+""".lstrip(),
+        encoding="utf-8",
+    )
+
+    with cd(project.root):
+        dev_result = pdm(
+            ["export", "-f", "requirements", "-L", "pylock.toml", "-G", "dev", "--no-default", "--no-hashes"],
+            obj=project,
+            strict=True,
+        )
+        dev_lines = [
+            line.strip() for line in dev_result.stdout.splitlines() if line.strip() and not line.startswith("#")
+        ]
+        assert dev_lines == ["pkg-a==1.0.0", 'pkg-b==1.0.0; sys_platform == "darwin"']
+
+        prod_result = pdm(
+            ["export", "-f", "requirements", "-L", "pylock.toml", "--prod", "--no-hashes"],
+            obj=project,
+            strict=True,
+        )
+        prod_lines = [
+            line.strip() for line in prod_result.stdout.splitlines() if line.strip() and not line.startswith("#")
+        ]
+        assert prod_lines == ['pkg-a==1.0.0; sys_platform == "win32"', 'pkg-b==1.0.0; sys_platform == "linux"']
 
 
 def test_parse_uv_lock_drops_the_placeholder_root(project):

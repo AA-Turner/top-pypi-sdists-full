@@ -13,10 +13,13 @@ from logging import Logger
 from typing import TYPE_CHECKING, Any
 
 from asyncua import ua
+from asyncua.ua.ua_binary import test_bit
 
 from .address_space import AddressSpace
 
 if TYPE_CHECKING:
+    from asyncua.common.events import Event
+
     from .internal_subscription import InternalSubscription
 
 
@@ -45,7 +48,7 @@ def _snapshot_datavalue(dv: ua.DataValue) -> ua.DataValue:
 
 class MonitoredItemData:
     def __init__(self) -> None:
-        self.client_handle: int | None = None
+        self.client_handle: int = 0
         self.callback_handle: int | None = None
         self.monitored_item_id: int | None = None
         self.mode: ua.MonitoringMode | None = None
@@ -74,6 +77,18 @@ class MonitoredItemValues:
         return self.old_dvalue
 
 
+def _is_number(value: Any) -> bool:
+    return isinstance(value, int | float) and not isinstance(value, bool)
+
+
+def _absolute_deadband_exceeded(old: Any, new: Any, deadband: float) -> bool:
+    if isinstance(old, list) and isinstance(new, list):
+        return len(old) != len(new) or any(_absolute_deadband_exceeded(o, n, deadband) for o, n in zip(old, new))
+    if _is_number(old) and _is_number(new):
+        return abs(new - old) > deadband
+    return bool(old != new)
+
+
 ReadDenial = Callable[[ua.ReadValueId], int | None]
 
 
@@ -95,7 +110,7 @@ class MonitoredItemService:
         return f"MonitoredItemService({self.isub.data.SubscriptionId})"
 
     def delete_all_monitored_items(self) -> None:
-        self.delete_monitored_items([mdata.monitored_item_id for mdata in self._monitored_items.values()])
+        self.delete_monitored_items(list(self._monitored_items))
 
     async def create_monitored_items(
         self, params: ua.CreateMonitoredItemsParameters, read_denial: ReadDenial | None = None
@@ -115,7 +130,7 @@ class MonitoredItemService:
             results.append(self._modify_monitored_item(item))
         return results
 
-    async def trigger_datachange(self, handle: int, nodeid: ua.NodeId, attr: ua.AttributeIds) -> None:
+    async def trigger_datachange(self, handle: int, nodeid: ua.NodeId, attr: int) -> None:
         self.logger.debug("triggering datachange for handle %s, nodeid %s, and attribute %s", handle, nodeid, attr)
         dv = self.aspace.read_attribute_value(nodeid, attr)
         await self.datachange_callback(handle, dv)
@@ -127,10 +142,10 @@ class MonitoredItemService:
             result.StatusCode = ua.StatusCode(ua.StatusCodes.BadMonitoredItemIdInvalid)
             return result
         result.RevisedSamplingInterval = params.RequestedParameters.SamplingInterval
-        result.RevisedQueueSize = params.RequestedParameters.QueueSize
+        result.RevisedQueueSize = self._revise_queue_size(params.RequestedParameters.QueueSize)
         if params.RequestedParameters.Filter is not None:
             mdata.filter = params.RequestedParameters.Filter
-        mdata.queue_size = params.RequestedParameters.QueueSize
+        mdata.queue_size = result.RevisedQueueSize
         return result
 
     def _commit_monitored_item(self, result: ua.MonitoredItemCreateResult, mdata: MonitoredItemData) -> None:
@@ -176,7 +191,7 @@ class MonitoredItemService:
         dv = self.aspace.read_attribute_value(node_id, ua.AttributeIds.EventNotifier)
         ev_notify_byte = dv.Value.Value if dv.Value is not None else None
 
-        if ev_notify_byte is None or not ua.ua_binary.test_bit(ev_notify_byte, ua.EventNotifier.SubscribeToEvents):
+        if ev_notify_byte is None or not test_bit(ev_notify_byte, ua.EventNotifier.SubscribeToEvents):
             result.StatusCode = ua.StatusCode(ua.StatusCodes.BadServiceUnsupported)
             return result
         mdata.where_clause_evaluator = WhereClauseEvaluator(self.logger, self.aspace, mdata.filter.WhereClause)
@@ -330,15 +345,16 @@ class MonitoredItemService:
             return True
         if cur is None or cur.Value is None or old.Value is None:
             return True
-        delta = cur.Value.Value - old.Value.Value
-        if flt.DeadbandType == ua.DeadbandType.Absolute and ((abs(delta)) > flt.DeadbandValue):
+        if flt.DeadbandType == ua.DeadbandType.Absolute and _absolute_deadband_exceeded(
+            old.Value.Value, cur.Value.Value, flt.DeadbandValue
+        ):
             return True
         if flt.DeadbandType == ua.DeadbandType.Percent:
             self.logger.warning("DeadbandType Percent is not implemented !")
             return True
         return False
 
-    async def trigger_event(self, event: Any, mid: int | None = None) -> bool:
+    async def trigger_event(self, event: Event, mid: int | None = None) -> bool:
         if event.emitting_node not in self._monitored_events:
             self.logger.debug("%s has NO subscription for events %s from node: %s", self, event, event.emitting_node)
             return False
@@ -352,7 +368,7 @@ class MonitoredItemService:
                 await self._trigger_event(event, mid)
         return True
 
-    async def _trigger_event(self, event: Any, mid: int) -> None:
+    async def _trigger_event(self, event: Event, mid: int) -> None:
         if mid not in self._monitored_items:
             self.logger.debug(
                 "Could not find monitored items for id %s for event %s in subscription %s", mid, event, self
@@ -377,7 +393,7 @@ class WhereClauseEvaluator:
         self.elements = whereclause.Elements
         self._aspace = aspace
 
-    def eval(self, event: Any) -> bool:
+    def eval(self, event: Event) -> bool:
         if not self.elements:
             return True
         try:
@@ -389,7 +405,7 @@ class WhereClauseEvaluator:
             return False
         return bool(res)
 
-    def _eval_el(self, index: int, event: Any) -> Any:
+    def _eval_el(self, index: int, event: Event) -> Any:
         el = self.elements[index]
         ops = el.FilterOperands
         if el.FilterOperator == ua.FilterOperator.Equals:
@@ -427,7 +443,7 @@ class WhereClauseEvaluator:
     def _like_operator(self, string: str, pattern: str) -> bool:
         raise NotImplementedError
 
-    def _eval_op(self, op: Any, event: Any) -> Any:
+    def _eval_op(self, op: ua.ExtensionObjectField[ua.FilterOperand], event: Event) -> Any:
         if isinstance(op, ua.ElementOperand):
             return self._eval_el(op.Index, event)
         if isinstance(op, ua.AttributeOperand):
@@ -443,7 +459,7 @@ class WhereClauseEvaluator:
         self.logger.warning("Where clause element % is not of a known type", op)
         raise NotImplementedError
 
-    def _read_attribute_value(self, node_id: ua.NodeId, attr_id: ua.AttributeIds) -> Any:
+    def _read_attribute_value(self, node_id: ua.NodeId, attr_id: int) -> Any:
         dv = self._aspace.read_attribute_value(node_id, attr_id)
         if dv.Value is None:
             return None

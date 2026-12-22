@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import logging
 from dataclasses import fields
-from typing import Any
 
 import asyncua
 from asyncua import ua
@@ -45,6 +44,7 @@ async def _copy_node(
     attr_obj = getattr(ua, ua.NodeClass(rdesc.NodeClass).name + "Attributes")
     await _read_and_copy_attrs(node_to_copy, attr_obj(), addnode)
     res = (await session.add_nodes([addnode]))[0]
+    res.StatusCode.check()
     added_nodes = [res.AddedNodeId]
     if recursive:
         descs = await node_to_copy.get_children_descriptions()
@@ -92,7 +92,7 @@ async def _rdesc_from_node(parent: asyncua.Node, node: asyncua.Node) -> ua.Refer
     return rdesc
 
 
-async def _read_and_copy_attrs(node_type: asyncua.Node, struct: Any, addnode: ua.AddNodesItem) -> None:
+async def _read_and_copy_attrs(node_type: asyncua.Node, struct: ua.NodeAttributes, addnode: ua.AddNodesItem) -> None:
     names = [
         f.name
         for f in fields(struct)

@@ -6,31 +6,22 @@ and browse address space
 from __future__ import annotations
 
 import logging
-from collections.abc import Iterable
-from datetime import datetime
-from typing import Any, Literal, overload
+from collections.abc import Callable, Iterable, Sequence
+from datetime import UTC, datetime
+from typing import Any, TypeVar
 
 from asyncua import ua
 from asyncua.common.session_interface import AbstractSession
+from asyncua.ua.ua_binary import set_bit, unset_bit
 from asyncua.ua.uaerrors import UaInvalidParameterError
 
-from .events import Event, get_filter_from_event_type
-from .manage_nodes import (
-    create_data_type,
-    create_folder,
-    create_method,
-    create_object,
-    create_object_type,
-    create_property,
-    create_reference_type,
-    create_variable,
-    create_variable_type,
-    delete_nodes,
-)
-from .methods import call_method
-from .ua_utils import data_type_to_variant_type, value_to_datavalue
+from . import manage_nodes, methods
+from .events import Event, get_default_filter_from_event_type
+from .ua_utils import data_type_to_variant_type, require_nodeid
 
 _logger = logging.getLogger(__name__)
+
+_T = TypeVar("_T")
 
 _SIGNED_INTEGER_BITS = {
     ua.VariantType.SByte: 8,
@@ -47,16 +38,16 @@ def _check_results(results: list[ua.StatusCode], reqlen: int = 1) -> None:
         r.check()
 
 
-def _to_nodeid(nodeid: Node | ua.NodeId | str | int) -> ua.NodeId:
-    if isinstance(nodeid, int):
-        return ua.NodeId(nodeid)
-    if isinstance(nodeid, Node):
-        return nodeid.nodeid
-    if isinstance(nodeid, ua.NodeId):
-        return nodeid
-    if isinstance(nodeid, str):
-        return ua.NodeId.from_string(nodeid)
-    raise ua.UaError(f"Could not resolve '{nodeid}' to a type id")
+_HistoryT = TypeVar("_HistoryT", ua.HistoryData, ua.HistoryEvent)
+
+
+def _history_data(result: ua.HistoryReadResult, expected: type[_HistoryT]) -> _HistoryT | None:
+    data = result.HistoryData
+    if isinstance(data, expected):
+        return data
+    if isinstance(data, ua.ExtensionObject) and data.TypeId.is_null():
+        return None
+    raise ua.UaError(f"Expected {expected.__name__} in the history read result, got {data!r}")
 
 
 def _wrap_signed(value: int, variant_type: ua.VariantType) -> int:
@@ -78,23 +69,12 @@ class Node:
     directly UA services methods to optimize your code
     """
 
-    def __init__(self, session: AbstractSession, nodeid: Node | ua.NodeId | str | int) -> None:
+    def __init__(self, session: AbstractSession, nodeid: ua.NodeId) -> None:
+        if not isinstance(nodeid, ua.NodeId):
+            require_nodeid(nodeid, "nodeid")
         self.session: AbstractSession = session
-        self.nodeid: ua.NodeId
+        self.nodeid: ua.NodeId = nodeid
         self.basenodeid: ua.NodeId | None = None
-        if isinstance(nodeid, Node):
-            self.nodeid = nodeid.nodeid
-        elif isinstance(nodeid, ua.NodeId):
-            self.nodeid = nodeid
-        elif isinstance(nodeid, str):
-            self.nodeid = ua.NodeId.from_string(nodeid)
-        elif isinstance(nodeid, int):
-            self.nodeid = ua.NodeId(nodeid, 0)
-        else:
-            raise ua.UaError(
-                f"argument to node must be a NodeId object or a string"
-                f" defining a nodeid found {nodeid} of type {type(nodeid)}"
-            )
 
     def __eq__(self, other: object) -> bool:
         if isinstance(other, Node) and self.nodeid == other.nodeid:
@@ -240,6 +220,15 @@ class Node:
 
     get_value = read_value  # legacy compatibility
 
+    async def read_value_as(self, tp: type[_T]) -> _T:
+        """
+        Read the value of the node and check that it is an instance of tp; raise TypeError otherwise.
+        """
+        value = await self.read_value()
+        if not isinstance(value, tp):
+            raise TypeError(f"Value of {self} is {type(value).__name__}, expected {tp.__name__}")
+        return value
+
     async def read_data_value(self, raise_on_bad_status: bool = True) -> ua.DataValue:
         """
         Get value of a node as a DataValue object. Only variables (and properties) have values.
@@ -258,12 +247,12 @@ class Node:
 
     async def read_array_dimensions(self) -> list[int]:
         """
-        Read and return ArrayDimensions attribute of node
+        Read and return ArrayDimensions attribute of node, an empty list when it is null
         """
         res = await self.read_attribute(ua.AttributeIds.ArrayDimensions)
         if res.Value is None:
             raise UaInvalidParameterError("Value must not be None if the result is in Good status")
-        return res.Value.Value
+        return res.Value.Value or []
 
     async def write_value_rank(self, value: int) -> None:
         """
@@ -279,26 +268,24 @@ class Node:
         res = await self.read_attribute(ua.AttributeIds.ValueRank)
         if res.Value is None:
             raise UaInvalidParameterError("Value must not be None if the result is in Good status")
-        return ua.ValueRank(res.Value.Value)
+        return int(res.Value.Value)
 
     async def write_value(self, value: Any, varianttype: ua.VariantType | None = None) -> None:
         """
-        Write value of a node. Only variables(properties) have values.
-        An exception will be generated for other node types.
-        value argument is either:
-        * a python built-in type, converted to opc-ua
-        optionally using the variantype argument.
-        * a ua.Variant, varianttype is then ignored
-        * a ua.DataValue, you then have full control over data send to server
+        Write a python value to the Value attribute, with the current time as SourceTimestamp.
+        The VariantType is guessed from the value when not given.
         WARNING: On server side, ref to object is directly saved in our UA db, if this is a mutable object
         and you modify it afterward, then the object in db will be modified without any
         data change event generated
         """
-        dv = value_to_datavalue(value, varianttype)
+        dv = ua.DataValue.from_python(value, varianttype, source_timestamp=datetime.now(UTC))
         await self.write_attribute(ua.AttributeIds.Value, dv)
 
-    set_data_value = write_value  # legacy compatibility
-    set_value = write_value  # legacy compatibility
+    async def write_data_value(self, dv: ua.DataValue) -> None:
+        """
+        Write a DataValue to the Value attribute as given, timestamps and status included.
+        """
+        await self.write_attribute(ua.AttributeIds.Value, dv)
 
     async def set_writable(self, writable: bool = True) -> None:
         """
@@ -316,14 +303,14 @@ class Node:
         dv = await self.read_attribute(attr)
         if dv.Value is None:
             raise UaInvalidParameterError("Value must not be None if the result is in Good status")
-        val = _wrap_signed(ua.ua_binary.set_bit(dv.Value.Value, bit), dv.Value.VariantType)
+        val = _wrap_signed(set_bit(dv.Value.Value, bit), dv.Value.VariantType)
         await self.write_attribute(attr, ua.DataValue(ua.Variant(val, dv.Value.VariantType)))
 
     async def unset_attr_bit(self, attr: ua.AttributeIds, bit: ua.AccessLevel | int) -> None:
         dv = await self.read_attribute(attr)
         if dv.Value is None:
             raise UaInvalidParameterError("Value must not be None if the result is in Good status")
-        val = _wrap_signed(ua.ua_binary.unset_bit(dv.Value.Value, bit), dv.Value.VariantType)
+        val = _wrap_signed(unset_bit(dv.Value.Value, bit), dv.Value.VariantType)
         await self.write_attribute(attr, ua.DataValue(ua.Variant(val, dv.Value.VariantType)))
 
     async def set_read_only(self) -> None:
@@ -401,29 +388,12 @@ class Node:
 
     async def get_children(
         self,
-        refs: Node | ua.NodeId | str | int = ua.ObjectIds.HierarchicalReferences,
+        refs: ua.NodeId = ua.NodeIds.HierarchicalReferences,
         nodeclassmask: ua.NodeClass = ua.NodeClass.Unspecified,
     ) -> list[Node]:
         """
         Get all children of a node. By default hierarchical references and all node classes are returned.
-        Other reference types may be given:
-        References = 31
-        NonHierarchicalReferences = 32
-        HierarchicalReferences = 33
-        HasChild = 34
-        Organizes = 35
-        HasEventSource = 36
-        HasModellingRule = 37
-        HasEncoding = 38
-        HasDescription = 39
-        HasTypeDefinition = 40
-        GeneratesEvent = 41
-        Aggregates = 44
-        HasSubtype = 45
-        HasProperty = 46
-        HasComponent = 47
-        HasNotifier = 48
-        HasOrderedComponent = 49
+        Other reference types may be given, for example ua.NodeIds.HasComponent or ua.NodeIds.Organizes.
         """
         return await self.get_referenced_nodes(refs, ua.BrowseDirection.Forward, nodeclassmask)
 
@@ -433,25 +403,25 @@ class Node:
         properties are child nodes with a reference of type HasProperty and a NodeClass of Variable
         COROUTINE
         """
-        return await self.get_children(refs=ua.ObjectIds.HasProperty, nodeclassmask=ua.NodeClass.Variable)
+        return await self.get_children(refs=ua.NodeIds.HasProperty, nodeclassmask=ua.NodeClass.Variable)
 
     async def get_variables(self) -> list[Node]:
         """
         return variables of node.
         variables are child nodes with a reference of type HasComponent and a NodeClass of Variable
         """
-        return await self.get_children(refs=ua.ObjectIds.HasComponent, nodeclassmask=ua.NodeClass.Variable)
+        return await self.get_children(refs=ua.NodeIds.HasComponent, nodeclassmask=ua.NodeClass.Variable)
 
     async def get_methods(self) -> list[Node]:
         """
         return methods of node.
         methods are child nodes with a reference of type HasComponent and a NodeClass of Method
         """
-        return await self.get_children(refs=ua.ObjectIds.HasComponent, nodeclassmask=ua.NodeClass.Method)
+        return await self.get_children(refs=ua.NodeIds.HasComponent, nodeclassmask=ua.NodeClass.Method)
 
     async def get_children_descriptions(
         self,
-        refs: int = ua.ObjectIds.HierarchicalReferences,
+        refs: ua.NodeId = ua.NodeIds.HierarchicalReferences,
         nodeclassmask: ua.NodeClass = ua.NodeClass.Unspecified,
         includesubtypes: bool = True,
         result_mask: ua.BrowseResultMask = ua.BrowseResultMask.All,
@@ -459,18 +429,18 @@ class Node:
         return await self.get_references(refs, ua.BrowseDirection.Forward, nodeclassmask, includesubtypes, result_mask)
 
     async def get_encoding_refs(self) -> list[Node]:
-        return await self.get_referenced_nodes(ua.ObjectIds.HasEncoding, ua.BrowseDirection.Forward)
+        return await self.get_referenced_nodes(ua.NodeIds.HasEncoding, ua.BrowseDirection.Forward)
 
     async def get_description_refs(self) -> list[Node]:
-        return await self.get_referenced_nodes(ua.ObjectIds.HasDescription, ua.BrowseDirection.Forward)
+        return await self.get_referenced_nodes(ua.NodeIds.HasDescription, ua.BrowseDirection.Forward)
 
     async def get_references(
         self,
-        refs: Node | ua.NodeId | str | int = ua.ObjectIds.References,
+        refs: ua.NodeId = ua.NodeIds.References,
         direction: ua.BrowseDirection = ua.BrowseDirection.Both,
-        nodeclassmask: ua.NodeClass = ua.NodeClass.Unspecified,
+        nodeclassmask: int = ua.NodeClass.Unspecified,
         includesubtypes: bool = True,
-        result_mask: ua.BrowseResultMask = ua.BrowseResultMask.All,
+        result_mask: int = ua.BrowseResultMask.All,
     ) -> list[ua.ReferenceDescription]:
         """
         returns references of the node based on specific filter defined with:
@@ -481,9 +451,10 @@ class Node:
         includesubtypes = If true subtypes of the reference (ref) are also included
         result_mask = define what results information are requested
         """
+        require_nodeid(refs, "refs")
         desc = ua.BrowseDescription()
         desc.BrowseDirection = direction
-        desc.ReferenceTypeId = _to_nodeid(refs)
+        desc.ReferenceTypeId = refs
         desc.IncludeSubtypes = includesubtypes
         desc.NodeClassMask = nodeclassmask
         desc.ResultMask = result_mask
@@ -512,7 +483,7 @@ class Node:
 
     async def get_referenced_nodes(
         self,
-        refs: Node | ua.NodeId | str | int = ua.ObjectIds.References,
+        refs: ua.NodeId = ua.NodeIds.References,
         direction: ua.BrowseDirection = ua.BrowseDirection.Both,
         nodeclassmask: ua.NodeClass = ua.NodeClass.Unspecified,
         includesubtypes: bool = True,
@@ -533,20 +504,12 @@ class Node:
         """
         returns type definition of the node.
         """
-        references = await self.get_references(
-            refs=ua.ObjectIds.HasTypeDefinition, direction=ua.BrowseDirection.Forward
-        )
+        references = await self.get_references(refs=ua.NodeIds.HasTypeDefinition, direction=ua.BrowseDirection.Forward)
         if len(references) == 0:
             return None
         return references[0].NodeId
 
-    @overload
-    async def get_path(self, max_length: int = 20, as_string: Literal[False] = False) -> list[Node]: ...
-
-    @overload
-    async def get_path(self, max_length: int = 20, as_string: Literal[True] = True) -> list[str]: ...
-
-    async def get_path(self, max_length: int = 20, as_string: bool = False) -> list[Node] | list[str]:
+    async def get_path(self, max_length: int = 20) -> list[Node]:
         """
         Attempt to find path of node from root node and return it as a list of Nodes.
         There might several possible paths to a node, this function will return one
@@ -557,8 +520,6 @@ class Node:
         path = await self._get_path(max_length)
         nodes = [Node(self.session, ref.NodeId) for ref in path]
         nodes.append(self)
-        if as_string:
-            return [(await el.read_browse_name()).to_string() for el in nodes]
         return nodes
 
     async def _get_path(self, max_length: int = 20) -> list[ua.ReferenceDescription]:
@@ -570,11 +531,11 @@ class Node:
         Since address space may have circular references, a max length is specified
 
         """
-        path = []
+        path: list[ua.ReferenceDescription] = []
         node = self
         while True:
             refs = await node.get_references(
-                refs=ua.ObjectIds.HierarchicalReferences, direction=ua.BrowseDirection.Inverse
+                refs=ua.NodeIds.HierarchicalReferences, direction=ua.BrowseDirection.Inverse
             )
             if len(refs) > 0:
                 path.insert(0, refs[0])
@@ -591,104 +552,28 @@ class Node:
         This method uses reverse references, a node might be missing such a link,
         thus we will not find its parent.
         """
-        refs = await self.get_references(refs=ua.ObjectIds.HierarchicalReferences, direction=ua.BrowseDirection.Inverse)
+        refs = await self.get_references(refs=ua.NodeIds.HierarchicalReferences, direction=ua.BrowseDirection.Inverse)
         if len(refs) > 0:
             return Node(self.session, refs[0].NodeId)
         return None
 
-    @overload
-    async def get_child(
-        self,
-        path: ua.QualifiedName | str | Iterable[ua.QualifiedName | str],
-        return_all: Literal[False] = False,
-    ) -> Node: ...
-
-    @overload
-    async def get_child(
-        self,
-        path: ua.QualifiedName | str | Iterable[ua.QualifiedName | str],
-        return_all: Literal[True] = True,
-    ) -> list[Node]: ...
-
-    async def get_child(
-        self, path: ua.QualifiedName | str | Iterable[ua.QualifiedName | str], return_all: bool = False
-    ) -> Node | list[Node]:
+    async def get_child(self, path: ua.RelativePath) -> Node:
         """
-        get a child specified by its path from this node.
-        A path might be:
-        * a string representing a relative path as per UA spec
-        * a qualified name
-        * a list of string representing browsenames (legacy)
-        * a list of qualified names
+        Get the node a relative path from this node leads to; a direct child is a path of one element.
+        Raises `ua.UaStatusCodeError` (BadNoMatch) when no node matches.
         """
-        if isinstance(path, str):
-            rpath = ua.RelativePath.from_string(path)
-        else:
-            if isinstance(path, ua.QualifiedName):
-                path = [path]
-            rpath = self._make_relative_path(path)
-        bpath = ua.BrowsePath()
-        bpath.StartingNode = self.nodeid
-        bpath.RelativePath = rpath
-        results = await self.session.translate_browsepaths_to_nodeids([bpath])
-        result = results[0]
+        if not isinstance(path, ua.RelativePath):
+            raise TypeError(
+                f"get_child takes a ua.RelativePath, got {type(path).__name__}: "
+                "use get_child_from_string or ua.RelativePath.from_browse_names"
+            )
+        bpath = ua.BrowsePath(StartingNode=self.nodeid, RelativePath=path)
+        [result] = await self.session.translate_browsepaths_to_nodeids([bpath])
         result.StatusCode.check()
-        if return_all:
-            return [Node(self.session, target.TargetId) for target in result.Targets]
         return Node(self.session, result.Targets[0].TargetId)
 
-    async def get_children_by_path(
-        self,
-        paths: Iterable[ua.QualifiedName | str | Iterable[ua.QualifiedName | str]],
-        raise_on_partial_error: bool = True,
-    ) -> list[list[Node | None]]:
-        """
-        get children specified by their paths from this node.
-        A path might be:
-        * a string representing a relative path as per UA spec
-        * a qualified name
-        * a list of string representing browsenames (legacy)
-        * a list of qualified names
-        """
-        bpaths: list[ua.BrowsePath] = []
-        for path in paths:
-            if isinstance(path, str):
-                rpath = ua.RelativePath.from_string(path)
-            else:
-                if isinstance(path, ua.QualifiedName | str):
-                    path = [path]
-                rpath = self._make_relative_path(path)
-            bpath = ua.BrowsePath()
-            bpath.StartingNode = self.nodeid
-            bpath.RelativePath = rpath
-            bpaths.append(bpath)
-
-        results = await self.session.translate_browsepaths_to_nodeids(bpaths)
-        try:
-            if raise_on_partial_error:
-                for result in results:
-                    result.StatusCode.check()
-        except ua.UaStatusCodeError:
-            codes = [result.StatusCode.value for result in results]
-            raise ua.UaStatusCodeErrors(codes)
-        return [
-            [Node(self.session, target.TargetId) for target in result.Targets] if result.StatusCode.is_good() else None
-            for result in results
-        ]
-
-    def _make_relative_path(self, path: Iterable[ua.QualifiedName | str]) -> ua.RelativePath:
-        rpath = ua.RelativePath()
-        for item in path:
-            el = ua.RelativePathElement()
-            el.ReferenceTypeId = ua.TwoByteNodeId(ua.ObjectIds.HierarchicalReferences)
-            el.IsInverse = False
-            el.IncludeSubtypes = True
-            if isinstance(item, ua.QualifiedName):
-                el.TargetName = item
-            else:
-                el.TargetName = ua.QualifiedName.from_string(item)
-            rpath.Elements.append(el)
-        return rpath
+    async def get_child_from_string(self, path: str) -> Node:
+        return await self.get_child(ua.RelativePath.from_string(path))
 
     async def read_raw_history(
         self,
@@ -715,14 +600,15 @@ class Node:
             details.EndTime = ua.get_win_epoch()
         details.NumValuesPerNode = numvalues
         details.ReturnBounds = return_bounds
-        history = []
-        continuation_point = None
+        history: list[ua.DataValue] = []
+        continuation_point: bytes | None = None
         while True:
             previous_continuation_point = continuation_point
             result = await self.history_read(details, continuation_point)
-            result.StatusCode.check()
             continuation_point = result.ContinuationPoint
-            history.extend(result.HistoryData.DataValues)  # type: ignore[attr-defined]
+            data = _history_data(result, ua.HistoryData)
+            if data is not None:
+                history.extend(data.DataValues)
             # No more data available
             if continuation_point is None:
                 break
@@ -760,13 +646,28 @@ class Node:
         starttime: datetime | None = None,
         endtime: datetime | None = None,
         numvalues: int = 0,
-        evtypes: Node | ua.NodeId | str | int | Iterable[Node | ua.NodeId | str | int] = ua.ObjectIds.BaseEventType,
+        evtypes: Sequence[ua.NodeId] = (ua.NodeIds.BaseEventType,),
     ) -> list[Event]:
         """
-        Read event history of a source node
+        Read event history of a source node, selecting the default fields of the event types
+        (see `events.get_default_filter_from_event_type`).
         result code from server is checked and an exception is raised in case of error
         If numvalues is > 0 and number of events in period is > numvalues
         then result will be truncated
+        """
+        evtype_nodes = [Node(self.session, evtype) for evtype in evtypes]
+        evfilter = await get_default_filter_from_event_type(evtype_nodes)
+        return await self.read_event_history_with_filter(evfilter, starttime, endtime, numvalues)
+
+    async def read_event_history_with_filter(
+        self,
+        evfilter: ua.EventFilter,
+        starttime: datetime | None = None,
+        endtime: datetime | None = None,
+        numvalues: int = 0,
+    ) -> list[Event]:
+        """
+        Read event history of a source node, selecting the fields of evfilter; see read_event_history.
         """
         details = ua.ReadEventDetails()
         if starttime:
@@ -778,20 +679,17 @@ class Node:
         else:
             details.EndTime = ua.get_win_epoch()
         details.NumValuesPerNode = numvalues
-        if isinstance(evtypes, Node | ua.NodeId | str | int):
-            evtypes = [evtypes]
-        evtype_nodes = [Node(self.session, evtype) for evtype in evtypes]
-        evfilter = await get_filter_from_event_type(evtype_nodes)
         details.Filter = evfilter
-        event_res = []
-        continuation_point = None
+        event_res: list[Event] = []
+        continuation_point: bytes | None = None
         while True:
             previous_continuation_point = continuation_point
             result = await self._history_read(details, continuation_point)
-            result.StatusCode.check()
             continuation_point = result.ContinuationPoint
-            for res in result.HistoryData.Events:  # type: ignore[attr-defined]
-                event_res.append(Event.from_event_fields(evfilter.SelectClauses, res.EventFields))
+            events = _history_data(result, ua.HistoryEvent)
+            if events is not None:
+                for res in events.Events:
+                    event_res.append(Event.from_event_fields(evfilter.SelectClauses, res.EventFields))
             if continuation_point is None or continuation_point == previous_continuation_point or numvalues > 0:
                 break
         return event_res
@@ -815,13 +713,15 @@ class Node:
         params.TimestampsToReturn = ua.TimestampsToReturn.Both
         params.ReleaseContinuationPoints = False
         params.NodesToRead.append(valueid)
-        return (await self.session.history_read(params))[0]
+        result = (await self.session.history_read(params))[0]
+        result.StatusCode.check()
+        return result
 
     async def delete(self, delete_references: bool = True, recursive: bool = False) -> list[Node]:
         """
         Delete node from address space
         """
-        nodes, results = await delete_nodes(self.session, [self], recursive, delete_references)
+        nodes, results = await manage_nodes.delete_nodes(self.session, [self], recursive, delete_references)
         for r in results:
             r.check()
         return nodes
@@ -839,18 +739,18 @@ class Node:
 
     async def delete_reference(
         self,
-        target: Node | ua.NodeId | str | int,
-        reftype: Node | ua.NodeId | str | int,
+        target: ua.NodeId,
+        reftype: ua.NodeId,
         forward: bool = True,
         bidirectional: bool = True,
     ) -> None:
         """
         Delete given node's references from address space
         """
+        require_nodeid(target, "target")
         known_refs = await self.get_references(reftype, includesubtypes=False)
-        targetid = _to_nodeid(target)
         for r in known_refs:
-            if r.NodeId == targetid and r.IsForward == forward:
+            if r.NodeId == target and r.IsForward == forward:
                 rdesc = r
                 break
         else:
@@ -860,18 +760,20 @@ class Node:
 
     async def add_reference(
         self,
-        target: Node | ua.NodeId | str | int,
-        reftype: Node | ua.NodeId | str | int,
+        target: ua.NodeId,
+        reftype: ua.NodeId,
         forward: bool = True,
         bidirectional: bool = True,
     ) -> None:
         """
         Add reference to node
         """
+        require_nodeid(target, "target")
+        require_nodeid(reftype, "reftype")
         aitem = ua.AddReferencesItem()
         aitem.SourceNodeId = self.nodeid
-        aitem.TargetNodeId = _to_nodeid(target)
-        aitem.ReferenceTypeId = _to_nodeid(reftype)
+        aitem.TargetNodeId = target
+        aitem.ReferenceTypeId = reftype
         aitem.IsForward = forward
         params = [aitem]
         if bidirectional:
@@ -884,80 +786,133 @@ class Node:
         results = await self.session.add_references(params)
         _check_results(results, len(params))
 
-    async def set_modelling_rule(self, mandatory: bool | None) -> None:
+    async def set_modelling_rule(self, mandatory: bool) -> None:
         """
-        Add a modelling rule reference to Node.
-        When creating a new object type, its variable and child nodes will not
-        be instantiated if they do not have modelling rule
-        if mandatory is None, the modelling rule is removed
+        Replace the modelling rule of the node with Mandatory or Optional.
+        When instantiating a type, its child nodes without a modelling rule are not instantiated.
+        Raise TypeError if mandatory is not a bool; remove_modelling_rule removes the rule.
         """
-        # remove all existing modelling rule
-        rules = await self.get_references(ua.ObjectIds.HasModellingRule)
-        await self.session.delete_references(list(map(self._fill_delete_reference_item, rules)))
-        # add new modelling rule as requested
-        if mandatory is not None:
-            rule = ua.ObjectIds.ModellingRule_Mandatory if mandatory else ua.ObjectIds.ModellingRule_Optional
-            await self.add_reference(rule, ua.ObjectIds.HasModellingRule, True, False)
+        if not isinstance(mandatory, bool):
+            raise TypeError(f"mandatory must be a bool, not {type(mandatory).__name__}")
+        await self.remove_modelling_rule()
+        rule = ua.NodeIds.ModellingRule_Mandatory if mandatory else ua.NodeIds.ModellingRule_Optional
+        await self.add_reference(rule, ua.NodeIds.HasModellingRule, True, False)
 
-    async def add_folder(self, nodeid: ua.NodeId | str | int, bname: ua.QualifiedName | str) -> Node:
-        return await create_folder(self, nodeid, bname)
+    async def remove_modelling_rule(self) -> None:
+        rules = await self.get_references(ua.NodeIds.HasModellingRule)
+        await self.session.delete_references(list(map(self._fill_delete_reference_item, rules)))
+
+    async def add_folder(self, ns: int, name: str) -> Node:
+        return await manage_nodes.create_folder(self, ns, name)
+
+    async def add_folder_with_id(self, nodeid: ua.NodeId, bname: ua.QualifiedName) -> Node:
+        return await manage_nodes.create_folder_with_id(self, nodeid, bname)
 
     async def add_object(
+        self, ns: int, name: str, objecttype: ua.NodeId | None = None, instantiate_optional: bool = True
+    ) -> Node:
+        return await manage_nodes.create_object(self, ns, name, objecttype, instantiate_optional)
+
+    async def add_object_with_id(
         self,
-        nodeid: ua.NodeId | str | int,
-        bname: ua.QualifiedName | str,
-        objecttype: ua.NodeId | int | None = None,
+        nodeid: ua.NodeId,
+        bname: ua.QualifiedName,
+        objecttype: ua.NodeId | None = None,
         instantiate_optional: bool = True,
     ) -> Node:
-        return await create_object(self, nodeid, bname, objecttype, instantiate_optional)
+        return await manage_nodes.create_object_with_id(self, nodeid, bname, objecttype, instantiate_optional)
 
     async def add_variable(
         self,
-        nodeid: ua.NodeId | str | int,
-        bname: ua.QualifiedName | str,
-        val: Any,
+        ns: int,
+        name: str,
+        value: Any,
         varianttype: ua.VariantType | None = None,
-        datatype: ua.NodeId | int | None = None,
+        datatype: ua.NodeId | None = None,
     ) -> Node:
-        return await create_variable(self, nodeid, bname, val, varianttype, datatype)
+        return await manage_nodes.create_variable(self, ns, name, value, varianttype, datatype)
 
-    async def add_object_type(self, nodeid: ua.NodeId | str | int, bname: ua.QualifiedName | str) -> Node:
-        return await create_object_type(self, nodeid, bname)
-
-    async def add_variable_type(
-        self, nodeid: ua.NodeId | str | int, bname: ua.QualifiedName | str, datatype: ua.NodeId | int
+    async def add_variable_with_id(
+        self, nodeid: ua.NodeId, bname: ua.QualifiedName, value: ua.Variant, datatype: ua.NodeId | None = None
     ) -> Node:
-        return await create_variable_type(self, nodeid, bname, datatype)
+        return await manage_nodes.create_variable_with_id(self, nodeid, bname, value, datatype)
 
-    async def add_data_type(
-        self, nodeid: ua.NodeId | str | int, bname: ua.QualifiedName | str, description: str | None = None
+    async def add_object_type(self, ns: int, name: str) -> Node:
+        return await manage_nodes.create_object_type(self, ns, name)
+
+    async def add_object_type_with_id(self, nodeid: ua.NodeId, bname: ua.QualifiedName) -> Node:
+        return await manage_nodes.create_object_type_with_id(self, nodeid, bname)
+
+    async def add_variable_type(self, ns: int, name: str, datatype: ua.NodeId) -> Node:
+        return await manage_nodes.create_variable_type(self, ns, name, datatype)
+
+    async def add_variable_type_with_id(self, nodeid: ua.NodeId, bname: ua.QualifiedName, datatype: ua.NodeId) -> Node:
+        return await manage_nodes.create_variable_type_with_id(self, nodeid, bname, datatype)
+
+    async def add_data_type(self, ns: int, name: str, description: str | None = None) -> Node:
+        return await manage_nodes.create_data_type(self, ns, name, description)
+
+    async def add_data_type_with_id(
+        self, nodeid: ua.NodeId, bname: ua.QualifiedName, description: str | None = None
     ) -> Node:
-        return await create_data_type(self, nodeid, bname, description=description)
+        return await manage_nodes.create_data_type_with_id(self, nodeid, bname, description)
 
     async def add_property(
         self,
-        nodeid: ua.NodeId | str | int,
-        bname: ua.QualifiedName | str,
-        val: Any,
+        ns: int,
+        name: str,
+        value: Any,
         varianttype: ua.VariantType | None = None,
-        datatype: ua.NodeId | int | None = None,
+        datatype: ua.NodeId | None = None,
     ) -> Node:
-        return await create_property(self, nodeid, bname, val, varianttype, datatype)
+        return await manage_nodes.create_property(self, ns, name, value, varianttype, datatype)
 
-    async def add_method(self, *args: Any) -> Node:
-        return await create_method(self, *args)
+    async def add_property_with_id(
+        self, nodeid: ua.NodeId, bname: ua.QualifiedName, value: ua.Variant, datatype: ua.NodeId | None = None
+    ) -> Node:
+        return await manage_nodes.create_property_with_id(self, nodeid, bname, value, datatype)
+
+    async def add_method(
+        self,
+        ns: int,
+        name: str,
+        callback: Callable[..., Any],
+        inputs: Sequence[ua.Argument] = (),
+        outputs: Sequence[ua.Argument] = (),
+    ) -> Node:
+        return await manage_nodes.create_method(self, ns, name, callback, inputs, outputs)
+
+    async def add_method_with_id(
+        self,
+        nodeid: ua.NodeId,
+        bname: ua.QualifiedName,
+        callback: Callable[..., Any],
+        inputs: Sequence[ua.Argument] = (),
+        outputs: Sequence[ua.Argument] = (),
+    ) -> Node:
+        return await manage_nodes.create_method_with_id(self, nodeid, bname, callback, inputs, outputs)
 
     async def add_reference_type(
-        self,
-        nodeid: ua.NodeId | str | int,
-        bname: ua.QualifiedName | str,
-        symmetric: bool = True,
-        inversename: str | None = None,
+        self, ns: int, name: str, symmetric: bool = True, inversename: str | None = None
     ) -> Node:
-        return await create_reference_type(self, nodeid, bname, symmetric, inversename)
+        return await manage_nodes.create_reference_type(self, ns, name, symmetric, inversename)
 
-    async def call_method(self, methodid: ua.NodeId | ua.QualifiedName | str, *args: Any) -> Any:
-        return await call_method(self, methodid, *args)
+    async def add_reference_type_with_id(
+        self, nodeid: ua.NodeId, bname: ua.QualifiedName, symmetric: bool = True, inversename: str | None = None
+    ) -> Node:
+        return await manage_nodes.create_reference_type_with_id(self, nodeid, bname, symmetric, inversename)
+
+    async def call_method(self, method: ua.NodeId, *args: Any) -> list[Any]:
+        """
+        Call a method of this node with python values; return the output arguments as python values.
+        """
+        return await methods.call_method(self, method, *args)
+
+    async def call_method_with_variants(self, method: ua.NodeId, args: Sequence[ua.Variant]) -> list[ua.Variant]:
+        """
+        Call a method of this node with variants; return the output arguments as variants.
+        """
+        return await methods.call_method_with_variants(self, method, args)
 
     async def register(self) -> None:
         """

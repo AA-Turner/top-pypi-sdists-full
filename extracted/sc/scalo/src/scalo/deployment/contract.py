@@ -19,13 +19,13 @@ from the serialised contract.
 The serialised JSON (``deployment-contract.json`` / ``container-manifest.json``)
 stays schema-compatible with scalo-rs's so CI tooling reads either uniformly;
 the *generation* is Python-specific (uv venv, console-script entrypoint,
-``python:*-slim`` base) -- it does not produce Rust artefacts.
+Ubuntu base with uv's Python) -- it does not produce Rust artefacts.
 """
 
 import json
 import string
 import unicodedata
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Mapping
 from enum import StrEnum
 from typing import Annotated, Any, Literal, Self
 
@@ -39,7 +39,7 @@ from .contract_identity import DEFAULT_LABEL_NAMESPACE
 from .emit import DIAL_KEYWORD, DIAL_TIERS
 from .keda import KedaContract
 from .native_deps import NativeDepsContract
-from .registry import DEFAULT_PYTHON_VERSION, default_base_image, default_builder_image
+from .registry import DEFAULT_BASE_IMAGE, DEFAULT_BUILDER_IMAGE, DEFAULT_PYTHON_VERSION
 
 
 class ImageProfile(StrEnum):
@@ -327,6 +327,58 @@ type PortCondition = Annotated[
     Field(discriminator="kind"),
 ]
 """When a port's listener exists, as a test on a chart values path, tagged by ``kind``."""
+
+
+def _value_at(root: object, path: str) -> object:
+    """Return the value at a dotted path of map keys under ``root``. The chart reads no list by index.
+
+    Raises:
+        KeyError: The path names nothing.
+    """
+    node = root
+    for key in path.split("."):
+        if not isinstance(node, Mapping) or key not in node:
+            raise KeyError(path)
+        node = node[key]
+    return node
+
+
+def _chart_text(value: object) -> str | None:
+    """Return a scalar as the chart's ``toString`` writes it, or None for null, a list or a map."""
+    if isinstance(value, bool):
+        return str(value).lower()
+    if isinstance(value, str | int | float):
+        return str(value)
+    return None
+
+
+def condition_holds(condition: PortCondition, default_config: object) -> bool | None:
+    """Return whether a port's listener is on in ``default_config``, as the chart reads it when values set nothing.
+
+    Returns:
+        None when the path is not under ``config.`` or names nothing in ``default_config``, so the values set at
+        install time decide.
+    """
+    section, _, path = condition.path.partition(".")
+    if section != "config":
+        return None
+    try:
+        value = _value_at(default_config, path)
+    except KeyError:
+        return None
+    if isinstance(condition, EnabledCondition):
+        return bool(value)
+    wanted = [condition.value] if isinstance(condition, EqualsCondition) else condition.values
+    return _chart_text(value) in wanted
+
+
+def condition_text(condition: PortCondition) -> str:
+    """Return the condition in words, such as ``config.grpc.enabled is true``."""
+    if isinstance(condition, EnabledCondition):
+        return f"{condition.path} is true"
+    if isinstance(condition, EqualsCondition):
+        return f'{condition.path} is "{condition.value}"'
+    return f"{condition.path} is one of " + ", ".join(f'"{value}"' for value in condition.values)
 
 
 def _condition_texts(condition: PortCondition) -> Iterator[str]:
@@ -656,29 +708,21 @@ class DeploymentContract(BaseModel):
     base_image: str = ""
     """Base container image for the runtime stage.
 
-    Leave empty (the default) to use the language-appropriate
-    ``python:{python_version}-slim``. Set explicitly to override. Read it via
+    Empty (the default) means :data:`~scalo.deployment.registry.DEFAULT_BASE_IMAGE`.
+    It needs no Python, because the stage copies uv's. Read it via
     :meth:`effective_base_image`.
     """
 
     builder_image: str = ""
-    """Builder-stage image (the uv image that produces ``/app/.venv``).
+    """Builder-stage image, which produces ``/app/.venv`` and the Python in ``/opt/python``.
 
-    Leave empty (the default) for the Astral uv image matching
-    ``python_version``. Set explicitly to override -- mirrors ``base_image``.
-    Read it via :meth:`effective_builder_image`.
-
-    The default deliberately trails the runtime by one Debian release; see
-    :func:`~scalo.deployment.registry.default_builder_image` for the
-    ``glibc(runtime) >= glibc(build)`` rule that pins the direction.
+    Empty (the default) means :data:`~scalo.deployment.registry.DEFAULT_BUILDER_IMAGE`,
+    with uv copied in. An image named here has to have uv and CA certificates in it. Read it
+    via :meth:`effective_builder_image`.
     """
 
     python_version: str = DEFAULT_PYTHON_VERSION
-    """Python version for the runtime/base image (e.g. ``"3.15"``).
-
-    Drives the default base image (``python:{python_version}-slim``) and the
-    uv builder image when ``base_image`` / ``builder_image`` are left empty.
-    """
+    """Python version the builder stage installs with uv (e.g. ``"3.15"``), whatever the images are."""
 
     native_deps: NativeDepsContract = Field(default_factory=NativeDepsContract)
     """Runtime native dependencies for the container image.
@@ -922,12 +966,12 @@ class DeploymentContract(BaseModel):
         return self.binary_name if self.binary_name else self.app_name
 
     def effective_base_image(self) -> str:
-        """Runtime base image -- explicit ``base_image`` or ``python:{python_version}-slim``."""
-        return self.base_image if self.base_image else default_base_image(self.python_version)
+        """Runtime base image -- explicit ``base_image`` or the default."""
+        return self.base_image if self.base_image else DEFAULT_BASE_IMAGE
 
     def effective_builder_image(self) -> str:
-        """Builder image -- explicit ``builder_image`` or the matching uv image."""
-        return self.builder_image if self.builder_image else default_builder_image(self.python_version)
+        """Builder image -- explicit ``builder_image`` or the default."""
+        return self.builder_image if self.builder_image else DEFAULT_BUILDER_IMAGE
 
     def config_filename(self) -> str:
         """Config file name from the mount path (e.g., ``loader.yaml``)."""

@@ -369,14 +369,24 @@ class MangadexAPI():
         self.extractor.log.debug("Using client-id '%s…'", self.client_id[:24])
         url = ("https://auth.mangadex.org/realms/mangadex"
                "/protocol/openid-connect/token")
-        data = self.extractor.request_json(
+
+        response = self.extractor.request(
             url, method="POST", data=data, fatal=None)
 
+        data = None
         try:
+            data = response.json()
             access_token = data["access_token"]
         except Exception:
-            raise self.extractor.exc.AuthenticationError(
-                data.get("error_description"))
+            if response.history and "/edge/challenge" in response.url:
+                raise self.extractor.exc.ChallengeError(
+                    "POWBlock challenge", response.history[0])
+            if data and (err := (data.get("error_description") or
+                                 data.get("error"))):
+                raise self.extractor.exc.AuthenticationError(err)
+            self.extractor.log.debug("Server response:\n%s", response.text)
+            raise self.extractor.exc.AbortExtraction(
+                "Unexpected server response")
 
         if refresh_token != data.get("refresh_token"):
             self.extractor.cache_update(
@@ -419,6 +429,9 @@ class MangadexAPI():
             response = self.extractor.request(
                 url, params=params, headers=headers, fatal=None)
 
+            if response.history and "/edge/challenge" in response.url:
+                raise self.extractor.exc.ChallengeError(
+                    "POWBlock challenge", response.history[0])
             if response.status_code < 400:
                 return response.json()
             if response.status_code == 429:

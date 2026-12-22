@@ -184,8 +184,8 @@ def build_response_format_payload(
     fails the request with the provider's own reason.
 
     The payload goes in the field each adapter forwards it to: Chat Completions'
-    `response_format` (mistral, openai), Anthropic's `output_config.format`, Ollama's `format`
-    and the Responses API's `text.format`.
+    `response_format` (mistral, openai), Anthropic's `output_config.format`, Ollama's `format`,
+    the Responses API's `text.format` and Gemini's `generationConfig`.
     """
 
     schema = cast(
@@ -213,6 +213,8 @@ def build_response_format_payload(
             }
         case "ollama":
             return schema
+        case "gemini":
+            return {"responseMimeType": "application/json", "responseJsonSchema": schema}
         case _:
             raise UnsupportedStructuredOutputProviderError(provider)
 

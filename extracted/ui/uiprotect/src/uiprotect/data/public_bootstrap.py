@@ -37,7 +37,7 @@ from __future__ import annotations
 
 import logging
 from collections import OrderedDict
-from collections.abc import Callable, Iterable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal, NamedTuple, cast
 
@@ -56,6 +56,7 @@ from .public_devices import (
     PublicCamera,
     PublicChime,
     PublicDeviceModel,
+    PublicIdentifiedModel,
     PublicLight,
     PublicLiveview,
     PublicNVR,
@@ -145,12 +146,14 @@ class DeviceWSResult:
 
 @dataclass(frozen=True, slots=True)
 class FetchDiff:
-    """Membership change a single :meth:`PublicBootstrap.apply_fetch_result` made."""
+    """Change a single :meth:`PublicBootstrap.apply_fetch_result` made."""
 
     # Attribute name of the store the diff applies to.
     attr: str
     added_ids: list[str]
     removed: list[ProtectModelWithId]
+    # Copies taken before the merge of every cached object the fetch merged into.
+    merged: list[PublicIdentifiedModel] = field(default_factory=list)
 
 
 PublicStoreName = Literal[
@@ -182,9 +185,10 @@ class PublicBootstrap:
     into the cache. If the websocket drops and reconnects, any messages
     emitted during the gap are lost. :class:`ProtectApiClient` automatically
     schedules an :meth:`~ProtectApiClient.update_public` refresh on
-    *reconnect* (the initial connect does not trigger a refresh), and
-    announces the devices that refresh added or removed as synthetic
-    devices-WS ``add``/``remove`` frames.
+    *reconnect* (the initial connect does not trigger a refresh), merges the
+    refetched devices into the cached objects, which stay the same objects,
+    and announces the devices that refresh added, removed or changed as
+    synthetic devices-WS ``add``/``remove``/``update`` frames.
     """
 
     # NVR metadata (populated by ``update_public``). Useful for HA's
@@ -390,34 +394,55 @@ class PublicBootstrap:
         return result
 
     def apply_fetch_result(
-        self, attr: str, objs: Sequence[ProtectModelWithId]
+        self,
+        attr: str,
+        objs: Sequence[ProtectModelWithId],
+        written: Mapping[str, PublicIdentifiedModel] | None = None,
     ) -> FetchDiff:
         """
         Merge fetched objects into ``self.<attr>`` without wholesale replace.
 
         Used by :meth:`ProtectApiClient.update_public` so that ``add``/
         ``update``/``remove`` WS messages arriving concurrently with the
-        HTTP fetch are not clobbered. IDs present in ``objs`` overwrite
-        the cache entry; IDs absent from ``objs`` but present in the
-        cache are removed.
+        HTTP fetch are not clobbered. A fetched object whose id is cached is
+        merged into the cached object, which keeps its identity, its private
+        state (open detections) and the fields in ``_WRITE_THROUGH_SKIP``
+        (streams); only ids the store lacks are inserted. IDs absent from
+        ``objs`` but present in the cache are removed. A cached object that is
+        the one ``written`` holds for its id is neither merged nor removed.
 
-        The returned :class:`FetchDiff` reports which ids the merge added and
-        which objects it dropped, so the caller can announce them through the
-        devices websocket once the whole fetch has been applied.
+        The returned :class:`FetchDiff` reports which ids the merge added,
+        which objects it dropped and a pre-merge copy of each merged object,
+        so the caller can announce them through the devices websocket once
+        the whole fetch has been applied.
         """
-        store = cast("dict[str, ProtectModelWithId]", getattr(self, attr))
+        store = cast("dict[str, PublicIdentifiedModel]", getattr(self, attr))
         fetched_ids = {obj.id for obj in objs}
-        # Remove objects no longer reported by the API.
-        removed = [
-            store.pop(stale) for stale in [k for k in store if k not in fetched_ids]
+        written = written or {}
+        # Remove objects no longer reported by the API; a written one may have
+        # been created after the fetch.
+        removed: list[ProtectModelWithId] = [
+            store.pop(stale)
+            for stale in [
+                k
+                for k, cached in store.items()
+                if k not in fetched_ids and written.get(k) is not cached
+            ]
         ]
-        added_ids = [obj.id for obj in objs if obj.id not in store]
-        # Upsert — newer fetched payload wins over in-place WS merges. This
-        # is the intended semantic because `update_public` is the ground
-        # truth at the moment it returns.
-        for obj in objs:
-            store[obj.id] = obj
-        return FetchDiff(attr, added_ids, removed)
+        added_ids: list[str] = []
+        merged: list[PublicIdentifiedModel] = []
+        # The fetched payload wins over in-place WS merges: ``update_public``
+        # is the ground truth at the moment it returns.
+        for obj in cast("Sequence[PublicIdentifiedModel]", objs):
+            if (cached := store.get(obj.id)) is None:
+                added_ids.append(obj.id)
+                store[obj.id] = obj
+                continue
+            if written.get(obj.id) is cached:
+                continue
+            merged.append(cached.model_copy())
+            cached._merge_from_response(obj)
+        return FetchDiff(attr, added_ids, removed, merged)
 
     def apply_store(
         self,
@@ -837,7 +862,11 @@ class PublicBootstrap:
 
         Return value semantics ``(new, old)``:
 
-        * ``add`` success → ``(new, old)`` (``old`` is whatever was cached).
+        * ``add`` for a cached :class:`PublicIdentifiedModel` with the same id
+          → ``(cached, copy)``: the parsed frame is merged into the cached
+          object, ``copy`` is a shallow copy taken before the merge.
+        * other ``add`` success → ``(new, old)`` (``old`` is whatever was
+          cached, now replaced).
         * ``add`` failure → ``(None, old)`` — cache untouched.
         * ``remove`` → ``(None, old)`` — ``old`` removed from cache.
         * ``update`` on unknown id → ``(None, None)`` — cache untouched.
@@ -854,34 +883,7 @@ class PublicBootstrap:
             return None, old
 
         if action_type == "add":
-            try:
-                if slot.factory is not None:
-                    new = slot.factory(item, api)
-                else:
-                    new = cast(
-                        "ProtectModelWithId",
-                        create_from_unifi_dict(item, api=api, model_type=model_type),
-                    )
-            except Exception as err:
-                _warn_once(
-                    self._warned_merge_failures,
-                    ("add", model_type.value),
-                    "Could not create %s from public API add payload: %s",
-                    model_type.value,
-                    err,
-                )
-                return None, old
-            if (
-                model_type is ModelType.SENSOR
-                and old is not None
-                and item.get("featureFlags") is None
-            ):
-                # Public frames carry no ``featureFlags``; keep the cached ones.
-                cast("PublicSensor", new).feature_flags = cast(
-                    "PublicSensor", old
-                ).feature_flags
-            slot.put(obj_id, new)
-            return new, old
+            return self._apply_add(api, item, model_type, slot, old)
 
         if action_type == "update":
             if old is None:
@@ -892,6 +894,50 @@ class PublicBootstrap:
                 return merged, old
 
         return None, old
+
+    def _apply_add(
+        self,
+        api: ProtectApiClient,
+        item: dict[str, Any],
+        model_type: ModelType,
+        slot: _Slot,
+        old: ProtectModelWithId | None,
+    ) -> tuple[ProtectModelWithId | None, ProtectModelWithId | None]:
+        """Apply an ``add``: merge into a cached same-id device, else store ``new``."""
+        try:
+            if slot.factory is not None:
+                new = slot.factory(item, api)
+            else:
+                new = cast(
+                    "ProtectModelWithId",
+                    create_from_unifi_dict(item, api=api, model_type=model_type),
+                )
+        except Exception as err:
+            _warn_once(
+                self._warned_merge_failures,
+                ("add", model_type.value),
+                "Could not create %s from public API add payload: %s",
+                model_type.value,
+                err,
+            )
+            return None, old
+        if (
+            model_type is ModelType.SENSOR
+            and old is not None
+            and item.get("featureFlags") is None
+        ):
+            # Public frames carry no ``featureFlags``; keep the cached ones.
+            cast("PublicSensor", new).feature_flags = cast(
+                "PublicSensor", old
+            ).feature_flags
+        if isinstance(old, PublicIdentifiedModel) and old.id == new.id:
+            # Merge so state the frame does not carry (``rtsps_streams``,
+            # open detections) survives and held references keep updating.
+            old_copy = old.model_copy()
+            old._merge_from_response(cast("PublicIdentifiedModel", new))
+            return old, old_copy
+        slot.put(item["id"], new)
+        return new, old
 
     def _apply_unknown_update(
         self,
@@ -912,8 +958,9 @@ class PublicBootstrap:
 
         Otherwise drops: returns ``(None, None)`` — distinct from a merge
         failure on a *known* id, which returns ``(None, old)`` (cache entry
-        preserved; only the diff could not be applied). The reconnect hook /
-        next ``update_public`` refetches full state.
+        preserved; only the diff could not be applied). A device reported
+        ``CONNECTED`` is fetched by id and handled as its missed ``add``;
+        otherwise the reconnect hook / next ``update_public`` refetches it.
         """
         synthesized = self._synthesize_born_closed_event(api, item, model_type)
         if synthesized is not None:

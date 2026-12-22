@@ -1,7 +1,8 @@
 """Host resolution of AgentConfig built-ins against what one Host supports.
 
-`resolve_builtin_tool_policy()` resolves sandbox access and background
-processes from AgentConfig and the Host's installed handlers. A level the Host
+`resolve_builtin_tool_policy()` resolves sandbox access, background
+processes and the session tools from AgentConfig and the Host's installed
+handlers. A level the Host
 cannot honor fails before the Session opens. `apply_builtin_tool_policy()`
 removes the handler of every built-in the Session does not expose. The Core
 settings built from the same policy remove those tools from model context.
@@ -34,6 +35,11 @@ _FILE_TOOLS: tuple[core_protocol.RuntimeBuiltinToolName, ...] = (
     "file_system.edit",
 )
 
+_SESSION_TOOLS: tuple[core_protocol.RuntimeBuiltinToolName, ...] = (
+    "sessions.list",
+    "sessions.read",
+)
+
 
 class BuiltinToolPolicy(RuntimeModel):
     """The resolved built-ins one Session exposes on one Host."""
@@ -42,6 +48,9 @@ class BuiltinToolPolicy(RuntimeModel):
     background_processes: bool
     # Experimental: the end of a command that outlives the Turn starts a Turn in the idle agent.
     wake_idle_on_commands: bool = False
+    # Experimental: `tools.sessions.list` and `tools.sessions.read`, offered when the Host runs
+    # both and the Session has programmatic tool calling.
+    sessions: bool = False
 
     def allows(self, name: core_protocol.RuntimeBuiltinToolName) -> bool:
         if name in _FILE_TOOLS:
@@ -50,6 +59,8 @@ class BuiltinToolPolicy(RuntimeModel):
             return self.sandbox_access == "full"
         if name in BUILTIN_PROCESS_TOOLS:
             return self.background_processes
+        if name in _SESSION_TOOLS:
+            return self.sessions
         return True
 
     def allows_background_processes(self) -> bool:
@@ -110,6 +121,8 @@ def resolve_builtin_tool_policy(
         sandbox_access=access,
         background_processes=processes,
         wake_idle_on_commands=builtins.wake_idle_on_commands,
+        sessions=builtins.programmatic_enabled
+        and all(name in runtime_builtin_tools for name in _SESSION_TOOLS),
     )
 
 

@@ -19,6 +19,7 @@ use crate::types::{AuthoredNode, NodeKind};
 
 const COLUMN_KEY: &str = "column";
 const ROLES_KEY: &str = "roles";
+const ALLOW_PARTIAL_PERIOD_KEY: &str = "allow_partial_period";
 
 /// Check the batching, microbatch and cursor input rules.
 pub(crate) fn check_incremental_batching<N: AuthoredNode>(
@@ -168,6 +169,27 @@ fn check_cursor_inputs<N: AuthoredNode>(
         return Err(
             config.error("cursor_watermark_mode is only valid with microbatch_strategy=watermark")
         );
+    }
+    if let Some(partial) = config.get(ALLOW_PARTIAL_PERIOD_KEY) {
+        if !matches!(partial.kind(), NodeKind::Bool(_)) {
+            return Err(config.error("allow_partial_period must be a boolean"));
+        }
+        if !rolling_window && !watermark {
+            return Err(config.error(
+                "allow_partial_period is only valid with microbatch_strategy=rolling_window \
+                 or watermark",
+            ));
+        }
+        if watermark
+            && matches!(partial.kind(), NodeKind::Bool(false))
+            && (values.cursor_type.as_deref() != Some(TIMESTAMP_CURSOR)
+                || values.cursor_grain.is_none())
+        {
+            return Err(config.error(
+                "allow_partial_period false on a watermark model requires a timestamp cursor \
+                 with cursor_grain",
+            ));
+        }
     }
     if let Some(limit) = &values.max_microbatches {
         if !is_positive_integer(limit) && !is_big_positive_integer(limit) {

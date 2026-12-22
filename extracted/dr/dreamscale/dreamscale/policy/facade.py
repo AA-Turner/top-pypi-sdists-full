@@ -951,7 +951,7 @@ class AsyncPolicy:
         deployments read measured states (the server refuses a request without its full
         window), and FLUX models condition on their executed actions. Elsewhere a missing
         history is allowed and counted in ``history_padded``."""
-        from dreamscale.policy.context import EpisodeHistory, EpisodeTicks
+        from dreamscale.policy.context import EpisodeTicks
 
         model = public_model(self._model)
         history = getattr(inner, "observation_history", None)
@@ -963,8 +963,6 @@ class AsyncPolicy:
             if history.measured_steps and past is None and history.requested:
                 raise errors.catalog("episode_steps_required", model=self._model)
             return
-        if past is not None and isinstance(history, EpisodeHistory):
-            raise errors.catalog("past_observations_unsupported", model=model)
         ticks = history_ticks(history)
         commands = int(inner.runtime_contract.action_history)
         # An episode the server keeps (EpisodeTicks) reads its own ticks, never a window.

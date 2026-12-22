@@ -45,6 +45,7 @@ from uiprotect.data.user import Keyring, Keyrings, UlpUser, UlpUsers
 from ._compat import cached_property
 from ._public_api import public_get, public_patch, public_post
 from ._rate_limit import PublicApiRateLimiter
+from ._task_map import TaskMap
 from .data import (
     NVR,
     ArmProfile,
@@ -121,6 +122,7 @@ from .exceptions import (
     GlobalAlarmManagerError,
     NotAuthorized,
     NvrError,
+    PermissionDenied,
     PublicOnlyModeError,
 )
 from .stream import TalkbackSession, TalkbackStream
@@ -147,6 +149,7 @@ if TYPE_CHECKING:
     from uiprotect.data.public_devices import (
         ExternalArmPin,
         ExternalArmSchedule,
+        PublicIdentifiedModel,
         PublicLightDeviceSettings,
         PublicLightModeSettings,
     )
@@ -365,6 +368,47 @@ def _merge_link_station_results(
     return list(merged.values())
 
 
+def _public_wire_fields(obj: PublicIdentifiedModel) -> dict[str, Any]:
+    """Return the wire dict of ``obj``'s set fields, minus ``_WRITE_THROUGH_SKIP``."""
+    skip = type(obj)._WRITE_THROUGH_SKIP
+    # ``unifi_dict(data=...)`` rewrites the dicts it is given in place, so it
+    # gets new ones; ``exclude=`` would re-add nested models and raise on a
+    # field an unvalidated payload left unset.
+    return obj.unifi_dict(
+        data={
+            name: dict(value) if isinstance(value, dict) else value
+            for name, value in obj.__dict__.items()
+            if name not in skip
+        }
+    )
+
+
+def _needs_rtsps_prime(camera: PublicCamera) -> bool:
+    """Return whether ``update_public`` fetches the camera's RTSPS streams."""
+    return camera.rtsps_streams is None and camera.state is DeviceState.CONNECTED
+
+
+def _public_update_frame(
+    model: ModelType, obj: PublicIdentifiedModel, previous: PublicIdentifiedModel
+) -> WSSubscriptionMessage | None:
+    """Build a synthetic devices-WS ``update`` for ``obj``, or ``None`` if unchanged."""
+    before = _public_wire_fields(previous)
+    changed = {
+        key: value
+        for key, value in _public_wire_fields(obj).items()
+        if before.get(key) != value
+    }
+    if not changed:
+        return None
+    return WSSubscriptionMessage(
+        action=WSAction.UPDATE,
+        new_update_id=obj.id,
+        changed_data={"modelKey": model.value, "id": obj.id, **changed},
+        new_obj=obj,
+        old_obj=previous,
+    )
+
+
 def _sensor_flags_wire(sensor: PublicSensor) -> dict[str, Any]:
     """Return a sensor's ``featureFlags`` with only the present keys, as REST sends."""
     return {k: v for k, v in sensor.feature_flags.unifi_dict().items() if v is not None}
@@ -379,7 +423,7 @@ class _PublicRefreshJob(NamedTuple):
 
 # Periodically refreshed public stores, fetched round robin on the
 # ``public_refresh_interval`` timer. Device stores stay off this list: a refetch
-# replaces their objects and would roll back fresher websocket state. The timer
+# overwrites their fields and would roll back fresher websocket state. The timer
 # skips the ``external_arm_profiles`` turn unless the cached NVR reports the
 # external alarm manager; ``update_public`` empties that store otherwise.
 _PUBLIC_REFRESH_JOBS = (
@@ -414,6 +458,20 @@ PUBLIC_RESYNC_RETRY_DELAYS = (10.0, 30.0, 60.0)
 # REST lags the devices WS: a sensor reports CONNECTED with its flags a moment
 # after its CONNECTED frame.
 SENSOR_FETCH_RETRY_DELAYS = (1.0, 2.0, 4.0)
+
+# Device families an unknown devices-WS ``update`` reporting CONNECTED is
+# fetched for by id. Sensors have their own fetch; bridges and link stations
+# (split over two endpoints) are not fetched.
+_DEVICE_FETCH_PATHS: dict[ModelType, str] = {
+    ModelType.CAMERA: "/v1/cameras",
+    ModelType.LIGHT: "/v1/lights",
+    ModelType.CHIME: "/v1/chimes",
+    ModelType.SIREN: "/v1/sirens",
+    ModelType.RELAY: "/v1/relays",
+    ModelType.FOB: "/v1/fobs",
+    ModelType.SPEAKER: "/v1/speakers",
+    ModelType.VIEWPORT: "/v1/viewers",
+}
 
 # WebSocket heartbeat (seconds) for the public integration WS connections. The
 # UniFi OS nginx reverse proxy closes an idle tunnel after ``proxy_read_timeout
@@ -628,21 +686,31 @@ class BaseApiClient:
         self._ws_receive_timeout = ws_receive_timeout
         self._loaded_session = False
         self._update_task: asyncio.Task[Bootstrap | None] | None = None
+        # Background work for single devices started by websocket frames.
+        # Cleared on a close and while the devices websocket is not CONNECTED,
+        # so frames replayed after either start nothing new.
+        self._background_work_allowed = True
         # Per-camera background RTSPS-stream refresh tasks, keyed by camera id.
         # Per-instance (never a class-level mutable default — one process can
-        # drive several consoles). Cancelled in :meth:`close_session`.
-        self._rtsps_refresh_tasks: dict[str, asyncio.Task[None]] = {}
+        # drive several consoles).
+        self._rtsps_refresh_tasks = TaskMap(self._is_background_work_allowed)
         # Per-siren timers announcing the end of a timed run, keyed by siren id.
-        # Per-instance for the same reason as above; cancelled in
-        # :meth:`close_session` and on a devices-websocket disconnect.
-        self._siren_off_tasks: dict[str, asyncio.Task[None]] = {}
-        # Sensor fetches filling in what the devices WS leaves out, with the
-        # ``state`` each was started for.
-        self._sensor_fetch_tasks: dict[str, tuple[asyncio.Task[None], str | None]] = {}
+        # Also cancelled on a devices-websocket disconnect.
+        self._siren_off_tasks = TaskMap(self._is_background_work_allowed)
+        # Sensor fetches filling in what the devices WS leaves out.
+        self._sensor_fetch_tasks = TaskMap(self._is_background_work_allowed)
+        # The ``state`` each running sensor fetch was started for.
+        self._sensor_fetch_states: dict[str, str | None] = {}
         # Failed fetches by sensor id and ``state``: no refetch until it changes.
         self._sensor_fetch_failed: dict[str, str | None] = {}
         # Cached sensors whose devices-WS ``add`` is held until they are complete.
         self._sensor_add_pending: set[str] = set()
+        # Fetches of unknown devices the devices WS reports CONNECTED, kept
+        # until their response is handled.
+        self._device_fetch_tasks = TaskMap(self._is_background_work_allowed)
+        # Devices whose fetch brought no device: no refetch until their
+        # ``state`` changes, a ``remove`` arrives or the devices WS disconnects.
+        self._device_fetch_failed: set[str] = set()
         # Proactive per-API-key pacer for the public path. Per-instance so
         # several consoles in one process never share a budget.
         self._public_rate_limiter = PublicApiRateLimiter()
@@ -845,12 +913,11 @@ class BaseApiClient:
 
     async def close_session(self) -> None:
         """Closing and deletes all client sessions."""
+        self._background_work_allowed = False
         await self._cancel_update_task()
         await self._cancel_public_resync_task()
         await self._cancel_public_refresh()
-        await self._cancel_rtsps_refresh_tasks()
-        await self._cancel_siren_off_tasks()
-        await self._cancel_sensor_fetch_tasks()
+        await self._cancel_background_tasks()
         await self._stop_talkback_streams()
         if self._session is not None:
             await self._session.close()
@@ -862,9 +929,10 @@ class BaseApiClient:
 
     async def close_public_api_session(self) -> None:
         """Closing and deletes public API client session."""
+        self._background_work_allowed = False
         await self._cancel_public_resync_task()
         await self._cancel_public_refresh()
-        await self._cancel_sensor_fetch_tasks()
+        await self._cancel_background_tasks()
         await self._stop_talkback_streams()
         if self._public_api_session is not None:
             await self._public_api_session.close()
@@ -936,40 +1004,26 @@ class BaseApiClient:
             self._public_resync_retry_timer.cancel()
             self._public_resync_retry_timer = None
 
-    async def _cancel_rtsps_refresh_tasks(self) -> None:
-        """Cancel and await every pending background RTSPS refresh task."""
-        if not self._rtsps_refresh_tasks:
-            return
-        tasks = list(self._rtsps_refresh_tasks.values())
-        self._rtsps_refresh_tasks.clear()
-        for task in tasks:
-            task.cancel()
-        for task in tasks:
-            with contextlib.suppress(asyncio.CancelledError):
-                await task
+    def _is_background_work_allowed(self) -> bool:
+        return self._background_work_allowed
 
-    def _cancel_all_siren_offs(self) -> list[asyncio.Task[None]]:
-        """Cancel every pending siren expiry announcement, returning the tasks."""
-        tasks = list(self._siren_off_tasks.values())
-        self._siren_off_tasks.clear()
-        for task in tasks:
-            task.cancel()
-        return tasks
-
-    async def _cancel_siren_off_tasks(self) -> None:
-        """Cancel and await every pending siren expiry announcement."""
-        for task in self._cancel_all_siren_offs():
-            with contextlib.suppress(asyncio.CancelledError):
-                await task
-
-    async def _cancel_sensor_fetch_tasks(self) -> None:
-        """Cancel and await every pending background sensor fetch."""
+    async def _cancel_background_tasks(self) -> None:
+        """Cancel and await every stream request, siren timer and device fetch."""
         self._sensor_fetch_failed.clear()
-        tasks = [task for task, _state in self._sensor_fetch_tasks.values()]
-        self._sensor_fetch_tasks.clear()
-        for task in tasks:
-            task.cancel()
+        self._sensor_fetch_states.clear()
+        self._device_fetch_failed.clear()
+        tasks = [
+            *self._sensor_fetch_tasks.cancel_all(),
+            *self._device_fetch_tasks.cancel_all(),
+            *self._rtsps_refresh_tasks.cancel_all(),
+            *self._siren_off_tasks.cancel_all(),
+        ]
         await asyncio.gather(*tasks, return_exceptions=True)
+
+    def _cancel_device_fetch(self, device_id: str) -> None:
+        """Cancel a device fetch and forget its failure."""
+        self._device_fetch_failed.discard(device_id)
+        self._device_fetch_tasks.cancel(device_id)
 
     def set_header(self, key: str, value: str | None) -> None:
         """Set header."""
@@ -1210,11 +1264,10 @@ class BaseApiClient:
             return
 
         if raise_exception:
-            if status in {
-                HTTPStatus.UNAUTHORIZED.value,
-                HTTPStatus.FORBIDDEN.value,
-            }:
+            if status == HTTPStatus.UNAUTHORIZED.value:
                 raise NotAuthorized(msg % (url, status, reason))
+            if status == HTTPStatus.FORBIDDEN.value:
+                raise PermissionDenied(msg % (url, status, reason))
             if status == HTTPStatus.TOO_MANY_REQUESTS.value:
                 _LOGGER.debug("Too many requests - Login is rate limited: %s", response)
                 raise NvrError(msg % (url, status, reason))
@@ -1575,6 +1628,7 @@ class BaseApiClient:
 
     async def async_disconnect_ws(self) -> None:
         """Disconnect from Websocket."""
+        self._background_work_allowed = False
         if self._private_websocket:
             websocket = self._get_websocket()
             websocket.stop()
@@ -1603,7 +1657,7 @@ class BaseApiClient:
         if external_arm_websocket is not None:
             external_arm_websocket.stop()
             await external_arm_websocket.wait_closed()
-        await self._cancel_sensor_fetch_tasks()
+        await self._cancel_background_tasks()
 
     def _process_ws_message(self, msg: aiohttp.WSMessage) -> None:
         raise NotImplementedError
@@ -1751,13 +1805,15 @@ class ProtectApiClient(BaseApiClient):
     # applied, so an update landing in the prime window is never lost to the
     # snapshot replacing the cached objects. ``None`` outside a prime; primes
     # are serialized by ``_public_update_lock``, so exactly one prime owns it.
-    _prime_ws_buffer: (
-        list[tuple[Callable[[aiohttp.WSMessage], None], aiohttp.WSMessage]] | None
-    ) = None
+    _prime_ws_buffer: list[Callable[[], None]] | None = None
     # Devices whose add/remove a real WS frame already announced while
     # ``update_public`` was running, so the membership diff does not
     # announce the same change a second time. ``None`` outside a prime.
     _public_membership_seen: set[tuple[ModelType, str]] | None = None
+    # Cached objects the library wrote from a successful request while
+    # ``update_public`` was running, keyed by id; its fetch may predate the
+    # write, so it does not merge into them. ``None`` outside a prime.
+    _public_writes: dict[str, PublicIdentifiedModel] | None = None
 
     ignore_unadopted: bool
 
@@ -1825,6 +1881,8 @@ class ProtectApiClient(BaseApiClient):
         # Labels of refresh jobs whose last attempt failed, so each outage
         # warns once and its recovery logs once.
         self._public_refresh_failing: set[str] = set()
+        # Labels of endpoints that answered 403, so each warns once per client.
+        self._public_permission_denied: set[str] = set()
         self._event_dispatcher = None
         self._device_dispatcher = None
         self.ignore_unadopted = ignore_unadopted
@@ -2130,7 +2188,7 @@ class ProtectApiClient(BaseApiClient):
             return
 
         if self._prime_ws_buffer is not None:
-            self._prime_ws_buffer.append((self._process_events_ws_message, msg))
+            self._prime_ws_buffer.append(partial(self._process_events_ws_message, msg))
             return
 
         try:
@@ -2197,11 +2255,19 @@ class ProtectApiClient(BaseApiClient):
             return
 
         if self._prime_ws_buffer is not None:
-            self._prime_ws_buffer.append((self._process_devices_ws_message, msg))
+            self._prime_ws_buffer.append(partial(self._process_devices_ws_message, msg))
             return
 
         try:
             data = orjson.loads(msg.data)
+        except Exception:
+            _LOGGER.exception("Error processing public API devices websocket message")
+            return
+        self._process_devices_ws_data(data)
+
+    def _process_devices_ws_data(self, data: Any) -> None:
+        """Apply and announce one decoded devices websocket frame."""
+        try:
             action_type = data.get("type")  # "update", "add", "remove"
             item = data.get("item", {})
             model_key = item.get("modelKey")
@@ -2238,6 +2304,12 @@ class ProtectApiClient(BaseApiClient):
                         self, data
                     )
                 for result in results:
+                    self._sync_device_fetch(
+                        model_type,
+                        action_type,
+                        result.item,
+                        unknown=result.old_obj is None,
+                    )
                     self._note_membership_frame(action_type, result)
                     if self._hold_sensor_frame(action_type, result):
                         continue
@@ -2314,6 +2386,16 @@ class ProtectApiClient(BaseApiClient):
             action_type == "add" and result.new_obj is not None
         ):
             seen.add((result.model_type, str(result.item.get("id", ""))))
+
+    def _record_public_write(self, obj: PublicIdentifiedModel) -> None:
+        """Keep a running ``update_public`` from merging into cached ``obj``."""
+        writes = self._public_writes
+        pb = self._public_bootstrap
+        if writes is None or pb is None or obj.model is None:
+            return
+        cached = pb.nvr if obj.model is ModelType.NVR else pb.get(obj.model, obj.id)
+        if cached is obj:
+            writes[obj.id] = obj
 
     def _hold_sensor_frame(self, action_type: str, result: DeviceWSResult) -> bool:
         """Return whether a sensor frame is withheld by the deferred ``add``."""
@@ -2534,10 +2616,11 @@ class ProtectApiClient(BaseApiClient):
         Subscribe to devices websocket events.
 
         Besides the frames the console sends, subscribers receive the
-        synthetic ``add`` / ``remove`` frames :meth:`update_public` emits for
-        devices whose membership changed while the websocket was down, so a
-        reconnect resync does not need the caller to re-offer its cached
-        devices. See :meth:`update_public` for the exact guarantee.
+        synthetic ``add`` / ``remove`` / ``update`` frames :meth:`update_public`
+        emits for devices that were added, removed or changed while the
+        websocket was down, so a reconnect resync does not need the caller to
+        re-offer its cached devices. See :meth:`update_public` for the exact
+        guarantee.
 
         Returns a callback that will unsubscribe.
         """
@@ -2745,12 +2828,16 @@ class ProtectApiClient(BaseApiClient):
         ``subscribe_devices_websocket`` instead, which has no such ordering
         requirement.
 
-        A device that joined or left the console while the websocket was down
-        is announced too: every successful ``update_public()`` past the first
+        A device that joined, left or changed while the websocket was down is
+        announced too: every successful ``update_public()`` past the first
         prime (including the reconnect resync) delivers one ``ADDED`` per
-        device new to the cache and one ``REMOVED`` per device that left it.
+        device new to the cache, one ``REMOVED`` per device that left it and
+        one ``UPDATED`` per cached device or NVR whose fields changed.
         A new sensor without feature flags is announced once it is complete.
-        See :meth:`update_public` for the exact guarantee.
+        See :meth:`update_public` for the exact guarantee. A device whose
+        ``add`` was missed is fetched by id once an ``update`` reports it
+        ``CONNECTED``, and announced as ``ADDED``; a camera's streams follow
+        in an ``UPDATED``.
 
         The callback must not raise: an exception is caught and logged but
         otherwise swallowed. ``device_mac`` resolves with eventual consistency
@@ -3071,6 +3158,7 @@ class ProtectApiClient(BaseApiClient):
         # the window is deferred to one trailing refresh at its end, never
         # dropped, so a reconnect storm collapses into a single refresh.
         if state is WebsocketState.CONNECTED:
+            self._background_work_allowed = True
             # Re-arm the siren timers from the cached status immediately: the
             # resync that would refresh it may be deferred by the debounce,
             # while the deadlines already in hand stay valid across the gap.
@@ -3106,10 +3194,17 @@ class ProtectApiClient(BaseApiClient):
                         )
                 self._flush_stale_events_on_reconnect()
         else:
+            # Frames replayed from now on start nothing: the reconnect resync
+            # covers them, from data that is live again.
+            self._background_work_allowed = False
             # The cached siren status stops being live once the frames do, so
             # the armed expiry timers stop being trustworthy. Drop them; the
             # reconnect resync re-arms from the refreshed snapshot.
-            self._cancel_all_siren_offs()
+            self._siren_off_tasks.cancel_all()
+            # The reconnect resync covers the gap, and the state a fetch was
+            # started for may be outdated by then.
+            self._device_fetch_failed.clear()
+            self._device_fetch_tasks.cancel_all()
 
         for sub in self._devices_ws_state_subscriptions:
             try:
@@ -3240,8 +3335,8 @@ class ProtectApiClient(BaseApiClient):
         existing = self._rtsps_refresh_tasks.get(camera_id)
         if existing is not None and not existing.done():
             return
-        self._rtsps_refresh_tasks[camera_id] = asyncio.create_task(
-            self._refresh_camera_rtsps(camera_id)
+        self._rtsps_refresh_tasks.start(
+            camera_id, self._refresh_camera_rtsps, camera_id
         )
 
     async def _refresh_camera_rtsps(self, camera_id: str) -> None:
@@ -3249,6 +3344,7 @@ class ProtectApiClient(BaseApiClient):
         pb = self._public_bootstrap
         camera = pb.cameras.get(camera_id) if pb is not None else None
         initial = camera.rtsps_streams if camera is not None else None
+        deletes = camera._rtsps_deletes if camera is not None else 0
         try:
             streams = await self.get_camera_rtsps_streams(camera_id)
         except Exception:
@@ -3262,7 +3358,8 @@ class ProtectApiClient(BaseApiClient):
             # identity mismatch means a concurrent write landed mid-flight —
             # back off rather than resurrect (delete) or clobber (create) it.
             # The check and the write share no await, so they cannot race the
-            # eviction.
+            # eviction. A delete that leaves the field ``None`` replaces
+            # nothing, so the delete counter must be unchanged too.
             pb = self._public_bootstrap
             if (
                 streams is not None
@@ -3270,6 +3367,7 @@ class ProtectApiClient(BaseApiClient):
                 and camera is not None
                 and pb.cameras.get(camera_id) is camera
                 and camera.rtsps_streams is initial
+                and camera._rtsps_deletes == deletes
             ):
                 camera.rtsps_streams = streams
                 # The write is otherwise silent: no wire frame announces a
@@ -3280,7 +3378,8 @@ class ProtectApiClient(BaseApiClient):
                 if streams != initial:
                     self.emit_devices_message(self._build_rtsps_update(camera, streams))
         finally:
-            self._rtsps_refresh_tasks.pop(camera_id, None)
+            if self._rtsps_refresh_tasks.get(camera_id) is asyncio.current_task():
+                del self._rtsps_refresh_tasks[camera_id]
 
     @staticmethod
     def _build_rtsps_update(
@@ -3301,9 +3400,7 @@ class ProtectApiClient(BaseApiClient):
 
     def _cancel_rtsps_refresh(self, camera_id: str) -> None:
         """Cancel a pending background RTSPS refresh for a camera, if any."""
-        task = self._rtsps_refresh_tasks.pop(camera_id, None)
-        if task is not None and not task.done():
-            task.cancel()
+        self._rtsps_refresh_tasks.cancel(camera_id)
 
     def _schedule_siren_off(self, siren_id: str) -> None:
         """
@@ -3313,7 +3410,8 @@ class ProtectApiClient(BaseApiClient):
         derived from ``sirenStatus`` is the only signal there is. Any timer
         already armed for the siren is dropped first: the newest status wins.
         An idle siren (no ``turn_off_at``) simply disarms, and so does a call
-        from outside a running event loop.
+        from outside a running event loop or while background work is not
+        allowed.
         """
         pb = self._public_bootstrap
         siren = pb.sirens.get(siren_id) if pb is not None else None
@@ -3323,20 +3421,16 @@ class ProtectApiClient(BaseApiClient):
         turn_off_at = siren.siren_status.turn_off_at
         if turn_off_at is None:
             return
-        try:
-            loop = asyncio.get_running_loop()
-        except RuntimeError:
-            # ``process_devices_ws_message`` is synchronous and may be driven
-            # from outside the loop; a caller with no loop cannot be served a
-            # timer anyway.
-            _LOGGER.debug("No running event loop, siren %s expiry not armed", siren_id)
-            return
         delay = (turn_off_at - datetime.now(UTC)).total_seconds()
         # A deadline already in the past still goes through the task rather
         # than announcing inline, so the synthetic frame lands *after* the
         # frame that revealed the expired run instead of ahead of it.
-        self._siren_off_tasks[siren_id] = loop.create_task(
-            self._announce_siren_off_at(siren_id, turn_off_at, max(delay, 0.0))
+        self._siren_off_tasks.start(
+            siren_id,
+            self._announce_siren_off_at,
+            siren_id,
+            turn_off_at,
+            max(delay, 0.0),
         )
 
     async def _announce_siren_off_at(
@@ -3387,9 +3481,7 @@ class ProtectApiClient(BaseApiClient):
 
     def _cancel_siren_off(self, siren_id: str) -> None:
         """Cancel a pending siren expiry announcement, if any."""
-        task = self._siren_off_tasks.pop(siren_id, None)
-        if task is not None and not task.done():
-            task.cancel()
+        self._siren_off_tasks.cancel(siren_id)
 
     def _sync_sensor_fetch(
         self,
@@ -3401,26 +3493,23 @@ class ProtectApiClient(BaseApiClient):
     ) -> None:
         """Track a sensor's reported ``state``; with ``fetch``, fetch it in the background."""
         failed = self._sensor_fetch_failed
-        pending = self._sensor_fetch_tasks.get(sensor_id)
+        pending = sensor_id in self._sensor_fetch_tasks
         if state is not None:
             if failed.get(sensor_id, state) != state:
                 del failed[sensor_id]
-            if pending is not None and pending[1] != state:
-                del self._sensor_fetch_tasks[sensor_id]
-                pending[0].cancel()
-                pending = None
-        if not fetch or pending is not None or sensor_id in failed:
+            if pending and self._sensor_fetch_states[sensor_id] != state:
+                self._sensor_fetch_tasks.cancel(sensor_id)
+                del self._sensor_fetch_states[sensor_id]
+                pending = False
+        if not fetch or pending or sensor_id in failed:
             return
-        try:
-            loop = asyncio.get_running_loop()
-        except RuntimeError:
-            # ``process_devices_ws_message`` may be driven from outside the loop.
-            _LOGGER.debug("No running event loop, sensor %s not fetched", sensor_id)
-            return
-        self._sensor_fetch_tasks[sensor_id] = (
-            loop.create_task(self._fetch_sensor(pb, sensor_id, state)),
-            state,
-        )
+        if (
+            self._sensor_fetch_tasks.start(
+                sensor_id, self._fetch_sensor, pb, sensor_id, state
+            )
+            is not None
+        ):
+            self._sensor_fetch_states[sensor_id] = state
 
     async def _fetch_sensor(
         self, pb: PublicBootstrap, sensor_id: str, state: str | None
@@ -3442,9 +3531,9 @@ class ProtectApiClient(BaseApiClient):
             if pb is self._public_bootstrap:
                 self._apply_fetched_sensor(pb, sensor_id, cached, sensor, state)
         finally:
-            pending = self._sensor_fetch_tasks.get(sensor_id)
-            if pending is not None and pending[0] is asyncio.current_task():
+            if self._sensor_fetch_tasks.get(sensor_id) is asyncio.current_task():
                 del self._sensor_fetch_tasks[sensor_id]
+                del self._sensor_fetch_states[sensor_id]
         if pb is self._public_bootstrap:
             self._release_pending_sensor(pb, sensor_id, state)
 
@@ -3549,8 +3638,9 @@ class ProtectApiClient(BaseApiClient):
                 seen.add((ModelType.SENSOR, sensor_id))
             elif sensor._has_feature_flags():
                 self._announce_pending_sensor(pb, sensor)
-            elif (fetch := self._sensor_fetch_tasks.get(sensor_id)) is not None and (
-                fetch[1] == DeviceState.CONNECTED
+            elif (
+                sensor_id in self._sensor_fetch_tasks
+                and self._sensor_fetch_states[sensor_id] == DeviceState.CONNECTED
             ):
                 # REST lags the wire: the CONNECTED fetch outranks the snapshot's
                 # state and releases the sensor when it finishes.
@@ -3567,9 +3657,99 @@ class ProtectApiClient(BaseApiClient):
     def _cancel_sensor_fetch(self, sensor_id: str) -> None:
         """Cancel a pending background fetch for a sensor and forget its failure."""
         self._sensor_fetch_failed.pop(sensor_id, None)
-        pending = self._sensor_fetch_tasks.pop(sensor_id, None)
-        if pending is not None:
-            pending[0].cancel()
+        self._sensor_fetch_states.pop(sensor_id, None)
+        self._sensor_fetch_tasks.cancel(sensor_id)
+
+    def _sync_device_fetch(
+        self,
+        model_type: ModelType,
+        action_type: str,
+        item: dict[str, Any],
+        *,
+        unknown: bool,
+    ) -> None:
+        """Fetch an unknown device an ``update`` reports CONNECTED, or cancel it."""
+        if model_type not in _DEVICE_FETCH_PATHS:
+            return
+        device_id = item["id"]
+        state = item.get("state")
+        if action_type != "update" or state not in (None, DeviceState.CONNECTED):
+            self._cancel_device_fetch(device_id)
+            return
+        if (
+            state is None
+            or not unknown
+            or device_id in self._device_fetch_tasks
+            or device_id in self._device_fetch_failed
+        ):
+            return
+        self._device_fetch_tasks.start(
+            device_id, self._fetch_unknown_device, model_type, device_id
+        )
+
+    async def _fetch_unknown_device(
+        self, model_type: ModelType, device_id: str
+    ) -> None:
+        """Fetch an unknown CONNECTED device and handle it as its missed ``add``."""
+        task = cast("asyncio.Task[None]", asyncio.current_task())
+        data = await self._get_connected_device(model_type, device_id)
+        if data is None:
+            del self._device_fetch_tasks[device_id]
+            self._device_fetch_failed.add(device_id)
+            return
+        handle = partial(self._apply_fetched_device, model_type, device_id, task, data)
+        # The snapshot being applied may know the device by the time the
+        # buffered frames are replayed, so the response waits for them.
+        if self._prime_ws_buffer is not None:
+            self._prime_ws_buffer.append(handle)
+        else:
+            handle()
+
+    async def _get_connected_device(
+        self, model_type: ModelType, device_id: str
+    ) -> dict[str, Any] | None:
+        """Get a device's plain response once it reports CONNECTED, else ``None``."""
+        url = f"{_DEVICE_FETCH_PATHS[model_type]}/{device_id}"
+        # REST can lag the websocket: retry a failure or another state.
+        for delay in (0.0, *SENSOR_FETCH_RETRY_DELAYS):
+            await asyncio.sleep(delay)
+            try:
+                data = await self.api_request_obj(url, public_api=True)
+            except NotAuthorized as err:
+                _LOGGER.debug("Device %s not fetched: %s", device_id, err)
+                return None
+            except Exception as err:
+                _LOGGER.debug("Failed to fetch device %s: %s", device_id, err)
+            else:
+                if data.get("state") == DeviceState.CONNECTED:
+                    return data
+        _LOGGER.debug("Device %s not fetched as CONNECTED", device_id)
+        return None
+
+    def _apply_fetched_device(
+        self,
+        model_type: ModelType,
+        device_id: str,
+        task: asyncio.Task[None],
+        data: dict[str, Any],
+    ) -> None:
+        """Handle a fetched device like the devices-WS ``add`` that was missed."""
+        if self._device_fetch_tasks.get(device_id) is not task:
+            # A frame cancelled the fetch while the response was buffered.
+            return
+        del self._device_fetch_tasks[device_id]
+        pb = cast("PublicBootstrap", self._public_bootstrap)
+        key = {"id": device_id, "modelKey": model_type.value}
+        cached = pb.get(model_type, device_id)
+        if cached is None:
+            self._process_devices_ws_data({"type": "add", "item": {**data, **key}})
+            if pb.get(model_type, device_id) is None:
+                self._device_fetch_failed.add(device_id)
+        elif getattr(cached, "state", None) != DeviceState.CONNECTED:
+            # A real ``add``, a refresh or a write cached newer data than the
+            # response; only the state of a lagging refresh can be behind.
+            state = {"state": DeviceState.CONNECTED.value}
+            self._process_devices_ws_data({"type": "update", "item": {**key, **state}})
 
     def _reschedule_siren_offs(self, pb: PublicBootstrap) -> None:
         """Re-arm every siren expiry announcement against a freshly applied snapshot."""
@@ -3820,6 +4000,8 @@ class ProtectApiClient(BaseApiClient):
         success = response is not None
         if success and self._public_bootstrap is not None:
             camera = self._public_bootstrap.cameras.get(camera_id)
+            if camera is not None:
+                camera._rtsps_deletes += 1
             cached = camera.rtsps_streams if camera is not None else None
             if camera is not None and cached is not None:
                 # Replace (never mutate in place) so every write to
@@ -4871,10 +5053,9 @@ class ProtectApiClient(BaseApiClient):
         data = await self.api_request_obj(
             url=f"/v1/bridges/{bridge_id}", public_api=True
         )
-        bridge = PublicBridge.from_unifi_dict(**data, api=self)
-        if self._public_bootstrap is not None:
-            self._public_bootstrap.bridges[bridge.id] = bridge
-        return bridge
+        return self._store_public_bridge(
+            PublicBridge.from_unifi_dict(**data, api=self), record=False
+        )
 
     async def update_bridge_public(
         self, bridge_id: str, *, name: str | None = None
@@ -4891,10 +5072,24 @@ class ProtectApiClient(BaseApiClient):
             json=body,
             public_api=True,
         )
-        bridge = PublicBridge.from_unifi_dict(**data, api=self)
-        if self._public_bootstrap is not None:
-            self._public_bootstrap.bridges[bridge.id] = bridge
-        return bridge
+        return self._store_public_bridge(
+            PublicBridge.from_unifi_dict(**data, api=self), record=True
+        )
+
+    def _store_public_bridge(
+        self, bridge: PublicBridge, *, record: bool
+    ) -> PublicBridge:
+        """Merge ``bridge`` into the cached one, or cache it; return the cached one."""
+        pb = self._public_bootstrap
+        if pb is None:
+            return bridge
+        if (cached := pb.bridges.get(bridge.id)) is None:
+            pb.bridges[bridge.id] = cached = bridge
+        else:
+            cached._merge_from_response(bridge)
+        if record:
+            self._record_public_write(cached)
+        return cached
 
     @public_get("/v1/viewers", items=PublicViewer)
     async def get_viewers_public(self) -> list[PublicViewer]:
@@ -4935,37 +5130,30 @@ class ProtectApiClient(BaseApiClient):
         pb = self._public_bootstrap
         if pb is None:
             return viewer
-        changed_data: dict[str, Any] = {"modelKey": ModelType.VIEWPORT.value}
-        previous: PublicViewer | None = None
         if (cached := pb.viewers.get(viewer.id)) is None:
             pb.viewers[viewer.id] = cached = viewer
-            action = WSAction.ADD
-            changed_data.update(data)
+            self._record_public_write(cached)
+            changed_data = {"modelKey": ModelType.VIEWPORT.value, **data}
+            message = WSSubscriptionMessage(
+                action=WSAction.ADD,
+                new_update_id=cached.id,
+                changed_data=changed_data,
+                new_obj=cached,
+                old_obj=None,
+            )
         else:
             previous = cached.model_copy()
             cached._apply_from_response(viewer)
-            if previous.liveview_id == cached.liveview_id:
+            if previous.liveview_id == cached.liveview_id or (
+                (update := _public_update_frame(ModelType.VIEWPORT, cached, previous))
+                is None
+            ):
                 return cached
-            action = WSAction.UPDATE
-            before = previous.unifi_dict()
-            changed_data.update(
-                (key, value)
-                for key, value in cached.unifi_dict().items()
-                if before.get(key) != value
-            )
-            changed_data["id"] = cached.id
+            message = update
         # Protect sends no devices-websocket frame when a viewer's liveview
         # changes, so announce the PATCH like the private ``Viewer`` does.
         if not self._devices_ws_filtered_out(ModelType.VIEWPORT):
-            self.emit_devices_message(
-                WSSubscriptionMessage(
-                    action=action,
-                    new_update_id=cached.id,
-                    changed_data=changed_data,
-                    new_obj=cached,
-                    old_obj=previous,
-                )
-            )
+            self.emit_devices_message(message)
         return cached
 
     async def get_liveviews_public(self) -> list[PublicLiveview]:
@@ -5237,11 +5425,10 @@ class ProtectApiClient(BaseApiClient):
             json={"armProfileId": profile_id},
             public_api=True,
         )
-        if (
-            self._public_bootstrap is not None
-            and self._public_bootstrap.arm_mode is not None
-        ):
-            self._public_bootstrap.arm_mode.arm_profile_id = profile_id
+        pb = self._public_bootstrap
+        if pb is not None and pb.nvr is not None and pb.nvr.arm_mode is not None:
+            pb.nvr.arm_mode.arm_profile_id = profile_id
+            self._record_public_write(pb.nvr)
 
     async def enable_arm_alarm_public(self) -> None:
         """Enable the arm alarm with the currently selected profile."""
@@ -5250,11 +5437,10 @@ class ProtectApiClient(BaseApiClient):
             method="post",
             public_api=True,
         )
-        if (
-            self._public_bootstrap is not None
-            and self._public_bootstrap.arm_mode is not None
-        ):
-            self._public_bootstrap.arm_mode.status = NvrArmModeStatus.ARMING
+        pb = self._public_bootstrap
+        if pb is not None and pb.nvr is not None and pb.nvr.arm_mode is not None:
+            pb.nvr.arm_mode.status = NvrArmModeStatus.ARMING
+            self._record_public_write(pb.nvr)
 
     async def disable_arm_alarm_public(self) -> None:
         """Disable the arm alarm."""
@@ -5263,11 +5449,10 @@ class ProtectApiClient(BaseApiClient):
             method="post",
             public_api=True,
         )
-        if (
-            self._public_bootstrap is not None
-            and self._public_bootstrap.arm_mode is not None
-        ):
-            self._public_bootstrap.arm_mode.status = NvrArmModeStatus.DISABLED
+        pb = self._public_bootstrap
+        if pb is not None and pb.nvr is not None and pb.nvr.arm_mode is not None:
+            pb.nvr.arm_mode.status = NvrArmModeStatus.DISABLED
+            self._record_public_write(pb.nvr)
 
     async def get_external_arm_profiles_public(self) -> list[ExternalArmProfile]:
         """Get all arm profiles of the external alarm manager (Protect 7.4+)."""
@@ -5513,7 +5698,9 @@ class ProtectApiClient(BaseApiClient):
         never half-applied.
 
         A revoked or invalid API key surfaces as :class:`NotAuthorized`; catch
-        it as the reauth signal.
+        it as the reauth signal. An endpoint the key has no permission for
+        (HTTP 403, :class:`PermissionDenied`) is skipped like a missing one and
+        logs one warning per client, except ``nvr``, where it raises.
 
         Public events/devices WS frames that arrive while this method is
         priming are captured and replayed onto the fresh snapshot before it
@@ -5523,15 +5710,20 @@ class ProtectApiClient(BaseApiClient):
         prime-then-subscribe ordering moot for the typed callbacks, use
         :meth:`subscribe_devices_and_prime` / :meth:`subscribe_events_and_prime`.
 
-        Membership changes are announced on the devices websocket: once the
-        whole batch has merged, every successful call emits one synthetic
-        ``add`` frame per device that is new to the cache and one ``remove``
-        per device that left it. Both :meth:`subscribe_devices_websocket` and
-        typed :meth:`subscribe_devices` subscribers receive them, so a device that
-        appeared or disappeared while the websocket was down — which produces
-        no wire frame — still reaches consumers, and a reconnect resync does
-        not require re-offering the cached devices. The first prime announces
-        nothing (every device would look added), a change a live WS frame
+        A refresh merges each fetched device (and the NVR, while its id is
+        unchanged) into the cached object, so cached objects stay the same
+        objects and keep their open detections and RTSPS streams. Changes are
+        announced on the devices websocket: once the whole batch has merged,
+        every successful call emits one synthetic ``add`` frame per device
+        that is new to the cache and one ``remove`` per device that left it,
+        then one ``update`` per merged device or NVR whose fields differ,
+        carrying those wire fields in ``changed_data``. Both
+        :meth:`subscribe_devices_websocket` and typed :meth:`subscribe_devices`
+        subscribers receive them, so a device that appeared, disappeared or
+        changed while the websocket was down — which produces no wire frame —
+        still reaches consumers, and a reconnect resync does not require
+        re-offering the cached devices. The first prime announces nothing
+        (every device would look added), a membership change a live WS frame
         already announced during the prime is not repeated, and models
         excluded by the devices-WS ``subscribed_models`` filter are skipped.
         A sensor added over the websocket without feature flags is held: its
@@ -5543,6 +5735,20 @@ class ProtectApiClient(BaseApiClient):
         difference to announce. Liveviews, arm profiles, external arm profiles
         and ULP users get no synthetic frames; their changes go to
         :meth:`subscribe_public_store_changes`.
+
+        A cached device the library wrote from a successful request while
+        the call ran is neither merged nor removed, since the fetch may
+        predate the write, and gets no ``update``; the next call merges it
+        again. The NVR keeps only
+        the ``arm_mode`` the alarm methods wrote. Streams deleted for a camera
+        while its stream request ran are not written back.
+
+        These frames go out before the RTSPS streams load, so a cancelled call
+        still announces them. A new connected camera without streams is the
+        exception: its ``add`` follows its own stream request (or the
+        cancellation), carrying the streams when they loaded. Streams loaded
+        for a cached camera, or for one a wire ``add`` already announced,
+        follow in an ``rtsps_streams`` ``update``.
 
         Concurrent calls are serialized: an overlapping prime could otherwise
         apply an older snapshot over a newer one (and over live WS merges in
@@ -5687,6 +5893,8 @@ class ProtectApiClient(BaseApiClient):
                     job.label,
                     err,
                 )
+            elif isinstance(err, PermissionDenied):
+                self._log_public_permission_denied(job.label, err)
             else:
                 self._log_public_refresh_failure(job.label, err)
             return None
@@ -5704,6 +5912,13 @@ class ProtectApiClient(BaseApiClient):
             self._public_refresh_failing.discard(job.label)
             _LOGGER.info("Periodic refresh of %s recovered", job.label)
         return objs
+
+    def _log_public_permission_denied(self, label: str, err: PermissionDenied) -> None:
+        if label in self._public_permission_denied:
+            _LOGGER.debug("%s endpoint still not permitted: %s", label, err)
+            return
+        self._public_permission_denied.add(label)
+        _LOGGER.warning("Skipping %s, the API key lacks permission: %s", label, err)
 
     def _log_public_refresh_failure(
         self, label: str, err: Exception, *, traceback: bool = False
@@ -5728,16 +5943,6 @@ class ProtectApiClient(BaseApiClient):
         was_primed = pb is not None
         if pb is None:
             pb = PublicBootstrap()
-
-        # Snapshot existing streams before the re-parse below replaces the
-        # camera objects with freshly-built ones (whose ``rtsps_streams``
-        # default to ``None``); they are carried forward by id after the merge so
-        # the never-empty contract holds across a resync.
-        previous_streams = {
-            camera_id: camera.rtsps_streams
-            for camera_id, camera in pb.cameras.items()
-            if camera.rtsps_streams is not None
-        }
 
         # Bind coroutines to their labels and attribute names to avoid
         # manual index synchronization bugs.
@@ -5772,33 +5977,36 @@ class ProtectApiClient(BaseApiClient):
         ]
 
         # Capture any public-WS frame that lands while the snapshot is being
-        # fetched/applied so it can be replayed onto the fresh cache below,
-        # instead of being merged into (or dropped by) the about-to-be-replaced
-        # objects. The prime lock guarantees this prime is the only one.
+        # fetched/applied so it can be replayed after the merge below, instead
+        # of being overwritten by the older fetched payload. The prime lock
+        # guarantees this prime is the only one.
         self._prime_ws_buffer = []
         # Live and replayed frames land on the same snapshot this fetch is
         # merging into, so both must be able to preempt the diff below.
         seen: set[tuple[ModelType, str]] = set()
         self._public_membership_seen = seen
+        self._public_writes = {}
         try:
             await self._fetch_and_apply_public_snapshot(
-                pb, endpoints, previous_streams, seen, was_primed=was_primed
+                pb, endpoints, seen, was_primed=was_primed
             )
         finally:
             self._public_membership_seen = None
+            self._public_writes = None
         return pb
 
     async def _fetch_and_apply_public_snapshot(
         self,
         pb: PublicBootstrap,
         endpoints: list[tuple[Any, str, str]],
-        previous_streams: dict[str, RTSPSStreams],
         seen: set[tuple[ModelType, str]],
         *,
         was_primed: bool,
     ) -> None:
         """Run the ``update_public`` fetch/apply/announce sequence for ``pb``."""
         diffs: list[FetchDiff] = []
+        merged: list[PublicIdentifiedModel] = []
+        held_sensors: frozenset[str] = frozenset()
         store_changes: list[PublicStoreChange] = []
         store_writes = dict(self._public_store_writes)
         try:
@@ -5815,6 +6023,13 @@ class ProtectApiClient(BaseApiClient):
                     continue
                 if label == "external-arm-profiles" and isinstance(result, Exception):
                     _log_external_arm_profiles_failure(result)
+                elif isinstance(result, PermissionDenied) and label not in {
+                    "nvr",
+                    "ulp-users",
+                }:
+                    # A key that cannot read the NVR is of no use, so ``nvr``
+                    # still raises; ``ulp-users`` keeps its debug message.
+                    self._log_public_permission_denied(label, result)
                 else:
                     _log_or_raise(
                         label, result, tolerate_not_authorized=label == "ulp-users"
@@ -5834,9 +6049,12 @@ class ProtectApiClient(BaseApiClient):
             # between writes, so a concurrent public-WS frame cannot interleave
             # a torn state. Tolerated-missing endpoints' devices keep their prior
             # data.
-            diffs, store_changes = self._apply_public_fetch_results(
+            diffs, merged, store_changes = self._apply_public_fetch_results(
                 pb, endpoints, results, store_writes
             )
+            # Read before the replay below: a replayed frame can release a held
+            # sensor, whose ``add`` carries the full state.
+            held_sensors = frozenset(self._sensor_add_pending)
             # Re-derive the siren deadlines in the same await-free window the
             # merge ran in: a timer armed for a superseded run must not outlive
             # the status it was derived from.
@@ -5850,20 +6068,19 @@ class ProtectApiClient(BaseApiClient):
             # frames process live rather than re-queueing.
             replay = self._prime_ws_buffer or []
             self._prime_ws_buffer = None
-            for handler, msg in replay:
-                handler(msg)
+            for handler in replay:
+                handler()
 
-        # Carry forward before notifying anyone, so a store-change callback
-        # never reads an emptied ``rtsps_streams`` from a re-parsed camera.
-        for camera_id, camera in pb.cameras.items():
-            if camera.rtsps_streams is None and camera_id in previous_streams:
-                camera.rtsps_streams = previous_streams[camera_id]
         for change in store_changes:
             self._emit_public_store_change(change)
-        await self._prime_rtsps_streams(pb)
+        # Announced before the stream prime awaits, so a slow camera or a
+        # cancellation cannot hold back or drop what the merge changed.
+        held_adds: dict[str, PublicCamera] = {}
         if was_primed:
             self._settle_pending_sensors(pb, seen)
-            self._emit_public_fetch_diffs(pb, diffs, seen)
+            held_adds = self._emit_public_fetch_diffs(pb, diffs, seen)
+            self._emit_public_fetch_updates(pb, merged, seen, held_sensors)
+        await self._prime_rtsps_streams(pb, seen, held_adds, announce=was_primed)
 
     def _apply_public_fetch_results(
         self,
@@ -5871,10 +6088,16 @@ class ProtectApiClient(BaseApiClient):
         endpoints: list[tuple[Any, str, str]],
         results: list[Any],
         store_writes: dict[PublicStoreName, int],
-    ) -> tuple[list[FetchDiff], list[PublicStoreChange]]:
-        """Apply the classified ``update_public`` fetch results to ``pb``."""
+    ) -> tuple[list[FetchDiff], list[PublicIdentifiedModel], list[PublicStoreChange]]:
+        """
+        Apply the classified ``update_public`` fetch results to ``pb``.
+
+        Also returns a pre-merge copy of every cached object a result merged into.
+        """
         diffs: list[FetchDiff] = []
+        merged: list[PublicIdentifiedModel] = []
         store_changes: list[PublicStoreChange] = []
+        written = self._public_writes
         link_station_results: list[list[LinkStation] | BaseException] = []
         for (_, _label, attr), result in zip(endpoints, results, strict=True):
             if attr == "link_stations":
@@ -5888,15 +6111,27 @@ class ProtectApiClient(BaseApiClient):
             elif isinstance(result, BaseException):
                 continue
             elif attr == "nvr":
-                pb.nvr = result
+                if pb.nvr is not None and pb.nvr.id == result.id:
+                    merged.append(pb.nvr.model_copy())
+                    # The alarm methods write only ``arm_mode``.
+                    keep = (
+                        frozenset({"arm_mode"})
+                        if written is not None and written.get(pb.nvr.id) is pb.nvr
+                        else frozenset()
+                    )
+                    pb.nvr._merge_from_response(result, keep)
+                else:
+                    pb.nvr = result
             else:
-                diffs.append(pb.apply_fetch_result(attr, result))
-        merged = _merge_link_station_results(
+                diffs.append(pb.apply_fetch_result(attr, result, written))
+        link_stations = _merge_link_station_results(
             link_station_results, pb.link_stations.values()
         )
-        if merged is not None:
-            diffs.append(pb.apply_fetch_result("link_stations", merged))
-        return diffs, store_changes
+        if link_stations is not None:
+            diffs.append(pb.apply_fetch_result("link_stations", link_stations, written))
+        for diff in diffs:
+            merged.extend(diff.merged)
+        return diffs, merged, store_changes
 
     def _apply_fetched_public_store(
         self,
@@ -5960,26 +6195,60 @@ class ProtectApiClient(BaseApiClient):
         pb: PublicBootstrap,
         diffs: list[FetchDiff],
         seen: set[tuple[ModelType, str]],
-    ) -> None:
+    ) -> dict[str, PublicCamera]:
         """
         Announce the devices an ``update_public`` refresh added or removed.
 
         A device that appears or disappears while the devices websocket is
         down produces no wire frame, so the reconnect resync is the only place
         subscribers can learn about it. Emitting here — after the whole batch
-        has merged and the RTSPS prime has run — means a subscriber reacting
-        to the frame already sees a consistent bootstrap.
+        has merged — means a subscriber reacting to the frame already sees a
+        consistent bootstrap. Returns the added cameras whose ``add`` waits for
+        their RTSPS streams instead.
         """
+        held_adds: dict[str, PublicCamera] = {}
         for diff in diffs:
             store = cast("dict[str, ProtectModelWithId]", getattr(pb, diff.attr))
             for obj_id in diff.added_ids:
                 # Re-read: a WS frame arriving during the fetch may have
                 # removed the object again since the merge.
-                if (obj := store.get(obj_id)) is not None:
+                if (obj := store.get(obj_id)) is None:
+                    continue
+                if isinstance(obj, PublicCamera) and _needs_rtsps_prime(obj):
+                    held_adds[obj_id] = obj
+                else:
                     self._emit_public_membership_frame(pb, WSAction.ADD, obj, seen)
             for obj in diff.removed:
                 if obj.id not in store:
                     self._emit_public_membership_frame(pb, WSAction.REMOVE, obj, seen)
+        return held_adds
+
+    def _emit_public_fetch_updates(
+        self,
+        pb: PublicBootstrap,
+        merged: list[PublicIdentifiedModel],
+        seen: set[tuple[ModelType, str]],
+        held_sensors: frozenset[str],
+    ) -> None:
+        """Announce the merged devices and NVR an ``update_public`` refresh changed."""
+        # Compared at emit time: a frame replayed after the merge must not
+        # leave ``changed_data`` older than ``new_obj``.
+        for previous in merged:
+            model = cast("ModelType", previous.model)
+            current = pb.nvr if model is ModelType.NVR else pb.get(model, previous.id)
+            if (
+                current is None
+                or current.id != previous.id
+                or (model, previous.id) in seen
+                or (model is ModelType.SENSOR and previous.id in held_sensors)
+                or self._devices_ws_filtered_out(model)
+            ):
+                continue
+            frame = _public_update_frame(
+                model, cast("PublicIdentifiedModel", current), previous
+            )
+            if frame is not None:
+                self.emit_devices_message(frame)
 
     def _emit_public_membership_frame(
         self,
@@ -6012,69 +6281,90 @@ class ProtectApiClient(BaseApiClient):
             )
         )
 
-    async def _prime_rtsps_streams(self, pb: PublicBootstrap) -> None:
+    async def _prime_rtsps_streams(
+        self,
+        pb: PublicBootstrap,
+        seen: set[tuple[ModelType, str]],
+        held_adds: dict[str, PublicCamera],
+        *,
+        announce: bool,
+    ) -> None:
         """
         Populate each camera's ``rtsps_streams`` after an ``update_public`` fetch.
 
-        Runs after the pre-re-parse streams were carried forward by id and
-        fetches streams for the genuinely-missing connected cameras under a
-        bounded concurrency
-        semaphore. Each fetch is bounded by ``RTSPS_PRIME_TIMEOUT`` and retried
+        Fetches streams for the connected cameras that have none (new, or
+        removed and added again) under a bounded concurrency semaphore; a
+        merge or an ``add`` frame for a cached camera keeps its streams. Each
+        fetch is bounded by ``RTSPS_PRIME_TIMEOUT`` and retried
         ``RTSPS_PRIME_RETRIES`` times on transient failure. Best-effort per
         camera: one slow/unreachable camera cannot abort the prime, and the
         cameras that still fail are aggregated into a single ``WARNING`` so the
         failure mode is diagnosable in the field. Disconnected cameras are
         skipped — they yield no usable stream, only a per-camera timeout.
+
+        With ``announce``, each camera is announced once its own fetch ends:
+        a camera in ``held_adds`` gets its ``add`` (with or without streams,
+        also on cancellation), and streams this fetch wrote get an
+        ``rtsps_streams`` update.
         """
         to_prime = [
-            camera
-            for camera in pb.cameras.values()
-            if camera.rtsps_streams is None and camera.state is DeviceState.CONNECTED
+            camera for camera in pb.cameras.values() if _needs_rtsps_prime(camera)
         ]
-        if not to_prime:
-            return
-
         semaphore = asyncio.Semaphore(RTSPS_PRIME_CONCURRENCY)
 
         async def _prime_one(camera: PublicCamera) -> str | None:
-            async with semaphore:
-                streams: RTSPSStreams | None = None
-                for attempt in range(RTSPS_PRIME_RETRIES + 1):
-                    try:
-                        async with asyncio.timeout(RTSPS_PRIME_TIMEOUT):
-                            streams = await self.get_camera_rtsps_streams(camera.id)
-                        if streams is not None:
-                            break
-                        _LOGGER.debug(
-                            "Primed no RTSPS streams for camera %s (attempt %d/%d)",
-                            camera.id,
-                            attempt + 1,
-                            RTSPS_PRIME_RETRIES + 1,
-                        )
-                    except Exception:
-                        _LOGGER.debug(
-                            "Failed to prime RTSPS streams for camera %s "
-                            "(attempt %d/%d)",
-                            camera.id,
-                            attempt + 1,
-                            RTSPS_PRIME_RETRIES + 1,
-                            exc_info=True,
-                        )
-                else:
-                    return camera.id
-                # Only write if the camera is still the cached instance and
-                # still streamless — a concurrent write-through (create) or a
-                # remove/replace during the fetch await must not be clobbered or
-                # resurrected (mirrors the ``_refresh_camera_rtsps`` guard).
-                if (
-                    streams is not None
-                    and pb.cameras.get(camera.id) is camera
-                    and camera.rtsps_streams is None
-                ):
-                    camera.rtsps_streams = streams
-                return None
+            written: RTSPSStreams | None = None
+            try:
+                async with semaphore:
+                    deletes = camera._rtsps_deletes
+                    streams: RTSPSStreams | None = None
+                    for attempt in range(RTSPS_PRIME_RETRIES + 1):
+                        try:
+                            async with asyncio.timeout(RTSPS_PRIME_TIMEOUT):
+                                streams = await self.get_camera_rtsps_streams(camera.id)
+                            if streams is not None:
+                                break
+                            _LOGGER.debug(
+                                "Primed no RTSPS streams for camera %s (attempt %d/%d)",
+                                camera.id,
+                                attempt + 1,
+                                RTSPS_PRIME_RETRIES + 1,
+                            )
+                        except Exception:
+                            _LOGGER.debug(
+                                "Failed to prime RTSPS streams for camera %s "
+                                "(attempt %d/%d)",
+                                camera.id,
+                                attempt + 1,
+                                RTSPS_PRIME_RETRIES + 1,
+                                exc_info=True,
+                            )
+                    else:
+                        return camera.id
+                    # Only write if the camera is still the cached instance and
+                    # still streamless — a concurrent write-through (create) or
+                    # a remove/replace during the fetch await must not be
+                    # clobbered or resurrected (mirrors the
+                    # ``_refresh_camera_rtsps`` guard).
+                    if (
+                        streams is not None
+                        and pb.cameras.get(camera.id) is camera
+                        and camera.rtsps_streams is None
+                        and camera._rtsps_deletes == deletes
+                    ):
+                        camera.rtsps_streams = written = streams
+                    return None
+            finally:
+                if announce:
+                    self._announce_primed_camera(pb, camera, written, held_adds, seen)
 
-        results = await asyncio.gather(*[_prime_one(camera) for camera in to_prime])
+        try:
+            results = await asyncio.gather(*[_prime_one(camera) for camera in to_prime])
+        finally:
+            # A task cancelled before its first step never runs its own
+            # ``finally``; its held ``add`` must still go out.
+            for camera in list(held_adds.values()):
+                self._announce_primed_camera(pb, camera, None, held_adds, seen)
         failed = [camera_id for camera_id in results if camera_id is not None]
         if failed:
             _LOGGER.warning(
@@ -6082,6 +6372,27 @@ class ProtectApiClient(BaseApiClient):
                 len(failed),
                 ", ".join(failed),
             )
+
+    def _announce_primed_camera(
+        self,
+        pb: PublicBootstrap,
+        camera: PublicCamera,
+        written: RTSPSStreams | None,
+        held_adds: dict[str, PublicCamera],
+        seen: set[tuple[ModelType, str]],
+    ) -> None:
+        """Emit a primed camera's held ``add``, or the streams its prime wrote."""
+        held = held_adds.pop(camera.id, None) is not None
+        if pb.cameras.get(camera.id) is not camera:
+            return
+        # A wire ``add`` that already announced the camera did not carry the
+        # streams, so they still need their own update.
+        if held and (ModelType.CAMERA, camera.id) not in seen:
+            self._emit_public_membership_frame(pb, WSAction.ADD, camera, seen)
+        elif written is not None and not self._devices_ws_filtered_out(
+            ModelType.CAMERA
+        ):
+            self.emit_devices_message(self._build_rtsps_update(camera, written))
 
     async def _external_arm_profile_action(
         self, profile_id: str, action: str

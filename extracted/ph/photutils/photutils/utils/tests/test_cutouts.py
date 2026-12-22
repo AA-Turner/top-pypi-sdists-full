@@ -9,7 +9,7 @@ from astropy.nddata import NoOverlapError, PartialOverlapError
 from numpy.testing import assert_equal
 
 from photutils.aperture import BoundingBox
-from photutils.datasets import make_100gaussians_image
+from photutils.tests.helpers import make_100gaussians_image
 from photutils.utils.cutouts import CutoutImage, _make_cutouts
 
 
@@ -49,7 +49,7 @@ class TestCutoutImage:
 
         assert 'CutoutImage(' in repr(cutout)
         assert f'shape={shape}' in repr(cutout)
-        assert f'Shape: {shape}' in str(cutout)
+        assert f'shape: {shape}' in str(cutout)
 
     def test_cutout_partial_overlap(self):
         """
@@ -127,6 +127,22 @@ class TestCutoutImage:
         cutout2 = CutoutImage(data, (1, 1), (3, 3), copy=False)
         cutout2.data[0, 0] = np.nan
         assert np.isnan(data[0, 0])
+
+    def test_repr_str(self):
+        """
+        Test the one-line repr and the multiline str.
+        """
+        data = np.zeros((10, 10))
+        cutout = CutoutImage(data, (np.int64(1), 2.5), (5, 5))
+        expected = '<CutoutImage(position=(1, 2.5), shape=(4, 5))>'
+        assert repr(cutout) == expected
+
+        expected = ('<photutils.utils.CutoutImage>\n'
+                    'position: (1, 2.5)\n'
+                    'input_shape: (5, 5)\n'
+                    'shape: (4, 5)\n'
+                    "mode: 'trim'")
+        assert str(cutout) == expected
 
 
 class TestMakeCutouts:
@@ -278,7 +294,7 @@ class TestMakeCutouts:
         """
         Test that non-1D xpos/ypos arrays raise ValueError.
         """
-        match = 'xpos and ypos must be 1D arrays'
+        match = 'xpos must be a 1D array'
         with pytest.raises(ValueError, match=match):
             _make_cutouts(self.data, np.ones((2, 2)),
                           np.array([5.0]), (3, 3))

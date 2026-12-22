@@ -24,8 +24,10 @@ from __future__ import annotations
 
 from typing import Any, Dict, Optional
 
-DEFAULT_BUDGET_USD = 0.25          # placeholder until the shadow week shows what missions cost
-DEFAULT_BUDGET_TOKENS = 1_000_000
+# From the OpenClaw turns of 120 aiops missions, 20-22 Dec 2026 (most of a mission's tokens): median 0.5M and $0.035,
+# one in ten above 1.0M (the first placeholder), highest 3.4M and $0.24
+DEFAULT_BUDGET_USD = 0.25
+DEFAULT_BUDGET_TOKENS = 3_000_000
 WARN_AT = 0.8
 BANDS = ("ok", "warn", "over")
 SCORE = "budget.used"

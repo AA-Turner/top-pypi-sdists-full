@@ -11,11 +11,13 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
 
+from lintro.ai.review.enums.finding_status import FindingStatus
 from lintro.ai.review.finding_matcher import match_findings
 from lintro.ai.review.models.finding_record import FindingRecord
 from lintro.ai.review.models.review_result import ReviewResult
 from lintro.ai.review.models.review_state import ReviewState
 from lintro.ai.review.moved_candidates import placements
+from lintro.ai.review.no_changes import has_no_changes_header
 from lintro.ai.review.review_state_codec import decode_state
 
 
@@ -68,14 +70,15 @@ def matcher_relocations(
 
     Returns:
         ``{key: (path, line, line_sha)}`` carrying the round's moved-finding
-        verdicts (#3466), or ``None`` when the round mapped and verified
-        nothing.
+        verdicts (#3466) and anchor evidence (#3836), or ``None`` when the
+        round mapped, verified and compared nothing.
     """
     return placements(
         relocations=relocations_by_key(
             relocations=result.metadata.relocated_findings,
         ),
         verdicts=result.metadata.moved_verdicts,
+        changed_anchors=result.metadata.changed_anchors,
     )
 
 
@@ -138,7 +141,10 @@ def stamp_finding_ids(
         departed_paths: Paths that left the diff.
 
     Returns:
-        The result with ``finding_id`` set on every finding.
+        The result with ``finding_id`` set on every finding and
+        ``open_record_severities`` set from the same match, so the JSON
+        verdict and the exit code count the open records the sticky counts,
+        including the ones this round carried without re-reporting (#3836).
     """
     match = match_findings(
         previous=prior_state,
@@ -155,6 +161,11 @@ def stamp_finding_ids(
         findings=tuple(
             replace(finding, finding_id=key)
             for finding, key in zip(result.findings, match.finding_ids, strict=True)
+        ),
+        open_record_severities=tuple(
+            record.severity
+            for record in match.records
+            if record.status is FindingStatus.OPEN and not record.is_question
         ),
     )
 
@@ -193,7 +204,9 @@ def parse_sticky_state(*, body: str) -> ReviewState:
 
     A missing, malformed, v1, or unknown-version blob yields an empty state
     rather than raising (#2305): a pre-v2 comment is treated as absent and the
-    round starts a fresh history.
+    round starts a fresh history. The notice of a skipped first round is
+    read as no state before any decoding: no review ran, and the skipped
+    paths it lists come from the pull request (#3785).
 
     Args:
         body: Existing sticky comment body.
@@ -201,4 +214,6 @@ def parse_sticky_state(*, body: str) -> ReviewState:
     Returns:
         The decoded review state.
     """
+    if has_no_changes_header(body):
+        return ReviewState()
     return decode_state(body=body)

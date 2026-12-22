@@ -314,8 +314,9 @@ if config.MOUNT_PREFIX:
     # request.app.state still provides access to the state set on the original app.
     app.state = original_app.state
 
-# Outside the customer's middleware, which may read or rewrite response bodies.
-app.add_middleware(CompressionMiddleware)
+if not config.DISABLE_RESPONSE_COMPRESSION:
+    # Outside the customer's middleware, which may read or rewrite response bodies.
+    app.add_middleware(CompressionMiddleware)
 # Operator routes must run before every other middleware, including the customer's
 # and the JS proxy, so a customer app can't block or filter them. Keep this last.
 app.add_middleware(OperatorRoutesMiddleware, mount_prefix=config.MOUNT_PREFIX)

@@ -14,6 +14,7 @@ import typing
 import uuid
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import Field, fields, is_dataclass
+from datetime import datetime
 from enum import Enum, IntFlag
 from io import BytesIO
 from types import UnionType
@@ -24,6 +25,7 @@ from asyncua import ua
 from ..common.utils import Buffer
 from .uaerrors import UaError
 from .uatypes import (
+    _bytestring_identifier,
     type_allow_subclass,
     type_from_list,
     type_from_optional,
@@ -77,12 +79,12 @@ def unset_bit(data: int, offset: int) -> int:
 
 class _DateTime:
     @staticmethod
-    def pack(dt: Any) -> bytes:
+    def pack(dt: datetime) -> bytes:
         epch = ua.datetime_to_win_epoch(dt)
         return Primitives.Int64.pack(epch)
 
     @staticmethod
-    def unpack(data: Buffer | IO) -> Any:
+    def unpack(data: Buffer | IO[bytes]) -> Any:
         epch = Primitives.Int64.unpack(data)
         return ua.win_epoch_to_datetime(epch)
 
@@ -96,7 +98,7 @@ class _Bytes:
         return Primitives.Int32.pack(length) + data
 
     @staticmethod
-    def unpack(data: Buffer | IO) -> bytes | None:
+    def unpack(data: Buffer | IO[bytes]) -> bytes | None:
         length = Primitives.Int32.unpack(data)
         if length == -1:
             return None
@@ -111,7 +113,7 @@ class _String:
         return _Bytes.pack(string)
 
     @staticmethod
-    def unpack(data: Buffer | IO) -> str | None:
+    def unpack(data: Buffer | IO[bytes]) -> str | None:
         b = _Bytes.unpack(data)
         if b is None:
             return b
@@ -147,7 +149,7 @@ class _Guid:
         return b
 
     @staticmethod
-    def unpack(data: Buffer | IO) -> uuid.UUID:
+    def unpack(data: Buffer | IO[bytes]) -> uuid.UUID:
         # convert OPC UA 4 field format to python UUID bytes
         f1 = struct.pack(">I", Primitives.UInt32.unpack(data))
         f2 = struct.pack(">H", Primitives.UInt16.unpack(data))
@@ -169,10 +171,10 @@ class _Primitive1:
         size = st.size
         unpack = st.unpack
 
-        def unpack_one(data: Buffer | IO) -> Any:
+        def unpack_one(data: Buffer | IO[bytes]) -> Any:
             return unpack(data.read(size))[0]
 
-        self.unpack: Callable[[Buffer | IO], Any] = unpack_one
+        self.unpack: Callable[[Buffer | IO[bytes]], Any] = unpack_one
 
     def pack_array(self, data: Sequence[Any] | None) -> bytes:
         if data is None:
@@ -183,7 +185,7 @@ class _Primitive1:
         size_data = Primitives.Int32.pack(len(data))
         return size_data + struct.pack(self._fmt.format(len(data)), *data)
 
-    def unpack_array(self, data: Buffer | IO, length: int) -> tuple[Any, ...] | None:
+    def unpack_array(self, data: Buffer | IO[bytes], length: int) -> tuple[Any, ...] | None:
         if length == -1:
             return None
         if length == 0:
@@ -255,7 +257,7 @@ def _create_uatype_deserializer(vtype: ua.VariantType) -> Callable[[Any], Any]:
     raise UaError(f"Cannot unpack unknown variant type {vtype}")
 
 
-def unpack_uatype(vtype: ua.VariantType, data: Buffer | IO) -> Any:
+def unpack_uatype(vtype: ua.VariantType, data: Buffer | IO[bytes]) -> Any:
     return _create_uatype_deserializer(vtype)(data)
 
 
@@ -279,7 +281,7 @@ def pack_uatype_array(vtype: ua.VariantType, array: Sequence[Any] | None) -> byt
     return create_uatype_array_serializer(vtype)(array)
 
 
-def unpack_uatype_array(vtype: ua.VariantType, data: Buffer | IO) -> list[Any] | None:
+def unpack_uatype_array(vtype: ua.VariantType, data: Buffer | IO[bytes]) -> list[Any] | None:
     return _create_uatype_array_deserializer(vtype)(data)
 
 
@@ -290,14 +292,14 @@ def _create_uatype_array_deserializer(vtype: ua.VariantType) -> Callable[[Any], 
     else:  # Revert to slow serial unpacking.
         deserialize_element = _create_uatype_deserializer(vtype)
 
-        def unpack_array(data: Buffer | IO, length: int) -> Iterable[Any]:
+        def unpack_array(data: Buffer | IO[bytes], length: int) -> Iterable[Any]:
             if vtype is ua.VariantType.Null and length > MAX_RESHAPE_ELEMENTS:
                 raise UaError(
                     f"Null array declares {length} elements, exceeds MAX_RESHAPE_ELEMENTS={MAX_RESHAPE_ELEMENTS}"
                 )
             return (deserialize_element(data) for _ in range(length))
 
-    def deserialize(data: Buffer | IO) -> list[Any] | None:
+    def deserialize(data: Buffer | IO[bytes]) -> list[Any] | None:
         length = Primitives.Int32.unpack(data)
         if length == -1:
             return None
@@ -328,7 +330,7 @@ def resolve_uatype(ftype: Any) -> tuple[Any, bool]:
                         "Optional": typing.Optional,
                         "Dict": dict,
                     },
-                )  # type: ignore[arg-type]
+                )
             except Exception:
                 _logger.exception("Failed to resolve type hint: %s", ftype)
     is_optional = type_is_optional(ftype)
@@ -397,7 +399,7 @@ def create_dataclass_serializer(dataclazz: type) -> Callable[[Any], bytes]:
         resolved_fieldtypes = {f.name: f.type for f in data_fields}
 
     if issubclass(dataclazz, ua.UaUnion):
-        union_clazz: type[ua.UaUnion] = dataclazz  # type: ignore[assignment]
+        union_clazz: type[ua.UaUnion] = dataclazz
         encoding_funcs = [field_serializer(*resolve_uatype(t), dataclazz) for t in union_clazz._union_types]
 
         def union_serialize(obj: Any) -> bytes:
@@ -491,6 +493,8 @@ def create_type_serializer(uatype: type) -> Callable[[Any], bytes]:
         return create_enum_serializer(uatype)
     if hasattr(Primitives, uatype.__name__):
         return getattr(Primitives, uatype.__name__).pack
+    if uatype is ua.NodeId:
+        return nodeid_field_to_binary
     if hasattr(ua.VariantType, uatype.__name__):
         vtype = getattr(ua.VariantType, uatype.__name__)
         return create_uatype_serializer(vtype)
@@ -547,36 +551,49 @@ _unpack_fourbyte_nodeid = struct.Struct("<BH").unpack
 _unpack_numeric_nodeid = struct.Struct("<HI").unpack
 
 
-def nodeid_to_binary(nodeid: ua.NodeId) -> bytes:
-    nidtype = nodeid.NodeIdType
-    if nidtype == ua.NodeIdType.TwoByte:
-        packed = _pack_twobyte_nodeid(nidtype.value, nodeid.Identifier)
-    elif nidtype == ua.NodeIdType.FourByte:
-        packed = _pack_fourbyte_nodeid(nidtype.value, nodeid.NamespaceIndex, nodeid.Identifier)
-    elif nidtype == ua.NodeIdType.Numeric:
-        packed = _pack_numeric_nodeid(nidtype.value, nodeid.NamespaceIndex, nodeid.Identifier)
-    elif nidtype == ua.NodeIdType.String:
-        packed = _pack_nodeid_namespace(nidtype.value, nodeid.NamespaceIndex) + Primitives.String.pack(
-            nodeid.Identifier
-        )
-    elif nidtype == ua.NodeIdType.ByteString:
-        packed = _pack_nodeid_namespace(nidtype.value, nodeid.NamespaceIndex) + Primitives.Bytes.pack(nodeid.Identifier)
-    elif nidtype == ua.NodeIdType.Guid:
-        packed = _pack_nodeid_namespace(nidtype.value, nodeid.NamespaceIndex) + Primitives.Guid.pack(nodeid.Identifier)
-    else:
-        raise UaError(f"Unknown NodeIdType: {nodeid.NodeIdType} for NodeId: {nodeid}")
-    if not isinstance(nodeid, ua.ExpandedNodeId):
-        return packed
-    if not nodeid.NamespaceUri and not nodeid.ServerIndex:
-        return packed
-    data = bytearray(packed)
-    if nodeid.NamespaceUri:
-        data[0] = set_bit(data[0], 7)
-        data.extend(Primitives.String.pack(nodeid.NamespaceUri))
-    if nodeid.ServerIndex:
-        data[0] = set_bit(data[0], 6)
-        data.extend(Primitives.UInt32.pack(nodeid.ServerIndex))
-    return bytes(data)
+def _create_nodeid_serializer(accept_expanded: bool) -> Callable[[ua.NodeId], bytes]:
+    def serialize(nodeid: ua.NodeId) -> bytes:
+        nidtype = nodeid.NodeIdType
+        if nidtype == ua.NodeIdType.TwoByte:
+            packed = _pack_twobyte_nodeid(nidtype.value, nodeid.Identifier)
+        elif nidtype == ua.NodeIdType.FourByte:
+            packed = _pack_fourbyte_nodeid(nidtype.value, nodeid.NamespaceIndex, nodeid.Identifier)
+        elif nidtype == ua.NodeIdType.Numeric:
+            packed = _pack_numeric_nodeid(nidtype.value, nodeid.NamespaceIndex, nodeid.Identifier)
+        elif nidtype == ua.NodeIdType.String:
+            packed = _pack_nodeid_namespace(nidtype.value, nodeid.NamespaceIndex) + Primitives.String.pack(
+                nodeid.Identifier
+            )
+        elif nidtype == ua.NodeIdType.ByteString:
+            packed = _pack_nodeid_namespace(nidtype.value, nodeid.NamespaceIndex) + Primitives.Bytes.pack(
+                _bytestring_identifier(nodeid.Identifier)
+            )
+        elif nidtype == ua.NodeIdType.Guid:
+            packed = _pack_nodeid_namespace(nidtype.value, nodeid.NamespaceIndex) + Primitives.Guid.pack(
+                nodeid.Identifier
+            )
+        else:
+            raise UaError(f"Unknown NodeIdType: {nodeid.NodeIdType} for NodeId: {nodeid}")
+        if not isinstance(nodeid, ua.ExpandedNodeId):
+            return packed
+        if not nodeid.NamespaceUri and not nodeid.ServerIndex:
+            return packed
+        if not accept_expanded:
+            raise UaError(f"A NodeId field cannot hold an ExpandedNodeId with a NamespaceUri or ServerIndex: {nodeid}")
+        data = bytearray(packed)
+        if nodeid.NamespaceUri:
+            data[0] = set_bit(data[0], 7)
+            data.extend(Primitives.String.pack(nodeid.NamespaceUri))
+        if nodeid.ServerIndex:
+            data[0] = set_bit(data[0], 6)
+            data.extend(Primitives.UInt32.pack(nodeid.ServerIndex))
+        return bytes(data)
+
+    return serialize
+
+
+nodeid_to_binary = _create_nodeid_serializer(accept_expanded=True)
+nodeid_field_to_binary = _create_nodeid_serializer(accept_expanded=False)
 
 
 _NODEID_TYPES = tuple(ua.NodeIdType(value) for value in range(6))
@@ -587,7 +604,7 @@ _set_nodeid_namespace_index = ua.NodeId.__dict__["NamespaceIndex"].__set__
 _set_nodeid_type = ua.NodeId.__dict__["NodeIdType"].__set__
 
 
-def _nodeid_without_checks(identifier: Any, nidx: int, nidtype: ua.NodeIdType) -> ua.NodeId:
+def _nodeid_without_checks(identifier: int | str | bytes | uuid.UUID, nidx: int, nidtype: ua.NodeIdType) -> ua.NodeId:
     nodeid = ua.NodeId.__new__(ua.NodeId)
     _set_nodeid_identifier(nodeid, identifier)
     _set_nodeid_namespace_index(nodeid, nidx)
@@ -601,6 +618,7 @@ def nodeid_from_binary(data: BytesIO | Buffer) -> ua.NodeId | ua.ExpandedNodeId:
     nidtype = _NODEID_TYPES[type_bits] if type_bits < 6 else ua.NodeIdType(type_bits)
     uri = None
     server_idx = None
+    identifier: int | str | bytes | uuid.UUID | None
 
     if nidtype == ua.NodeIdType.TwoByte:
         identifier = ord(data.read(1))
@@ -627,7 +645,7 @@ def nodeid_from_binary(data: BytesIO | Buffer) -> ua.NodeId | ua.ExpandedNodeId:
         server_idx = Primitives.UInt32.unpack(data)
 
     if uri is not None or server_idx is not None:
-        return ua.ExpandedNodeId(identifier, nidx, nidtype, uri, server_idx)
+        return ua.ExpandedNodeId(identifier, nidx, nidtype, uri, server_idx or 0)
     if identifier is None:
         return ua.NodeId(identifier, nidx, nidtype)
     return _nodeid_without_checks(identifier, nidx, nidtype)
@@ -705,7 +723,7 @@ def _nested_decode(deserialize: Callable[..., T], *args: Any) -> T:
         _decode_depth.value = depth
 
 
-def variant_from_binary(data: Buffer | IO) -> ua.Variant:
+def variant_from_binary(data: Buffer | IO[bytes]) -> ua.Variant:
     dimensions = None
     array = False
     encoding = ord(data.read(1))
@@ -834,12 +852,12 @@ def extensionobject_to_binary(obj: Any) -> bytes:
 
 
 @functools.cache
-def _create_list_deserializer(uatype: Any) -> Callable[[Buffer | IO], list[Any]]:
+def _create_list_deserializer(uatype: Any) -> Callable[[Buffer | IO[bytes]], list[Any]]:
     # Resolve the element deserializer lazily so mutually-recursive dataclass
     # lists don't infinitely re-enter during codec construction.
     element_deserializer: Callable[[Any], Any] | None = None
 
-    def _deserialize(data: Buffer | IO) -> list[Any]:
+    def _deserialize(data: Buffer | IO[bytes]) -> list[Any]:
         nonlocal element_deserializer
         size = Primitives.Int32.unpack(data)
         if element_deserializer is None:
@@ -850,7 +868,7 @@ def _create_list_deserializer(uatype: Any) -> Callable[[Buffer | IO], list[Any]]
 
 
 @functools.cache
-def _create_type_deserializer(uatype: Any, dataclazz: type) -> Callable[[Buffer | IO], Any]:
+def _create_type_deserializer(uatype: Any, dataclazz: type) -> Callable[[Buffer | IO[bytes]], Any]:
     uatype, is_optional = resolve_uatype(uatype)
 
     if not is_optional and type_is_union(uatype):
@@ -889,7 +907,7 @@ def create_enum_deserializer(uatype: type[IntFlag] | type[Enum]) -> Callable[[An
     return lambda val: uatype(Primitives.Int32.unpack(val))
 
 
-def from_binary(uatype: type[T] | str, data: Buffer | IO) -> T:
+def from_binary(uatype: type[T] | str, data: Buffer | IO[bytes]) -> T:
     """
     unpack data given an uatype as a string or a python dataclass using ua types
     """
@@ -897,19 +915,19 @@ def from_binary(uatype: type[T] | str, data: Buffer | IO) -> T:
 
 
 @functools.cache
-def _create_dataclass_deserializer(objtype: type | str) -> Callable[[Buffer | IO], Any]:
+def _create_dataclass_deserializer(objtype: type | str) -> Callable[[Buffer | IO[bytes]], Any]:
     if isinstance(objtype, str):
         objtype = getattr(ua, objtype)
     assert isinstance(objtype, type)
     if issubclass(objtype, Enum):
-        return create_enum_deserializer(objtype)  # type: ignore[arg-type]
+        return create_enum_deserializer(objtype)
     if issubclass(objtype, ua.UaUnion):
-        union_type: type[ua.UaUnion] = objtype  # type: ignore[assignment]
+        union_type: type[ua.UaUnion] = objtype
         typefields = fields(union_type)
         union_field_deserializers = [_create_type_deserializer(t, union_type) for t in union_type._union_types]
         byte_decode = next(_create_type_deserializer(f.type, type(None)) for f in typefields if f.name == "Encoding")
 
-        def decode_union(data: Buffer | IO) -> Any:
+        def decode_union(data: Buffer | IO[bytes]) -> Any:
             enc = byte_decode(data)
             obj: Any = objtype()
             obj.Encoding = enc
@@ -944,12 +962,12 @@ def _create_dataclass_deserializer(objtype: type | str) -> Callable[[Buffer | IO
     return _generate_struct_deserializer(objtype, dc_field_deserializers, has_encoding_mask)
 
 
-_FieldDeserializers = list[tuple[Field[Any], int, Callable[[Buffer | IO], Any]]]
+_FieldDeserializers = list[tuple[Field[Any], int, Callable[[Buffer | IO[bytes]], Any]]]
 
 
 def _generate_struct_deserializer(
     objtype: type, dc_field_deserializers: _FieldDeserializers, has_encoding_mask: bool
-) -> Callable[[Buffer | IO], Any]:
+) -> Callable[[Buffer | IO[bytes]], Any]:
     """
     Build a deserializer that reads each field in order, with one statement per field instead of a loop.
     """
@@ -994,7 +1012,7 @@ def _decode_lines_with_optional_fields(
     return lines
 
 
-def struct_from_binary(objtype: type[T] | str, data: IO | Buffer) -> T:
+def struct_from_binary(objtype: type[T] | str, data: IO[bytes] | Buffer) -> T:
     """
     unpack an ua struct. Arguments are an objtype as Python dataclass or string
     """
@@ -1012,7 +1030,7 @@ def header_to_binary(hdr: ua.Header) -> bytes:
     return b"".join(b)
 
 
-def header_from_binary(data: Buffer | IO) -> ua.Header:
+def header_from_binary(data: Buffer | IO[bytes]) -> ua.Header:
     hdr = ua.Header()
     msg_type, hdr.ChunkType, hdr.packet_size = struct.unpack("<3scI", data.read(8))
     hdr.MessageType = ua.MessageType(msg_type)
@@ -1024,7 +1042,9 @@ def header_from_binary(data: Buffer | IO) -> ua.Header:
     return hdr
 
 
-def uatcp_to_binary(message_type: ua.MessageType, message: Any) -> bytes:
+def uatcp_to_binary(
+    message_type: ua.MessageType, message: ua.Hello | ua.ReverseHello | ua.Acknowledge | ua.ErrorMessage
+) -> bytes:
     """
     Convert OPC UA TCP message (see OPC UA specs Part 6, 7.1) to binary.
     The only supported types are Hello, Acknowledge and ErrorMessage

@@ -9,6 +9,7 @@ import asyncio
 import asyncio.exceptions
 import errno
 import inspect
+import ipaddress
 import logging
 import multiprocessing
 import os
@@ -30,7 +31,6 @@ import tornado.tcpclient
 import tornado.tcpserver
 import tornado.util
 
-import salt.master
 import salt.payload
 import salt.transport.base
 import salt.transport.frame
@@ -61,10 +61,36 @@ async def _null_callback(*args, **kwargs):
     pass
 
 
-def _get_socket(opts):
-    family = socket.AF_INET
-    if opts.get("ipv6", False):
-        family = socket.AF_INET6
+def _normalize_bind_host(host):
+    """
+    Strip ZeroMQ-style brackets from an IP literal (master startup adds
+    them to ``interface`` for ZeroMQ URIs; see salt/cli/daemons.py).
+    Anything that is not an IP literal (e.g. a hostname) is returned
+    unchanged so it can still be resolved by name.
+    """
+    if host is None:
+        return None
+    try:
+        return ip_bracket(host, strip=True)
+    except ValueError:
+        return host
+
+
+def _get_socket(opts, host=None):
+    """
+    Return a TCP socket for binding or connecting to *host*.
+
+    When *host* is given, the address family is derived from the actual
+    address (after stripping ZeroMQ-style brackets added at startup), so
+    an IPv4 literal does not end up on an AF_INET6 socket when ``ipv6`` is
+    enabled.  Without *host*, the family follows the ``ipv6`` config flag.
+    """
+    if host is not None:
+        family = _socket_family(_normalize_bind_host(host))
+    else:
+        family = socket.AF_INET
+        if opts.get("ipv6", False):
+            family = socket.AF_INET6
     return socket.socket(family, socket.SOCK_STREAM)
 
 
@@ -178,10 +204,12 @@ def _drain_cancelled_tasks(loop, tasks):
         running = asyncio.get_running_loop()
     except RuntimeError:
         running = None
-    if running is loop or loop.is_running() or loop.is_closed():
-        # Can't synchronously drive the loop from here. Mark the tasks so
-        # asyncio's Task.__del__ doesn't log when they're GC'd; the running
-        # loop will deliver the cancellation on its next iteration.
+    if running is not None or loop.is_running() or loop.is_closed():
+        # Can't synchronously drive the loop from here: it is running or
+        # closed, or this thread runs another loop (run_until_complete()
+        # refuses, and on Python 3.14 gather() raises ValueError). Mark the
+        # tasks so asyncio's Task.__del__ doesn't log when they're GC'd; a
+        # running loop will deliver the cancellation on its next iteration.
         for task in tasks:
             task._log_destroy_pending = False
         return
@@ -230,7 +258,7 @@ class LoadBalancerServer(salt.utils.process.SignalHandlingProcess):
         """
         Start the load balancer
         """
-        self._socket = _get_socket(self.opts)
+        self._socket = _get_socket(self.opts, self.opts["interface"])
         self._socket.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         _set_tcp_keepalive(self._socket, self.opts)
         self._socket.setblocking(1)
@@ -348,7 +376,14 @@ class PublishClient(salt.transport.base.PublishClient):
         # ``Task was destroyed but it is pending!`` on stderr (#68998).
         pending = []
         if self.on_recv_task is not None:
-            self.on_recv_task.cancel()
+            try:
+                self.on_recv_task.cancel()
+            except RuntimeError:
+                # The task's loop is already closed (e.g. a minion
+                # destroy()'d after its io_loop was closed by a failed
+                # reconnect). Nothing left to cancel gracefully. See
+                # #70178.
+                pass
             pending.append(self.on_recv_task)
             self.on_recv_task = None
 
@@ -358,10 +393,20 @@ class PublishClient(salt.transport.base.PublishClient):
         stream = self._stream
         self._stream = None
         if stream is not None:
-            stream.close()
+            try:
+                stream.close()
+            except RuntimeError:
+                # tornado's IOStream.close() resolves its pending read
+                # future via the loop (e.g. call_soon), which raises if
+                # that loop is already closed. See #70178.
+                pass
 
         if self._read_task is not None and not self._read_task.done():
-            self._read_task.cancel()
+            try:
+                self._read_task.cancel()
+            except RuntimeError:
+                # See #70178.
+                pass
             pending.append(self._read_task)
         self._read_task = None
 
@@ -628,7 +673,7 @@ class PublishClient(salt.transport.base.PublishClient):
                 try:
                     # XXX This is handled better in the websocket transport work
                     tasks.append(asyncio.create_task(callback(msg)))
-                except Exception as exc:  # pylint: disable=broad-except
+                except Exception:  # pylint: disable=broad-except
                     log.error(
                         "Unhandled exception while running callback %r",
                         self,
@@ -644,7 +689,15 @@ class PublishClient(salt.transport.base.PublishClient):
         """
         if self.on_recv_task:
             old_task = self.on_recv_task
-            old_task.cancel()
+            try:
+                if not old_task.done():
+                    old_task.cancel()
+            except RuntimeError:
+                # The task's loop is already closed (e.g. a minion
+                # destroy()'d after its io_loop was closed by a failed
+                # reconnect). Nothing left to cancel gracefully. See
+                # #70178.
+                pass
             _drain_cancelled_tasks(self.io_loop, [old_task])
         if callback is None:
             self.on_recv_task = None
@@ -712,8 +765,14 @@ class RequestServer(salt.transport.base.DaemonizedRequestServer):
             except OSError as exc:
                 if exc.errno != 9:
                     raise
-                log.exception(
-                    "RequestServer close generated an exception: %s", str(exc)
+                # EBADF -- the underlying fd has already been closed under
+                # us (fork-safety teardown, SIGTERM racing close, inherited
+                # fd closed in a child, etc.).  This is an expected
+                # shutdown-time signature, not an operator-actionable
+                # error.
+                log.debug(
+                    "RequestServer close: fd already closed (%s)",
+                    exc,
                 )
             self.req_server = None
 
@@ -781,7 +840,7 @@ class RequestServer(salt.transport.base.DaemonizedRequestServer):
                     self._socket.bind(ipc_path)
                     os.chmod(ipc_path, 0o600)
             else:
-                self._socket = _get_socket(self.opts)
+                self._socket = _get_socket(self.opts, self.opts["interface"])
                 self._socket.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
                 _set_tcp_keepalive(self._socket, self.opts)
                 self._socket.setblocking(0)
@@ -840,7 +899,7 @@ class RequestServer(salt.transport.base.DaemonizedRequestServer):
                 )
             else:
                 if salt.utils.platform.is_windows():
-                    self._socket = _get_socket(self.opts)
+                    self._socket = _get_socket(self.opts, self.opts["interface"])
                     self._socket.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
                     _set_tcp_keepalive(self._socket, self.opts)
                     self._socket.setblocking(0)
@@ -862,7 +921,7 @@ class RequestServer(salt.transport.base.DaemonizedRequestServer):
         else:
             if cert:
                 name = salt.transport.base.common_name(cert)
-                log.error("Request client cert %r", name)
+                log.debug("Request client cert %r", name)
         payload = self.decode_payload(payload)
         reply = await self.message_handler(payload)
         # XXX Handle StreamClosedError
@@ -1039,6 +1098,25 @@ class LoadBalancerWorker(SaltMessageServer):
             pass
 
 
+def _tls_server_name(opts):
+    """
+    The name a minion checks the master's certificate against: the configured
+    ``master`` when it is a host name. The minion connects to the address it
+    resolved, and without this the certificate is checked against that
+    address. Returns None for anything else, which keeps the address check.
+    """
+    if opts.get("__role") != "minion":
+        return None
+    name = opts.get("master")
+    if not isinstance(name, str) or not name:
+        return None
+    try:
+        ipaddress.ip_address(name.strip("[]"))
+    except ValueError:
+        return name
+    return None
+
+
 class TCPClientKeepAlive(tornado.tcpclient.TCPClient):
     """
     Override _create_stream() in TCPClient to enable keep alive support.
@@ -1047,6 +1125,23 @@ class TCPClientKeepAlive(tornado.tcpclient.TCPClient):
     def __init__(self, opts, resolver=None):
         self.opts = opts
         super().__init__(resolver=resolver)
+
+    async def connect(
+        self, host, port, *args, ssl_options=None, **kwargs
+    ):  # pylint: disable=arguments-differ
+        """
+        Check the server certificate against the minion's configured master
+        name instead of the address it connects to.
+        """
+        server_name = _tls_server_name(self.opts) if ssl_options else None
+        if server_name is None:
+            return await super().connect(
+                host, port, *args, ssl_options=ssl_options, **kwargs
+            )
+        stream = await super().connect(host, port, *args, **kwargs)
+        return await stream.start_tls(
+            False, ssl_options=ssl_options, server_hostname=server_name
+        )
 
     def _create_stream(
         self, max_buffer_size, af, addr, **kwargs
@@ -1264,7 +1359,16 @@ class MessageClient:
                 else:
                     raise SaltClientError
             except Exception as e:  # pylint: disable=broad-except
-                log.error("Exception parsing response", exc_info=True)
+                # When the client is tearing down (close() already called),
+                # parse errors are an expected consequence of the peer
+                # dropping the connection mid-frame.  Demote to DEBUG
+                # instead of leaving an ERROR traceback in the shutdown log.
+                if self._closing or self._closed:
+                    log.debug(
+                        "Exception parsing response during shutdown", exc_info=True
+                    )
+                else:
+                    log.error("Exception parsing response", exc_info=True)
                 for future in self.send_future_map.values():
                     future.set_exception(e)
                 self.send_future_map = {}
@@ -1367,6 +1471,7 @@ class Subscriber:
         # per-connection 1 MiB msgpack ``Unpacker`` buffer.
         self._read_task = None
         self.id_ = None
+        self.deltaproxy = False
         self._creator_pid = os.getpid()
 
     def close(self):
@@ -1374,15 +1479,27 @@ class Subscriber:
             return
         self._closing = True
         if not self.stream.closed():
-            self.stream.close()
-            if self._read_until_future is not None and self._read_until_future.done():
-                # This will prevent this message from showing up:
-                # '[ERROR   ] Future exception was never retrieved:
-                # StreamClosedError'
-                # This happens because the logic is always waiting to read
-                # the next message and the associated read future is marked
-                # 'StreamClosedError' when the stream is closed.
-                self._read_until_future.exception()
+            try:
+                self.stream.close()
+                if (
+                    self._read_until_future is not None
+                    and self._read_until_future.done()
+                ):
+                    # This will prevent this message from showing up:
+                    # '[ERROR   ] Future exception was never retrieved:
+                    # StreamClosedError'
+                    # This happens because the logic is always waiting to read
+                    # the next message and the associated read future is marked
+                    # 'StreamClosedError' when the stream is closed.
+                    self._read_until_future.exception()
+            except RuntimeError:
+                # tornado's IOStream.close() resolves its pending read
+                # future via the loop (e.g. call_soon), which raises if
+                # that loop is already closed -- e.g. a minion
+                # destroy()'d after its io_loop was closed by a failed
+                # reconnect. Nothing left to signal gracefully. See
+                # #70178.
+                pass
 
     # pylint: disable=W1701
     def __del__(self):
@@ -1441,9 +1558,24 @@ class PubServer(tornado.tcpserver.TCPServer):
         if self._closing:
             return
         self._closing = True
+        cancelled_tasks = []
         for _, task in self._writers.values():
-            task.cancel()
+            try:
+                task.cancel()
+            except RuntimeError:
+                # See #70178.
+                pass
+            else:
+                cancelled_tasks.append(task)
         self._writers.clear()
+        # ``close()`` is sync but the drain tasks live on ``self.io_loop``.
+        # Without driving the loop just enough to deliver the cancellation,
+        # the tasks stay in the "cancelling" state and asyncio prints
+        # ``Task was destroyed but it is pending!`` for ``_drain_loop`` on
+        # SIGTERM teardown.  ``_drain_cancelled_tasks`` either runs the loop
+        # to drain them synchronously (when called from outside the loop) or
+        # suppresses the GC warning (when called from inside the loop).
+        _drain_cancelled_tasks(self.io_loop, cancelled_tasks)
         for client in list(self.clients):
             client.close()
         self.clients.clear()
@@ -1482,13 +1614,13 @@ class PubServer(tornado.tcpserver.TCPServer):
                             # runs. Sync callbacks return a value directly.
                             if asyncio.iscoroutine(result):
                                 await result
-                except _StreamClosedError as e:
+                except _StreamClosedError:
                     log.debug("tcp stream to %s closed, unable to recv", client.address)
                     client.close()
                     self.remove_presence_callback(client)
                     self.clients.discard(client)
                     break
-                except Exception as e:  # pylint: disable=broad-except
+                except Exception:  # pylint: disable=broad-except
                     log.error(
                         "Exception parsing response from %s",
                         client.address,
@@ -1625,13 +1757,13 @@ class PubServer(tornado.tcpserver.TCPServer):
         cert = None
         try:
             cert = stream.socket.getpeercert()
-        except AttributeError as exc:
+        except AttributeError:
             # AttributeError: socket has no SSL
             if self.ssl is not None:
                 # Server requires SSL but client didn't provide it
                 stream.close()
                 return
-        except ValueError as exc:
+        except ValueError:
             # ValueError: SSL handshake not done yet
             # When SSL is required, we need to wait for the handshake to complete
             # to verify the client provided a valid certificate
@@ -1683,7 +1815,7 @@ class PubServer(tornado.tcpserver.TCPServer):
                 cert = stream.socket.getpeercert()
 
                 # If server requires client cert but none provided, reject
-                if not cert:
+                if not cert and self.ssl.verify_mode == ssl.CERT_REQUIRED:
                     stream.close()
                     return
 
@@ -1697,16 +1829,16 @@ class PubServer(tornado.tcpserver.TCPServer):
                 # ``Unpacker`` local.  See ``handle_stream`` for details.
                 client._read_task = self.io_loop.create_task(self._stream_read(client))
                 return
-            except AttributeError as exc:
+            except AttributeError:
                 # Socket has no SSL - this shouldn't happen here but reject just in case
                 stream.close()
                 return
-            except ValueError as exc:
+            except ValueError:
                 # SSL handshake not done yet - wait a bit and retry
                 if attempt < 9:  # Don't sleep on last attempt
                     await asyncio.sleep(0.05)  # Short delay
                 continue
-            except ssl.SSLError as exc:
+            except ssl.SSLError:
                 # SSL handshake failed
                 stream.close()
                 return
@@ -1837,11 +1969,17 @@ class PubServer(tornado.tcpserver.TCPServer):
             payload = salt.transport.frame.frame_msg(package)
         to_remove = []
         if topic_list:
+            sent_clients = set()
             for topic in topic_list:
                 sent = False
                 for client in list(self.clients):
-                    if topic == client.id_:
-                        if self._submit_write(client, payload, to_remove):
+                    # DeltaProxy children have no subscription of their own.
+                    # Forward to their controller for local target matching.
+                    if topic == client.id_ or client.deltaproxy:
+                        if client in sent_clients:
+                            sent = True
+                        elif self._submit_write(client, payload, to_remove):
+                            sent_clients.add(client)
                             sent = True
                 if not sent:
                     log.debug("Publish target %s not connected %r", topic, self.clients)
@@ -2271,11 +2409,15 @@ class PublishServer(salt.transport.base.DaemonizedPublishServer):
                 self.pub_port,
                 self.ssl,
             )
-            sock = _get_socket(self.opts)
+            # The master startup brackets IPv6 ``interface`` values for
+            # ZeroMQ URIs (salt/cli/daemons.py); normalize before binding
+            # and let the address family follow the actual address.
+            pub_host = _normalize_bind_host(self.pub_host)
+            sock = _get_socket(self.opts, pub_host)
             sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             _set_tcp_keepalive(sock, self.opts)
             sock.setblocking(0)
-            sock.bind((self.pub_host, self.pub_port))
+            sock.bind((pub_host, self.pub_port))
         sock.listen(self.backlog)
         # pub_server will take ownership of the socket
         self.pub_server.add_socket(sock)
@@ -2345,7 +2487,15 @@ class PublishServer(salt.transport.base.DaemonizedPublishServer):
     ):  # pylint: disable=invalid-overridden-method
         """
         Publish "load" to minions
+
+        :param int timeout: Upper bound in seconds for the send on the
+                            local publish channel. A wedged pull side
+                            raises ``TimeoutError`` to the caller instead
+                            of blocking it forever (#69824). Optional;
+                            when omitted the send is unbounded, matching
+                            the other transports' ``publish``.
         """
+        timeout = kwargs.get("timeout")
         # LTS default: sync publish path preserved; async-context bypass is
         # opt-in via ``master_async_mworker``. The bypass exists to avoid a
         # nested-SyncWrapper deadlock that can only happen when async
@@ -2358,7 +2508,10 @@ class PublishServer(salt.transport.base.DaemonizedPublishServer):
         if not async_mworker:
             if not self.pub_sock:
                 self.connect()
-            self.pub_sock.send(payload)
+            if timeout is None:
+                self.pub_sock.send(payload)
+            else:
+                self.pub_sock.send(payload, timeout=timeout)
             return
         # PATCH: avoid the nested-SyncWrapper deadlock in the
         # ``fire_event`` -> ``PublishServer.publish`` -> ``pub_sock.send``
@@ -2440,14 +2593,32 @@ class PublishServer(salt.transport.base.DaemonizedPublishServer):
                 per_loop[loop] = entry
             pub, lock = entry
             async with lock:
+                # PATCH (#69998 review): Re-resolve the active publisher
+                # inside the lock so tasks that captured a stale ``pub``
+                # from the outer scope before a concurrent
+                # ``StreamClosedError`` retry replaced ``per_loop[loop]``
+                # don't cascade evict the healthy replacement.  Falls
+                # back to the outer-scope ``pub`` if the cache is empty
+                # (e.g. ``close()`` ran between capture and lock
+                # acquisition).
+                current_entry = per_loop.get(loop)
+                active_pub = current_entry[0] if current_entry else pub
                 try:
-                    await pub.send(payload)
+                    if timeout is None:
+                        await active_pub.send(payload)
+                    else:
+                        await active_pub.send(payload, timeout=timeout)
                 except tornado.iostream.StreamClosedError:
                     # PATCH: puller closed on us mid-send.  Drop the
                     # cached publisher and rebuild once so the next call
                     # (or the retry here) can succeed.  We do a single
                     # retry inside the lock to preserve message ordering
                     # for concurrent callers on this loop.
+                    #
+                    # PATCH (#69998 review): Only drop the cache entry
+                    # if it still points at the publisher we tried --
+                    # otherwise a peer task already replaced it with a
+                    # healthy new one and we must not evict that.
                     #
                     # PATCH: explicitly ``close()`` the stale publisher
                     # before dropping it.  Tornado's ``StreamClosedError``
@@ -2462,7 +2633,10 @@ class PublishServer(salt.transport.base.DaemonizedPublishServer):
                     # already-closed stream (EBADF is swallowed) and
                     # resolves any pending ``_connecting_future`` so
                     # awaiters don't hang.
-                    stale_pub = per_loop.pop(loop, (None,))[0]
+                    stale_pub = active_pub
+                    current_entry = per_loop.get(loop)
+                    if current_entry is not None and current_entry[0] is stale_pub:
+                        per_loop.pop(loop, None)
                     if stale_pub is not None:
                         try:
                             stale_pub.close()
@@ -2475,11 +2649,17 @@ class PublishServer(salt.transport.base.DaemonizedPublishServer):
                     )
                     await pub.connect()
                     per_loop[loop] = (pub, lock)
-                    await pub.send(payload)
+                    if timeout is None:
+                        await pub.send(payload)
+                    else:
+                        await pub.send(payload, timeout=timeout)
             return
         if not self.pub_sock:
             self.connect()
-        self.pub_sock.send(payload)
+        if timeout is None:
+            self.pub_sock.send(payload)
+        else:
+            self.pub_sock.send(payload, timeout=timeout)
 
     def close(self):
         self._closing = True
@@ -2494,8 +2674,43 @@ class PublishServer(salt.transport.base.DaemonizedPublishServer):
                     salt.utils.asynchronous.SyncWrapper.close(self.pub_sock)
                 else:
                     self.pub_sock.close()
-            except Exception:  # pylint: disable=broad-except
-                pass
+            except Exception as exc:  # pylint: disable=broad-except
+                # Historically this swallowed silently, then ``self.pub_sock =
+                # None`` ran unconditionally -- orphaning the still-open
+                # SyncWrapper whose only strong reference was
+                # ``PublishServer.pub_sock``.  Because ``self._closing`` is
+                # already True the outer wrapper's ``__del__`` warn is
+                # suppressed, but the orphaned SyncWrapper (and the inner
+                # ``_TCPPubServerPublisher`` it wraps) still get finalized by
+                # GC and emit the two-warnings-without-outer signature seen
+                # on minion daemon-restart retry cycles when the asyncio loop
+                # has already been torn down (typical trigger:
+                # ``RuntimeError: Event loop is closed`` from
+                # ``asyncio.all_tasks()`` / ``run_until_complete()`` inside
+                # ``SyncWrapper.close``).  Log the raising exception with a
+                # traceback and best-effort close the wrapped
+                # ``_TCPPubServerPublisher`` directly so its socket FD +
+                # msgpack ``Unpacker`` buffer are released even when the
+                # SyncWrapper's loop-teardown machinery fails.
+                # ``_TCPPubServerPublisher.close`` is idempotent
+                # (early-return on ``self._closing``) so this is safe even
+                # if the SyncWrapper's inner ``self.obj.close()`` partially
+                # ran before the exception surfaced.
+                log.exception(
+                    "SyncWrapper.close() failed on pub_sock; attempting "
+                    "direct fallback close on the wrapped "
+                    "_TCPPubServerPublisher to avoid orphaning the "
+                    "ResourceWarning cascade at GC: %s",
+                    exc,
+                )
+                try:
+                    inner = getattr(self.pub_sock, "obj", None)
+                    if inner is not None and not getattr(inner, "_closing", True):
+                        inner.close()
+                except Exception:  # pylint: disable=broad-except
+                    log.exception(
+                        "Fallback direct close on _TCPPubServerPublisher also failed"
+                    )
             self.pub_sock = None
         # PATCH: Bug 1's async-context bypass caches a raw
         # ``_TCPPubServerPublisher`` per running loop in
@@ -2524,11 +2739,22 @@ class PublishServer(salt.transport.base.DaemonizedPublishServer):
                 try:
                     pub.close()
                 except Exception:  # pylint: disable=broad-except
-                    pass
+                    # Same rationale as the pub_sock branch above: swallowing
+                    # silently orphans the cached ``_TCPPubServerPublisher``
+                    # and produces a "unclosed publisher client"
+                    # ``ResourceWarning`` at GC.  Log with a traceback so a
+                    # failure here is observable in the operator log.
+                    log.exception(
+                        "Error closing cached _TCPPubServerPublisher during "
+                        "PublishServer.close; the cache entry will still be "
+                        "dropped."
+                    )
             try:
                 per_loop.clear()
             except Exception:  # pylint: disable=broad-except
-                pass
+                log.exception(
+                    "Error clearing _async_pub_by_loop cache during PublishServer.close"
+                )
             self._async_pub_by_loop = None
         if self.pub_server:
             try:
@@ -2626,6 +2852,45 @@ class TCPPublishServer(PublishServer):
         super().__init__(*args, **kwargs)
 
 
+def _socket_family(host):
+    """
+    Return the address family to open a connection to *host* with.
+    """
+    try:
+        return socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)[0][0]
+    except socket.gaierror:
+        return socket.AF_INET6 if ":" in (host or "") else socket.AF_INET
+
+
+def _observe_late_write(write):
+    """Consume a timed-out write's late outcome.
+
+    ``_TCPPubServerPublisher.send`` stops waiting for a wedged write
+    without cancelling it.  Retrieve the result or exception -- now if
+    the write already settled (a failure completing in the cancellation
+    or timeout race window), otherwise from a done callback -- so the
+    late completion, failure or cancellation produces neither an
+    unretrieved-exception warning nor an unhandled callback error on the
+    loop.
+    """
+
+    def _consume(future):
+        try:
+            future.result()
+        except (Exception, asyncio.CancelledError):  # pylint: disable=broad-except
+            # The caller already stopped waiting for this write; its
+            # late failure or cancellation is expected, not an error.
+            # The catch is deliberately wide: the observer's contract is
+            # to consume ANY late outcome of a write the caller gave up
+            # on, and the stream can surface arbitrary write errors.
+            pass
+
+    if write.done():
+        _consume(write)
+    else:
+        write.add_done_callback(_consume)
+
+
 class _TCPPubServerPublisher:
     """
     Client half of the local publish channel used for the Salt event bus.
@@ -2717,7 +2982,7 @@ class _TCPPubServerPublisher:
             sock_addr = self.path
             log.debug("Publisher connecting to %s", self.path)
         else:
-            sock_type = socket.AF_INET6 if ":" in (self.host or "") else socket.AF_INET
+            sock_type = _socket_family(self.host)
             sock_addr = (self.host, self.port)
             log.debug("Publisher connecting to %s:%s", self.host, self.port)
 
@@ -2785,6 +3050,13 @@ class _TCPPubServerPublisher:
             connecting_future.set_exception(
                 ClosingError("Publisher closed before connect completed")
             )
+        elif connecting_future is not None and not connecting_future.cancelled():
+            # A completed future can still carry an exception nobody
+            # consumed -- ``connect()`` only reads ``.exception()`` off a
+            # *previous* future when it is called again.  Retrieve it here
+            # so dropping the future does not surface a "Future exception
+            # was never retrieved" error at GC (issue #71064).
+            connecting_future.exception()
 
         log.debug("Closing %s instance", self.__class__.__name__)
 
@@ -2906,7 +3178,6 @@ class _TCPPubServerPublisher:
     def __exit__(self, *args):
         self.close()
 
-    # FIXME timeout unimplemented
     # FIXME tries unimplemented
     async def send(self, msg, timeout=None, tries=None):
         """
@@ -2915,12 +3186,36 @@ class _TCPPubServerPublisher:
         If the socket is not currently connected, a connection will be established.
 
         :param dict msg: The message to be sent
-        :param int timeout: Timeout when sending message (Currently unimplemented)
+        :param int timeout: Timeout in seconds when sending the message. A
+                            write that does not complete within ``timeout``
+                            raises ``TimeoutError`` to the caller instead of
+                            waiting forever (#69824).
         """
         if not self.connected():
             await self.connect()
         pack = salt.transport.frame.frame_msg_ipc(msg, raw_body=True)
-        await self.stream.write(pack)
+        # FIXME tries unimplemented
+        if timeout is None:
+            await self.stream.write(pack)
+            return
+        write = self.stream.write(pack)
+        try:
+            # asyncio.wait does NOT cancel the pending write on timeout:
+            # cancelling could drop bytes the stream may still flush and
+            # races a write completing at the same moment.  The caller
+            # stops waiting; the late completion is observed so it can
+            # neither leak nor warn.
+            done, _ = await asyncio.wait({write}, timeout=timeout)
+        except BaseException:
+            _observe_late_write(write)
+            raise
+        if write not in done:
+            _observe_late_write(write)
+            # ``asyncio.TimeoutError`` is only the builtin ``TimeoutError``
+            # on Python >= 3.11.  Raise the builtin so callers see one
+            # exception type on every supported Python.
+            raise TimeoutError(f"send did not complete within {timeout} seconds")
+        write.result()  # propagate StreamClosedError and friends
 
 
 class RequestClient(salt.transport.base.RequestClient):
@@ -2960,6 +3255,8 @@ class RequestClient(salt.transport.base.RequestClient):
         self._stream_return_running = False
         self._stream = None
         self.task = None
+        # The connect attempt in flight, shared by every caller of connect().
+        self._connect_task = None
         self.disconnect_callback = _null_callback
         self.connect_callback = _null_callback
         self.backoff = opts.get("tcp_reconnect_backoff", 1)
@@ -2991,6 +3288,9 @@ class RequestClient(salt.transport.base.RequestClient):
                     )
                     _cap_stream_write_buffer(stream, self.opts)
             except Exception as exc:  # pylint: disable=broad-except
+                # An ipc stream exists before it connects. Retry instead of
+                # returning it closed.
+                stream = None
                 log.warning(
                     "TCP Message Client encountered an exception while connecting to"
                     " %s:%s: %r, will reconnect in %d seconds",
@@ -3003,17 +3303,41 @@ class RequestClient(salt.transport.base.RequestClient):
         return stream
 
     async def connect(self):  # pylint: disable=invalid-overridden-method
-        if self._stream is None:
-            self._connect_called = True
-            self._stream = await self.getstream()
-            if self._stream:
-                if not self._stream_return_running:
-                    self.task = asyncio.create_task(self._stream_return())
-                if self.connect_callback is not None:
-                    await self.connect_callback()
+        if self._stream is not None or self._closing:
+            return
+        self._connect_called = True
+        if self._connect_task is None or self._connect_task.done():
+            self._connect_task = asyncio.create_task(self._connect())
+        # Concurrent callers wait on the same attempt instead of each opening
+        # a connection. The shield keeps a caller that is cancelled (its
+        # request timed out) from cancelling the attempt for the others.
+        await asyncio.shield(self._connect_task)
+
+    async def _connect(self):
+        try:
+            stream = await self.getstream()
+        except asyncio.CancelledError:
+            if not self._closing:
+                raise
+            # close() cancelled the attempt.
+            return
+        if stream is None:
+            return
+        self._stream = stream
+        if not self._stream_return_running:
+            self.task = asyncio.create_task(self._stream_return())
+        if self.connect_callback is not None:
+            await self.connect_callback()
 
     async def _stream_return(self):
         self._stream_return_running = True
+        try:
+            await self._read_replies()
+        finally:
+            # However the reader exits, let the next connect start a new one.
+            self._stream_return_running = False
+
+    async def _read_replies(self):
         unpacker = salt.utils.msgpack.Unpacker()
         while not self._closing:
             try:
@@ -3026,7 +3350,10 @@ class RequestClient(salt.transport.base.RequestClient):
                     message_id = header.get("mid")
 
                     if message_id in self.send_future_map:
-                        self.send_future_map.pop(message_id).set_result(body)
+                        future = self.send_future_map.pop(message_id)
+                        # send() may have been cancelled as the reply came in.
+                        if not future.done():
+                            future.set_result(body)
                     else:
                         if self._on_recv is not None:
                             self.io_loop.call_soon(self._on_recv, header, body)
@@ -3043,7 +3370,8 @@ class RequestClient(salt.transport.base.RequestClient):
                     self.port,
                 )
                 for future in self.send_future_map.values():
-                    future.set_exception(e)
+                    if not future.done():
+                        future.set_exception(e)
                 self.send_future_map = {}
                 if self._closing or self._closed:
                     return
@@ -3065,9 +3393,19 @@ class RequestClient(salt.transport.base.RequestClient):
                 else:
                     raise SaltClientError
             except Exception as e:  # pylint: disable=broad-except
-                log.error("Exception parsing response", exc_info=True)
+                # When the client is tearing down (close() already called),
+                # parse errors are an expected consequence of the peer
+                # dropping the connection mid-frame.  Demote to DEBUG
+                # instead of leaving an ERROR traceback in the shutdown log.
+                if self._closing or self._closed:
+                    log.debug(
+                        "Exception parsing response during shutdown", exc_info=True
+                    )
+                else:
+                    log.error("Exception parsing response", exc_info=True)
                 for future in self.send_future_map.values():
-                    future.set_exception(e)
+                    if not future.done():
+                        future.set_exception(e)
                 self.send_future_map = {}
                 if self._closing or self._closed:
                     return
@@ -3081,7 +3419,6 @@ class RequestClient(salt.transport.base.RequestClient):
                 await self.connect()
             except asyncio.CancelledError:
                 log.debug("Stream return cancelled")
-        self._stream_return_running = False
 
     def _message_id(self):
         return str(uuid.uuid4())
@@ -3090,15 +3427,12 @@ class RequestClient(salt.transport.base.RequestClient):
         if message_id not in self.send_future_map:
             return
         future = self.send_future_map.pop(message_id)
-        if future is not None:
+        if future is not None and not future.done():
             future.set_exception(SaltReqTimeoutError("Message timed out"))
 
     async def send(self, load, timeout=60):
-        await self.connect()
         if self._closing:
             raise ClosingError()
-        while not self._stream:
-            await asyncio.sleep(0.03)
         message_id = self._message_id()
         header = {"mid": message_id}
         future = tornado.concurrent.Future()
@@ -3109,40 +3443,87 @@ class RequestClient(salt.transport.base.RequestClient):
         if self.opts.get("detect_mode") is True:
             timeout = 1
 
+        # Armed before connecting, so the timeout covers the connect too.
+        send_timeout = None
         if timeout is not None:
-            self.io_loop.call_later(timeout, self.timeout_message, message_id, load)
+            send_timeout = self.io_loop.call_later(
+                timeout, self.timeout_message, message_id, load
+            )
 
         item = salt.transport.frame.frame_msg(load, header=header)
 
         async def _do_send():
-            await self.connect()
-            # If the _stream is None, we failed to connect.
-            if self._stream:
-                await self._stream.write(item)
+            try:
+                while self._stream is None and not (self._closing or self._closed):
+                    await self.connect()
+                if future.done():
+                    # Timed out while connecting. Don't send a request the
+                    # caller has already given up on.
+                    return
+                if self._stream is None:
+                    raise ClosingError()
+                # Don't wait for the flush: send() may cancel this task, and
+                # cancelling a pending tornado write future logs an error.
+                self._stream.write(item)
+            except asyncio.CancelledError:
+                # send() cancels this only once the future is done. Otherwise
+                # the connect attempt was cancelled, e.g. by close() before
+                # it started.
+                self.send_future_map.pop(message_id, None)
+                if not future.done():
+                    future.set_exception(ClosingError())
+                raise
+            except Exception as exc:  # pylint: disable=broad-except
+                self.send_future_map.pop(message_id, None)
+                if not future.done():
+                    future.set_exception(exc)
 
         # Run send in a callback so we can wait on the future, in case we time
         # out before we are able to connect.
-        self.io_loop.create_task(_do_send())
-        recv = await future
-        return recv
+        send_task = self.io_loop.create_task(_do_send())
+        try:
+            return await future
+        finally:
+            if send_timeout is not None:
+                send_timeout.cancel()
+            self.send_future_map.pop(message_id, None)
+            # A closed loop means this coroutine is being garbage collected:
+            # cancel() would raise and there is nothing left to wait for.
+            if not send_task.done() and not send_task.get_loop().is_closed():
+                send_task.cancel()
+                await asyncio.gather(send_task, return_exceptions=True)
+
+    @staticmethod
+    def _cancel_and_drain(task):
+        """
+        Cancel ``task`` and let it finish with ``_drain_cancelled_tasks()``.
+        """
+        if task is None or task.done():
+            return
+        try:
+            task.cancel()
+        except RuntimeError:
+            # The task's loop is already closed. See #70178.
+            pass
+        _drain_cancelled_tasks(task.get_loop(), [task])
 
     def close(self):
         if self._closing:
             return
         self._closing = True
+        # Don't leave getstream() retrying, or waiting on a master that never
+        # answers, after close.
+        self._cancel_and_drain(self._connect_task)
         if self._stream is not None:
-            self._stream.close()
-            self._stream = None
-        if self.task is not None:
-            self.task.cancel()
-            # Wait for the task to finish via asyncio
-            group = asyncio.gather(self.task)
             try:
-                self.task.get_loop().run_until_complete(group)
+                self._stream.close()
             except RuntimeError:
-                # Ignore event loop was already running message
+                # IOStream.close() fails the pending read through the loop,
+                # which raises if the loop is closed. See #70178.
                 pass
-            self.task = None
+            self._stream = None
+        self._cancel_and_drain(self.task)
+        self.task = None
 
     def __enter__(self):
         return self

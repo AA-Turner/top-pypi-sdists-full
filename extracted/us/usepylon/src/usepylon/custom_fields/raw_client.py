@@ -42,7 +42,7 @@ class RawCustomFieldsClient:
         """
         Returns all custom field definitions for the specified object type. Use `slug` (and `select_metadata.options[].slug` for option values) in API writes and filters.
 
-        **Rate limit:** 300 requests per minute
+        **Rate limit:** 600 requests per minute
 
         Parameters
         ----------
@@ -169,7 +169,7 @@ class RawCustomFieldsClient:
         """
         Creates a new custom field definition for the specified object type.
 
-        **Rate limit:** 120 requests per minute
+        **Rate limit:** 180 requests per minute
 
         Parameters
         ----------
@@ -334,7 +334,7 @@ class RawCustomFieldsClient:
         """
         Returns a single custom field definition by ID.
 
-        **Rate limit:** 300 requests per minute
+        **Rate limit:** 600 requests per minute
 
         Parameters
         ----------
@@ -460,7 +460,7 @@ class RawCustomFieldsClient:
         """
         Updates a custom field definition. Only provided fields are modified.
 
-        **Rate limit:** 120 requests per minute
+        **Rate limit:** 180 requests per minute
 
         Parameters
         ----------
@@ -639,7 +639,7 @@ class AsyncRawCustomFieldsClient:
         """
         Returns all custom field definitions for the specified object type. Use `slug` (and `select_metadata.options[].slug` for option values) in API writes and filters.
 
-        **Rate limit:** 300 requests per minute
+        **Rate limit:** 600 requests per minute
 
         Parameters
         ----------
@@ -766,7 +766,7 @@ class AsyncRawCustomFieldsClient:
         """
         Creates a new custom field definition for the specified object type.
 
-        **Rate limit:** 120 requests per minute
+        **Rate limit:** 180 requests per minute
 
         Parameters
         ----------
@@ -931,7 +931,7 @@ class AsyncRawCustomFieldsClient:
         """
         Returns a single custom field definition by ID.
 
-        **Rate limit:** 300 requests per minute
+        **Rate limit:** 600 requests per minute
 
         Parameters
         ----------
@@ -1057,7 +1057,7 @@ class AsyncRawCustomFieldsClient:
         """
         Updates a custom field definition. Only provided fields are modified.
 
-        **Rate limit:** 120 requests per minute
+        **Rate limit:** 180 requests per minute
 
         Parameters
         ----------

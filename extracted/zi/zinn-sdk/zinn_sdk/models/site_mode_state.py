@@ -37,6 +37,9 @@ class SiteModeState:
             visitor's address is stored only when they tick the unticked consent box.
         preview_url (None | str): Opens the real site for whoever has the link. `null` when live.
         updated_at (datetime.datetime | None):
+        paused (bool): True when the customer paused the site (`pauseSite`): it shows the maintenance page, billing
+            continues, and `resumeSite` puts back the mode it had before.
+        paused_at (datetime.datetime | None):
     """
 
     site_id: UUID
@@ -55,6 +58,8 @@ class SiteModeState:
     capture_signups: bool
     preview_url: None | str
     updated_at: datetime.datetime | None
+    paused: bool
+    paused_at: datetime.datetime | None
 
     def to_dict(self) -> dict[str, Any]:
         site_id = str(self.site_id)
@@ -101,6 +106,14 @@ class SiteModeState:
         else:
             updated_at = self.updated_at
 
+        paused = self.paused
+
+        paused_at: None | str
+        if isinstance(self.paused_at, datetime.datetime):
+            paused_at = self.paused_at.isoformat()
+        else:
+            paused_at = self.paused_at
+
         field_dict: dict[str, Any] = {}
 
         field_dict.update(
@@ -121,6 +134,8 @@ class SiteModeState:
                 "capture_signups": capture_signups,
                 "preview_url": preview_url,
                 "updated_at": updated_at,
+                "paused": paused,
+                "paused_at": paused_at,
             }
         )
 
@@ -197,6 +212,23 @@ class SiteModeState:
 
         updated_at = _parse_updated_at(d.pop("updated_at"))
 
+        paused = d.pop("paused")
+
+        def _parse_paused_at(data: object) -> datetime.datetime | None:
+            if data is None:
+                return data
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                paused_at_type_0 = datetime.datetime.fromisoformat(data)
+
+                return paused_at_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(datetime.datetime | None, data)
+
+        paused_at = _parse_paused_at(d.pop("paused_at"))
+
         site_mode_state = cls(
             site_id=site_id,
             mode=mode,
@@ -214,6 +246,8 @@ class SiteModeState:
             capture_signups=capture_signups,
             preview_url=preview_url,
             updated_at=updated_at,
+            paused=paused,
+            paused_at=paused_at,
         )
 
         return site_mode_state

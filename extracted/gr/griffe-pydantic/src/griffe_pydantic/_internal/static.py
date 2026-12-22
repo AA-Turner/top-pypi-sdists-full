@@ -116,11 +116,30 @@ def _pydantic_validator(func: Function) -> ExprCall | None:
     return None
 
 
+def _literal_or_debug(value: Expr | str | None, /, *, path: str) -> str | None:
+    """Extract a literal alias and log expressions that cannot be resolved."""
+    if value is None:
+        return None
+    if isinstance(value, str):
+        try:
+            return ast.literal_eval(value)
+        except ValueError:
+            return value
+    elif isinstance(value, (ExprName, Expr)):
+        _logger.debug(f"Could not resolve expression '{value}' as a literal for field {path}")
+        return None
+    return None
+
+
 def _process_attribute(attr: Attribute, cls: Class, *, processed: set[str]) -> None:
     """Handle Pydantic fields."""
     if attr.canonical_path in processed:
         return
     processed.add(attr.canonical_path)
+
+    # Model configuration is collected separately; fields need public names and annotations.
+    if attr.name != "model_config" and (attr.annotation is None or attr.name.startswith("_")):
+        return
 
     # Properties are not fields.
     if "property" in attr.labels:
@@ -209,8 +228,21 @@ def _process_attribute(attr: Attribute, cls: Class, *, processed: set[str]) -> N
     attr.labels.discard("instance-attribute")
 
     attr.value = kwargs.get("default")
-    constraints = {kwarg: value for kwarg, value in kwargs.items() if kwarg not in {"default", "description"}}
+    constraints = {
+        kwarg: value
+        for kwarg, value in kwargs.items()
+        if kwarg not in {"default", "description", "alias", "validation_alias", "serialization_alias"}
+    }
     attr.extra[common._self_namespace]["constraints"] = constraints
+    attr.extra[common._mkdocstrings_namespace]["template"] = "pydantic_field.html.jinja"
+
+    # Each direction-specific alias overrides the shared alias independently.
+    alias = _literal_or_debug(kwargs.get("alias"), path=attr.path)
+    for name in ("validation_alias", "serialization_alias"):
+        argument = kwargs.get(name)
+        value = alias if argument is None or argument == "None" else _literal_or_debug(argument, path=attr.path)
+        if value is not None:
+            attr.extra[common._self_namespace][name] = value
 
     # Populate docstring from the field's `description` argument.
     if not attr.docstring and (description_expr := kwargs.get("description")):
@@ -235,7 +267,13 @@ def _process_function(func: Function, cls: Class, *, processed: set[str]) -> Non
         common._process_function(func, cls, fields)
 
 
-def _process_class(cls: Class, *, processed: set[str], schema: bool = False) -> None:
+def _process_class(
+    cls: Class,
+    *,
+    processed: set[str],
+    declarations: dict[str, Attribute | None],
+    schema: bool = False,
+) -> None:
     """Finalize the Pydantic model data."""
     if cls.canonical_path in processed:
         return
@@ -244,6 +282,22 @@ def _process_class(cls: Class, *, processed: set[str], schema: bool = False) -> 
         return
 
     processed.add(cls.canonical_path)
+
+    # Griffe merges constructor assignments into class members. Restore class declarations
+    # so instance assignments neither create fields nor replace their types and defaults.
+    for name, member in list(cls.all_members.items()):
+        if member.kind is not Kind.ATTRIBUTE:
+            continue
+        declaration = declarations.get(member.canonical_path, member)
+        if declaration is None:
+            processed.add(member.canonical_path)
+            for base in cls.mro():
+                inherited = declarations.get(f"{base.path}.{name}")
+                if inherited is not None and inherited.annotation is not None:
+                    cls.set_member(name, Alias(name, inherited, parent=cls, inherited=True))
+                    break
+        elif declaration is not member and declaration.parent is not None:
+            declaration.parent.set_member(name, declaration)
 
     common._process_class(cls)
 
@@ -272,13 +326,14 @@ def _process_class(cls: Class, *, processed: set[str], schema: bool = False) -> 
         elif kind is Kind.FUNCTION:
             _process_function(member, cls, processed=processed)  # ty: ignore[invalid-argument-type]
         elif kind is Kind.CLASS:
-            _process_class(member, processed=processed, schema=schema)  # ty: ignore[invalid-argument-type]
+            _process_class(member, processed=processed, declarations=declarations, schema=schema)  # ty: ignore[invalid-argument-type]
 
 
 def _process_module(
     mod: Module,
     *,
     processed: set[str],
+    declarations: dict[str, Attribute | None],
     schema: bool = False,
 ) -> None:
     """Handle Pydantic models in a module."""
@@ -289,9 +344,9 @@ def _process_module(
     for cls in mod.classes.values():
         # Don't process aliases, real classes will be processed at some point anyway.
         if not cls.is_alias:
-            _process_class(cls, processed=processed, schema=schema)
+            _process_class(cls, processed=processed, declarations=declarations, schema=schema)
 
     for submodule in mod.modules.values():
         # Same for modules, don't process aliased ones.
         if not submodule.is_alias:
-            _process_module(submodule, processed=processed, schema=schema)
+            _process_module(submodule, processed=processed, declarations=declarations, schema=schema)

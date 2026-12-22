@@ -16,7 +16,7 @@ the Compose fragment. The Kubernetes objects come from the scalo-service
 library chart, which renders the serialised contract.
 
 Generation is Python-specific (uv venv, console-script entrypoint,
-``python:*-slim`` base) -- it does not produce Rust artefacts. The container
+Ubuntu base with uv's Python) -- it does not produce Rust artefacts. The container
 manifest JSON stays schema-compatible with scalo-rs's so CI tooling reads
 either uniformly. Artefact text is built with deterministic f-strings (no
 timestamps/random ids) so golden snapshots and CI drift-diffs are stable.
@@ -27,9 +27,10 @@ from pathlib import Path
 
 from scalo.deployment.addon import ADDON_ARCHES
 
-from .contract import DeploymentContract, ImageProfile, OciLabels
+from .contract import DeploymentContract, ImageProfile, OciLabels, PortContract, condition_holds, condition_text
 from .contract_identity import ContractIdentity
 from .native_deps import NativeDepsContract
+from .registry import DEFAULT_UV_IMAGE
 
 # ============================================================================
 # Helpers
@@ -48,16 +49,59 @@ _DEV_TOOLS = (
     "jq",
 )
 
+# Where uv installs Python, in both stages.
+_PYTHON_DIR = "/opt/python"
+
+_UV_SETUP = f"""\
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates \\
+    && rm -rf /var/lib/apt/lists/*
+# This pin picks the Python patch release and the OpenSSL compiled into it.
+COPY --from={DEFAULT_UV_IMAGE} /uv /usr/local/bin/uv
+
+"""
+
 
 def _profile_label(profile: ImageProfile) -> str:
     """Map ImageProfile to its lowercase string label."""
     return "production" if profile == ImageProfile.PRODUCTION else "development"
 
 
+def _protocol_suffix(port: PortContract) -> str:
+    """Return ``/udp`` or ``/sctp``, or nothing for TCP, which Docker and Compose read a bare port as."""
+    protocol = port.protocol.lower()
+    return "" if protocol == "tcp" else f"/{protocol}"
+
+
 def _expose_ports(contract: DeploymentContract) -> str:
-    """Build the ``EXPOSE`` line: metrics_port + extra ports."""
-    ports = [str(contract.metrics_port)] + [str(p.port) for p in contract.extra_ports]
-    return " ".join(ports)
+    """Build the ``EXPOSE`` line's ports, then a comment naming each port whose listener is conditional."""
+    ports = [str(contract.metrics_port)]
+    ports += [f"{p.port}{_protocol_suffix(p)}" for p in contract.extra_ports if p.when is None]
+    conditional = [
+        f"#   {p.port}/{p.protocol.lower()} {p.name} -- when {condition_text(p.when)}\n"
+        for p in contract.extra_ports
+        if p.when is not None
+    ]
+    exposed = " ".join(ports)
+    if conditional:
+        exposed += "\n# Conditional listeners, not EXPOSEd -- publish explicitly when enabled:\n"
+        exposed += "".join(conditional).rstrip("\n")
+    return exposed
+
+
+def _published_ports(contract: DeploymentContract) -> str:
+    """Build the Compose ``ports`` list, with a port whose listener ``default_config`` leaves off commented out."""
+    lines: list[str] = []
+    for p in contract.extra_ports:
+        entry = f'- "{p.port}:{p.port}{_protocol_suffix(p)}"'
+        if p.when is None or condition_holds(p.when, contract.default_config):
+            lines.append(f"      {entry}\n")
+        else:
+            lines.append(f"      # {entry}  # only when {condition_text(p.when)}; uncomment to publish\n")
+    if not lines:
+        return ""
+    # A `ports:` key with nothing under it is null, which Compose refuses, so it is commented out with its ports.
+    key = "    # ports:\n" if all(line.lstrip().startswith("#") for line in lines) else "    ports:\n"
+    return key + "".join(lines)
 
 
 def _label_line(key: str, value: str) -> str:
@@ -303,7 +347,16 @@ def generate_container_manifest(
         for r in contract.native_deps.apt_repos
     ]
 
-    expose_ports = [contract.metrics_port] + [p.port for p in contract.extra_ports]
+    expose_ports: list[int | str] = [contract.metrics_port]
+    conditional_ports: list[dict[str, object]] = []
+    for p in contract.extra_ports:
+        if p.when is not None:
+            conditional_ports.append(
+                {"name": p.name, "port": p.port, "protocol": p.protocol, "when": p.when.model_dump(mode="json")}
+            )
+        else:
+            suffix = _protocol_suffix(p)
+            expose_ports.append(f"{p.port}{suffix}" if suffix else p.port)
 
     manifest = {
         "schema_version": "1",
@@ -331,6 +384,8 @@ def generate_container_manifest(
         "uid": 1000,
         "labels": labels,
     }
+    if conditional_ports:
+        manifest["conditional_ports"] = conditional_ports
 
     return json.dumps(manifest, indent=2, sort_keys=False)
 
@@ -349,8 +404,9 @@ def generate_runtime_stage(
 
     The canonical artefact scalo-py owns. CI (or the app) composes the full
     Dockerfile by prepending a uv builder stage (see
-    :func:`generate_builder_stage`) that produces ``/app/.venv``, then this
-    runtime stage copies the venv and puts its ``bin/`` on ``PATH``.
+    :func:`generate_builder_stage`) that produces ``/app/.venv`` and the
+    Python it links to in ``/opt/python``. This stage copies both and puts the
+    venv's ``bin/`` on ``PATH``.
 
     When ``identity`` is provided, the Contract Identity Annotation Scheme v1
     keys are emitted as ``LABEL`` directives directly after the profile
@@ -407,14 +463,18 @@ def generate_runtime_stage(
         f'LABEL org.opencontainers.image.version="${{OCI_VERSION}}"\n'
         f'LABEL org.opencontainers.image.created="${{OCI_CREATED}}"\n'
         f"\n"
-        f"# Copy the uv-built virtualenv from the builder and put it on PATH.\n"
+        f"# The virtualenv's python is a link into {_PYTHON_DIR}, so both stages hold it at one path.\n"
+        f"COPY --from=builder {_PYTHON_DIR} {_PYTHON_DIR}\n"
         f"COPY --from=builder /app /app\n"
         f'ENV PATH="/app/.venv/bin:$PATH"\n'
         f"\n"
         f"{_addon_copies(contract)}"
-        f"RUN useradd --create-home --uid 1000 appuser\n"
+        f"# Ubuntu's image has a user at UID 1000 already.\n"
+        f"RUN if id ubuntu >/dev/null 2>&1; then userdel -r ubuntu; fi && useradd --create-home --uid 1000 appuser\n"
         f"# Numeric, so Kubernetes runAsNonRoot can verify it without reading /etc/passwd.\n"
         f"USER 1000\n"
+        f"# Fails the build, not the container, when the virtualenv links to a Python this image lacks.\n"
+        f"RUN python --version\n"
         f"\n"
         f"EXPOSE {expose}\n"
         f"\n"
@@ -432,9 +492,13 @@ def generate_builder_stage(contract: DeploymentContract) -> str:
     """Generate the reference uv builder stage.
 
     Apps/CI compose this before :func:`generate_runtime_stage`. It builds
-    ``/app/.venv`` from the locked dependencies with uv. It carries no
-    credentials and no private-index configuration, so an app that installs
-    from a private index adds its own build secret and uv index settings.
+    ``/app/.venv`` from the locked dependencies with uv, on the Python uv
+    installs in ``/opt/python``. It carries no credentials and no
+    private-index configuration, so an app that installs from a private index
+    adds its own build secret and uv index settings.
+
+    The default image gets uv copied in. One the contract names in
+    ``builder_image`` uses the uv it has.
 
     The dependency install is split in two: the manifests are copied and
     synced without the project first, so an edit under ``src/`` reuses the
@@ -443,14 +507,19 @@ def generate_builder_stage(contract: DeploymentContract) -> str:
     readme and ``project.license-files``. A wildcard that matches nothing is
     skipped, and a readme at another path needs the app's own ``COPY``.
     """
+    uv = "" if contract.builder_image else _UV_SETUP
     return (
         f"# --- Builder stage (reference; compose before the runtime stage) ---\n"
         f"FROM {contract.effective_builder_image()} AS builder\n"
         f"\n"
+        f"{uv}"
         f"WORKDIR /app\n"
         f"\n"
+        f"# uv's own directory for Python is under root's home, which the runtime user can't read.\n"
+        f"ENV UV_PYTHON_INSTALL_DIR={_PYTHON_DIR} UV_PYTHON_PREFERENCE=only-managed UV_LINK_MODE=copy\n"
         f"# Compile bytecode at build time rather than on first import (startup).\n"
         f"ENV UV_COMPILE_BYTECODE=1\n"
+        f"RUN uv python install --no-bin {contract.python_version}\n"
         f"\n"
         f"# Phase 1: dependency manifests only, so this layer caches independently\n"
         f"# of source changes.\n"
@@ -545,7 +614,6 @@ def generate_compose_fragment(contract: DeploymentContract) -> str:
 
     Mirrors scalo-rs's ``generate_compose_fragment``.
     """
-    binary = contract.binary()
     parts: list[str] = []
 
     parts.append("# Generated by scalo deployment module\n")
@@ -565,10 +633,7 @@ def generate_compose_fragment(contract: DeploymentContract) -> str:
     # reachable from inside the compose network (and from the healthcheck,
     # which runs in the container), which is where a scrape belongs.
     parts.append(f'    expose:\n      - "{contract.metrics_port}"\n')
-    if contract.extra_ports:
-        parts.append("    ports:\n")
-        for p in contract.extra_ports:
-            parts.append(f'      - "{p.port}:{p.port}"\n')
+    parts.append(_published_ports(contract))
 
     parts.append("    volumes:\n")
     parts.append(f"      - ./config/{contract.config_filename()}:{contract.config_mount_path}:ro\n")
@@ -584,23 +649,20 @@ def generate_compose_fragment(contract: DeploymentContract) -> str:
     # Compose is a supported production target for small environments, and an
     # unlimited service on a single box is how one container takes the host
     # down. A memory profile sizes memory as the scalo-service chart does.
-    limit, reservation = "1G", "256M"
-    if contract.memory is not None:
-        limit, reservation = f"{contract.memory.limit_bytes()}b", f"{contract.memory.avg_bytes}b"
+    # No reservation: Docker refuses a container whose limit is overridden below one.
+    limit = "1G" if contract.memory is None else f"{contract.memory.limit_bytes()}b"
     parts.append(
         "    deploy:\n"
         "      resources:\n"
         "        limits:\n"
-        '          cpus: "2"\n'
-        f"          memory: {limit}\n"
-        "        reservations:\n"
-        '          cpus: "0.25"\n'
-        f"          memory: {reservation}\n"
+        f'          cpus: "${{{env_var}_CPU_LIMIT:-2}}"\n'
+        f"          memory: ${{{env_var}_MEM_LIMIT:-{limit}}}\n"
     )
 
     if contract.entrypoint_args:
         args = ", ".join(f'"{a}"' for a in contract.entrypoint_args)
-        parts.append(f'    command: ["{binary}", {args}]\n')
+        # Appended to the image's ENTRYPOINT, which names the binary.
+        parts.append(f"    command: [{args}]\n")
 
     return "".join(parts)
 

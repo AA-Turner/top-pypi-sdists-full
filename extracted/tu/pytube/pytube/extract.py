@@ -7,6 +7,13 @@ from datetime import datetime
 from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import parse_qs, quote, urlencode, urlparse
 
+from pytube.chapters import (
+    Chapter,
+    ChapterThumbnail,
+    HeatmapMarker,
+    KeyMoment,
+    StoryboardLevel,
+)
 from pytube.cipher import Cipher
 from pytube.exceptions import HTMLParseError, LiveStreamError, RegexMatchError
 from pytube.helpers import regex_search
@@ -89,7 +96,7 @@ def is_age_restricted(watch_html: str) -> bool:
     return True
 
 
-def playability_status(watch_html: str) -> (str, str):
+def playability_status(watch_html) -> (str, str):
     """Return the playability status and status explanation of a video.
 
     For example, a video may have a status of LOGIN_REQUIRED, and an explanation
@@ -97,15 +104,22 @@ def playability_status(watch_html: str) -> (str, str):
 
     This explanation is what gets incorporated into the media player overlay.
 
-    :param str watch_html:
-        The html contents of the watch page.
+    :param watch_html:
+        The html contents of the watch page, or an innertube player response.
     :rtype: bool
     :returns:
         Playability status and reason of the video.
     """
-    player_response = initial_player_response(watch_html)
+    if isinstance(watch_html, dict):
+        player_response = watch_html
+        # Some clients send liveStreamability for videos that aren't live,
+        # so a player response is checked with videoDetails.isLive.
+        if player_response.get('videoDetails', {}).get('isLive'):
+            return 'LIVE_STREAM', ['Video is a live stream.']
+    else:
+        player_response = initial_player_response(watch_html)
     status_dict = player_response.get('playabilityStatus', {})
-    if 'liveStreamability' in status_dict:
+    if 'liveStreamability' in status_dict and not isinstance(watch_html, dict):
         return 'LIVE_STREAM', 'Video is a live stream.'
     if 'status' in status_dict:
         if 'reason' in status_dict:
@@ -130,7 +144,37 @@ def video_id(url: str) -> str:
     :returns:
         YouTube video id.
     """
+    parsed = urlparse(url)
+    host = (parsed.hostname or "").lower()
+    if host and not re.search(
+        r"(?:^|\.)(?:youtube\.com|youtu\.be|youtube-nocookie\.com)$", host
+    ):
+        raise RegexMatchError(
+            caller="video_id",
+            pattern=r"(?:^|\.)(?:youtube\.com|youtu\.be|youtube-nocookie\.com)$",
+        )
     return regex_search(r"(?:v=|\/)([0-9A-Za-z_-]{11}).*", url, group=1)
+
+
+def visitor_data(response_context: Dict) -> str:
+    """Extract the ``visitorData`` value from an innertube ``responseContext``.
+
+    It is either a top level ``visitorData`` key or a ``visitor_data`` entry
+    in ``serviceTrackingParams``.
+
+    :param dict response_context:
+        The ``responseContext`` of a player response or of ytInitialData.
+    :rtype: str
+    :returns:
+        The visitorData value.
+    """
+    if isinstance(response_context, dict) and response_context.get('visitorData'):
+        return response_context['visitorData']
+    return regex_search(
+        r"visitor_data[',\"\s]+value['\"]:\s?['\"]([a-zA-Z0-9_%-]+)['\"]",
+        str(response_context),
+        group=1,
+    )
 
 
 def playlist_id(url: str) -> str:
@@ -160,6 +204,7 @@ def channel_name(url: str) -> str:
     - :samp:`https://youtube.com/channel/{channel_id}/*
     - :samp:`https://youtube.com/u/{channel_name}/*`
     - :samp:`https://youtube.com/user/{channel_id}/*
+    - :samp:`https://youtube.com/@{handle}/*`
 
     :param str url:
         A YouTube url containing a channel name.
@@ -171,7 +216,8 @@ def channel_name(url: str) -> str:
         r"(?:\/(c)\/([%\d\w_\-]+)(\/.*)?)",
         r"(?:\/(channel)\/([%\w\d_\-]+)(\/.*)?)",
         r"(?:\/(u)\/([%\d\w_\-]+)(\/.*)?)",
-        r"(?:\/(user)\/([%\w\d_\-]+)(\/.*)?)"
+        r"(?:\/(user)\/([%\w\d_\-]+)(\/.*)?)",
+        r"(?:\/(@)([%\w\d_\-\.]+)(\/.*)?)",
     ]
     for pattern in patterns:
         regex = re.compile(pattern)
@@ -180,6 +226,8 @@ def channel_name(url: str) -> str:
             logger.debug("finished regex search, matched: %s", pattern)
             uri_style = function_match.group(1)
             uri_identifier = function_match.group(2)
+            if uri_style == '@':
+                return f'/@{uri_identifier}'
             return f'/{uri_style}/{uri_identifier}'
 
     raise RegexMatchError(
@@ -577,3 +625,428 @@ def metadata(initial_data) -> Optional[YouTubeMetadata]:
     metadata_rows = [x["metadataRowRenderer"] for x in metadata_rows]
 
     return YouTubeMetadata(metadata_rows)
+
+
+def _extract_simple_text(node: Any) -> str:
+    """Extract text from a YouTube simpleText or runs object."""
+    if not isinstance(node, dict):
+        return ""
+    if "simpleText" in node and isinstance(node["simpleText"], str):
+        return node["simpleText"]
+    runs = node.get("runs")
+    if isinstance(runs, list):
+        return "".join(
+            r.get("text", "") for r in runs if isinstance(r, dict)
+        )
+    return ""
+
+
+def _parse_thumbnails(node: Any) -> List[ChapterThumbnail]:
+    """Parse a YouTube thumbnail object into ChapterThumbnail instances."""
+    if not isinstance(node, dict):
+        return []
+    thumbs = node.get("thumbnails")
+    if not isinstance(thumbs, list):
+        return []
+    result: List[ChapterThumbnail] = []
+    for thumb in thumbs:
+        if not isinstance(thumb, dict) or "url" not in thumb:
+            continue
+        result.append(
+            ChapterThumbnail(
+                width=int(thumb.get("width", 0)),
+                height=int(thumb.get("height", 0)),
+                url=thumb["url"],
+            )
+        )
+    return result
+
+
+def _markers_map(initial_data: Dict) -> List[Dict]:
+    """Return multiMarkersPlayerBarRenderer.markersMap from initial_data."""
+    try:
+        markers = (
+            initial_data["playerOverlays"]["playerOverlayRenderer"]
+            ["decoratedPlayerBarRenderer"]["decoratedPlayerBarRenderer"]
+            ["playerBar"]["multiMarkersPlayerBarRenderer"]["markersMap"]
+        )
+        return markers if isinstance(markers, list) else []
+    except (KeyError, TypeError):
+        return []
+
+
+def _parse_timestamp_label(label: str) -> int:
+    """Parse a clock timestamp like '1:07' or '1:02:03' into seconds."""
+    parts = [p for p in label.strip().split(":") if p.isdigit()]
+    if not parts:
+        return 0
+    total = 0
+    for part in parts:
+        total = total * 60 + int(part)
+    return total
+
+
+def _fill_durations(starts: List[int], length_seconds: int = 0) -> List[int]:
+    """Compute chapter/key-moment durations from sorted start times."""
+    durations: List[int] = []
+    for i, start in enumerate(starts):
+        if i + 1 < len(starts):
+            durations.append(max(0, starts[i + 1] - start))
+        elif length_seconds:
+            durations.append(max(0, length_seconds - start))
+        else:
+            durations.append(0)
+    return durations
+
+
+def chapters(initial_data: Dict, length_seconds: int = 0) -> List[Chapter]:
+    """Extract video chapters from ``ytInitialData``.
+
+    Reads ``multiMarkersPlayerBarRenderer.markersMap`` first (preferring
+    ``DESCRIPTION_CHAPTERS`` then ``AUTO_CHAPTERS``), and falls back to
+    ``engagementPanels`` ``macroMarkersListRenderer`` if needed.
+
+    :param dict initial_data:
+        The parsed ``ytInitialData`` from a watch page.
+    :param int length_seconds:
+        Optional total video length in seconds, used for the last chapter's
+        duration.
+    :rtype: List[Chapter]
+    """
+    if not isinstance(initial_data, dict):
+        return []
+
+    raw_chapters: List[Dict] = []
+    fallback_chapters: List[Dict] = []
+    for entry in _markers_map(initial_data):
+        if not isinstance(entry, dict):
+            continue
+        value = entry.get("value")
+        if not isinstance(value, dict):
+            continue
+        items = value.get("chapters")
+        if not isinstance(items, list) or not items:
+            continue
+        if entry.get("key") == "DESCRIPTION_CHAPTERS":
+            raw_chapters = items
+            break
+        if not fallback_chapters:
+            fallback_chapters = items
+
+    if not raw_chapters:
+        raw_chapters = fallback_chapters
+
+    parsed: List[Tuple[str, int, List[ChapterThumbnail]]] = []
+    for item in raw_chapters:
+        renderer = item.get("chapterRenderer") if isinstance(item, dict) else None
+        if not isinstance(renderer, dict):
+            continue
+        if "timeRangeStartMillis" not in renderer:
+            continue
+        title = _extract_simple_text(renderer.get("title"))
+        start_seconds = int(renderer["timeRangeStartMillis"]) // 1000
+        thumbnails = _parse_thumbnails(renderer.get("thumbnail"))
+        parsed.append((title, start_seconds, thumbnails))
+
+    if not parsed:
+        panels = initial_data.get("engagementPanels")
+        if isinstance(panels, list):
+            for panel in panels:
+                pr = (
+                    panel.get("engagementPanelSectionListRenderer", {})
+                    if isinstance(panel, dict)
+                    else {}
+                )
+                pid = pr.get("panelIdentifier") or pr.get("targetId") or ""
+                if "chapters" not in pid:
+                    continue
+                items = (
+                    pr.get("content", {})
+                    .get("macroMarkersListRenderer", {})
+                    .get("contents", [])
+                )
+                if not isinstance(items, list):
+                    continue
+                for item in items:
+                    renderer = (
+                        item.get("macroMarkersListItemRenderer")
+                        if isinstance(item, dict)
+                        else None
+                    )
+                    if not isinstance(renderer, dict):
+                        continue
+                    title = _extract_simple_text(renderer.get("title"))
+                    time_label = _extract_simple_text(
+                        renderer.get("timeDescription")
+                    )
+                    start_seconds = _parse_timestamp_label(time_label)
+                    thumbnails = _parse_thumbnails(renderer.get("thumbnail"))
+                    parsed.append((title, start_seconds, thumbnails))
+                if parsed:
+                    break
+
+    if not parsed:
+        return []
+
+    durations = _fill_durations([p[1] for p in parsed], length_seconds)
+    return [
+        Chapter(
+            title=title,
+            start_seconds=start,
+            duration=duration,
+            thumbnails=thumbnails,
+        )
+        for (title, start, thumbnails), duration in zip(parsed, durations)
+    ]
+
+
+def key_moments(initial_data: Dict, length_seconds: int = 0) -> List[KeyMoment]:
+    """Extract video key moments from ``ytInitialData``.
+
+    :param dict initial_data:
+        The parsed ``ytInitialData`` from a watch page.
+    :param int length_seconds:
+        Optional total video length in seconds, used when a marker omits
+        ``durationMillis``.
+    :rtype: List[KeyMoment]
+    """
+    if not isinstance(initial_data, dict):
+        return []
+
+    raw_items: List[Dict] = []
+    for entry in _markers_map(initial_data):
+        if not isinstance(entry, dict):
+            continue
+        key = entry.get("key")
+        if key not in ("HEATSEEKER", "KEY_MOMENTS"):
+            continue
+        value = entry.get("value")
+        if not isinstance(value, dict):
+            continue
+        markers = value.get("markers")
+        if isinstance(markers, list) and markers:
+            raw_items = markers
+            break
+
+    if not raw_items:
+        panels = initial_data.get("engagementPanels")
+        if isinstance(panels, list):
+            for panel in panels:
+                pr = (
+                    panel.get("engagementPanelSectionListRenderer", {})
+                    if isinstance(panel, dict)
+                    else {}
+                )
+                pid = pr.get("panelIdentifier") or pr.get("targetId") or ""
+                if "key-moments" not in pid and "key_moments" not in pid:
+                    continue
+                contents = (
+                    pr.get("content", {})
+                    .get("macroMarkersListRenderer", {})
+                    .get("contents", [])
+                )
+                if isinstance(contents, list) and contents:
+                    raw_items = contents
+                    break
+
+    parsed: List[Tuple[str, int, Optional[int], List[ChapterThumbnail]]] = []
+    for item in raw_items:
+        if not isinstance(item, dict):
+            continue
+        renderer = item.get("macroMarkersListItemRenderer") or item
+        if not isinstance(renderer, dict):
+            continue
+        title = _extract_simple_text(renderer.get("title"))
+        if "startMillis" in renderer:
+            start_seconds = int(renderer["startMillis"]) // 1000
+        elif "timeRangeStartMillis" in renderer:
+            start_seconds = int(renderer["timeRangeStartMillis"]) // 1000
+        elif "timeDescription" in renderer:
+            start_seconds = _parse_timestamp_label(
+                _extract_simple_text(renderer.get("timeDescription"))
+            )
+        else:
+            continue
+        duration: Optional[int] = None
+        if "durationMillis" in renderer:
+            duration = max(0, int(renderer["durationMillis"]) // 1000)
+        thumbnails = _parse_thumbnails(
+            renderer.get("thumbnailDetails") or renderer.get("thumbnail")
+        )
+        parsed.append((title, start_seconds, duration, thumbnails))
+
+    if not parsed:
+        return []
+
+    fallback_durations = _fill_durations([p[1] for p in parsed], length_seconds)
+    return [
+        KeyMoment(
+            title=title,
+            start_seconds=start,
+            duration=duration if duration is not None else fallback,
+            thumbnails=thumbnails,
+        )
+        for (title, start, duration, thumbnails), fallback in zip(
+            parsed, fallback_durations
+        )
+    ]
+
+
+def heatmap(initial_data: Dict) -> List[HeatmapMarker]:
+    """Extract YouTube 'Most Replayed' heatmap markers from ``ytInitialData``.
+
+    :param dict initial_data:
+        The parsed ``ytInitialData`` from a watch page or ``/next`` response.
+    :rtype: List[HeatmapMarker]
+    """
+    if not isinstance(initial_data, dict):
+        return []
+    raw_markers: List[Dict] = []
+    for entry in _markers_map(initial_data):
+        if not isinstance(entry, dict):
+            continue
+        value = entry.get("value")
+        if not isinstance(value, dict):
+            continue
+        hm = value.get("heatmap", {})
+        markers = (
+            hm.get("heatmapRenderer", {}).get("heatMarkers")
+            if isinstance(hm, dict)
+            else None
+        )
+        if isinstance(markers, list) and markers:
+            raw_markers = markers
+            break
+    result: List[HeatmapMarker] = []
+    for item in raw_markers:
+        renderer = item.get("heatMarkerRenderer") if isinstance(item, dict) else None
+        if not isinstance(renderer, dict):
+            continue
+        if (
+            "timeRangeStartMillis" not in renderer
+            or "heatMarkerIntensityScoreNormalized" not in renderer
+        ):
+            continue
+        result.append(
+            HeatmapMarker(
+                start_seconds=float(renderer["timeRangeStartMillis"]) / 1000.0,
+                duration_seconds=float(renderer.get("markerDurationMillis", 0)) / 1000.0,
+                value=float(renderer["heatMarkerIntensityScoreNormalized"]),
+            )
+        )
+    if result:
+        return result
+
+    mutations = (
+        initial_data.get("frameworkUpdates", {})
+        .get("entityBatchUpdate", {})
+        .get("mutations", [])
+    )
+    if not isinstance(mutations, list):
+        return []
+    for mutation in mutations:
+        if not isinstance(mutation, dict):
+            continue
+        markers_list = (
+            mutation.get("payload", {})
+            .get("macroMarkersListEntity", {})
+            .get("markersList", {})
+        )
+        if (
+            not isinstance(markers_list, dict)
+            or markers_list.get("markerType") != "MARKER_TYPE_HEATMAP"
+        ):
+            continue
+        for marker in markers_list.get("markers") or []:
+            if not isinstance(marker, dict):
+                continue
+            if (
+                "startMillis" not in marker
+                or "intensityScoreNormalized" not in marker
+            ):
+                continue
+            try:
+                entry = HeatmapMarker(
+                    start_seconds=float(marker["startMillis"]) / 1000.0,
+                    duration_seconds=float(marker.get("durationMillis", 0)) / 1000.0,
+                    value=float(marker["intensityScoreNormalized"]),
+                )
+            except (TypeError, ValueError):
+                continue
+            result.append(entry)
+        if result:
+            break
+    return result
+
+
+def thumbnails(vid_info: Dict) -> List[ChapterThumbnail]:
+    """Extract all available video thumbnails from an InnerTube player response.
+
+    :param dict vid_info:
+        The InnerTube ``/player`` response dict.
+    :rtype: List[ChapterThumbnail]
+    """
+    if not isinstance(vid_info, dict):
+        return []
+    node = vid_info.get("videoDetails", {}).get("thumbnail")
+    return _parse_thumbnails(node)
+
+
+def storyboards(vid_info: Dict) -> List[StoryboardLevel]:
+    """Extract scrubbing preview storyboard levels from an InnerTube player response.
+
+    :param dict vid_info:
+        The InnerTube ``/player`` response dict.
+    :rtype: List[StoryboardLevel]
+    """
+    if not isinstance(vid_info, dict):
+        return []
+    spec = (
+        vid_info.get("storyboards", {})
+        .get("playerStoryboardSpecRenderer", {})
+        .get("spec")
+    )
+    if not isinstance(spec, str) or "|" not in spec:
+        return []
+    parts = spec.split("|")
+    base_url = parts[0]
+    levels: List[StoryboardLevel] = []
+    for level_idx, raw_level in enumerate(parts[1:]):
+        fields = raw_level.split("#")
+        if len(fields) < 8:
+            continue
+        try:
+            width = int(fields[0])
+            height = int(fields[1])
+            count = int(fields[2])
+            cols = int(fields[3])
+            rows = int(fields[4])
+            interval_ms = int(fields[5])
+        except ValueError:
+            continue
+        name = fields[6]
+        sigh = fields[7]
+        per_sheet = max(1, cols * rows)
+        num_sheets = (count + per_sheet - 1) // per_sheet
+        sheet_urls: List[str] = []
+        for sheet_idx in range(num_sheets):
+            url = (
+                base_url.replace("$L", str(level_idx))
+                .replace("$N", name)
+                .replace("$M", str(sheet_idx))
+            )
+            sep = "&" if "?" in url else "?"
+            sheet_urls.append(f"{url}{sep}sigh={sigh}")
+        levels.append(
+            StoryboardLevel(
+                level=level_idx,
+                width=width,
+                height=height,
+                count=count,
+                cols=cols,
+                rows=rows,
+                interval_ms=interval_ms,
+                sheet_urls=sheet_urls,
+            )
+        )
+    return levels

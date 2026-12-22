@@ -32,6 +32,11 @@ class DomainBulkResult:
         deleted (int | Unset): For `dns_record_delete`, how many records were deleted in this zone.
         mail (DomainBulkResultMail | Unset): For `mail_records`: `none` when the domain has no email with us, so there
             are no mail records to publish (`no_change`).
+        mailbox_exists (bool | Unset): For `mail_mailbox_add`, true on a `no_change` row whose domain already has that
+            mailbox.
+        address (str | Unset): For an `applied` `mail_mailbox_add` row, the new mailbox's address.
+        password (str | Unset): For an `applied` `mail_mailbox_add` row only: the password made for that mailbox.
+            Returned once, in this response; it is never stored in plain text or shown again.
         refusal (DomainBulkResultRefusal | Unset):
     """
 
@@ -44,6 +49,9 @@ class DomainBulkResult:
     code: str | Unset = UNSET
     deleted: int | Unset = UNSET
     mail: DomainBulkResultMail | Unset = UNSET
+    mailbox_exists: bool | Unset = UNSET
+    address: str | Unset = UNSET
+    password: str | Unset = UNSET
     refusal: DomainBulkResultRefusal | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -67,6 +75,12 @@ class DomainBulkResult:
         mail: str | Unset = UNSET
         if not isinstance(self.mail, Unset):
             mail = self.mail.value
+
+        mailbox_exists = self.mailbox_exists
+
+        address = self.address
+
+        password = self.password
 
         refusal: dict[str, Any] | Unset = UNSET
         if not isinstance(self.refusal, Unset):
@@ -93,6 +107,12 @@ class DomainBulkResult:
             field_dict["deleted"] = deleted
         if mail is not UNSET:
             field_dict["mail"] = mail
+        if mailbox_exists is not UNSET:
+            field_dict["mailbox_exists"] = mailbox_exists
+        if address is not UNSET:
+            field_dict["address"] = address
+        if password is not UNSET:
+            field_dict["password"] = password
         if refusal is not UNSET:
             field_dict["refusal"] = refusal
 
@@ -126,6 +146,12 @@ class DomainBulkResult:
         else:
             mail = DomainBulkResultMail(_mail)
 
+        mailbox_exists = d.pop("mailbox_exists", UNSET)
+
+        address = d.pop("address", UNSET)
+
+        password = d.pop("password", UNSET)
+
         _refusal = d.pop("refusal", UNSET)
         refusal: DomainBulkResultRefusal | Unset
         if isinstance(_refusal, Unset):
@@ -143,6 +169,9 @@ class DomainBulkResult:
             code=code,
             deleted=deleted,
             mail=mail,
+            mailbox_exists=mailbox_exists,
+            address=address,
+            password=password,
             refusal=refusal,
         )
 

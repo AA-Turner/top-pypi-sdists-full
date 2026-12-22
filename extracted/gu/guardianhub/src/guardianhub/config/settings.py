@@ -54,6 +54,33 @@ DEFAULT_MODEL_KEYS: Dict[str, str] = {
 }
 
 
+# Log line patterns by name, read with guardianhub.clients.log_reader.log_filter. Any log source, so plain regular
+# expressions (Python and RE2). Override one with GH_LOGS__FILTERS__<NAME>.
+DEFAULT_LOG_FILTERS: Dict[str, str] = {
+    # fatal/panic/critical too: Postgres reports its errors as "FATAL:" with no "error" in the line
+    "error": r"(?i)error|exception|failed|fatal|panic|critical|keyerror|oom",
+    # Lines that only quote an error: INFO/DEBUG lines (guardianhub "[ts] INFO:", uvicorn "INFO:", logfmt
+    # "level=info") and the continuation lines of multi-line INFO messages (markdown tables and bullets, step-summary
+    # boxes, callback payloads). Read as errors, they raised incidents about the agents' own narration (aiops: 51
+    # missions). ERROR/FATAL/WARNING lines, tracebacks and bare "XError: ..." lines still match.
+    "narration": (r"^(\[[^\]]*\] )?(INFO|DEBUG)\b|level=(info|debug)\b"
+                  r"|^\s*([|•>#*┏┃┗╔║╚]|- |Callback payload|PROPOSED PLAN)"),
+    # The platform's own trace/metric/log export failures: not incidents in the service that logs them (25 Nov 2026:
+    # ~1,700 lines and the largest incident family)
+    "self_telemetry": r"opentelemetry\.exporter\.otlp|Failed to export (spans|metrics|logs)",
+    # Agents and the orchestrator quoting the incident they are working on
+    "mission_echo": (r"LOKI_TELEMETRY-|INC-CNN-|Error Signature|Detected Bottlenecks|mission_board|sub_objective"
+                     r"|Operator instruction"),
+    # A dependency's lines that can explain a caller's error at the same second
+    "dependency_error": r"(?i)error|fatal|panic|refused|timeout|terminat|reset|unavailable|too many|shutting down",
+}
+
+
+class LogSettings(BaseModel):
+    source: str = "loki"  # where workloads' logs are read from; names a reader in guardianhub.clients.log_reader
+    filters: Dict[str, str] = Field(default_factory=lambda: dict(DEFAULT_LOG_FILTERS))
+
+
 class ServiceInfo(BaseModel):
     name: str = "guardianhub-service"
     version: str = "0.0.1"
@@ -212,6 +239,7 @@ class CoreSettings(BaseSettings):
     vector: VectorSettings = Field(default_factory=VectorSettings)
     db: DBSettings = Field(default_factory=DBSettings)
     redis: RedisSettings = Field(default_factory=RedisSettings)
+    logs: LogSettings = Field(default_factory=LogSettings)
 
     @model_validator(mode="before")
     @classmethod

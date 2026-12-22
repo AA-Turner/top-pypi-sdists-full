@@ -14,6 +14,7 @@ from ..core.parse_error import ParsingError
 from ..core.pydantic_utilities import parse_obj_as
 from ..core.request_options import RequestOptions
 from ..core.serialization import convert_and_respect_annotation_metadata
+from ..errors.bad_gateway_error import BadGatewayError
 from ..errors.bad_request_error import BadRequestError
 from ..errors.conflict_error import ConflictError
 from ..errors.forbidden_error import ForbiddenError
@@ -22,7 +23,9 @@ from ..errors.not_found_error import NotFoundError
 from ..errors.too_many_requests_error import TooManyRequestsError
 from ..errors.unauthorized_error import UnauthorizedError
 from ..types.create_issue_ai_response_response_body import CreateIssueAiResponseResponseBody
+from ..types.create_issue_custom_field import CreateIssueCustomField
 from ..types.create_issue_draft_reply_response_body import CreateIssueDraftReplyResponseBody
+from ..types.create_issue_draft_response_body import CreateIssueDraftResponseBody
 from ..types.create_issue_note_email_info import CreateIssueNoteEmailInfo
 from ..types.create_issue_note_response_body import CreateIssueNoteResponseBody
 from ..types.create_issue_reply_email_info import CreateIssueReplyEmailInfo
@@ -46,6 +49,8 @@ from ..types.search_issues_sort import SearchIssuesSort
 from ..types.snooze_issue_response_body import SnoozeIssueResponseBody
 from ..types.update_issue_response_body import UpdateIssueResponseBody
 from ..types.update_issues_response_body import UpdateIssuesResponseBody
+from .types.create_draft_issues_request_destination_metadata import CreateDraftIssuesRequestDestinationMetadata
+from .types.create_draft_issues_request_priority import CreateDraftIssuesRequestPriority
 from .types.create_issue_request_priority import CreateIssueRequestPriority
 from .types.create_issue_request_type import CreateIssueRequestType
 from .types.link_external_incident_request_body_source import LinkExternalIncidentRequestBodySource
@@ -56,6 +61,45 @@ from pydantic import ValidationError
 
 # this is used as the default value for optional parameters
 OMIT = typing.cast(typing.Any, ...)
+
+
+def _issue_body(
+    body: typing.Dict[str, typing.Any], options: typing.Optional[RequestOptions], *, draft: bool
+) -> typing.Dict[str, typing.Any]:
+    from ..core.http_client import maybe_filter_request_body
+
+    data = maybe_filter_request_body(body, options, OMIT)
+    if not draft and data.get("draft") is True:
+        raise ValueError("Use issues.create_draft() for draft: true")
+    if draft:
+        data["draft"] = True
+        dest = data.get("destination_metadata") or {}
+        if dest.get("destination") != "slack" or not (dest.get("slack_channel_id") or "").strip():
+            raise ValueError("Drafts require a Slack destination and slack_channel_id")
+    if data.get("priority") is not None and data["priority"] not in ["urgent", "high", "medium", "low"]:
+        raise ValueError("Invalid priority")
+    if not draft:
+        if data.get("type") is not None and data["type"].lower() not in ["ticket"]:
+            raise ValueError("Invalid issue type")
+        metadata = data.get("destination_metadata")
+        if metadata is not None:
+            destination = metadata.get("destination")
+            if destination not in ["slack", "email", "in_app_chat", "customer_portal", "internal", "sms", "whatsapp", "telegram"]:
+                raise ValueError("Invalid destination")
+            for channel, required, alternatives, nonempty in [["email", ["email"], [], ["email"]], ["sms", [], ["from_sms_phone_number", "from_sms_phone_number_id"], []], ["whatsapp", ["whatsapp_message_template_name", "whatsapp_message_template_language"], ["whatsapp_app_id", "from_whatsapp_phone_number"], ["from_whatsapp_phone_number", "whatsapp_app_id", "whatsapp_message_template_language", "whatsapp_message_template_name"]]]:
+                if channel != destination:
+                    continue
+                for key in nonempty:
+                    if not metadata.get(key) and (metadata.get(key) is not None or key in required):
+                        raise ValueError("Missing or empty " + key)
+                if alternatives and sum(bool(metadata.get(key)) for key in alternatives) != 1:
+                    raise ValueError("Specify exactly one of " + ", ".join(alternatives))
+    for field in data.get("custom_fields") or []:
+        if not field or not field.get("slug"):
+            raise ValueError("Each custom_fields entry requires a nonempty slug")
+        if field.get("value") and field.get("values"):
+            raise ValueError("Specify either value or values for each custom_fields entry")
+    return data
 
 
 class RawIssuesClient:
@@ -74,7 +118,7 @@ class RawIssuesClient:
         """
         Returns a paginated list of issues created within a required time range (max 365 days). Results are sorted by created_at, newest first. To filter on updated_at or other timestamps, use POST /issues/search.
 
-        **Rate limit:** 30 requests per minute
+        **Rate limit:** 45 requests per minute
 
         Parameters
         ----------
@@ -212,13 +256,14 @@ class RawIssuesClient:
         *,
         body_html: str,
         title: str,
+        draft: typing.Literal[False] = False,
         account_id: typing.Optional[str] = OMIT,
         assignee_id: typing.Optional[str] = OMIT,
         attachment_urls: typing.Optional[typing.Sequence[str]] = OMIT,
         author_unverified: typing.Optional[bool] = OMIT,
         contact_id: typing.Optional[str] = OMIT,
         created_at: typing.Optional[dt.datetime] = OMIT,
-        custom_fields: typing.Optional[typing.Sequence[CustomFieldValue]] = OMIT,
+        custom_fields: typing.Optional[typing.Sequence[CreateIssueCustomField]] = OMIT,
         custom_issue_source_id: typing.Optional[str] = OMIT,
         customer_portal_visible: typing.Optional[bool] = OMIT,
         destination_metadata: typing.Optional[DestinationMetadata] = OMIT,
@@ -238,6 +283,8 @@ class RawIssuesClient:
         Creates a new issue and its first message. Requires either an account_id or requester information.
 
         Requester fields identify the customer, user_id or contact_id identifies the first-message author, and destination_metadata controls delivery. These choices are independent. If destination_metadata is omitted, the first message is an internal note and no customer is contacted. See the request-field descriptions and examples for destination-specific requirements.
+
+        If WhatsApp rejects the template message sent to open a whatsapp-destination issue, the issue is not created and the response is HTTP 502 with code whatsapp_send_rejected. errors names the failed step and includes WhatsApp's error code and message, such as 131000.
 
         **Rate limit:** 30 requests per minute
 
@@ -267,7 +314,7 @@ class RawIssuesClient:
         created_at : typing.Optional[dt.datetime]
             Timestamp of when the issue was created. If not specified, the current time will be used. (RFC3339)
 
-        custom_fields : typing.Optional[typing.Sequence[CustomFieldValue]]
+        custom_fields : typing.Optional[typing.Sequence[CreateIssueCustomField]]
             An array of custom fields to be used on this issue.
 
         custom_issue_source_id : typing.Optional[str]
@@ -306,7 +353,7 @@ class RawIssuesClient:
             Set to "ticket" to create the issue as a ticket. Issues with destination "slack" are otherwise created as conversations so that new top-level channel messages can be grouped into them; all other issues are created as tickets.
 
         user_id : typing.Optional[str]
-            The internal Pylon user to attribute the first message to. This does not assign the user as the requester. Only one of user_id or contact_id can be provided. If neither is set, the API token's user is used. A token that acts as a non-admin teammate may only use that teammate's own ID.
+            For drafts, the owner must be an active human teammate with issue write access on the account. Defaults to the token's human user. Service and unlinked tokens must specify user_id. For immediate creation, the internal Pylon user to attribute the first message to. This does not assign the user as the requester. Only one of user_id or contact_id can be provided. If neither is set, the API token's user is used. A token that acts as a non-admin teammate may only use that teammate's own ID.
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
@@ -316,13 +363,15 @@ class RawIssuesClient:
         HttpResponse[CreateIssueResponseBody]
 
         """
+        if draft is not False:
+            raise ValueError("Use issues.create_draft() for draft: true")
         _request_options_with_retries_disabled: typing.Optional[RequestOptions] = (
             {**request_options, "max_retries": 0} if request_options is not None else {"max_retries": 0}
         )
         _response = self._client_wrapper.httpx_client.request(
             "issues",
             method="POST",
-            json={
+            json=_issue_body({
                 "account_id": account_id,
                 "assignee_id": assignee_id,
                 "attachment_urls": attachment_urls,
@@ -331,7 +380,7 @@ class RawIssuesClient:
                 "contact_id": contact_id,
                 "created_at": created_at,
                 "custom_fields": convert_and_respect_annotation_metadata(
-                    object_=custom_fields, annotation=typing.Sequence[CustomFieldValue], direction="write"
+                    object_=custom_fields, annotation=typing.Sequence[CreateIssueCustomField], direction="write"
                 ),
                 "custom_issue_source_id": custom_issue_source_id,
                 "customer_portal_visible": customer_portal_visible,
@@ -349,11 +398,11 @@ class RawIssuesClient:
                 "title": title,
                 "type": type,
                 "user_id": user_id,
-            },
+            }, request_options, draft=False),
             headers={
                 "content-type": "application/json",
             },
-            request_options=_request_options_with_retries_disabled,
+            request_options={**(_request_options_with_retries_disabled or {}), "additional_body_parameters": {}},
             omit=OMIT,
         )
         try:
@@ -423,6 +472,17 @@ class RawIssuesClient:
                 )
             if _response.status_code == 500:
                 raise InternalServerError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        ErrorApiResponseBody,
+                        parse_obj_as(
+                            type_=ErrorApiResponseBody,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 502:
+                raise BadGatewayError(
                     headers=dict(_response.headers),
                     body=typing.cast(
                         ErrorApiResponseBody,
@@ -898,6 +958,12 @@ class RawIssuesClient:
         `number_of_child_issues` | `equals`, `greater_than`, `greater_than_or_equals`, `less_than`, `less_than_or_equals`, `is_set`, `is_unset` |
         `created_in_channel_id` | `equals`, `in`, `not_in`, `string_contains`, `starts_with`, `ends_with`, `is_set`, `is_unset` |
         `product_area` | `equals`, `in`, `not_in`, `is_set`, `is_unset` |
+        `first_response_breach_time` | `time_is_after`, `time_is_before`, `time_range`, `time_is_in_last`, `time_is_not_in_last`, `is_set`, `is_unset` |
+        `resolution_breach_time` | `time_is_after`, `time_is_before`, `time_range`, `time_is_in_last`, `time_is_not_in_last`, `is_set`, `is_unset` |
+        `is_first_response_breach` | `equals`, `in`, `not_in` |
+        `is_resolution_breach` | `equals`, `in`, `not_in` |
+        `ai_agent_has_been_assigned` | `equals`, `in`, `not_in` |
+        `ai_agent_has_escalated` | `equals`, `in`, `not_in` |
 
         ### Filter syntax and operators
 
@@ -924,6 +990,9 @@ class RawIssuesClient:
         `parent_issue_group_id` | The ID of the issue group the issue belongs to. |
         `product_area` | A product area slug, such as `billing`. |
         `tags` | A tag name or ID. |
+        `is_first_response_breach`, `is_resolution_breach` | `true` or `false`. Evaluated against the issue's stored `first_response_breach_time` / `resolution_breach_time` columns, which can differ from the SLA-record-backed `first_response_breached` / `resolution_breached` response fields when an SLA policy is applied after the issue already received a first response or resolution. |
+        `ai_agent_has_been_assigned` | `true` or `false`. Matches issues an AI support agent has been assigned to. |
+        `ai_agent_has_escalated` | `true` or `false`. Matches issues an AI support agent escalated or handed off. |
 
         ### Messages, timestamps, and counts
 
@@ -1138,7 +1207,7 @@ class RawIssuesClient:
         """
         Returns a single issue by ID or issue number.
 
-        **Rate limit:** 300 requests per minute
+        **Rate limit:** 600 requests per minute
 
         Parameters
         ----------
@@ -1354,7 +1423,7 @@ class RawIssuesClient:
         """
         Updates an existing issue. Only provided fields are modified.
 
-        **Rate limit:** 120 requests per minute
+        **Rate limit:** 180 requests per minute
 
         Parameters
         ----------
@@ -2272,6 +2341,7 @@ class RawIssuesClient:
         attachment_urls: typing.Optional[typing.Sequence[str]] = OMIT,
         contact_id: typing.Optional[str] = OMIT,
         custom_source: typing.Optional[CustomSourceInfo] = OMIT,
+        disallow_state_transition: typing.Optional[bool] = OMIT,
         email_info: typing.Optional[CreateIssueReplyEmailInfo] = OMIT,
         user_id: typing.Optional[str] = OMIT,
         request_options: typing.Optional[RequestOptions] = None,
@@ -2304,6 +2374,9 @@ class RawIssuesClient:
 
         custom_source : typing.Optional[CustomSourceInfo]
 
+        disallow_state_transition : typing.Optional[bool]
+            Set to true to send this reply without automatically changing the issue's status. Triggers can still change the status. Defaults to false.
+
         email_info : typing.Optional[CreateIssueReplyEmailInfo]
 
         user_id : typing.Optional[str]
@@ -2330,6 +2403,7 @@ class RawIssuesClient:
                 "custom_source": convert_and_respect_annotation_metadata(
                     object_=custom_source, annotation=CustomSourceInfo, direction="write"
                 ),
+                "disallow_state_transition": disallow_state_transition,
                 "email_info": convert_and_respect_annotation_metadata(
                     object_=email_info, annotation=CreateIssueReplyEmailInfo, direction="write"
                 ),
@@ -2433,7 +2507,7 @@ class RawIssuesClient:
         """
         Snoozes an issue until the specified date and time.
 
-        **Rate limit:** 120 requests per minute
+        **Rate limit:** 180 requests per minute
 
         Parameters
         ----------
@@ -2551,6 +2625,199 @@ class RawIssuesClient:
             )
         raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
 
+    def create_draft(
+        self,
+        *,
+        account_id: str,
+        body_html: str,
+        title: str,
+        destination_metadata: CreateDraftIssuesRequestDestinationMetadata,
+        assignee_id: typing.Optional[str] = OMIT,
+        attachment_urls: typing.Optional[typing.Sequence[str]] = OMIT,
+        custom_fields: typing.Optional[typing.Sequence[CreateIssueCustomField]] = OMIT,
+        customer_portal_visible: typing.Optional[bool] = OMIT,
+        priority: typing.Optional[CreateDraftIssuesRequestPriority] = OMIT,
+        requester_email: typing.Optional[str] = OMIT,
+        requester_id: typing.Optional[str] = OMIT,
+        tags: typing.Optional[typing.Sequence[str]] = OMIT,
+        team_id: typing.Optional[str] = OMIT,
+        user_id: typing.Optional[str] = OMIT,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> HttpResponse[CreateIssueDraftResponseBody]:
+        """
+        Save a private Slack draft without creating an issue or sending a message. The owner can review and send it from Drafts. Each call saves a separate draft.
+
+        Parameters
+        ----------
+        account_id : str
+            The account that this issue belongs to. If requester_id is also provided, the requester must belong to this account. If requester_email is provided, the contact is found or created in this account.
+
+        body_html : str
+            The HTML content of the body of the issue.
+
+        title : str
+            The title of the issue.
+
+        destination_metadata : CreateDraftIssuesRequestDestinationMetadata
+
+        assignee_id : typing.Optional[str]
+            The user the issue should be assigned to.
+
+        attachment_urls : typing.Optional[typing.Sequence[str]]
+            URLs of files to attach to the issue's first message.
+
+        custom_fields : typing.Optional[typing.Sequence[CreateIssueCustomField]]
+            An array of custom fields to be used on this issue.
+
+        customer_portal_visible : typing.Optional[bool]
+            Whether the issue should be visible in the customer portal. When destination is "customer_portal", this is set to true and cannot be false.
+
+        priority : typing.Optional[CreateDraftIssuesRequestPriority]
+            The priority of the issue. Can be one of: urgent, high, medium, or low.
+
+        requester_email : typing.Optional[str]
+            Email of an existing requester on this account.
+
+        requester_id : typing.Optional[str]
+            The customer this issue is for. Sets the "Requester" shown in the issue sidebar but does not control who authored the first message. If account_id is omitted, the requester's primary account is used when available. If requester_email is also provided, requester_id takes precedence.
+
+        tags : typing.Optional[typing.Sequence[str]]
+            An array of strings to use as tags on this issue. If provided, the issue tags will be updated to the given tags.
+
+        team_id : typing.Optional[str]
+            The ID of the team this issue should be assigned to.
+
+        user_id : typing.Optional[str]
+            Draft owner. Required for service and unlinked tokens.
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        HttpResponse[CreateIssueDraftResponseBody]
+
+        """
+        _request_options_with_retries_disabled: typing.Optional[RequestOptions] = (
+            {**request_options, "max_retries": 0} if request_options is not None else {"max_retries": 0}
+        )
+        _response = self._client_wrapper.httpx_client.request(
+            "issues",
+            method="POST",
+            json=_issue_body({
+                "account_id": account_id,
+                "assignee_id": assignee_id,
+                "attachment_urls": attachment_urls,
+                "body_html": body_html,
+                "custom_fields": convert_and_respect_annotation_metadata(
+                    object_=custom_fields, annotation=typing.Sequence[CreateIssueCustomField], direction="write"
+                ),
+                "customer_portal_visible": customer_portal_visible,
+                "priority": priority,
+                "requester_email": requester_email,
+                "requester_id": requester_id,
+                "tags": tags,
+                "team_id": team_id,
+                "title": title,
+                "user_id": user_id,
+                "destination_metadata": convert_and_respect_annotation_metadata(
+                    object_=destination_metadata,
+                    annotation=CreateDraftIssuesRequestDestinationMetadata,
+                    direction="write",
+                ),
+                "draft": True,
+            }, request_options, draft=True),
+            headers={
+                "content-type": "application/json",
+            },
+            request_options={**(_request_options_with_retries_disabled or {}), "additional_body_parameters": {}},
+            omit=OMIT,
+        )
+        try:
+            if 200 <= _response.status_code < 300:
+                _data = typing.cast(
+                    CreateIssueDraftResponseBody,
+                    parse_obj_as(
+                        type_=CreateIssueDraftResponseBody,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
+                return HttpResponse(response=_response, data=_data)
+            if _response.status_code == 400:
+                raise BadRequestError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        ErrorApiResponseBody,
+                        parse_obj_as(
+                            type_=ErrorApiResponseBody,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 401:
+                raise UnauthorizedError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        ErrorApiResponseBody,
+                        parse_obj_as(
+                            type_=ErrorApiResponseBody,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 403:
+                raise ForbiddenError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        ErrorApiResponseBody,
+                        parse_obj_as(
+                            type_=ErrorApiResponseBody,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 404:
+                raise NotFoundError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        ErrorApiResponseBody,
+                        parse_obj_as(
+                            type_=ErrorApiResponseBody,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 429:
+                raise TooManyRequestsError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        ErrorApiResponseBody,
+                        parse_obj_as(
+                            type_=ErrorApiResponseBody,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 500:
+                raise InternalServerError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        ErrorApiResponseBody,
+                        parse_obj_as(
+                            type_=ErrorApiResponseBody,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            _response_json = _response.json()
+        except JSONDecodeError:
+            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
+        except ValidationError as e:
+            raise ParsingError(
+                status_code=_response.status_code, headers=dict(_response.headers), body=_response.json(), cause=e
+            )
+        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
+
 
 class AsyncRawIssuesClient:
     def __init__(self, *, client_wrapper: AsyncClientWrapper):
@@ -2568,7 +2835,7 @@ class AsyncRawIssuesClient:
         """
         Returns a paginated list of issues created within a required time range (max 365 days). Results are sorted by created_at, newest first. To filter on updated_at or other timestamps, use POST /issues/search.
 
-        **Rate limit:** 30 requests per minute
+        **Rate limit:** 45 requests per minute
 
         Parameters
         ----------
@@ -2709,13 +2976,14 @@ class AsyncRawIssuesClient:
         *,
         body_html: str,
         title: str,
+        draft: typing.Literal[False] = False,
         account_id: typing.Optional[str] = OMIT,
         assignee_id: typing.Optional[str] = OMIT,
         attachment_urls: typing.Optional[typing.Sequence[str]] = OMIT,
         author_unverified: typing.Optional[bool] = OMIT,
         contact_id: typing.Optional[str] = OMIT,
         created_at: typing.Optional[dt.datetime] = OMIT,
-        custom_fields: typing.Optional[typing.Sequence[CustomFieldValue]] = OMIT,
+        custom_fields: typing.Optional[typing.Sequence[CreateIssueCustomField]] = OMIT,
         custom_issue_source_id: typing.Optional[str] = OMIT,
         customer_portal_visible: typing.Optional[bool] = OMIT,
         destination_metadata: typing.Optional[DestinationMetadata] = OMIT,
@@ -2735,6 +3003,8 @@ class AsyncRawIssuesClient:
         Creates a new issue and its first message. Requires either an account_id or requester information.
 
         Requester fields identify the customer, user_id or contact_id identifies the first-message author, and destination_metadata controls delivery. These choices are independent. If destination_metadata is omitted, the first message is an internal note and no customer is contacted. See the request-field descriptions and examples for destination-specific requirements.
+
+        If WhatsApp rejects the template message sent to open a whatsapp-destination issue, the issue is not created and the response is HTTP 502 with code whatsapp_send_rejected. errors names the failed step and includes WhatsApp's error code and message, such as 131000.
 
         **Rate limit:** 30 requests per minute
 
@@ -2764,7 +3034,7 @@ class AsyncRawIssuesClient:
         created_at : typing.Optional[dt.datetime]
             Timestamp of when the issue was created. If not specified, the current time will be used. (RFC3339)
 
-        custom_fields : typing.Optional[typing.Sequence[CustomFieldValue]]
+        custom_fields : typing.Optional[typing.Sequence[CreateIssueCustomField]]
             An array of custom fields to be used on this issue.
 
         custom_issue_source_id : typing.Optional[str]
@@ -2803,7 +3073,7 @@ class AsyncRawIssuesClient:
             Set to "ticket" to create the issue as a ticket. Issues with destination "slack" are otherwise created as conversations so that new top-level channel messages can be grouped into them; all other issues are created as tickets.
 
         user_id : typing.Optional[str]
-            The internal Pylon user to attribute the first message to. This does not assign the user as the requester. Only one of user_id or contact_id can be provided. If neither is set, the API token's user is used. A token that acts as a non-admin teammate may only use that teammate's own ID.
+            For drafts, the owner must be an active human teammate with issue write access on the account. Defaults to the token's human user. Service and unlinked tokens must specify user_id. For immediate creation, the internal Pylon user to attribute the first message to. This does not assign the user as the requester. Only one of user_id or contact_id can be provided. If neither is set, the API token's user is used. A token that acts as a non-admin teammate may only use that teammate's own ID.
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
@@ -2813,13 +3083,15 @@ class AsyncRawIssuesClient:
         AsyncHttpResponse[CreateIssueResponseBody]
 
         """
+        if draft is not False:
+            raise ValueError("Use issues.create_draft() for draft: true")
         _request_options_with_retries_disabled: typing.Optional[RequestOptions] = (
             {**request_options, "max_retries": 0} if request_options is not None else {"max_retries": 0}
         )
         _response = await self._client_wrapper.httpx_client.request(
             "issues",
             method="POST",
-            json={
+            json=_issue_body({
                 "account_id": account_id,
                 "assignee_id": assignee_id,
                 "attachment_urls": attachment_urls,
@@ -2828,7 +3100,7 @@ class AsyncRawIssuesClient:
                 "contact_id": contact_id,
                 "created_at": created_at,
                 "custom_fields": convert_and_respect_annotation_metadata(
-                    object_=custom_fields, annotation=typing.Sequence[CustomFieldValue], direction="write"
+                    object_=custom_fields, annotation=typing.Sequence[CreateIssueCustomField], direction="write"
                 ),
                 "custom_issue_source_id": custom_issue_source_id,
                 "customer_portal_visible": customer_portal_visible,
@@ -2846,11 +3118,11 @@ class AsyncRawIssuesClient:
                 "title": title,
                 "type": type,
                 "user_id": user_id,
-            },
+            }, request_options, draft=False),
             headers={
                 "content-type": "application/json",
             },
-            request_options=_request_options_with_retries_disabled,
+            request_options={**(_request_options_with_retries_disabled or {}), "additional_body_parameters": {}},
             omit=OMIT,
         )
         try:
@@ -2920,6 +3192,17 @@ class AsyncRawIssuesClient:
                 )
             if _response.status_code == 500:
                 raise InternalServerError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        ErrorApiResponseBody,
+                        parse_obj_as(
+                            type_=ErrorApiResponseBody,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 502:
+                raise BadGatewayError(
                     headers=dict(_response.headers),
                     body=typing.cast(
                         ErrorApiResponseBody,
@@ -3395,6 +3678,12 @@ class AsyncRawIssuesClient:
         `number_of_child_issues` | `equals`, `greater_than`, `greater_than_or_equals`, `less_than`, `less_than_or_equals`, `is_set`, `is_unset` |
         `created_in_channel_id` | `equals`, `in`, `not_in`, `string_contains`, `starts_with`, `ends_with`, `is_set`, `is_unset` |
         `product_area` | `equals`, `in`, `not_in`, `is_set`, `is_unset` |
+        `first_response_breach_time` | `time_is_after`, `time_is_before`, `time_range`, `time_is_in_last`, `time_is_not_in_last`, `is_set`, `is_unset` |
+        `resolution_breach_time` | `time_is_after`, `time_is_before`, `time_range`, `time_is_in_last`, `time_is_not_in_last`, `is_set`, `is_unset` |
+        `is_first_response_breach` | `equals`, `in`, `not_in` |
+        `is_resolution_breach` | `equals`, `in`, `not_in` |
+        `ai_agent_has_been_assigned` | `equals`, `in`, `not_in` |
+        `ai_agent_has_escalated` | `equals`, `in`, `not_in` |
 
         ### Filter syntax and operators
 
@@ -3421,6 +3710,9 @@ class AsyncRawIssuesClient:
         `parent_issue_group_id` | The ID of the issue group the issue belongs to. |
         `product_area` | A product area slug, such as `billing`. |
         `tags` | A tag name or ID. |
+        `is_first_response_breach`, `is_resolution_breach` | `true` or `false`. Evaluated against the issue's stored `first_response_breach_time` / `resolution_breach_time` columns, which can differ from the SLA-record-backed `first_response_breached` / `resolution_breached` response fields when an SLA policy is applied after the issue already received a first response or resolution. |
+        `ai_agent_has_been_assigned` | `true` or `false`. Matches issues an AI support agent has been assigned to. |
+        `ai_agent_has_escalated` | `true` or `false`. Matches issues an AI support agent escalated or handed off. |
 
         ### Messages, timestamps, and counts
 
@@ -3638,7 +3930,7 @@ class AsyncRawIssuesClient:
         """
         Returns a single issue by ID or issue number.
 
-        **Rate limit:** 300 requests per minute
+        **Rate limit:** 600 requests per minute
 
         Parameters
         ----------
@@ -3854,7 +4146,7 @@ class AsyncRawIssuesClient:
         """
         Updates an existing issue. Only provided fields are modified.
 
-        **Rate limit:** 120 requests per minute
+        **Rate limit:** 180 requests per minute
 
         Parameters
         ----------
@@ -4772,6 +5064,7 @@ class AsyncRawIssuesClient:
         attachment_urls: typing.Optional[typing.Sequence[str]] = OMIT,
         contact_id: typing.Optional[str] = OMIT,
         custom_source: typing.Optional[CustomSourceInfo] = OMIT,
+        disallow_state_transition: typing.Optional[bool] = OMIT,
         email_info: typing.Optional[CreateIssueReplyEmailInfo] = OMIT,
         user_id: typing.Optional[str] = OMIT,
         request_options: typing.Optional[RequestOptions] = None,
@@ -4804,6 +5097,9 @@ class AsyncRawIssuesClient:
 
         custom_source : typing.Optional[CustomSourceInfo]
 
+        disallow_state_transition : typing.Optional[bool]
+            Set to true to send this reply without automatically changing the issue's status. Triggers can still change the status. Defaults to false.
+
         email_info : typing.Optional[CreateIssueReplyEmailInfo]
 
         user_id : typing.Optional[str]
@@ -4830,6 +5126,7 @@ class AsyncRawIssuesClient:
                 "custom_source": convert_and_respect_annotation_metadata(
                     object_=custom_source, annotation=CustomSourceInfo, direction="write"
                 ),
+                "disallow_state_transition": disallow_state_transition,
                 "email_info": convert_and_respect_annotation_metadata(
                     object_=email_info, annotation=CreateIssueReplyEmailInfo, direction="write"
                 ),
@@ -4933,7 +5230,7 @@ class AsyncRawIssuesClient:
         """
         Snoozes an issue until the specified date and time.
 
-        **Rate limit:** 120 requests per minute
+        **Rate limit:** 180 requests per minute
 
         Parameters
         ----------
@@ -4972,6 +5269,199 @@ class AsyncRawIssuesClient:
                     SnoozeIssueResponseBody,
                     parse_obj_as(
                         type_=SnoozeIssueResponseBody,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
+                return AsyncHttpResponse(response=_response, data=_data)
+            if _response.status_code == 400:
+                raise BadRequestError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        ErrorApiResponseBody,
+                        parse_obj_as(
+                            type_=ErrorApiResponseBody,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 401:
+                raise UnauthorizedError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        ErrorApiResponseBody,
+                        parse_obj_as(
+                            type_=ErrorApiResponseBody,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 403:
+                raise ForbiddenError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        ErrorApiResponseBody,
+                        parse_obj_as(
+                            type_=ErrorApiResponseBody,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 404:
+                raise NotFoundError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        ErrorApiResponseBody,
+                        parse_obj_as(
+                            type_=ErrorApiResponseBody,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 429:
+                raise TooManyRequestsError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        ErrorApiResponseBody,
+                        parse_obj_as(
+                            type_=ErrorApiResponseBody,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 500:
+                raise InternalServerError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        ErrorApiResponseBody,
+                        parse_obj_as(
+                            type_=ErrorApiResponseBody,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            _response_json = _response.json()
+        except JSONDecodeError:
+            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
+        except ValidationError as e:
+            raise ParsingError(
+                status_code=_response.status_code, headers=dict(_response.headers), body=_response.json(), cause=e
+            )
+        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
+
+    async def create_draft(
+        self,
+        *,
+        account_id: str,
+        body_html: str,
+        title: str,
+        destination_metadata: CreateDraftIssuesRequestDestinationMetadata,
+        assignee_id: typing.Optional[str] = OMIT,
+        attachment_urls: typing.Optional[typing.Sequence[str]] = OMIT,
+        custom_fields: typing.Optional[typing.Sequence[CreateIssueCustomField]] = OMIT,
+        customer_portal_visible: typing.Optional[bool] = OMIT,
+        priority: typing.Optional[CreateDraftIssuesRequestPriority] = OMIT,
+        requester_email: typing.Optional[str] = OMIT,
+        requester_id: typing.Optional[str] = OMIT,
+        tags: typing.Optional[typing.Sequence[str]] = OMIT,
+        team_id: typing.Optional[str] = OMIT,
+        user_id: typing.Optional[str] = OMIT,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> AsyncHttpResponse[CreateIssueDraftResponseBody]:
+        """
+        Save a private Slack draft without creating an issue or sending a message. The owner can review and send it from Drafts. Each call saves a separate draft.
+
+        Parameters
+        ----------
+        account_id : str
+            The account that this issue belongs to. If requester_id is also provided, the requester must belong to this account. If requester_email is provided, the contact is found or created in this account.
+
+        body_html : str
+            The HTML content of the body of the issue.
+
+        title : str
+            The title of the issue.
+
+        destination_metadata : CreateDraftIssuesRequestDestinationMetadata
+
+        assignee_id : typing.Optional[str]
+            The user the issue should be assigned to.
+
+        attachment_urls : typing.Optional[typing.Sequence[str]]
+            URLs of files to attach to the issue's first message.
+
+        custom_fields : typing.Optional[typing.Sequence[CreateIssueCustomField]]
+            An array of custom fields to be used on this issue.
+
+        customer_portal_visible : typing.Optional[bool]
+            Whether the issue should be visible in the customer portal. When destination is "customer_portal", this is set to true and cannot be false.
+
+        priority : typing.Optional[CreateDraftIssuesRequestPriority]
+            The priority of the issue. Can be one of: urgent, high, medium, or low.
+
+        requester_email : typing.Optional[str]
+            Email of an existing requester on this account.
+
+        requester_id : typing.Optional[str]
+            The customer this issue is for. Sets the "Requester" shown in the issue sidebar but does not control who authored the first message. If account_id is omitted, the requester's primary account is used when available. If requester_email is also provided, requester_id takes precedence.
+
+        tags : typing.Optional[typing.Sequence[str]]
+            An array of strings to use as tags on this issue. If provided, the issue tags will be updated to the given tags.
+
+        team_id : typing.Optional[str]
+            The ID of the team this issue should be assigned to.
+
+        user_id : typing.Optional[str]
+            Draft owner. Required for service and unlinked tokens.
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        AsyncHttpResponse[CreateIssueDraftResponseBody]
+
+        """
+        _request_options_with_retries_disabled: typing.Optional[RequestOptions] = (
+            {**request_options, "max_retries": 0} if request_options is not None else {"max_retries": 0}
+        )
+        _response = await self._client_wrapper.httpx_client.request(
+            "issues",
+            method="POST",
+            json=_issue_body({
+                "account_id": account_id,
+                "assignee_id": assignee_id,
+                "attachment_urls": attachment_urls,
+                "body_html": body_html,
+                "custom_fields": convert_and_respect_annotation_metadata(
+                    object_=custom_fields, annotation=typing.Sequence[CreateIssueCustomField], direction="write"
+                ),
+                "customer_portal_visible": customer_portal_visible,
+                "priority": priority,
+                "requester_email": requester_email,
+                "requester_id": requester_id,
+                "tags": tags,
+                "team_id": team_id,
+                "title": title,
+                "user_id": user_id,
+                "destination_metadata": convert_and_respect_annotation_metadata(
+                    object_=destination_metadata,
+                    annotation=CreateDraftIssuesRequestDestinationMetadata,
+                    direction="write",
+                ),
+                "draft": True,
+            }, request_options, draft=True),
+            headers={
+                "content-type": "application/json",
+            },
+            request_options={**(_request_options_with_retries_disabled or {}), "additional_body_parameters": {}},
+            omit=OMIT,
+        )
+        try:
+            if 200 <= _response.status_code < 300:
+                _data = typing.cast(
+                    CreateIssueDraftResponseBody,
+                    parse_obj_as(
+                        type_=CreateIssueDraftResponseBody,  # type: ignore
                         object_=_response.json(),
                     ),
                 )

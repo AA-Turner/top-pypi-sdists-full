@@ -10,6 +10,7 @@ from asyncua import ua
 from asyncua.server.internal_session import InternalSession
 
 from ..common import Node, event_objects, events
+from ..common.ua_utils import require_type
 
 
 class EventGenerator:
@@ -20,8 +21,6 @@ class EventGenerator:
 
     Arguments to constructor are:
         server: The InternalSession object to use for query and event triggering
-        source: The emiting source for the node, either an objectId, NodeId or a Node
-        etype: The event type, either an objectId, a NodeId or a Node object
     """
 
     def __init__(self, isession: InternalSession) -> None:
@@ -31,48 +30,49 @@ class EventGenerator:
 
     async def init(
         self,
-        etype: Any = None,
-        emitting_node: Any = ua.ObjectIds.Server,
+        etype: ua.NodeId = ua.NodeIds.BaseEventType,
+        emitting_node: ua.NodeId = ua.NodeIds.Server,
         add_generates_event: bool = True,
     ) -> None:
-        node = None
+        """
+        Generate events of the event type node etype.
+        """
+        require_type(
+            etype,
+            ua.NodeId,
+            "etype",
+            "use ua.NodeIds.X or node.nodeid, or get_event_generator_from_event for an event object",
+        )
+        event = await events.get_event_obj_from_type_node(Node(self.isession, etype))
+        if isinstance(event, event_objects.Condition):
+            # Add ConditionId, which is not modelled as a component of the ConditionType
+            event.add_property("NodeId", None, ua.VariantType.NodeId)
+        await self.init_from_event(event, emitting_node, add_generates_event)
 
-        if isinstance(etype, event_objects.BaseEvent):
-            self.event = etype
-        elif isinstance(etype, Node):
-            node = etype
-        elif isinstance(etype, ua.NodeId):
-            node = Node(self.isession, etype)
-        else:
-            node = Node(self.isession, ua.NodeId(etype))
-
-        if node:
-            self.event = await events.get_event_obj_from_type_node(node)
-            if isinstance(self.event, event_objects.Condition):
-                # Add ConditionId, which is not modelled as a component of the ConditionType
-                self.event.add_property("NodeId", None, ua.VariantType.NodeId)
-
-        if isinstance(emitting_node, Node):
-            pass
-        elif isinstance(emitting_node, ua.NodeId):
-            emitting_node = Node(self.isession, emitting_node)
-        else:
-            emitting_node = Node(self.isession, ua.NodeId(emitting_node))
-
-        self.event.emitting_node = emitting_node.nodeid
+    async def init_from_event(
+        self,
+        event: events.Event,
+        emitting_node: ua.NodeId = ua.NodeIds.Server,
+        add_generates_event: bool = True,
+    ) -> None:
+        """
+        Generate events from the given event object.
+        """
+        self.event = event
+        self.event.emitting_node = emitting_node
         if not self.event.SourceNode:
-            self.event.SourceNode = emitting_node.nodeid
+            self.event.SourceNode = emitting_node
         if not self.event.SourceName:
             self.event.SourceName = (await Node(self.isession, self.event.SourceNode).read_browse_name()).Name
 
-        await emitting_node.set_event_notifier([ua.EventNotifier.SubscribeToEvents])
+        await Node(self.isession, emitting_node).set_event_notifier([ua.EventNotifier.SubscribeToEvents])
 
         if add_generates_event:
             refs = []
             ref = ua.AddReferencesItem()
             ref.IsForward = True
             ref.ReferenceTypeId = ua.NodeId(ua.ObjectIds.GeneratesEvent)
-            ref.SourceNodeId = emitting_node.nodeid
+            ref.SourceNodeId = emitting_node
             ref.TargetNodeClass = ua.NodeClass.ObjectType
             ref.TargetNodeId = self.event.EventType
             refs.append(ref)
@@ -97,7 +97,7 @@ class EventGenerator:
         """
         Trigger the event. This will send a notification to all subscribed clients
         """
-        self.event.EventId = ua.Variant(uuid.uuid4().hex.encode("utf-8"), ua.VariantType.ByteString)
+        self.event.EventId = uuid.uuid4().hex.encode("utf-8")
         if time_attr:
             self.event.Time = time_attr
         else:

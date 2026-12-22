@@ -731,14 +731,6 @@ def catalog(code: str, **kwargs) -> DreamscaleError:
             "the last predict(), oldest first ([] starts a new episode), or use next_action(), "
             "which keeps them for you",
         ),
-        "past_observations_unsupported": ErrorInfo(
-            code="past_observations_unsupported",
-            problem=f"predict() can't send {public_model(model)}'s history",
-            cause="it also reads the first frame of the episode, which past_observations "
-            "(the ticks just before this one) doesn't carry",
-            fix="call predict() without past_observations, or use next_action(), which keeps "
-            "the episode's frames for you",
-        ),
         "forked_policy": ErrorInfo(
             code="forked_policy",
             problem="this policy was created in another process",

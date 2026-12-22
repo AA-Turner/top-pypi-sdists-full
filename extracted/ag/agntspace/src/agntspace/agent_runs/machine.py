@@ -1,7 +1,7 @@
 """Machine load probe for a reporting worker — stdlib only.
 
-A worker heartbeat carries CPU and memory so the dashboard can show which
-machines are loaded. No psutil dependency: Linux reads ``/proc``, Windows
+A worker heartbeat carries CPU, memory and the GPUs (``gpu.py``) so the
+dashboard can show which machines are loaded. No psutil dependency: Linux reads ``/proc``, Windows
 calls ``GetSystemTimes`` / ``GlobalMemoryStatusEx`` through ctypes, macOS
 calls ``host_statistics`` / ``sysctlbyname`` through ctypes and reads
 ``vm_stat`` (2026-11-13: Machines shows Macs; before that a Mac reported
@@ -26,7 +26,10 @@ class MachineProbe:
     """Samples CPU and memory for the local machine."""
 
     def __init__(self) -> None:
+        from agntspace.agent_runs.gpu import GpuProbe  # noqa: PLC0415
+
         self._last_cpu: tuple[float, float] | None = None  # (idle, total)
+        self._gpu = GpuProbe()
 
     def _cpu_times(self) -> tuple[float, float] | None:
         if sys.platform.startswith("linux"):
@@ -135,6 +138,7 @@ class MachineProbe:
             "memory_used_mb": used,
             "memory_total_mb": total,
             "load_avg": self.load_avg(),
+            "gpus": self._gpu.sample(),
         }
 
 

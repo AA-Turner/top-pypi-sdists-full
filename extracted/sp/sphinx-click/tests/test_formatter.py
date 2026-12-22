@@ -1,7 +1,10 @@
 import textwrap
 import unittest
+from typing import Any, ClassVar
 
 import click
+import pytest
+
 from sphinx_click import ext
 
 
@@ -20,7 +23,6 @@ class CommandTestCase(unittest.TestCase):
         @click.command()
         def foobar():
             """A sample command."""
-            pass
 
         ctx = click.Context(foobar, info_name='foobar')
         output = list(ext._format_command(ctx, nested='short'))
@@ -70,7 +72,6 @@ class CommandTestCase(unittest.TestCase):
         @click.argument('ARG', envvar='ARG')
         def foobar(bar):
             """A sample command."""
-            pass
 
         ctx = click.Context(foobar, info_name='foobar')
         output = list(ext._format_command(ctx, nested='short'))
@@ -192,7 +193,6 @@ class CommandTestCase(unittest.TestCase):
         @click.argument('ARG_NO_HELP', cls=CustomArgument)
         def foobar(bar):
             """A sample command."""
-            pass
 
         ctx = click.Context(foobar, info_name='foobar')
         output = list(ext._format_command(ctx, nested='short'))
@@ -258,7 +258,6 @@ class CommandTestCase(unittest.TestCase):
         @click.option('--empty-string-default', default="", show_default=True)
         def foobar(bar):
             """A sample command."""
-            pass
 
         ctx = click.Context(foobar, info_name='foobar')
         output = list(ext._format_command(ctx, nested='short'))
@@ -313,7 +312,6 @@ class CommandTestCase(unittest.TestCase):
         @click.option('--set-false', default=0, show_default=False)
         def foobar():
             """A sample command."""
-            pass
 
         ctx = click.Context(foobar, info_name='foobar', show_default=True)
         output = list(ext._format_command(ctx, nested='short'))
@@ -347,7 +345,6 @@ class CommandTestCase(unittest.TestCase):
         @click.command(hidden=True)
         def foobar():
             """A sample command."""
-            pass
 
         ctx = click.Context(foobar, info_name='foobar')
         output = list(ext._format_command(ctx, nested='short'))
@@ -428,7 +425,6 @@ class CommandTestCase(unittest.TestCase):
             We've got \033[31mred text\033[0m, \033[104mblue backgrounds\033[0m, a
             dash of \033[1mbold\033[0m and even some \033[4munderlined words\033[0m.
             """
-            pass
 
         ctx = click.Context(foobar, info_name='foobar')
         output = list(ext._format_command(ctx, nested='short'))
@@ -490,7 +486,6 @@ class CommandTestCase(unittest.TestCase):
 
             :param click.core.Context ctx: Click context.
             """
-            pass
 
         ctx = click.Context(cli, info_name='cli')
         output = list(ext._format_command(ctx, nested='short'))
@@ -564,7 +559,6 @@ that will be rewrapped again.
             And this is a paragraph
             that will be rewrapped again.
             """
-            pass
 
         ctx = click.Context(cli, info_name='cli')
         output = list(ext._format_command(ctx, nested='short'))
@@ -630,7 +624,6 @@ class GroupTestCase(unittest.TestCase):
         @click.group()
         def cli():
             """A sample command group."""
-            pass
 
         ctx = click.Context(cli, info_name='cli')
         output = list(ext._format_command(ctx, nested='short'))
@@ -663,7 +656,6 @@ class GroupTestCase(unittest.TestCase):
         @click.argument('ARG', envvar='ARG')
         def cli():
             """A sample command group."""
-            pass
 
         ctx = click.Context(cli, info_name='cli')
         output = list(ext._format_command(ctx, nested='short'))
@@ -723,12 +715,10 @@ class NestedCommandsTestCase(unittest.TestCase):
         @click.group()
         def cli():
             """A sample command group."""
-            pass
 
         @cli.command()
         def hello():
             """A sample command."""
-            pass
 
         return click.Context(cli, info_name='cli')
 
@@ -763,6 +753,23 @@ class NestedCommandsTestCase(unittest.TestCase):
             ).lstrip(),
             '\n'.join(output),
         )
+
+    def test_nested_short_uses_registered_names(self):
+        ctx = self._get_ctx()
+        command = ctx.command.commands.pop('hello')
+        ctx.command.add_command(command, name='z-last')
+        ctx.command.add_command(command, name='a-first')
+
+        output = list(ext._format_command(ctx, nested='short'))
+        self.assertEqual(
+            [line for line in output if line.startswith('.. object::')],
+            ['.. object:: a-first', '.. object:: z-last'],
+        )
+
+        filtered = list(ext._format_command(ctx, nested='short', commands=['z-last']))
+        self.assertIn('.. object:: z-last', filtered)
+        self.assertNotIn('.. object:: a-first', filtered)
+        self.assertEqual(command.name, 'hello')
 
     def test_nested_full(self):
         """Validate a nested command with 'nested' of 'full'.
@@ -893,12 +900,15 @@ class CommandFilterTestCase(unittest.TestCase):
         )
 
 
+@pytest.mark.filterwarnings("ignore:'MultiCommand' is deprecated:DeprecationWarning")
 class CustomMultiCommandTestCase(unittest.TestCase):
     """Validate ``click.MultiCommand`` instances."""
 
     maxDiff = None
 
-    @unittest.skipIf(ext.CLICK_VERSION > (9, 0), 'MultiCommand is removed in Click 9.0')
+    @unittest.skipIf(
+        ext.CLICK_VERSION >= (9, 0), 'MultiCommand is removed in Click 9.0'
+    )
     def test_basics(self):
         """Validate a custom ``click.MultiCommand`` with no parameters.
 
@@ -915,7 +925,7 @@ class CustomMultiCommandTestCase(unittest.TestCase):
             """A world command."""
 
         class MyCLI(click.MultiCommand):
-            _command_mapping = {
+            _command_mapping: ClassVar[dict[str, Any]] = {
                 'hello': hello,
                 'world': world,
             }
@@ -956,7 +966,9 @@ class CustomMultiCommandTestCase(unittest.TestCase):
             '\n'.join(output),
         )
 
-    @unittest.skipIf(ext.CLICK_VERSION > (9, 0), 'MultiCommand is removed in Click 9.0')
+    @unittest.skipIf(
+        ext.CLICK_VERSION >= (9, 0), 'MultiCommand is removed in Click 9.0'
+    )
     def test_hidden(self):
         """Ensure 'hidden' subcommands are not shown."""
 
@@ -973,7 +985,7 @@ class CustomMultiCommandTestCase(unittest.TestCase):
             """A hidden command."""
 
         class MyCLI(click.MultiCommand):
-            _command_mapping = {
+            _command_mapping: ClassVar[dict[str, Any]] = {
                 'hello': hello,
                 'world': world,
                 'hidden': hidden,
@@ -1028,7 +1040,6 @@ class CommandCollectionTestCase(unittest.TestCase):
         @click.group()
         def grp1():
             """A first group."""
-            pass
 
         @grp1.command()
         def hello():
@@ -1037,7 +1048,6 @@ class CommandCollectionTestCase(unittest.TestCase):
         @click.group()
         def grp2():
             """A second group."""
-            pass
 
         @grp2.command()
         def world():

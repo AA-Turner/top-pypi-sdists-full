@@ -5,14 +5,14 @@ Instantiate a new node and its child nodes from a node type.
 from __future__ import annotations
 
 import logging
-from typing import Any
 
 import asyncua
 from asyncua import ua
 
 from .copy_node_util import _rdesc_from_node, _read_and_copy_attrs
 from .node_factory import make_node
-from .ua_utils import get_node_supertypes, is_child_present
+from .session_interface import AbstractSession
+from .ua_utils import get_node_supertypes, is_child_present, require_type
 
 _logger = logging.getLogger(__name__)
 
@@ -26,9 +26,9 @@ async def instantiate(
     parent: asyncua.Node,
     node_type: asyncua.Node,
     nodeid: ua.NodeId | None = None,
-    bname: ua.QualifiedName | str | None = None,
+    bname: ua.QualifiedName | None = None,
     dname: ua.LocalizedText | None = None,
-    idx: int = 0,
+    ns: int = 0,
     instantiate_optional: bool = True,
 ) -> list[asyncua.Node]:
     """
@@ -37,6 +37,11 @@ async def instantiate(
     If they exists children of the node type, such as components, variables and
     properties are also instantiated
     """
+    hint = "use ua.NodeId.from_string and ua.QualifiedName.from_string"
+    if nodeid is not None:
+        require_type(nodeid, ua.NodeId, "nodeid", hint)
+    if bname is not None:
+        require_type(bname, ua.QualifiedName, "bname", hint)
     rdesc = await _rdesc_from_node(parent, node_type)
     rdesc.TypeDefinition = node_type.nodeid
     if rdesc.NodeClass in (
@@ -50,11 +55,9 @@ async def instantiate(
         if abstract:
             raise ua.UaError(f"InstantiationError NodeId: {node_type.nodeid} is abstract and cant be instantiated!")
     if nodeid is None:
-        nodeid = ua.NodeId(NamespaceIndex=idx)  # will trigger automatic node generation in namespace idx
+        nodeid = ua.NodeId(NamespaceIndex=ns)  # will trigger automatic node generation in namespace ns
     if bname is None:
         bname = rdesc.BrowseName
-    elif isinstance(bname, str):
-        bname = ua.QualifiedName.from_string(bname)
 
     nodeids = await _instantiate_node(
         parent.session,
@@ -70,10 +73,10 @@ async def instantiate(
 
 
 async def _instantiate_node(
-    session: Any,
+    session: AbstractSession,
     node_type: asyncua.Node,
     parentid: ua.NodeId,
-    rdesc: Any,
+    rdesc: ua.ReferenceDescription,
     nodeid: ua.NodeId,
     bname: ua.QualifiedName,
     dname: ua.LocalizedText | None = None,
@@ -90,26 +93,28 @@ async def _instantiate_node(
     addnode.ReferenceTypeId = rdesc.ReferenceTypeId
     addnode.TypeDefinition = rdesc.TypeDefinition
 
+    attributes: ua.NodeAttributes
     if rdesc.NodeClass in (ua.NodeClass.Object, ua.NodeClass.ObjectType):
         addnode.NodeClass = ua.NodeClass.Object
-        await _read_and_copy_attrs(node_type, ua.ObjectAttributes(), addnode)
-
+        attributes = ua.ObjectAttributes()
     elif rdesc.NodeClass in (ua.NodeClass.Variable, ua.NodeClass.VariableType):
         addnode.NodeClass = ua.NodeClass.Variable
-        await _read_and_copy_attrs(node_type, ua.VariableAttributes(), addnode)
+        attributes = ua.VariableAttributes()
     elif rdesc.NodeClass in (ua.NodeClass.Method,):
         addnode.NodeClass = ua.NodeClass.Method
-        await _read_and_copy_attrs(node_type, ua.MethodAttributes(), addnode)
+        attributes = ua.MethodAttributes()
     elif rdesc.NodeClass in (ua.NodeClass.DataType,):
         addnode.NodeClass = ua.NodeClass.DataType
-        await _read_and_copy_attrs(node_type, ua.DataTypeAttributes(), addnode)
+        attributes = ua.DataTypeAttributes()
     else:
         _logger.error("Instantiate: Node class not supported: %s", rdesc.NodeClass)
         raise RuntimeError("Instantiate: Node class not supported")
+    await _read_and_copy_attrs(node_type, attributes, addnode)
     if dname is not None:
-        addnode.NodeAttributes.DisplayName = dname
+        attributes.DisplayName = dname
 
     res = (await session.add_nodes([addnode]))[0]
+    res.StatusCode.check()
     added_nodes = [res.AddedNodeId]
 
     if recursive:
@@ -121,7 +126,7 @@ async def _instantiate_node(
                 # skip items that already exists, prefer the 'lowest' one in object hierarchy
                 if not await is_child_present(node, c_rdesc.BrowseName):
                     c_node_type = make_node(session, c_rdesc.NodeId)
-                    refs = await c_node_type.get_referenced_nodes(refs=ua.ObjectIds.HasModellingRule)
+                    refs = await c_node_type.get_referenced_nodes(refs=ua.NodeIds.HasModellingRule)
                     if not refs:
                         # spec says to ignore nodes without modelling rules
                         _logger.info(
@@ -144,7 +149,7 @@ async def _instantiate_node(
                             )
                             continue
                     # if root node being instantiated has a String NodeId, create the children with a String NodeId
-                    if res.AddedNodeId.NodeIdType is ua.NodeIdType.String:
+                    if isinstance(res.AddedNodeId.Identifier, str):
                         inst_nodeid = res.AddedNodeId.Identifier + "." + c_rdesc.BrowseName.Name
                         nodeids = await _instantiate_node(
                             session,

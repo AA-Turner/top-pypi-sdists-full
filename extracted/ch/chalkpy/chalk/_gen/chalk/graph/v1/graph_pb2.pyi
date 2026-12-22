@@ -25,6 +25,8 @@ from typing import (
 )
 from chalk._gen.chalk.graph.v1.bloom_filters_pb2 import BloomFilterTarget as BloomFilterTarget
 from chalk._gen.chalk.graph.v1.bloom_filters_pb2 import BloomFilterConfig as BloomFilterConfig
+from chalk._gen.chalk.graph.v1.bloom_filters_pb2 import BloomFilterDerivedInfo as BloomFilterDerivedInfo
+from chalk._gen.chalk.graph.v1.bloom_filters_pb2 import BloomFilterNameToDerivedInfo as BloomFilterNameToDerivedInfo
 from chalk._gen.chalk.graph.v1.bloom_filters_pb2 import BloomFilterMode as BloomFilterMode
 from chalk._gen.chalk.graph.v1.source_file_reference_pb2 import SourceFileReference as SourceFileReference
 from chalk._gen.chalk.graph.v1.sql_resolver_retry_policy_pb2 import (
@@ -187,6 +189,7 @@ class Graph(_message.Message):
         "symbolic_value_explicits",
         "materialized_feature_views",
         "bloom_filter_configs",
+        "bloom_filter_name_to_derived_info",
     )
     FEATURE_SETS_FIELD_NUMBER: _ClassVar[int]
     RESOLVERS_FIELD_NUMBER: _ClassVar[int]
@@ -204,6 +207,7 @@ class Graph(_message.Message):
     SYMBOLIC_VALUE_EXPLICITS_FIELD_NUMBER: _ClassVar[int]
     MATERIALIZED_FEATURE_VIEWS_FIELD_NUMBER: _ClassVar[int]
     BLOOM_FILTER_CONFIGS_FIELD_NUMBER: _ClassVar[int]
+    BLOOM_FILTER_NAME_TO_DERIVED_INFO_FIELD_NUMBER: _ClassVar[int]
     feature_sets: _containers.RepeatedCompositeFieldContainer[FeatureSet]
     resolvers: _containers.RepeatedCompositeFieldContainer[Resolver]
     stream_resolvers: _containers.RepeatedCompositeFieldContainer[StreamResolver]
@@ -220,6 +224,7 @@ class Graph(_message.Message):
     symbolic_value_explicits: _containers.RepeatedCompositeFieldContainer[_symbolic_value_pb2.SymbolicValue]
     materialized_feature_views: _containers.RepeatedCompositeFieldContainer[MaterializedFeatureView]
     bloom_filter_configs: _containers.RepeatedCompositeFieldContainer[_bloom_filters_pb2.BloomFilterConfig]
+    bloom_filter_name_to_derived_info: _bloom_filters_pb2.BloomFilterNameToDerivedInfo
     def __init__(
         self,
         feature_sets: _Optional[_Iterable[_Union[FeatureSet, _Mapping]]] = ...,
@@ -238,6 +243,9 @@ class Graph(_message.Message):
         symbolic_value_explicits: _Optional[_Iterable[_Union[_symbolic_value_pb2.SymbolicValue, _Mapping]]] = ...,
         materialized_feature_views: _Optional[_Iterable[_Union[MaterializedFeatureView, _Mapping]]] = ...,
         bloom_filter_configs: _Optional[_Iterable[_Union[_bloom_filters_pb2.BloomFilterConfig, _Mapping]]] = ...,
+        bloom_filter_name_to_derived_info: _Optional[
+            _Union[_bloom_filters_pb2.BloomFilterNameToDerivedInfo, _Mapping]
+        ] = ...,
     ) -> None: ...
 
 class MaterializedFeatureView(_message.Message):

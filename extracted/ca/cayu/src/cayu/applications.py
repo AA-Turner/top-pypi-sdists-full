@@ -63,6 +63,7 @@ from cayu._application_session_rollover import SessionRolloverEntrances
 from cayu._application_task_types import ApplicationTaskTypes
 from cayu._application_workflow_entrances import WorkflowEntrances
 from cayu._event_schema import private_event_linkage_value
+from cayu._policy_prices import PolicyPrices
 from cayu._store_notices import resolve_notice_store
 from cayu._store_task_steps import resolve_task_step_store
 from cayu._task_wait import collect_failures, combine_drain_results, wait_until_idle
@@ -284,6 +285,7 @@ from cayu.context.footprints import (
     RequestFootprintConfig,
     copy_request_footprint_config,
 )
+from cayu.context.structured_output_checks import StructuredOutputCheck, StructuredOutputChecks
 from cayu.deadlines import (
     ExecutionDeadline,
     ExecutionDeadlineExceeded,
@@ -1388,6 +1390,7 @@ class CayuApp(
             LexicalKnowledgeSimilarity() if knowledge_similarity is None else knowledge_similarity
         )
         self.dispatcher = dispatcher if dispatcher is not None else InlineDispatcher()
+        self._policy_prices = PolicyPrices(self)
         self.budget_policy = budget_policy
         self.budget_store = (
             budget_store if budget_store is not None else SessionBudgetStore(self.session_store)
@@ -1478,7 +1481,9 @@ class CayuApp(
             fork_caps=lambda *key: self._agent_registry.fork_lineage_budget_limits(*key),
             fork_cap_pricing=lambda owner: self._agent_registry.price_fork_controller_caps(owner),
             session_caps=self.knowledge_recheck_caps.limits,
+            session_cap_pricing=self.knowledge_recheck_caps.price,
             fork_tool_call_limits=lambda: self._agent_registry.fork_tool_call_limits,
+            policy_prices=self._policy_prices,
         )
         self._agent_registry = ApplicationAgentRegistry(
             session_store=self.session_store,
@@ -1490,6 +1495,7 @@ class CayuApp(
             admission=self._admission,
         )
         self._task_types = ApplicationTaskTypes(self._secret_redactor)
+        self._structured_output_checks = StructuredOutputChecks(self._secret_redactor)
         self._verified_task_handlers: dict[str, VerifiedTaskHandler] = {}
         self._knowledge_publication_scope = KnowledgePublicationScope()
         self._provider_registry = ApplicationProviderRegistry(secret_redactor=self._secret_redactor)
@@ -1692,6 +1698,7 @@ class CayuApp(
         )
 
         self._model_step_executor = ModelStepExecutor(
+            structured_output_checks=self._structured_output_checks,
             automatic_compaction=self._automatic_compaction,
             session_store=self._runtime_session_store,
             recovery_cleanup_supervisor=self._recovery_cleanup_supervisor,
@@ -1828,6 +1835,7 @@ class CayuApp(
         )
 
         self._session_preparation = SessionPreparation(
+            structured_output_checks=self._structured_output_checks,
             session_store=self._runtime_session_store,
             task_store=self.task_store,
             environment_lifecycle=self._environment_lifecycle,
@@ -1915,6 +1923,7 @@ class CayuApp(
         )
 
         self._session_engine = SessionEngine(
+            structured_output_checks=self._structured_output_checks,
             interruption_cleanup=self._interruption_cleanup,
             session_outcomes=self._session_outcomes,
             session_tasks=self._session_tasks,
@@ -1993,6 +2002,7 @@ class CayuApp(
         )
 
         self._incomplete_recovery = IncompleteSessionRecovery(
+            structured_output_checks=self._structured_output_checks,
             unregistered_fork_refusal=self._agent_registry.unregistered_fork_refusal,
             session_tasks=self._session_tasks,
             resource_access_policy=resource_access_policy,
@@ -2027,6 +2037,7 @@ class CayuApp(
         )
 
         self._recovery_coordinator = RecoveryCoordinator(
+            structured_output_checks=self._structured_output_checks,
             ensure_session_environment=partial(ensure_session_environment, self),
             fork_workspace_scope=self._fork_workspace_scope,
             recovery_admission=self._recovery_admission,
@@ -2173,6 +2184,7 @@ class CayuApp(
         )
 
         self._queued_dispatch_coordinator = QueuedDispatchCoordinator(
+            structured_output_checks=self._structured_output_checks,
             get_session_store=lambda: self.session_store,
             runtime_session_store=self._runtime_session_store,
             engine=self._session_engine,
@@ -6234,6 +6246,16 @@ class CayuApp(
         """Return detached public task declarations."""
         return self._task_types.list_types()
 
+    def register_structured_output_check(self, name: str, check: StructuredOutputCheck) -> None:
+        """Let ``StructuredOutputSpec(check=name)`` refuse an output its schema accepts.
+
+        ``check`` takes the output and returns why it is refused, or ``None`` to accept it;
+        it may be async. The refusal text goes to the model in the same repair turn as a
+        schema failure. Register it in every process that runs or resumes such sessions.
+        """
+
+        self._structured_output_checks.register(name, check)
+
     def register_completion_verifier(
         self,
         reference: CompletionVerifierRef,
@@ -7893,7 +7915,9 @@ class CayuApp(
         stored = await self.session_store.load(private_session_id)
         request = self._with_application_run_defaults(request, stored)
         if stored is not None:
-            await self._run_limit_controller.fork_lineage_budget_limits(stored)
+            await self._run_limit_controller.fork_lineage_budget_limits(
+                stored, price_session_caps=False
+            )
             resumed_execution_deadline(stored.execution_deadline).require_admission("dispatch")
         (
             contract_rejected,

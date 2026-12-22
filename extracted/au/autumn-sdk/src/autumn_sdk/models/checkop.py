@@ -1505,16 +1505,50 @@ CheckAnchor2 = Union[
 r"""Window alignment. 'billing_cycle' phases the interval to the customer's renewal time; 'utc' aligns to the UTC calendar."""
 
 
+CheckUsageLimitBillingMethod2 = Union[
+    Literal[
+        "included",
+        "prepaid",
+        "usage_based",
+    ],
+    UnrecognizedStr,
+]
+r"""Count only usage billed this way. 'prepaid': balances bought up front, such as credit packs. 'usage_based': only paid overage on pay-per-use items, beyond their free allowance. 'included': usage that costs nothing extra, such as a plan's free allowance, the free allowance on a pay-per-use item, or credits granted outside a plan. Other balances can still be spent once the cap is reached."""
+
+
 class CheckUsageLimitFilter2TypedDict(TypedDict):
     r"""When set, only usage from events whose properties match counts toward this cap. Omit to count all usage of the feature."""
 
-    properties: Dict[str, str]
+    properties: NotRequired[Dict[str, str]]
+    r"""Event property equality conditions. A usage event counts toward this cap only when every listed property matches (AND)."""
+    billing_method: NotRequired[CheckUsageLimitBillingMethod2]
+    r"""Count only usage billed this way. 'prepaid': balances bought up front, such as credit packs. 'usage_based': only paid overage on pay-per-use items, beyond their free allowance. 'included': usage that costs nothing extra, such as a plan's free allowance, the free allowance on a pay-per-use item, or credits granted outside a plan. Other balances can still be spent once the cap is reached."""
 
 
 class CheckUsageLimitFilter2(BaseModel):
     r"""When set, only usage from events whose properties match counts toward this cap. Omit to count all usage of the feature."""
 
-    properties: Dict[str, str]
+    properties: Optional[Dict[str, str]] = None
+    r"""Event property equality conditions. A usage event counts toward this cap only when every listed property matches (AND)."""
+
+    billing_method: Optional[CheckUsageLimitBillingMethod2] = None
+    r"""Count only usage billed this way. 'prepaid': balances bought up front, such as credit packs. 'usage_based': only paid overage on pay-per-use items, beyond their free allowance. 'included': usage that costs nothing extra, such as a plan's free allowance, the free allowance on a pay-per-use item, or credits granted outside a plan. Other balances can still be spent once the cap is reached."""
+
+    @model_serializer(mode="wrap")
+    def serialize_model(self, handler):
+        optional_fields = set(["properties", "billing_method"])
+        serialized = handler(self)
+        m = {}
+
+        for n, f in type(self).model_fields.items():
+            k = f.alias or n
+            val = serialized.get(k, serialized.get(n))
+
+            if val != UNSET_SENTINEL:
+                if val is not None or k not in optional_fields:
+                    m[k] = val
+
+        return m
 
 
 class CheckUsageLimit2TypedDict(TypedDict):
@@ -1594,16 +1628,50 @@ CheckBasis2 = Union[
 r"""What 100% means. balance: every grant on the feature. included: the plan allowance only. recurring: grants that reset. usage_limit: the cap of the usage limit with the same feature and filter."""
 
 
+CheckUsageAlertBillingMethod2 = Union[
+    Literal[
+        "included",
+        "prepaid",
+        "usage_based",
+    ],
+    UnrecognizedStr,
+]
+r"""Count only usage billed this way. 'prepaid': balances bought up front, such as credit packs. 'usage_based': only paid overage on pay-per-use items, beyond their free allowance. 'included': usage that costs nothing extra, such as a plan's free allowance, the free allowance on a pay-per-use item, or credits granted outside a plan. Other balances can still be spent once the cap is reached."""
+
+
 class CheckUsageAlertFilter2TypedDict(TypedDict):
     r"""Only valid with basis usage_limit. Points the alert at the usage limit carrying the same filter."""
 
-    properties: Dict[str, str]
+    properties: NotRequired[Dict[str, str]]
+    r"""Event property equality conditions. A usage event counts toward this cap only when every listed property matches (AND)."""
+    billing_method: NotRequired[CheckUsageAlertBillingMethod2]
+    r"""Count only usage billed this way. 'prepaid': balances bought up front, such as credit packs. 'usage_based': only paid overage on pay-per-use items, beyond their free allowance. 'included': usage that costs nothing extra, such as a plan's free allowance, the free allowance on a pay-per-use item, or credits granted outside a plan. Other balances can still be spent once the cap is reached."""
 
 
 class CheckUsageAlertFilter2(BaseModel):
     r"""Only valid with basis usage_limit. Points the alert at the usage limit carrying the same filter."""
 
-    properties: Dict[str, str]
+    properties: Optional[Dict[str, str]] = None
+    r"""Event property equality conditions. A usage event counts toward this cap only when every listed property matches (AND)."""
+
+    billing_method: Optional[CheckUsageAlertBillingMethod2] = None
+    r"""Count only usage billed this way. 'prepaid': balances bought up front, such as credit packs. 'usage_based': only paid overage on pay-per-use items, beyond their free allowance. 'included': usage that costs nothing extra, such as a plan's free allowance, the free allowance on a pay-per-use item, or credits granted outside a plan. Other balances can still be spent once the cap is reached."""
+
+    @model_serializer(mode="wrap")
+    def serialize_model(self, handler):
+        optional_fields = set(["properties", "billing_method"])
+        serialized = handler(self)
+        m = {}
+
+        for n, f in type(self).model_fields.items():
+            k = f.alias or n
+            val = serialized.get(k, serialized.get(n))
+
+            if val != UNSET_SENTINEL:
+                if val is not None or k not in optional_fields:
+                    m[k] = val
+
+        return m
 
 
 class CheckUsageAlert2TypedDict(TypedDict):
@@ -3376,16 +3444,50 @@ CheckAnchor1 = Union[
 r"""Window alignment. 'billing_cycle' phases the interval to the customer's renewal time; 'utc' aligns to the UTC calendar."""
 
 
+CheckUsageLimitBillingMethod1 = Union[
+    Literal[
+        "included",
+        "prepaid",
+        "usage_based",
+    ],
+    UnrecognizedStr,
+]
+r"""Count only usage billed this way. 'prepaid': balances bought up front, such as credit packs. 'usage_based': only paid overage on pay-per-use items, beyond their free allowance. 'included': usage that costs nothing extra, such as a plan's free allowance, the free allowance on a pay-per-use item, or credits granted outside a plan. Other balances can still be spent once the cap is reached."""
+
+
 class CheckUsageLimitFilter1TypedDict(TypedDict):
     r"""When set, only usage from events whose properties match counts toward this cap. Omit to count all usage of the feature."""
 
-    properties: Dict[str, str]
+    properties: NotRequired[Dict[str, str]]
+    r"""Event property equality conditions. A usage event counts toward this cap only when every listed property matches (AND)."""
+    billing_method: NotRequired[CheckUsageLimitBillingMethod1]
+    r"""Count only usage billed this way. 'prepaid': balances bought up front, such as credit packs. 'usage_based': only paid overage on pay-per-use items, beyond their free allowance. 'included': usage that costs nothing extra, such as a plan's free allowance, the free allowance on a pay-per-use item, or credits granted outside a plan. Other balances can still be spent once the cap is reached."""
 
 
 class CheckUsageLimitFilter1(BaseModel):
     r"""When set, only usage from events whose properties match counts toward this cap. Omit to count all usage of the feature."""
 
-    properties: Dict[str, str]
+    properties: Optional[Dict[str, str]] = None
+    r"""Event property equality conditions. A usage event counts toward this cap only when every listed property matches (AND)."""
+
+    billing_method: Optional[CheckUsageLimitBillingMethod1] = None
+    r"""Count only usage billed this way. 'prepaid': balances bought up front, such as credit packs. 'usage_based': only paid overage on pay-per-use items, beyond their free allowance. 'included': usage that costs nothing extra, such as a plan's free allowance, the free allowance on a pay-per-use item, or credits granted outside a plan. Other balances can still be spent once the cap is reached."""
+
+    @model_serializer(mode="wrap")
+    def serialize_model(self, handler):
+        optional_fields = set(["properties", "billing_method"])
+        serialized = handler(self)
+        m = {}
+
+        for n, f in type(self).model_fields.items():
+            k = f.alias or n
+            val = serialized.get(k, serialized.get(n))
+
+            if val != UNSET_SENTINEL:
+                if val is not None or k not in optional_fields:
+                    m[k] = val
+
+        return m
 
 
 class CheckUsageLimit1TypedDict(TypedDict):
@@ -3465,16 +3567,50 @@ CheckBasis1 = Union[
 r"""What 100% means. balance: every grant on the feature. included: the plan allowance only. recurring: grants that reset. usage_limit: the cap of the usage limit with the same feature and filter."""
 
 
+CheckUsageAlertBillingMethod1 = Union[
+    Literal[
+        "included",
+        "prepaid",
+        "usage_based",
+    ],
+    UnrecognizedStr,
+]
+r"""Count only usage billed this way. 'prepaid': balances bought up front, such as credit packs. 'usage_based': only paid overage on pay-per-use items, beyond their free allowance. 'included': usage that costs nothing extra, such as a plan's free allowance, the free allowance on a pay-per-use item, or credits granted outside a plan. Other balances can still be spent once the cap is reached."""
+
+
 class CheckUsageAlertFilter1TypedDict(TypedDict):
     r"""Only valid with basis usage_limit. Points the alert at the usage limit carrying the same filter."""
 
-    properties: Dict[str, str]
+    properties: NotRequired[Dict[str, str]]
+    r"""Event property equality conditions. A usage event counts toward this cap only when every listed property matches (AND)."""
+    billing_method: NotRequired[CheckUsageAlertBillingMethod1]
+    r"""Count only usage billed this way. 'prepaid': balances bought up front, such as credit packs. 'usage_based': only paid overage on pay-per-use items, beyond their free allowance. 'included': usage that costs nothing extra, such as a plan's free allowance, the free allowance on a pay-per-use item, or credits granted outside a plan. Other balances can still be spent once the cap is reached."""
 
 
 class CheckUsageAlertFilter1(BaseModel):
     r"""Only valid with basis usage_limit. Points the alert at the usage limit carrying the same filter."""
 
-    properties: Dict[str, str]
+    properties: Optional[Dict[str, str]] = None
+    r"""Event property equality conditions. A usage event counts toward this cap only when every listed property matches (AND)."""
+
+    billing_method: Optional[CheckUsageAlertBillingMethod1] = None
+    r"""Count only usage billed this way. 'prepaid': balances bought up front, such as credit packs. 'usage_based': only paid overage on pay-per-use items, beyond their free allowance. 'included': usage that costs nothing extra, such as a plan's free allowance, the free allowance on a pay-per-use item, or credits granted outside a plan. Other balances can still be spent once the cap is reached."""
+
+    @model_serializer(mode="wrap")
+    def serialize_model(self, handler):
+        optional_fields = set(["properties", "billing_method"])
+        serialized = handler(self)
+        m = {}
+
+        for n, f in type(self).model_fields.items():
+            k = f.alias or n
+            val = serialized.get(k, serialized.get(n))
+
+            if val != UNSET_SENTINEL:
+                if val is not None or k not in optional_fields:
+                    m[k] = val
+
+        return m
 
 
 class CheckUsageAlert1TypedDict(TypedDict):

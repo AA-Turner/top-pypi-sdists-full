@@ -50,7 +50,7 @@ class RawCustomObjectsClient:
         """
         Returns paginated custom objects of the given type.
 
-        **Rate limit:** 300 requests per minute
+        **Rate limit:** 600 requests per minute
 
         Parameters
         ----------
@@ -188,7 +188,7 @@ class RawCustomObjectsClient:
         """
         Creates a new custom object instance of the given type. To link the object to an account, pass the built-in Account relationship field in `custom_fields`: `{"name":"Example","custom_fields":{"account":{"value":"account_uuid"}}}`.
 
-        **Rate limit:** 120 requests per minute
+        **Rate limit:** 180 requests per minute
 
         Parameters
         ----------
@@ -490,7 +490,7 @@ class RawCustomObjectsClient:
         `source` | `equals`, `in`, `not_in` |
         `created_at` | `time_is_after`, `time_is_before`, `time_range` |
 
-        **Rate limit:** 120 requests per minute
+        **Rate limit:** 240 requests per minute
 
         Parameters
         ----------
@@ -631,7 +631,7 @@ class RawCustomObjectsClient:
         """
         Returns a single custom object by ID, including its custom field values.
 
-        **Rate limit:** 300 requests per minute
+        **Rate limit:** 600 requests per minute
 
         Parameters
         ----------
@@ -843,7 +843,7 @@ class RawCustomObjectsClient:
         """
         Updates a custom object. Only provided fields are modified. To update the linked account, pass the built-in Account relationship field in `custom_fields`: `{"custom_fields":{"account":{"value":"account_uuid"}}}`.
 
-        **Rate limit:** 120 requests per minute
+        **Rate limit:** 180 requests per minute
 
         Parameters
         ----------
@@ -983,7 +983,7 @@ class AsyncRawCustomObjectsClient:
         """
         Returns paginated custom objects of the given type.
 
-        **Rate limit:** 300 requests per minute
+        **Rate limit:** 600 requests per minute
 
         Parameters
         ----------
@@ -1124,7 +1124,7 @@ class AsyncRawCustomObjectsClient:
         """
         Creates a new custom object instance of the given type. To link the object to an account, pass the built-in Account relationship field in `custom_fields`: `{"name":"Example","custom_fields":{"account":{"value":"account_uuid"}}}`.
 
-        **Rate limit:** 120 requests per minute
+        **Rate limit:** 180 requests per minute
 
         Parameters
         ----------
@@ -1426,7 +1426,7 @@ class AsyncRawCustomObjectsClient:
         `source` | `equals`, `in`, `not_in` |
         `created_at` | `time_is_after`, `time_is_before`, `time_range` |
 
-        **Rate limit:** 120 requests per minute
+        **Rate limit:** 240 requests per minute
 
         Parameters
         ----------
@@ -1570,7 +1570,7 @@ class AsyncRawCustomObjectsClient:
         """
         Returns a single custom object by ID, including its custom field values.
 
-        **Rate limit:** 300 requests per minute
+        **Rate limit:** 600 requests per minute
 
         Parameters
         ----------
@@ -1782,7 +1782,7 @@ class AsyncRawCustomObjectsClient:
         """
         Updates a custom object. Only provided fields are modified. To update the linked account, pass the built-in Account relationship field in `custom_fields`: `{"custom_fields":{"account":{"value":"account_uuid"}}}`.
 
-        **Rate limit:** 120 requests per minute
+        **Rate limit:** 180 requests per minute
 
         Parameters
         ----------

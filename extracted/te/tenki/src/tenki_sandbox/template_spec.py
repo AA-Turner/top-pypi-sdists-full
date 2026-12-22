@@ -1,4 +1,4 @@
-"""Immutable typed template build spec builder (tenki.template.v1 / luxor.template.v1).
+"""Immutable typed template build spec builder (tenki.template.v1 / sandbox.template.v1).
 
 Every fluent method returns a new ``TemplateSpec``; instances are never
 mutated in place. The builder emits the shared ``TemplateBuildSpec`` proto,
@@ -24,13 +24,22 @@ from .secret_files import RuntimeSecretFile, valid_secret_files
 from .template_context import LocalContext
 from .errors import TemplateSpecValidationError
 
+# Spec version for the v1 base image "sandbox".
 SPEC_VERSION = "tenki.template.v1"
-# Successor of SPEC_VERSION, accepted once enabled for the environment; defaults workdir to /home/sandbox.
+# Builds on the v2 base image "sandbox-v2", whose account is sandbox in /home/sandbox.
+SPEC_VERSION_SANDBOX = "sandbox.template.v1"
+# Deprecated: no longer accepted by servers; use SPEC_VERSION_SANDBOX.
 SPEC_VERSION_LUXOR = "luxor.template.v1"
-_SPEC_VERSIONS = (SPEC_VERSION, SPEC_VERSION_LUXOR)
-_SPEC_VERSION_MESSAGE = f"specVersion: must be {SPEC_VERSION!r} or {SPEC_VERSION_LUXOR!r}"
 
-_DEFAULT_BASE_IMAGE = "sandbox"
+# Base image versions; the engine decides which ones a workspace may use.
+BASE_IMAGE_V1 = "v1"
+BASE_IMAGE_V2 = "v2"
+# The syntax of a base name; which names exist is the engine's call.
+_BASE_NAME_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
+_BASE_NAME_VIOLATION = "Not a valid sandbox base version"
+
+# The builder's default base before the server resolved it; direct runtime still accepts it.
+_OLD_DEFAULT_BASE_IMAGE = "sandbox"
 _DEFAULT_RUN_TIMEOUT = 1800
 _DEFAULT_STOP_GRACE = 30
 _DEFAULT_READY_TIMEOUT = 60
@@ -255,41 +264,74 @@ def _flatten_packages(packages: tuple) -> list[str]:
     return [str(pkg) for pkg in packages]
 
 
-class TemplateSpec:
-    """Immutable local builder for the typed v1 template build spec.
+def well_formed_base(base: str) -> bool:
+    return _BASE_NAME_RE.fullmatch(base) is not None
 
-    The default spec starts from the Luxor base image ``sandbox``. Local
+
+class TemplateSpec:
+    """Immutable local builder for the typed template build spec.
+
+    Without a base the server uses the workspace's default base. Local
     ``validate()`` rejects obvious errors; the server remains authoritative
     and owns canonical hashing (no local ``hash()``).
     """
 
-    __slots__ = ("_proto", "_local")
+    # _invalid_base records a malformed from_base_image value, for validate to report.
+    __slots__ = ("_proto", "_local", "_invalid_base")
 
     def __init__(self) -> None:
-        proto = template_pb.TemplateBuildSpec(spec_version=SPEC_VERSION)
-        proto.base.image = _DEFAULT_BASE_IMAGE
-        self._proto = proto
+        self._proto = template_pb.TemplateBuildSpec()
         self._local: LocalContext | None = None
+        self._invalid_base = False
 
     @classmethod
-    def _wrap(cls, proto, local: LocalContext | None = None) -> "TemplateSpec":
+    def _wrap(cls, proto, local: LocalContext | None = None, invalid_base: bool = False) -> "TemplateSpec":
         spec = cls.__new__(cls)
         spec._proto = proto
         spec._local = local
+        spec._invalid_base = invalid_base
         return spec
 
     def _evolve(self, mutate: Callable) -> "TemplateSpec":
         proto = template_pb.TemplateBuildSpec()
         proto.CopyFrom(self._proto)
         mutate(proto)
-        return TemplateSpec._wrap(proto, self._local)
+        return TemplateSpec._wrap(proto, self._local, self._invalid_base)
 
     def _with_local(self, mutate: Callable, local: LocalContext | None) -> "TemplateSpec":
         spec = self._evolve(mutate)
         spec._local = local
         return spec
 
+    def _with_base(self, mutate: Callable) -> "TemplateSpec":
+        """Like _evolve, but a new base replaces any invalid from_base_image."""
+        proto = template_pb.TemplateBuildSpec()
+        proto.CopyFrom(self._proto)
+        mutate(proto)
+        return TemplateSpec._wrap(proto, self._local)
+
     # Base selection (exactly one of image / template / snapshot)
+
+    def from_base_image(self, base: str) -> "TemplateSpec":
+        """Build on a base such as ``"v2"``; the server picks its image and spec version and decides which bases exist."""
+        requested = base.strip() if isinstance(base, str) else ""
+        if not well_formed_base(requested):
+            proto = template_pb.TemplateBuildSpec()
+            proto.CopyFrom(self._proto)
+            return TemplateSpec._wrap(proto, self._local, invalid_base=True)
+
+        def mutate(p):
+            p.base.base_image_version = requested
+
+        return self._with_base(mutate)
+
+    def spec_version(self, version: str) -> "TemplateSpec":
+        """Set the spec version; omit it with from_base_image, and the server picks it from the base or from the parent of a child."""
+
+        def mutate(p):
+            p.spec_version = version.strip()
+
+        return self._evolve(mutate)
 
     def from_image(self, image: Any) -> "TemplateSpec":
         """Base on a Luxor-managed image ID or registry ref (or an Image).
@@ -301,7 +343,7 @@ class TemplateSpec:
         def mutate(p):
             p.base.image = ref
 
-        return self._evolve(mutate)
+        return self._with_base(mutate)
 
     def from_container_image(
         self,
@@ -336,7 +378,7 @@ class TemplateSpec:
                 )
             )
 
-        return self._evolve(mutate)
+        return self._with_base(mutate)
 
     def from_dockerfile(
         self,
@@ -386,7 +428,7 @@ class TemplateSpec:
         def mutate(p):
             p.base.template_id = template_id
 
-        return self._evolve(mutate)
+        return self._with_base(mutate)
 
     def from_snapshot(self, snapshot: Any) -> "TemplateSpec":
         """Base on a parent snapshot (resource object or ID)."""
@@ -395,7 +437,7 @@ class TemplateSpec:
         def mutate(p):
             p.base.snapshot_id = snapshot_id
 
-        return self._evolve(mutate)
+        return self._with_base(mutate)
 
     # Context and environment
 
@@ -913,16 +955,21 @@ class TemplateSpec:
     def _to_direct_runtime_proto(self):
         p = self.to_proto()
         if (
-            p.base.WhichOneof("source") != "image"
-            or p.base.image != "sandbox"
+            # A saved runtime spec may omit the base or keep the old default "sandbox"; the launch base replaces either.
+            p.base.WhichOneof("source") not in (None, "image")
+            or (p.base.WhichOneof("source") == "image" and p.base.image != _OLD_DEFAULT_BASE_IMAGE)
             or any(p.HasField(field) for field in ("context", "build", "resources"))
             or p.steps
         ):
             raise ValueError(
                 "direct_runtime accepts runtime settings only; "
-                "configure launch image and resources on create"
+                "configure launch image, base (from_base_image) and resources on create"
             )
-        self.validate()
+        filled = _with_defaults(p)
+        filled.ClearField("base")
+        violations = _validate_spec(filled, self._invalid_base)
+        if violations:
+            raise TemplateSpecValidationError(violations)
         if not p.HasField("runtime") or p.runtime.run_at not in (
             template_pb.TEMPLATE_RUNTIME_RUN_AT_UNSPECIFIED,
             template_pb.TEMPLATE_RUNTIME_RUN_AT_BOOT,
@@ -976,8 +1023,6 @@ class TemplateSpec:
             )
         except json_format.ParseError as err:
             raise TemplateSpecValidationError([str(err)]) from err
-        if proto.spec_version not in _SPEC_VERSIONS:
-            raise TemplateSpecValidationError([_SPEC_VERSION_MESSAGE])
         return cls._wrap(proto)
 
     def _validate_for_submission(self) -> None:
@@ -1001,7 +1046,7 @@ class TemplateSpec:
         applying the server's semantic defaults. Server validation remains
         authoritative (stateful checks like base existence or Git access).
         """
-        violations = _validate_spec(_with_defaults(self._proto))
+        violations = _validate_spec(_with_defaults(self._proto), self._invalid_base)
         if violations:
             raise TemplateSpecValidationError(violations)
 
@@ -1010,10 +1055,11 @@ class TemplateSpec:
             isinstance(other, TemplateSpec)
             and self._proto == other._proto
             and self._local == other._local
+            and self._invalid_base == other._invalid_base
         )
 
     def __hash__(self) -> int:  # frozen-value semantics for use in sets/dicts
-        return hash((self._proto.SerializeToString(deterministic=True), self._local))
+        return hash((self._proto.SerializeToString(deterministic=True), self._local, self._invalid_base))
 
     def __repr__(self) -> str:
         return f"TemplateSpec({json.dumps(self.to_dict(), sort_keys=True)})"
@@ -1095,10 +1141,10 @@ def _check_path(
         out.append(f"{field}: must be an absolute path")
 
 
-def _validate_spec(p) -> list[str]:
+def _validate_spec(p, invalid_base: bool) -> list[str]:
     out: list[str] = []
-    if p.spec_version not in _SPEC_VERSIONS:
-        out.append(_SPEC_VERSION_MESSAGE)
+    if invalid_base:
+        out.append(f"base: {_BASE_NAME_VIOLATION}")
 
     base = p.base.WhichOneof("source")
     if p.HasField("dockerfile"):
@@ -1109,9 +1155,8 @@ def _validate_spec(p) -> list[str]:
         if p.context.source.HasField("git"):
             out.append("context.source.git: a Dockerfile reads an uploaded build context, not a Git context")
         _validate_dockerfile(out, p.dockerfile)
-    if base is None:
-        if not p.HasField("dockerfile"):
-            out.append("base: exactly one base source is required")
+    if base is None and p.HasField("base"):
+        out.append("base: exactly one base source is required")
     elif base == "image" and not p.base.image:
         out.append("base.image: is required")
     elif base == "container_image":
@@ -1122,6 +1167,8 @@ def _validate_spec(p) -> list[str]:
         out.append("base.template_id: must be a UUID")
     elif base == "snapshot_id" and not _UUID_RE.match(p.base.snapshot_id):
         out.append("base.snapshot_id: must be a UUID")
+    elif base == "base_image_version" and not well_formed_base(p.base.base_image_version):
+        out.append(f"base.base_image_version: {_BASE_NAME_VIOLATION}")
 
     _check_path(out, p.workdir, "workdir", required=False)
     if p.user and not _valid_user(p.user):

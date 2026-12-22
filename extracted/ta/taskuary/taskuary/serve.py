@@ -305,11 +305,13 @@ def stop(rid: str) -> bool:
     return True
 
 
-def stop_task(tid) -> int:
+def stop_task(tid, *, still_closed=None) -> int:
     "Ends every run its task kept - the task closed. How many were running."
     ended, first_error = 0, None
     for m in _all():
         if str(m.get('tid')) != str(tid): continue
+        # The previous stop can block long enough for the owner to reopen the task.
+        if still_closed is not None and not still_closed(): break
         try:
             if stop(m['run']):
                 # A termination request can return before the process exits. Keep the owed stop for the clock.
@@ -443,9 +445,9 @@ def resume(store) -> int:
             if finite(m) or m.get('told'): continue
             if m.get('done'): _save({**m, 'done': False})
             if m.get('tid') and (store.get_task(int(m['tid'])) or {}).get('Status') in ('done', 'dropped') and not m.get('stopped'):
-                stop(m['run'])
-            # His Stop, pressed before the quit, still owes its receipt and the retirement of the steps behind it.
-            elif m.get('job'): watch(store, m['run']); n += 1
+                if not stop(m['run']): continue
+            # Stop still owes its receipt and retirement of later steps, even when issued here.
+            if m.get('job'): watch(store, m['run']); n += 1
         except Exception as exc:
             # Keep the startup warning, but give every other saved run its turn first.
             if first_error is None: first_error = exc

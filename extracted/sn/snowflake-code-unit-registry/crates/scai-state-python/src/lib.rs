@@ -10,10 +10,12 @@ use pyo3::prelude::*;
 use pythonize::{depythonize, pythonize};
 use scai_log::ScaiLogger as CoreScaiLogger;
 use scai_state_core::{
-    ChecksumMode, CodeUnit, CodeUnitRegistry as RustRegistry, FindOptions, WriteOptions,
+    ChecksumMode, CodeUnit, CodeUnitRegistry as RustRegistry, FindCursor as CoreFindCursor,
+    FindOptions, WriteOptions,
 };
 use serde::Deserialize;
 use std::collections::HashMap;
+use std::num::NonZeroUsize;
 
 // Custom exception with error_code attribute
 create_exception!(scai_state, ScaiError, pyo3::exceptions::PyException);
@@ -78,6 +80,59 @@ struct PyFindOptions {
     /// units, so the caller passes a path rather than parsing the YAML and
     /// building the token map itself. Mutually exclusive with `bindings`.
     bindings_path: Option<String>,
+}
+
+/// Parse the optional `find_all` options dict (None → defaults) and run `f`
+/// with the borrowed core options.
+fn with_find_options<T>(
+    py: Python<'_>,
+    options: Option<Bound<'_, PyAny>>,
+    f: impl FnOnce(FindOptions<'_>) -> Result<T, scai_state_core::Error>,
+) -> PyResult<T> {
+    let options = match options {
+        Some(options) => depythonize::<PyFindOptions>(&options)
+            .map_err(|e| PyErr::new::<pyo3::exceptions::PyValueError, _>(e.to_string()))?,
+        None => PyFindOptions::default(),
+    };
+    let include_refs: Option<Vec<&str>> = options
+        .fields
+        .as_ref()
+        .map(|v| v.iter().map(|s| s.as_str()).collect());
+    let bindings_path_ref: Option<std::path::PathBuf> =
+        options.bindings_path.as_ref().map(std::path::PathBuf::from);
+    f(FindOptions {
+        filter: options.filter.as_deref(),
+        fields: include_refs.as_deref(),
+        include_dependencies: options.include_dependencies,
+        bindings: options.bindings.as_ref(),
+        bindings_path: bindings_path_ref.as_deref(),
+    })
+    .map_err(|e| to_py_error(py, e))
+}
+
+/// The result of a find, handed out in batches by `next_batch`.
+#[pyclass]
+pub struct FindCursor {
+    inner: CoreFindCursor,
+}
+
+#[pymethods]
+impl FindCursor {
+    /// Units not yet handed out.
+    #[getter]
+    fn remaining(&self) -> usize {
+        self.inner.remaining()
+    }
+
+    /// The next `max_units` code units as a list of dicts; empty once exhausted.
+    fn next_batch(&mut self, py: Python<'_>, max_units: usize) -> PyResult<Py<PyAny>> {
+        let max = NonZeroUsize::new(max_units).ok_or_else(|| {
+            PyErr::new::<pyo3::exceptions::PyValueError, _>("max_units must be at least 1")
+        })?;
+        pythonize(py, &self.inner.next_batch(max))
+            .map(|b| b.unbind())
+            .map_err(|e| PyErr::new::<pyo3::exceptions::PyRuntimeError, _>(e.to_string()))
+    }
 }
 
 /// Python wrapper for CodeUnitRegistry
@@ -171,33 +226,28 @@ impl CodeUnitRegistry {
     /// Returns a Python list of dicts.
     #[pyo3(name = "find_all", signature = (options=None))]
     fn find_all(&self, py: Python<'_>, options: Option<Bound<'_, PyAny>>) -> PyResult<Py<PyAny>> {
-        let options = match options {
-            Some(options) => depythonize::<PyFindOptions>(&options)
-                .map_err(|e| PyErr::new::<pyo3::exceptions::PyValueError, _>(e.to_string()))?,
-            None => PyFindOptions::default(),
-        };
-
-        let include_refs: Option<Vec<&str>> = options
-            .fields
-            .as_ref()
-            .map(|v| v.iter().map(|s| s.as_str()).collect());
-        // `Option<String>` -> `Option<&Path>` needs an owned intermediate that outlives
-        // the `FindOptions`, same shape as the fields projection above.
-        let bindings_path_ref: Option<std::path::PathBuf> =
-            options.bindings_path.as_ref().map(std::path::PathBuf::from);
-        let docs = self
-            .inner
-            .find_all(FindOptions {
-                filter: options.filter.as_deref(),
-                fields: include_refs.as_deref(),
-                include_dependencies: options.include_dependencies,
-                bindings: options.bindings.as_ref(),
-                bindings_path: bindings_path_ref.as_deref(),
-            })
-            .map_err(|e| to_py_error(py, e))?;
+        let docs = with_find_options(py, options, |opts| self.inner.find_all(opts))?;
         pythonize(py, &docs)
             .map(|b| b.unbind())
             .map_err(|e| PyErr::new::<pyo3::exceptions::PyRuntimeError, _>(e.to_string()))
+    }
+
+    /// Run a find and return a `FindCursor` over its result.
+    /// Takes the same options as `find_all`.
+    #[pyo3(name = "find_cursor", signature = (options=None))]
+    fn find_cursor(
+        &self,
+        py: Python<'_>,
+        options: Option<Bound<'_, PyAny>>,
+    ) -> PyResult<FindCursor> {
+        let inner = with_find_options(py, options, |opts| self.inner.find_cursor(opts))?;
+        Ok(FindCursor { inner })
+    }
+
+    /// Count the code units `find_all` would return for the same options.
+    #[pyo3(name = "count", signature = (options=None))]
+    fn count(&self, py: Python<'_>, options: Option<Bound<'_, PyAny>>) -> PyResult<usize> {
+        with_find_options(py, options, |opts| self.inner.count(opts))
     }
 
     /// Find code units matching all fields present in a partial code unit object.
@@ -728,6 +778,7 @@ fn batch_result_to_py(
 #[pymodule]
 fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<CodeUnitRegistry>()?;
+    m.add_class::<FindCursor>()?;
     m.add_class::<ScaiLogger>()?;
     m.add_function(wrap_pyfunction!(generate_id, m)?)?;
     m.add_function(wrap_pyfunction!(compute_file_checksum, m)?)?;

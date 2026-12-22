@@ -93,7 +93,7 @@ ruff would then read every `{matrix}` fence in the fixtures as an f-string.
 LABEL_DATE_RE = re.compile(r" \(\d{4}-\d{2}-\d{2}\)")
 """The first-release date a row label carries after its lower bound."""
 
-WIDGET_CORNER = "`proj` ↴ \\\\ `widget` →"
+WIDGET_CORNER = "↓ `proj` \\\\ `widget` →"
 """Top-left cell of a ``proj`` table tracking ``widget``, backslash escaped."""
 
 
@@ -490,6 +490,37 @@ def test_range_labels(bounds: list[tuple[str, str, str]], expected: list[str]) -
 
 
 @pytest.mark.parametrize(
+    ("bounds", "history", "expected"),
+    [
+        # The first release of a project starts its major, at any minor.
+        ([("v0.1.0", "v0.2.0", "")], ["v0.1.0", "v0.1.1", "v0.2.0"], ["`0.x`"]),
+        # A release that no row shows still belongs to the major, like one
+        # below the version floor or one that declares nothing.
+        (
+            [("v1.1.0", "v1.4.2", "")],
+            ["v1.0.0", "v1.1.0", "v1.4.2"],
+            ["`1.1.x` → `1.x`"],
+        ),
+        # A major split across two groups collapses in neither of them.
+        (
+            [("v0.3.0", "v0.3.1", ""), ("v0.1.0", "v0.2.0", "")],
+            ["v0.1.0", "v0.2.0", "v0.3.0", "v0.3.1"],
+            ["`0.3.x`", "`0.1.x` → `0.2.x`"],
+        ),
+        # Without a history, like for the offline columns, only a `.0` minor
+        # starts a major.
+        ([("v0.1.0", "v0.2.0", "")], None, ["`0.1.x` → `0.x`"]),
+    ],
+)
+def test_range_labels_read_the_release_history(
+    bounds: list[tuple[str, str, str]],
+    history: list[str] | None,
+    expected: list[str],
+) -> None:
+    assert _range_labels(bounds, history=history) == expected
+
+
+@pytest.mark.parametrize(
     ("version", "expected"),
     [
         # Attested by a classifier.
@@ -572,7 +603,7 @@ def test_python_matrix_table_synthetic(synthetic_repo: Path) -> None:
     table = python_matrix_table(synthetic_repo, "my-project")
     # Header row must carry the label in backticks and the version columns.
     # The top-left cell names both axes, its backslash escaped for Markdown.
-    assert table.startswith("| `my-project` ↴ \\\\ Python → |")
+    assert table.startswith("| ↓ `my-project` \\\\ Python → |")
     # Labels carry no release date unless asked for.
     assert not LABEL_DATE_RE.search(table)
     assert "`3.11`" in table
@@ -680,6 +711,34 @@ def test_python_matrix_table_full_history(split_floor_repo: Path) -> None:
         "`1.0.1` → `1.1.x`",
         "`1.0.0`",
     ]
+
+
+@pytest.mark.parametrize(
+    ("version_floor", "label"),
+    [
+        ("", "`0.x`"),
+        # The floor drops `v0.1.0` from the rows, not from the major.
+        ("0.2", "`0.2.x` → `0.x`"),
+    ],
+)
+def test_python_matrix_table_labels_a_whole_major(
+    tmp_path: Path, version_floor: str, label: str
+) -> None:
+    """A row that holds every release of a major reads `X.x`.
+
+    The first release of the project is `0.1.0`, so no `0.0.x` release exists.
+    """
+    repo = tmp_path / "whole-major"
+    git_repo(repo)
+    for tag, date in (
+        ("v0.1.0", "2026-01-10"),
+        ("v0.2.0", "2026-02-10"),
+        ("v0.3.0", "2026-03-10"),
+    ):
+        declare_python(repo, ">=3.12", "3.12", "3.13")
+        dated_tag(repo, tag, date)
+    table = python_matrix_table(repo, "proj", version_floor=version_floor)
+    assert list(tagged_table_rows(table)) == [label]
 
 
 @pytest.mark.parametrize("full_history", [True, False])
@@ -824,7 +883,7 @@ def test_update_matrix_blocks_populates_empty_block(synthetic_repo, tmp_path) ->
     )
     assert update_matrix_blocks([doc]) == [doc]
     text = doc.read_text(encoding="UTF-8")
-    assert "| `my-project`" in text
+    assert "| ↓ `my-project`" in text
     assert "✅" in text
     # Options preserved verbatim.
     assert ":package: my-project" in text
@@ -963,12 +1022,12 @@ def test_refresh_directives_cli(synthetic_repo, tmp_path) -> None:
     # A stale block exits non-zero under --check, without writing.
     result = runner.invoke(refresh_directives_cmd, ["--check", str(doc)])
     assert result.exit_code == 1
-    assert "| `my-project`" not in doc.read_text(encoding="UTF-8")
+    assert "| ↓ `my-project`" not in doc.read_text(encoding="UTF-8")
     # Write mode refreshes the block and names the file.
     result = runner.invoke(refresh_directives_cmd, [str(doc)])
     assert result.exit_code == 0
     assert "refreshed" in result.output
-    assert "| `my-project`" in doc.read_text(encoding="UTF-8")
+    assert "| ↓ `my-project`" in doc.read_text(encoding="UTF-8")
     # A freshly refreshed block is clean.
     result = runner.invoke(refresh_directives_cmd, ["--check", str(doc)])
     assert result.exit_code == 0
@@ -1660,8 +1719,45 @@ def test_dependency_matrix_table_shows_a_release_ahead_of_the_lock(
     repo = pinned_widget_repo(tmp_path, "ahead-of-lock", ">=2.1,<3")
     stub_releases(monkeypatch, "2.1.0", "3.0.0")
     table = dependency_matrix_table(repo, "proj", "widget")
-    assert table_header(table) == [WIDGET_CORNER, "`3.0.0`", "`2.4.x` ← `2.1.x`"]
+    # The `2.x` column holds 2.1.0 and the locked 2.4.0, every release of the
+    # major. Without the lock, it would hold 2.1.0 alone and read `2.1.0`.
+    assert table_header(table) == [WIDGET_CORNER, "`3.0.0`", "`2.x`"]
     assert "".join(tagged_table_rows(table)["`1.0.0`"]) == "❌✅"
+
+
+@pytest.mark.parametrize(
+    ("releases", "column"),
+    [
+        # PyPI lists 2.1.0 as the first release of major 2.
+        (("2.1.0",), "`2.x`"),
+        # Offline, the column starts at the `>=2.1` floor, below which older
+        # 2.x releases can exist.
+        ((), "`2.x` ← `2.1.x`"),
+    ],
+)
+def test_dependency_matrix_table_labels_a_whole_major(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    releases: tuple[str, ...],
+    column: str,
+) -> None:
+    """A row or a column that holds every release of a major reads `X.x`.
+
+    The first release of the project is `0.1.0`, and `widget` is locked at 2.4.0.
+    """
+    repo = tmp_path / "whole-major"
+    git_repo(repo)
+    (repo / "uv.lock").write_text(
+        'name = "widget"\nversion = "2.4.0"\n',
+        encoding="UTF-8",
+    )
+    for tag, date in (("v0.1.0", "2026-01-10"), ("v0.2.0", "2026-02-10")):
+        declare_widget(repo, ">=2.1")
+        dated_tag(repo, tag, date)
+    stub_releases(monkeypatch, *releases)
+    table = dependency_matrix_table(repo, "proj", "widget")
+    assert table_header(table) == [WIDGET_CORNER, column]
+    assert tagged_table_rows(table) == {"`0.x`": ["✅"]}
 
 
 WIDGET_DATES = {
@@ -2106,7 +2202,7 @@ def test_update_matrix_blocks_marker_form(synthetic_repo, tmp_path) -> None:
     # Start/end markers preserved; a raw GFM table sits between them.
     assert "<!-- matrix python package=my-project" in text
     assert "<!-- matrix-end -->" in text
-    assert "| `my-project`" in text
+    assert "| ↓ `my-project`" in text
     assert "✅" in text
     # No directive fence: the table is plain Markdown (renders on GitHub).
     assert "```{matrix}" not in text
@@ -2311,7 +2407,7 @@ def test_render_block_default_package_label(
     in its ``pyproject.toml``. The folder name is the fallback."""
     repo = named_repo(tmp_path / "orchard", pyproject)
     table = _render_block("python", options, repo)
-    assert table_header(table)[0].startswith(f"`{expected}` ")
+    assert table_header(table)[0].startswith(f"↓ `{expected}` ")
 
 
 def test_update_matrix_blocks_label_ignores_checkout_name(tmp_path: Path) -> None:
@@ -2322,7 +2418,7 @@ def test_update_matrix_blocks_label_ignores_checkout_name(tmp_path: Path) -> Non
     doc.parent.mkdir()
     doc.write_text("<!-- matrix python -->\n<!-- matrix-end -->\n", encoding="UTF-8")
     assert update_matrix_blocks([doc]) == [doc]
-    assert "| `apricot` " in doc.read_text(encoding="UTF-8")
+    assert "| ↓ `apricot` " in doc.read_text(encoding="UTF-8")
 
     copy = shutil.copytree(repo, tmp_path / "grove")
     assert update_matrix_blocks([copy / "docs" / "install.md"], check=True) == []

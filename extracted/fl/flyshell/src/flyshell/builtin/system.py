@@ -1,8 +1,7 @@
 # src/flyshell/builtin/system.py
 
-# TODO: Unfinished sysexe migration to std FDs
 from flyshell import BaseCmd, get_ctx
-from flyshell.descriptors import stderr, stdout
+from flyshell.descriptors import stderr, stdin, stdout
 
 import os
 import shutil
@@ -72,17 +71,42 @@ class SysExe(BaseCmd):
     options = "Any host command"
     aliases = []
 
-    def execute(self, args: list[str]) -> tuple[int, str]:
+    def header(self, args: list[str]) -> str | None:
+        return ""
+
+    def footer(self, args: list[str]) -> str | None:
+        return ""
+
+    def execute(self, args: list[str]) -> int:
         if not args:
-            return (1, "\nCommand Error: 'sys' requires at least 1 parameter(s).\n")
+            stderr.err("'sys' requires at least 1 parameter(s).\n")
+            return 1
         try:
-            print()
             raw_cmd = " ".join(args)
-            result = subprocess.run(raw_cmd, shell=True)
-            print()
-            return (result.returncode, "")
+            use_capture = (
+                stdout.routing != "console"
+                or stdout.descriptor._sink is not None
+                or stderr.routing != "console"
+                or stderr.descriptor._sink is not None
+            )
+            input_data = stdin.read() if stdin.descriptor._buffer is not None else None
+            if use_capture or input_data is not None:
+                kwargs = {"shell": True, "text": True}
+                if use_capture:
+                    kwargs["capture_output"] = True
+                if input_data is not None:
+                    kwargs["input"] = input_data
+                result = subprocess.run(raw_cmd, **kwargs)
+                if use_capture:
+                    if result.stdout:
+                        stdout.write(result.stdout)
+                    if result.stderr:
+                        stderr.write(result.stderr)
+            else:
+                result = subprocess.run(raw_cmd, shell=True)
+            return result.returncode
         except KeyboardInterrupt:
-            print()
-            return (130, "")
+            return 130
         except Exception as e:
-            return (1, f"\nCommand Error: Failed to run host command ({e})\n")
+            stderr.err(f"Failed to run host command ({e})\n")
+            return 1

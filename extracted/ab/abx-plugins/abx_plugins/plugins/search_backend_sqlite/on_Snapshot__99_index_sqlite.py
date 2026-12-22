@@ -27,6 +27,7 @@ import time
 import hashlib
 from pathlib import Path
 
+from abx_plugins.plugins.base.search_index import SKIP_DIRS
 from abx_plugins.plugins.base.search_text import clean_index_text, read_indexable_text
 from abx_plugins.plugins.base.utils import (
     walk_output_dir,
@@ -45,7 +46,8 @@ PLUGIN_DIR = Path(__file__).resolve().parent.name
 CONFIG = load_sqlite_config()
 DATA_DIR = Path(CONFIG.DATA_DIR or ".").resolve()
 SNAP_DIR = Path(CONFIG.SNAP_DIR or ".").resolve()
-OUTPUT_DIR = SNAP_DIR / PLUGIN_DIR
+# Update jobs run in scratch space so their outputs never alter a capture.
+OUTPUT_DIR = Path(os.environ.get("OUTPUT_DIR") or SNAP_DIR / PLUGIN_DIR)
 OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 os.chdir(OUTPUT_DIR)
 # File extensions eligible for full-text indexing
@@ -61,13 +63,6 @@ MAX_INDEX_TEXT_SIZE = 5 * 1024 * 1024
 MIN_INDEX_TEXT_SIZE = 10 * 1024
 MAX_FALLBACK_HTML_SIZE = 100 * 1024
 MAX_FALLBACK_TEXT_SIZE = 256 * 1024
-# Directories to skip (search backends themselves, executor artifacts, non-text plugins)
-SKIP_DIRS = {
-    "chrome",
-    "search_backend_sqlite",
-    "search_backend_sonic",
-    "search_backend_ripgrep",
-}
 # Nested runtime/build/cache directories that are never snapshot content
 SKIP_NESTED_DIRS = {".cache", ".venv", "__pycache__", "site-packages", "node_modules"}
 SKIP_NESTED_SUFFIXES = (".dist-info", ".egg-info")
@@ -297,7 +292,9 @@ def sync_source_symlinks(contents: list[tuple[str, str, Path]]) -> list[Path]:
         link_path = OUTPUT_DIR / link_name
         if link_path.exists() or link_path.is_symlink():
             link_path.unlink()
-        link_path.symlink_to(source_path)
+        # Absolute links become external to the snapshot when a collection
+        # is copied, so a later rescan would replace them with error files.
+        link_path.symlink_to(os.path.relpath(source_path, link_path.parent))
         links.append(link_path)
     return links
 

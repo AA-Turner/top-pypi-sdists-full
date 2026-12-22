@@ -3,9 +3,11 @@
 import inspect
 import json
 import re
+from pathlib import Path
 
 import httpx
 import pytest
+import yaml
 
 from harbor_client import AsyncHarborAPIClient, HarborAPIClient
 from harbor_client.validation import async_client, sync_client
@@ -22,6 +24,26 @@ OPERATIONS = [
     for verb, operation in methods.items()
     if isinstance(operation, dict) and "operationId" in operation
 ]
+
+# The SDK takes a body property under its fern/overrides.yml x-fern-property-name.
+OVERRIDES = yaml.safe_load(
+    (Path(__file__).resolve().parents[1] / "fern" / "overrides.yml").read_text()
+)
+BODY_NAMES = {
+    SPEC["paths"][path][verb]["operationId"]: {
+        wire: override["x-fern-property-name"]
+        for wire, override in (
+            operation.get("requestBody", {})
+            .get("content", {})
+            .get("application/json", {})
+            .get("schema", {})
+            .get("properties", {})
+            .items()
+        )
+    }
+    for path, methods in OVERRIDES["paths"].items()
+    for verb, operation in methods.items()
+}
 
 
 def arguments(operation, method):
@@ -40,7 +62,8 @@ def arguments(operation, method):
             continue
         if parameter["in"] == "header" and not required_argument:
             continue
-        if name not in signature.parameters:
+        # Fern suffixes a parameter that collides with a keyword or body property.
+        if name not in signature.parameters or name + "_" in signature.parameters:
             name += "_"
         values[name] = example(parameter["schema"], allow_null=False)
     body = (
@@ -54,7 +77,8 @@ def arguments(operation, method):
         if "request" in signature.parameters:
             values["request"] = body_values
         else:
-            values.update(body_values)
+            names = BODY_NAMES.get(operation["operationId"], {})
+            values.update({names.get(k, k): v for k, v in body_values.items()})
     return values
 
 

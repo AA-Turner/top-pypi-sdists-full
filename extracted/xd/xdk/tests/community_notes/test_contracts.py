@@ -59,8 +59,8 @@ class TestCommunityNotesContracts:
             self.loopback_server.close()
 
 
-    def test_search_written_request_structure(self):
-        """Test search_written request structure."""
+    def test_delete_request_structure(self):
+        """Test delete request structure."""
         # Mock the session to capture request details
         with patch.object(self.client, "session") as mock_session:
             mock_response = Mock()
@@ -69,15 +69,15 @@ class TestCommunityNotesContracts:
             mock_response.json.return_value = json.loads(r"""{}""")
             mock_response.raise_for_status.return_value = None
             mock_response.headers = {"content-type": "application/json"}
-            mock_session.get.return_value = mock_response
+            mock_session.delete.return_value = mock_response
             # Prepare test parameters
             kwargs = {}
             # Add required parameters
-            kwargs["test_mode"] = True
+            kwargs["id"] = "test_value"
             # Add request body if required
             # Call the method
             try:
-                method = getattr(self.community_notes_client, "search_written")
+                method = getattr(self.community_notes_client, "delete")
                 # Check if this is a true streaming operation (has stream_config parameter)
                 import types
                 import inspect
@@ -100,7 +100,7 @@ class TestCommunityNotesContracts:
                     )
                     # First call returns mock response, second call raises to prevent infinite reconnect loop
                     from xdk.streaming import StreamError, StreamErrorType
-                    mock_session.get.side_effect = [
+                    mock_session.delete.side_effect = [
                         mock_streaming_response,
                         StreamError(
                             "Test complete", StreamErrorType.AUTHENTICATION_ERROR
@@ -149,16 +149,16 @@ class TestCommunityNotesContracts:
                 # Verify the request was made
                 if is_streaming:
                     # Streaming methods may be called twice (first success, then error to stop reconnect loop)
-                    assert mock_session.get.call_count >= 1
+                    assert mock_session.delete.call_count >= 1
                 else:
-                    mock_session.get.assert_called_once()
+                    mock_session.delete.assert_called_once()
                 # Verify request structure
-                call_args = mock_session.get.call_args
+                call_args = mock_session.delete.call_args
                 # Check URL structure
                 called_url = (
                     call_args[0][0] if call_args[0] else call_args[1].get("url", "")
                 )
-                expected_path = "/2/notes/search/notes_written"
+                expected_path = "/2/notes/{id}"
                 assert expected_path.replace("{", "").replace(
                     "}", ""
                 ) in called_url or any(
@@ -184,14 +184,14 @@ class TestCommunityNotesContracts:
                     or "not fully defined" in err_str
                 ):
                     # Validation error is acceptable - request was made, just response parsing failed
-                    mock_session.get.assert_called_once()
+                    mock_session.delete.assert_called_once()
                 else:
-                    pytest.fail(f"Contract test failed for search_written: {e}")
+                    pytest.fail(f"Contract test failed for delete: {e}")
 
 
-    def test_search_written_required_parameters(self):
-        """Test that search_written handles parameters correctly."""
-        method = getattr(self.community_notes_client, "search_written")
+    def test_delete_required_parameters(self):
+        """Test that delete handles parameters correctly."""
+        method = getattr(self.community_notes_client, "delete")
         # Test with missing required parameters - mock the request to avoid network calls
         with patch.object(self.client, "session") as mock_session:
             # Mock a 400 response (typical for missing required parameters)
@@ -199,7 +199,7 @@ class TestCommunityNotesContracts:
             mock_response.status_code = 400
             mock_response.json.return_value = {"error": "Missing required parameters"}
             mock_response.raise_for_status.side_effect = Exception("Bad Request")
-            mock_session.get.return_value = mock_response
+            mock_session.delete.return_value = mock_response
             # Call without required parameters should either raise locally or via server response
             # For generator methods (paginated), we need to iterate to trigger the exception
             import types
@@ -211,8 +211,8 @@ class TestCommunityNotesContracts:
                     next(result)
 
 
-    def test_search_written_response_structure(self):
-        """Test search_written response structure validation."""
+    def test_delete_response_structure(self):
+        """Test delete response structure validation."""
         with patch.object(self.client, "session") as mock_session:
             # Create mock response from the OpenAPI response schema (minimal valid payload)
             mock_response_data = json.loads(r"""{}""")
@@ -222,13 +222,13 @@ class TestCommunityNotesContracts:
             mock_response.content = b"binary_data"
             mock_response.raise_for_status.return_value = None
             mock_response.headers = {"content-type": "application/json"}
-            mock_session.get.return_value = mock_response
+            mock_session.delete.return_value = mock_response
             # Prepare minimal valid parameters
             kwargs = {}
-            kwargs["test_mode"] = True
+            kwargs["id"] = "test"
             # Add request body if required
             # Call method and verify response structure
-            method = getattr(self.community_notes_client, "search_written")
+            method = getattr(self.community_notes_client, "delete")
             import inspect
             if "stream_config" in inspect.signature(method).parameters:
                 # Streaming operations yield from a live connection; response
@@ -262,13 +262,13 @@ class TestCommunityNotesContracts:
                 )
 
 
-    def test_search_written_loopback_http_roundtrip(self):
-        """Execute search_written end-to-end over real TCP loopback HTTP."""
+    def test_delete_loopback_http_roundtrip(self):
+        """Execute delete end-to-end over real TCP loopback HTTP."""
         import types as _types
         from examples.mock_x_api_server import MockResponse
         from xdk.streaming import StreamConfig
         self.loopback_server.reset()
-        full_mock_json = '{"data":[{"id":"1234567890","info":{"text":"Hello from XDK!"},"scoring_status":{},"status":"test_value","test_result":{}}],"meta":{"result_count":1}}'
+        full_mock_json = '{"data":{"deleted":true}}'
         self.loopback_server.set_responder(
             lambda _req: MockResponse.json(
                 200,
@@ -276,8 +276,8 @@ class TestCommunityNotesContracts:
             )
         )
         kwargs = {}
-        kwargs["test_mode"] = True
-        method = getattr(self.loopback_community_notes_client, "search_written")
+        kwargs["id"] = "test_value"
+        method = getattr(self.loopback_community_notes_client, "delete")
         result = method(**kwargs)
         if isinstance(result, _types.GeneratorType):
             first_item = next(result)
@@ -292,7 +292,7 @@ class TestCommunityNotesContracts:
                 assert isinstance(dumped, (dict, list))
         recorded = self.loopback_server.last_request()
         assert recorded is not None
-        assert recorded.method == "GET"
+        assert recorded.method == "DELETE"
         assert recorded.first_header("authorization") is not None
 
 
@@ -564,25 +564,36 @@ class TestCommunityNotesContracts:
         assert recorded.first_header("authorization") is not None
 
 
-    def test_delete_request_structure(self):
-        """Test delete request structure."""
+    def test_create_request_structure(self):
+        """Test create request structure."""
         # Mock the session to capture request details
         with patch.object(self.client, "session") as mock_session:
             mock_response = Mock()
-            mock_response.status_code = 200
+            mock_response.status_code = 201
             # Minimal spec-valid payload generated from the OpenAPI response schema
             mock_response.json.return_value = json.loads(r"""{}""")
             mock_response.raise_for_status.return_value = None
             mock_response.headers = {"content-type": "application/json"}
-            mock_session.delete.return_value = mock_response
+            mock_session.post.return_value = mock_response
             # Prepare test parameters
             kwargs = {}
             # Add required parameters
-            kwargs["id"] = "test_value"
             # Add request body if required
+            from xdk.community_notes.models import CreateRequest
+            try:
+                CreateRequest.model_rebuild()
+            except Exception:
+                pass
+            req_json_str = '{"info":{"classification":"misinformed_or_potentially_misleading","is_media_note":true,"misleading_tags":["disputed_claim_as_fact"],"text":"Hello from XDK!","trustworthy_sources":true},"post_id":"test_value","test_mode":true}'
+            try:
+                kwargs["body"] = CreateRequest.model_validate_json(req_json_str)
+            except Exception:
+                kwargs["body"] = CreateRequest.model_construct(
+                    **json.loads(req_json_str)
+                )
             # Call the method
             try:
-                method = getattr(self.community_notes_client, "delete")
+                method = getattr(self.community_notes_client, "create")
                 # Check if this is a true streaming operation (has stream_config parameter)
                 import types
                 import inspect
@@ -591,7 +602,7 @@ class TestCommunityNotesContracts:
                 # Set up streaming mock only for actual streaming operations
                 if has_stream_config_param:
                     mock_streaming_response = Mock()
-                    mock_streaming_response.status_code = 200
+                    mock_streaming_response.status_code = 201
                     mock_streaming_response.raise_for_status.return_value = None
                     # Make it a proper context manager
                     mock_streaming_response.__enter__ = Mock(
@@ -605,7 +616,7 @@ class TestCommunityNotesContracts:
                     )
                     # First call returns mock response, second call raises to prevent infinite reconnect loop
                     from xdk.streaming import StreamError, StreamErrorType
-                    mock_session.delete.side_effect = [
+                    mock_session.post.side_effect = [
                         mock_streaming_response,
                         StreamError(
                             "Test complete", StreamErrorType.AUTHENTICATION_ERROR
@@ -654,16 +665,16 @@ class TestCommunityNotesContracts:
                 # Verify the request was made
                 if is_streaming:
                     # Streaming methods may be called twice (first success, then error to stop reconnect loop)
-                    assert mock_session.delete.call_count >= 1
+                    assert mock_session.post.call_count >= 1
                 else:
-                    mock_session.delete.assert_called_once()
+                    mock_session.post.assert_called_once()
                 # Verify request structure
-                call_args = mock_session.delete.call_args
+                call_args = mock_session.post.call_args
                 # Check URL structure
                 called_url = (
                     call_args[0][0] if call_args[0] else call_args[1].get("url", "")
                 )
-                expected_path = "/2/notes/{id}"
+                expected_path = "/2/notes"
                 assert expected_path.replace("{", "").replace(
                     "}", ""
                 ) in called_url or any(
@@ -689,14 +700,14 @@ class TestCommunityNotesContracts:
                     or "not fully defined" in err_str
                 ):
                     # Validation error is acceptable - request was made, just response parsing failed
-                    mock_session.delete.assert_called_once()
+                    mock_session.post.assert_called_once()
                 else:
-                    pytest.fail(f"Contract test failed for delete: {e}")
+                    pytest.fail(f"Contract test failed for create: {e}")
 
 
-    def test_delete_required_parameters(self):
-        """Test that delete handles parameters correctly."""
-        method = getattr(self.community_notes_client, "delete")
+    def test_create_required_parameters(self):
+        """Test that create handles parameters correctly."""
+        method = getattr(self.community_notes_client, "create")
         # Test with missing required parameters - mock the request to avoid network calls
         with patch.object(self.client, "session") as mock_session:
             # Mock a 400 response (typical for missing required parameters)
@@ -704,7 +715,7 @@ class TestCommunityNotesContracts:
             mock_response.status_code = 400
             mock_response.json.return_value = {"error": "Missing required parameters"}
             mock_response.raise_for_status.side_effect = Exception("Bad Request")
-            mock_session.delete.return_value = mock_response
+            mock_session.post.return_value = mock_response
             # Call without required parameters should either raise locally or via server response
             # For generator methods (paginated), we need to iterate to trigger the exception
             import types
@@ -716,24 +727,35 @@ class TestCommunityNotesContracts:
                     next(result)
 
 
-    def test_delete_response_structure(self):
-        """Test delete response structure validation."""
+    def test_create_response_structure(self):
+        """Test create response structure validation."""
         with patch.object(self.client, "session") as mock_session:
             # Create mock response from the OpenAPI response schema (minimal valid payload)
             mock_response_data = json.loads(r"""{}""")
             mock_response = Mock()
-            mock_response.status_code = 200
+            mock_response.status_code = 201
             mock_response.json.return_value = mock_response_data
             mock_response.content = b"binary_data"
             mock_response.raise_for_status.return_value = None
             mock_response.headers = {"content-type": "application/json"}
-            mock_session.delete.return_value = mock_response
+            mock_session.post.return_value = mock_response
             # Prepare minimal valid parameters
             kwargs = {}
-            kwargs["id"] = "test"
             # Add request body if required
+            from xdk.community_notes.models import CreateRequest
+            try:
+                CreateRequest.model_rebuild()
+            except Exception:
+                pass
+            req_json_str = '{"info":{"classification":"misinformed_or_potentially_misleading","is_media_note":true,"misleading_tags":["disputed_claim_as_fact"],"text":"Hello from XDK!","trustworthy_sources":true},"post_id":"test_value","test_mode":true}'
+            try:
+                kwargs["body"] = CreateRequest.model_validate_json(req_json_str)
+            except Exception:
+                kwargs["body"] = CreateRequest.model_construct(
+                    **json.loads(req_json_str)
+                )
             # Call method and verify response structure
-            method = getattr(self.community_notes_client, "delete")
+            method = getattr(self.community_notes_client, "create")
             import inspect
             if "stream_config" in inspect.signature(method).parameters:
                 # Streaming operations yield from a live connection; response
@@ -767,22 +789,31 @@ class TestCommunityNotesContracts:
                 )
 
 
-    def test_delete_loopback_http_roundtrip(self):
-        """Execute delete end-to-end over real TCP loopback HTTP."""
+    def test_create_loopback_http_roundtrip(self):
+        """Execute create end-to-end over real TCP loopback HTTP."""
         import types as _types
         from examples.mock_x_api_server import MockResponse
         from xdk.streaming import StreamConfig
         self.loopback_server.reset()
-        full_mock_json = '{"data":{"deleted":true}}'
+        full_mock_json = '{"data":{"id":"1234567890"}}'
         self.loopback_server.set_responder(
             lambda _req: MockResponse.json(
-                200,
+                201,
                 full_mock_json,
             )
         )
         kwargs = {}
-        kwargs["id"] = "test_value"
-        method = getattr(self.loopback_community_notes_client, "delete")
+        from xdk.community_notes.models import CreateRequest
+        try:
+            CreateRequest.model_rebuild()
+        except Exception:
+            pass
+        req_json_str = '{"info":{"classification":"misinformed_or_potentially_misleading","is_media_note":true,"misleading_tags":["disputed_claim_as_fact"],"text":"Hello from XDK!","trustworthy_sources":true},"post_id":"test_value","test_mode":true}'
+        try:
+            kwargs["body"] = CreateRequest.model_validate_json(req_json_str)
+        except Exception:
+            kwargs["body"] = CreateRequest.model_construct(**json.loads(req_json_str))
+        method = getattr(self.loopback_community_notes_client, "create")
         result = method(**kwargs)
         if isinstance(result, _types.GeneratorType):
             first_item = next(result)
@@ -797,7 +828,7 @@ class TestCommunityNotesContracts:
                 assert isinstance(dumped, (dict, list))
         recorded = self.loopback_server.last_request()
         assert recorded is not None
-        assert recorded.method == "DELETE"
+        assert recorded.method == "POST"
         assert recorded.first_header("authorization") is not None
 
 
@@ -1268,36 +1299,25 @@ class TestCommunityNotesContracts:
         assert recorded.first_header("authorization") is not None
 
 
-    def test_create_request_structure(self):
-        """Test create request structure."""
+    def test_search_written_request_structure(self):
+        """Test search_written request structure."""
         # Mock the session to capture request details
         with patch.object(self.client, "session") as mock_session:
             mock_response = Mock()
-            mock_response.status_code = 201
+            mock_response.status_code = 200
             # Minimal spec-valid payload generated from the OpenAPI response schema
             mock_response.json.return_value = json.loads(r"""{}""")
             mock_response.raise_for_status.return_value = None
             mock_response.headers = {"content-type": "application/json"}
-            mock_session.post.return_value = mock_response
+            mock_session.get.return_value = mock_response
             # Prepare test parameters
             kwargs = {}
             # Add required parameters
+            kwargs["test_mode"] = True
             # Add request body if required
-            from xdk.community_notes.models import CreateRequest
-            try:
-                CreateRequest.model_rebuild()
-            except Exception:
-                pass
-            req_json_str = '{"info":{"classification":"misinformed_or_potentially_misleading","is_media_note":true,"misleading_tags":["disputed_claim_as_fact"],"text":"Hello from XDK!","trustworthy_sources":true},"post_id":"test_value","test_mode":true}'
-            try:
-                kwargs["body"] = CreateRequest.model_validate_json(req_json_str)
-            except Exception:
-                kwargs["body"] = CreateRequest.model_construct(
-                    **json.loads(req_json_str)
-                )
             # Call the method
             try:
-                method = getattr(self.community_notes_client, "create")
+                method = getattr(self.community_notes_client, "search_written")
                 # Check if this is a true streaming operation (has stream_config parameter)
                 import types
                 import inspect
@@ -1306,7 +1326,7 @@ class TestCommunityNotesContracts:
                 # Set up streaming mock only for actual streaming operations
                 if has_stream_config_param:
                     mock_streaming_response = Mock()
-                    mock_streaming_response.status_code = 201
+                    mock_streaming_response.status_code = 200
                     mock_streaming_response.raise_for_status.return_value = None
                     # Make it a proper context manager
                     mock_streaming_response.__enter__ = Mock(
@@ -1320,7 +1340,7 @@ class TestCommunityNotesContracts:
                     )
                     # First call returns mock response, second call raises to prevent infinite reconnect loop
                     from xdk.streaming import StreamError, StreamErrorType
-                    mock_session.post.side_effect = [
+                    mock_session.get.side_effect = [
                         mock_streaming_response,
                         StreamError(
                             "Test complete", StreamErrorType.AUTHENTICATION_ERROR
@@ -1369,16 +1389,16 @@ class TestCommunityNotesContracts:
                 # Verify the request was made
                 if is_streaming:
                     # Streaming methods may be called twice (first success, then error to stop reconnect loop)
-                    assert mock_session.post.call_count >= 1
+                    assert mock_session.get.call_count >= 1
                 else:
-                    mock_session.post.assert_called_once()
+                    mock_session.get.assert_called_once()
                 # Verify request structure
-                call_args = mock_session.post.call_args
+                call_args = mock_session.get.call_args
                 # Check URL structure
                 called_url = (
                     call_args[0][0] if call_args[0] else call_args[1].get("url", "")
                 )
-                expected_path = "/2/notes"
+                expected_path = "/2/notes/search/notes_written"
                 assert expected_path.replace("{", "").replace(
                     "}", ""
                 ) in called_url or any(
@@ -1404,14 +1424,14 @@ class TestCommunityNotesContracts:
                     or "not fully defined" in err_str
                 ):
                     # Validation error is acceptable - request was made, just response parsing failed
-                    mock_session.post.assert_called_once()
+                    mock_session.get.assert_called_once()
                 else:
-                    pytest.fail(f"Contract test failed for create: {e}")
+                    pytest.fail(f"Contract test failed for search_written: {e}")
 
 
-    def test_create_required_parameters(self):
-        """Test that create handles parameters correctly."""
-        method = getattr(self.community_notes_client, "create")
+    def test_search_written_required_parameters(self):
+        """Test that search_written handles parameters correctly."""
+        method = getattr(self.community_notes_client, "search_written")
         # Test with missing required parameters - mock the request to avoid network calls
         with patch.object(self.client, "session") as mock_session:
             # Mock a 400 response (typical for missing required parameters)
@@ -1419,7 +1439,7 @@ class TestCommunityNotesContracts:
             mock_response.status_code = 400
             mock_response.json.return_value = {"error": "Missing required parameters"}
             mock_response.raise_for_status.side_effect = Exception("Bad Request")
-            mock_session.post.return_value = mock_response
+            mock_session.get.return_value = mock_response
             # Call without required parameters should either raise locally or via server response
             # For generator methods (paginated), we need to iterate to trigger the exception
             import types
@@ -1431,35 +1451,24 @@ class TestCommunityNotesContracts:
                     next(result)
 
 
-    def test_create_response_structure(self):
-        """Test create response structure validation."""
+    def test_search_written_response_structure(self):
+        """Test search_written response structure validation."""
         with patch.object(self.client, "session") as mock_session:
             # Create mock response from the OpenAPI response schema (minimal valid payload)
             mock_response_data = json.loads(r"""{}""")
             mock_response = Mock()
-            mock_response.status_code = 201
+            mock_response.status_code = 200
             mock_response.json.return_value = mock_response_data
             mock_response.content = b"binary_data"
             mock_response.raise_for_status.return_value = None
             mock_response.headers = {"content-type": "application/json"}
-            mock_session.post.return_value = mock_response
+            mock_session.get.return_value = mock_response
             # Prepare minimal valid parameters
             kwargs = {}
+            kwargs["test_mode"] = True
             # Add request body if required
-            from xdk.community_notes.models import CreateRequest
-            try:
-                CreateRequest.model_rebuild()
-            except Exception:
-                pass
-            req_json_str = '{"info":{"classification":"misinformed_or_potentially_misleading","is_media_note":true,"misleading_tags":["disputed_claim_as_fact"],"text":"Hello from XDK!","trustworthy_sources":true},"post_id":"test_value","test_mode":true}'
-            try:
-                kwargs["body"] = CreateRequest.model_validate_json(req_json_str)
-            except Exception:
-                kwargs["body"] = CreateRequest.model_construct(
-                    **json.loads(req_json_str)
-                )
             # Call method and verify response structure
-            method = getattr(self.community_notes_client, "create")
+            method = getattr(self.community_notes_client, "search_written")
             import inspect
             if "stream_config" in inspect.signature(method).parameters:
                 # Streaming operations yield from a live connection; response
@@ -1493,31 +1502,22 @@ class TestCommunityNotesContracts:
                 )
 
 
-    def test_create_loopback_http_roundtrip(self):
-        """Execute create end-to-end over real TCP loopback HTTP."""
+    def test_search_written_loopback_http_roundtrip(self):
+        """Execute search_written end-to-end over real TCP loopback HTTP."""
         import types as _types
         from examples.mock_x_api_server import MockResponse
         from xdk.streaming import StreamConfig
         self.loopback_server.reset()
-        full_mock_json = '{"data":{"id":"1234567890"}}'
+        full_mock_json = '{"data":[{"id":"1234567890","info":{"text":"Hello from XDK!"},"scoring_status":{},"status":"test_value","test_result":{}}],"meta":{"result_count":1}}'
         self.loopback_server.set_responder(
             lambda _req: MockResponse.json(
-                201,
+                200,
                 full_mock_json,
             )
         )
         kwargs = {}
-        from xdk.community_notes.models import CreateRequest
-        try:
-            CreateRequest.model_rebuild()
-        except Exception:
-            pass
-        req_json_str = '{"info":{"classification":"misinformed_or_potentially_misleading","is_media_note":true,"misleading_tags":["disputed_claim_as_fact"],"text":"Hello from XDK!","trustworthy_sources":true},"post_id":"test_value","test_mode":true}'
-        try:
-            kwargs["body"] = CreateRequest.model_validate_json(req_json_str)
-        except Exception:
-            kwargs["body"] = CreateRequest.model_construct(**json.loads(req_json_str))
-        method = getattr(self.loopback_community_notes_client, "create")
+        kwargs["test_mode"] = True
+        method = getattr(self.loopback_community_notes_client, "search_written")
         result = method(**kwargs)
         if isinstance(result, _types.GeneratorType):
             first_item = next(result)
@@ -1532,5 +1532,5 @@ class TestCommunityNotesContracts:
                 assert isinstance(dumped, (dict, list))
         recorded = self.loopback_server.last_request()
         assert recorded is not None
-        assert recorded.method == "POST"
+        assert recorded.method == "GET"
         assert recorded.first_header("authorization") is not None

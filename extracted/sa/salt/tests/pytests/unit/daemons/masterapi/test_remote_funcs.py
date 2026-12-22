@@ -33,6 +33,31 @@ def funcs(temp_salt_master):
     return funcs
 
 
+@pytest.fixture
+def mine_funcs(master_opts):
+    salt.cache.MemCache.data.clear()
+    funcs = masterapi.RemoteFuncs(master_opts)
+    funcs.cache = FakeCache()
+    return funcs
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+def test_pillar_snapshot_uses_plain_minion_id(master_opts, enabled):
+    remote = masterapi.RemoteFuncs.__new__(masterapi.RemoteFuncs)
+    remote.opts = {**master_opts, "minion_data_cache": enabled}
+    remote.cache = FakeCache()
+    remote.mminion = MagicMock()
+    remote.event = MagicMock()
+    compiled = {"role": "web"}
+    pillar = MagicMock()
+    pillar.compile_pillar.return_value = compiled
+    load = {"id": "minion-1", "grains": {}, "pillarenv": "base"}
+    with patch("salt.pillar.get_pillar", return_value=pillar) as get_pillar:
+        assert remote._pillar(load) == compiled
+    assert get_pillar.call_args.kwargs["pillarenv"] == "base"
+    assert remote.cache.fetch("pillar", "minion-1") == (compiled if enabled else None)
+
+
 def test_mine_get(funcs, tgt_type_key="tgt_type"):
     """
     Asserts that ``mine_get`` gives the expected results.
@@ -206,6 +231,31 @@ def test_mine_get_acl_rejected(funcs):
             }
         )
     assert ret == {}
+
+
+@pytest.mark.parametrize(
+    "extra, updates",
+    [
+        ({}, True),  # minions that predate the snapshot field
+        ({"snapshot": True}, True),
+        ({"snapshot": False}, False),
+        ({"snapshot": True, "pillar_override": {"x": 1}}, False),
+    ],
+)
+def test_pillar_snapshot_only_for_regular_requests(master_opts, extra, updates):
+    remote = masterapi.RemoteFuncs.__new__(masterapi.RemoteFuncs)
+    remote.opts = {**master_opts, "minion_data_cache": True}
+    remote.cache = FakeCache()
+    remote.mminion = MagicMock()
+    remote.event = MagicMock()
+    pillar = MagicMock()
+    pillar.compile_pillar.return_value = {"role": "db"}
+    remote.cache.store("pillar", "minion-1", {"role": "web"})
+    load = {"id": "minion-1", "grains": {}, "pillarenv": "prod", **extra}
+    with patch("salt.pillar.get_pillar", return_value=pillar):
+        assert remote._pillar(load) == {"role": "db"}
+    expected = {"role": "db"} if updates else {"role": "web"}
+    assert remote.cache.fetch("pillar", "minion-1") == expected
 
 
 # ---------------------------------------------------------------------------
@@ -384,3 +434,59 @@ def test_minion_runner_plain_function_name_allowed(funcs):
         "spec_check requires @runner-prefixed entries. "
         "See CVE-2026-47804 forward-port review."
     )
+
+
+def test_mine_clear_replaces_existing_data(mine_funcs):
+    """
+    ``clear=True`` must replace mine data so stale functions are removed.
+    """
+    mine_funcs.opts["minion_data_cache"] = True
+    mine_funcs.cache.store(
+        "mine",
+        "minion1",
+        {"stale.fun": "old", "grains.items": {"os": "Linux"}},
+    )
+    new_data = {"grains.items": {"os": "Linux", "kernel": "5.15"}}
+    ret = mine_funcs._mine(
+        {"id": "minion1", "data": new_data, "clear": True},
+        skip_verify=True,
+    )
+    assert ret is True
+    assert mine_funcs.cache.fetch("mine", "minion1") == new_data
+
+
+def test_mine_merge_updates_existing_dict(mine_funcs):
+    """
+    ``clear=False`` (default) must merge new data into existing mine data.
+    """
+    mine_funcs.opts["minion_data_cache"] = True
+    mine_funcs.cache.store(
+        "mine",
+        "minion1",
+        {"grains.items": {"os": "Linux"}, "other.fun": "keep"},
+    )
+    new_data = {"grains.items": {"kernel": "5.15"}}
+    ret = mine_funcs._mine(
+        {"id": "minion1", "data": new_data},
+        skip_verify=True,
+    )
+    assert ret is True
+    assert mine_funcs.cache.fetch("mine", "minion1") == {
+        "grains.items": {"kernel": "5.15"},
+        "other.fun": "keep",
+    }
+
+
+def test_mine_merge_replaces_non_dict_cached_value(mine_funcs):
+    """
+    When cached mine data is not a dict, store the incoming payload as-is.
+    """
+    mine_funcs.opts["minion_data_cache"] = True
+    mine_funcs.cache.store("mine", "minion1", "not-a-dict")
+    new_data = {"grains.items": {"os": "Linux"}}
+    ret = mine_funcs._mine(
+        {"id": "minion1", "data": new_data},
+        skip_verify=True,
+    )
+    assert ret is True
+    assert mine_funcs.cache.fetch("mine", "minion1") == new_data

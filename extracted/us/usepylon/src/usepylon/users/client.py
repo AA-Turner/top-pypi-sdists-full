@@ -40,7 +40,7 @@ class UsersClient:
         """
         Returns all users for the organization.
 
-        **Rate limit:** 300 requests per minute
+        **Rate limit:** 600 requests per minute
 
         Parameters
         ----------
@@ -137,7 +137,7 @@ class UsersClient:
 
         Use `updated_at` to filter on the user record's stored update timestamp. Timestamp values use RFC 3339 format, such as `2026-10-01T00:00:00Z`.
 
-        **Rate limit:** 120 requests per minute
+        **Rate limit:** 240 requests per minute
 
         Parameters
         ----------
@@ -177,7 +177,7 @@ class UsersClient:
         """
         Returns a single user by ID.
 
-        **Rate limit:** 300 requests per minute
+        **Rate limit:** 600 requests per minute
 
         Parameters
         ----------
@@ -220,8 +220,10 @@ class UsersClient:
     ) -> GetUserResponseBody:
         """
         Updates an existing user. Only provided fields are modified.
+        Requires users settings write access. Changing another user's `status` alone needs nothing more.
+        Changing any other field of another user, or `role_id` or `is_deactivated` for anyone, requires admin permissions.
 
-        **Rate limit:** 120 requests per minute
+        **Rate limit:** 180 requests per minute
 
         Parameters
         ----------
@@ -304,7 +306,7 @@ class AsyncUsersClient:
         """
         Returns all users for the organization.
 
-        **Rate limit:** 300 requests per minute
+        **Rate limit:** 600 requests per minute
 
         Parameters
         ----------
@@ -421,7 +423,7 @@ class AsyncUsersClient:
 
         Use `updated_at` to filter on the user record's stored update timestamp. Timestamp values use RFC 3339 format, such as `2026-10-01T00:00:00Z`.
 
-        **Rate limit:** 120 requests per minute
+        **Rate limit:** 240 requests per minute
 
         Parameters
         ----------
@@ -470,7 +472,7 @@ class AsyncUsersClient:
         """
         Returns a single user by ID.
 
-        **Rate limit:** 300 requests per minute
+        **Rate limit:** 600 requests per minute
 
         Parameters
         ----------
@@ -521,8 +523,10 @@ class AsyncUsersClient:
     ) -> GetUserResponseBody:
         """
         Updates an existing user. Only provided fields are modified.
+        Requires users settings write access. Changing another user's `status` alone needs nothing more.
+        Changing any other field of another user, or `role_id` or `is_deactivated` for anyone, requires admin permissions.
 
-        **Rate limit:** 120 requests per minute
+        **Rate limit:** 180 requests per minute
 
         Parameters
         ----------

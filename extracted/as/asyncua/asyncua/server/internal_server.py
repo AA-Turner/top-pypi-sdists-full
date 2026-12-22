@@ -10,15 +10,16 @@ import logging
 from collections.abc import Callable
 from copy import copy
 from datetime import UTC, datetime, timedelta
+from hmac import compare_digest
 from pathlib import Path
 from struct import unpack_from
-from typing import Any
+from typing import Any, TypeAlias
 from urllib.parse import urlparse
 
 from asyncua import ua
 from asyncua.crypto.permission_rules import User, UserRole
 
-from ..common.callback import CallbackService
+from ..common.callback import CallbackService, EventName
 from ..common.node import Node
 from ..crypto import uacrypto
 from ..crypto.validator import CertificateValidatorMethod
@@ -26,16 +27,29 @@ from .address_space import AddressSpace, AttributeService, MethodService, NodeDa
 from .event_generator import EventGenerator
 from .history import HistoryManager
 from .internal_session import InternalSession
+from .server_diagnostics import ServerDiagnostics
 from .subscription_service import SubscriptionService
 from .user_managers import PermissiveUserManager, UserManager
 
 _logger = logging.getLogger(__name__)
 
+SockName: TypeAlias = tuple[str, int] | tuple[str, int, int, int]
+
 
 class ServerDesc:
-    def __init__(self, serv: Any, cap: Any = None) -> None:
+    def __init__(
+        self,
+        serv: ua.ApplicationDescription,
+        cap: list[ua.ExtensionObjectField[ua.DiscoveryConfiguration]] | None = None,
+    ) -> None:
         self.Server = serv
         self.Capabilities = cap
+
+
+def _checked_user_manager(user_manager: UserManager) -> UserManager:
+    if not isinstance(user_manager, UserManager):
+        raise TypeError(f"{user_manager!r} is not a UserManager: it has no get_user method")
+    return user_manager
 
 
 class InternalServer:
@@ -51,7 +65,7 @@ class InternalServer:
         self.allow_remote_admin = True
         self.bind_condition_methods: bool | int = False
         self.disabled_clock = False  # for debugging, we may want to disable clock that writes too much in log
-        self._known_servers: dict[str, ServerDesc] = {}  # used if we are a discovery server
+        self._known_servers: dict[str | None, ServerDesc] = {}  # used if we are a discovery server
         # auth_token -> InternalSession: lets a fresh UaProcessor reattach to an existing
         # session on ActivateSession (spec Part 4 §6.7 reconnect path).
         self._external_sessions: dict[ua.NodeId, "InternalSession"] = {}
@@ -91,11 +105,12 @@ class InternalServer:
         self.node_mgt_service = NodeManagementService(self.aspace)
         self.asyncio_transports: list[Any] = []
         self.subscription_service: SubscriptionService = SubscriptionService(self.aspace, iserver=self)
+        self.diagnostics = ServerDiagnostics(self.subscription_service)
         self.history_manager = HistoryManager(self)
         if user_manager is None:
             _logger.info("No user manager specified. Using default permissive manager instead.")
             user_manager = PermissiveUserManager()
-        self.user_manager = user_manager
+        self.user_manager: UserManager = _checked_user_manager(user_manager)
         self.certificate_validator: CertificateValidatorMethod | None = None
         """hook to validate a certificate, raises a ServiceError when not valid"""
         # create a session to use on server side
@@ -105,10 +120,16 @@ class InternalServer:
         self.current_time_node = Node(self.isession, ua.NodeId(ua.ObjectIds.Server_ServerStatus_CurrentTime))
         self.server_status_node = Node(self.isession, ua.NodeId(ua.ObjectIds.Server_ServerStatus))
         self.time_task: asyncio.Task[None] | None = None
+        self.diagnostics_task: asyncio.Task[None] | None = None
+        self._diagnostics_start_enabled: bool = False
         self._time_task_stop = False
         self.match_discovery_endpoint_url: bool = True
         self.match_discovery_source_ip: bool = True
-        self.supported_tokens = (ua.AnonymousIdentityToken, ua.X509IdentityToken, ua.UserNameIdentityToken)
+        self.supported_tokens: tuple[type, ...] = (
+            ua.AnonymousIdentityToken,
+            ua.X509IdentityToken,
+            ua.UserNameIdentityToken,
+        )
 
     async def init(self, shelffile: Path | None = None) -> None:
         await self.load_standard_address_space(shelffile)
@@ -121,7 +142,7 @@ class InternalServer:
     async def setup_condition_methods(self) -> None:
         for etype in (ua.ObjectIds.RefreshStartEventType, ua.ObjectIds.RefreshEndEventType):
             evgen = EventGenerator(self.isession)
-            await evgen.init(etype, add_generates_event=False)
+            await evgen.init(ua.NodeId(etype), add_generates_event=False)
             if type(self.bind_condition_methods) is int:
                 evgen.event.Severity = self.bind_condition_methods
             self.subscription_service.standard_events[etype] = evgen
@@ -231,14 +252,22 @@ class InternalServer:
             ua.ServerState.Running, ua.VariantType.Int32
         )
         await Node(self.isession, ua.NodeId(ua.ObjectIds.Server_ServerStatus_StartTime)).write_value(status.StartTime)
+        await self._init_diagnostics_nodes()
         if not self.disabled_clock:
             self.time_task = asyncio.create_task(self._set_current_time_loop())
+        self.diagnostics_task = asyncio.create_task(self._set_diagnostics_loop())
 
     async def stop(self) -> None:
         self.logger.info("stopping internal server")
+        self._time_task_stop = True
         if self.time_task:
-            self._time_task_stop = True
             await self.time_task
+        if self.diagnostics_task:
+            self.diagnostics_task.cancel()
+            try:
+                await self.diagnostics_task
+            except asyncio.CancelledError:
+                pass
         self.method_service.stop()
         await self.isession.close_session()
         await self.history_manager.stop()
@@ -251,6 +280,65 @@ class InternalServer:
             await self.current_time_node.write_value(status.CurrentTime)
             await asyncio.sleep(1)
 
+    async def _init_diagnostics_nodes(self) -> None:
+        await self._write_diagnostics_snapshot()
+        enabled_flag = ua.NodeId(ua.ObjectIds.Server_ServerDiagnostics_EnabledFlag)
+        variant = ua.Variant(self._diagnostics_start_enabled, ua.VariantType.Boolean)
+        await self.write_attribute_value(enabled_flag, ua.DataValue(variant))
+        if self._diagnostics_start_enabled:
+            self.diagnostics.on_enabled_flag_written(True)
+        self.set_attribute_value_setter(enabled_flag, self._on_enabled_flag_written)
+
+    async def enable_diagnostics(self) -> None:
+        """
+        Start collecting diagnostics data. Same effect as writing TRUE to the
+        EnabledFlag node from a client: resets all counters (Part 5 §6.3.3).
+        Before start() the request is remembered and applied while initializing
+        the diagnostics nodes.
+        """
+        if self.diagnostics_task is None:
+            self._diagnostics_start_enabled = True
+            return
+        await self._set_diagnostics_enabled_flag(True)
+
+    async def disable_diagnostics(self) -> None:
+        """
+        Stop collecting diagnostics data and freeze the diagnostic nodes at
+        their current values. Same effect as writing FALSE to the EnabledFlag
+        node from a client.
+        """
+        if self.diagnostics_task is None:
+            self._diagnostics_start_enabled = False
+            return
+        await self._set_diagnostics_enabled_flag(False)
+
+    async def _set_diagnostics_enabled_flag(self, enabled: bool) -> None:
+        enabled_flag = ua.NodeId(ua.ObjectIds.Server_ServerDiagnostics_EnabledFlag)
+        await self.write_attribute_value(enabled_flag, ua.DataValue(ua.Variant(enabled, ua.VariantType.Boolean)))
+
+    def _on_enabled_flag_written(self, node: NodeData, attr: ua.AttributeIds, value: ua.DataValue) -> None:
+        node.attributes[attr].value = value
+        if attr != ua.AttributeIds.Value or value.Value is None or value.Value.Value is None:
+            return
+        self.diagnostics.on_enabled_flag_written(bool(value.Value.Value))
+
+    async def _set_diagnostics_loop(self) -> None:
+        while not self._time_task_stop:
+            if self.diagnostics.enabled:
+                try:
+                    await self._write_diagnostics_snapshot()
+                except Exception:
+                    self.logger.exception("Error while writing diagnostics nodes")
+            await asyncio.sleep(1)
+
+    async def _write_diagnostics_snapshot(self) -> None:
+        now = datetime.now(UTC)
+        for nodeid, variant in self.diagnostics.node_values(self.diagnostics.snapshot()).items():
+            current = self.read_attribute_value(nodeid).Value
+            if current is not None and current.VariantType == variant.VariantType and current.Value == variant.Value:
+                continue
+            await self.write_attribute_value(nodeid, ua.DataValue(variant, SourceTimestamp=now))
+
     def get_new_channel_id(self) -> int:
         self._channel_id_counter += 1
         return self._channel_id_counter
@@ -262,7 +350,7 @@ class InternalServer:
         self,
         ep_url: str,
         params_ep_url: str | None = None,
-        sockname: tuple[str, int] | None = None,
+        sockname: SockName | None = None,
     ) -> str:
         url = urlparse(ep_url)
         if self.match_discovery_endpoint_url and params_ep_url:
@@ -278,14 +366,16 @@ class InternalServer:
         return url.geturl()
 
     async def get_endpoints(
-        self, params: ua.GetEndpointsParameters | None = None, sockname: tuple[str, int] | None = None
+        self, params: ua.GetEndpointsParameters | None = None, sockname: SockName | None = None
     ) -> list[ua.EndpointDescription]:
         self.logger.info("get endpoint")
         edps = []
         params_ep_url = params.EndpointUrl if params else None
         for edp in self.endpoints:
             edp = copy(edp)
-            edp.EndpointUrl = self._mangle_endpoint_url(edp.EndpointUrl, params_ep_url=params_ep_url, sockname=sockname)
+            edp.EndpointUrl = self._mangle_endpoint_url(
+                edp.EndpointUrl or "", params_ep_url=params_ep_url, sockname=sockname
+            )
             edp.Server = copy(edp.Server)
             edp.Server.DiscoveryUrls = [
                 self._mangle_endpoint_url(url, params_ep_url=params_ep_url, sockname=sockname)
@@ -295,13 +385,15 @@ class InternalServer:
         return edps
 
     def find_servers(
-        self, params: ua.FindServersParameters, sockname: tuple[str, int] | None = None
+        self, params: ua.FindServersParameters, sockname: SockName | None = None
     ) -> list[ua.ApplicationDescription]:
         servers = []
         params_server_uris = [uri.split(":") for uri in params.ServerUris] if params.ServerUris else []
         our_application_uris = [edp.Server.ApplicationUri for edp in self.endpoints]
         for desc in self._known_servers.values():
             if params_server_uris:
+                if desc.Server.ApplicationUri is None:
+                    continue
                 serv_uri = desc.Server.ApplicationUri.split(":")
                 if not any(serv_uri[: len(uri)] == uri for uri in params_server_uris):
                     continue
@@ -316,7 +408,11 @@ class InternalServer:
             servers.append(serv)
         return servers
 
-    def register_server(self, server: Any, conf: Any = None) -> None:
+    def register_server(
+        self,
+        server: ua.RegisteredServer,
+        conf: list[ua.ExtensionObjectField[ua.DiscoveryConfiguration]] | None = None,
+    ) -> None:
         appdesc = ua.ApplicationDescription()
         appdesc.ApplicationUri = server.ServerUri
         appdesc.ProductUri = server.ProductUri
@@ -328,8 +424,9 @@ class InternalServer:
         appdesc.GatewayServerUri = server.GatewayServerUri
         self._known_servers[server.ServerUri] = ServerDesc(appdesc, conf)
 
-    def register_server2(self, params: ua.RegisterServer2Parameters) -> None:
-        return self.register_server(params.Server, params.DiscoveryConfiguration)
+    def register_server2(self, params: ua.RegisterServer2Parameters) -> list[ua.StatusCode]:
+        self.register_server(params.Server, params.DiscoveryConfiguration)
+        return [ua.StatusCode() for _ in params.DiscoveryConfiguration]
 
     def create_session(
         self, name: str, user: User = User(role=UserRole.Anonymous), external: bool = False
@@ -351,7 +448,7 @@ class InternalServer:
         """
         Set attribute Historizing of node to True and start storing data for history
         """
-        await node.write_attribute(ua.AttributeIds.Historizing, ua.DataValue(True))
+        await node.write_attribute(ua.AttributeIds.Historizing, ua.DataValue(ua.Variant.boolean(True)))
         await node.set_attr_bit(ua.AttributeIds.AccessLevel, ua.AccessLevel.HistoryRead)
         await node.set_attr_bit(ua.AttributeIds.UserAccessLevel, ua.AccessLevel.HistoryRead)
         await self.history_manager.historize_data_change(node, period, count)
@@ -360,7 +457,7 @@ class InternalServer:
         """
         Set attribute Historizing of node to False and stop storing data for history
         """
-        await node.write_attribute(ua.AttributeIds.Historizing, ua.DataValue(False))
+        await node.write_attribute(ua.AttributeIds.Historizing, ua.DataValue(ua.Variant.boolean(False)))
         await node.unset_attr_bit(ua.AttributeIds.AccessLevel, ua.AccessLevel.HistoryRead)
         await node.unset_attr_bit(ua.AttributeIds.UserAccessLevel, ua.AccessLevel.HistoryRead)
         await self.history_manager.dehistorize(node)
@@ -386,13 +483,13 @@ class InternalServer:
         await source.unset_attr_bit(ua.AttributeIds.EventNotifier, ua.EventNotifier.HistoryRead)
         await self.history_manager.dehistorize(source)
 
-    def subscribe_server_callback(self, event: str, handle: Callable[..., Any]) -> None:
+    def subscribe_server_callback(self, event: EventName, handle: Callable[..., Any]) -> None:
         """
         Create a subscription from event to handle
         """
         self.callback_service.addListener(event, handle)
 
-    def unsubscribe_server_callback(self, event: str, handle: Callable[..., Any]) -> None:
+    def unsubscribe_server_callback(self, event: EventName, handle: Callable[..., Any]) -> None:
         """
         Remove a subscription from event to handle
         """
@@ -400,12 +497,12 @@ class InternalServer:
 
     async def write_attribute_value(
         self, nodeid: ua.NodeId, datavalue: ua.DataValue, attr: ua.AttributeIds = ua.AttributeIds.Value
-    ) -> None:
+    ) -> ua.StatusCode:
         """
         directly write datavalue to the Attribute, bypassing some checks and structure creation,
         so it is a little faster
         """
-        await self.aspace.write_attribute_value(nodeid, attr, datavalue)
+        return await self.aspace.write_attribute_value(nodeid, attr, datavalue)
 
     def set_attribute_value_callback(
         self,
@@ -433,7 +530,7 @@ class InternalServer:
         """
         self.aspace.set_attribute_value_setter(nodeid, attr, setter)
 
-    def read_attribute_value(self, nodeid: ua.NodeId, attr: ua.AttributeIds = ua.AttributeIds.Value) -> ua.DataValue:
+    def read_attribute_value(self, nodeid: ua.NodeId, attr: int = ua.AttributeIds.Value) -> ua.DataValue:
         """
         directly read datavalue of the Attribute
         """
@@ -444,9 +541,11 @@ class InternalServer:
         set up a function which that will check for authorize users. Input function takes username
         and password as parameters and returns True of user is allowed access, False otherwise.
         """
-        self.user_manager = user_manager
+        self.user_manager = _checked_user_manager(user_manager)
 
-    def decrypt_user_token(self, isession: Any, token: ua.UserNameIdentityToken) -> tuple[str, str]:
+    def decrypt_user_token(
+        self, isession: InternalSession, token: ua.UserNameIdentityToken
+    ) -> tuple[str | None, str | None]:
         """
         unpack the username and password for the benefit of the user defined user manager
         """
@@ -455,30 +554,41 @@ class InternalServer:
 
         # TODO check if algorithm is allowed, throw BadSecurityPolicyRejected if not
 
-        # decrypt password if we can
-        if token.EncryptionAlgorithm:
-            if token.EncryptionAlgorithm == "http://www.w3.org/2001/04/xmlenc#rsa-1_5":
-                raw_pw = uacrypto.decrypt_rsa15(self.private_key, password)
-            elif token.EncryptionAlgorithm == "http://www.w3.org/2001/04/xmlenc#rsa-oaep":
-                raw_pw = uacrypto.decrypt_rsa_oaep(self.private_key, password)
-            elif token.EncryptionAlgorithm == "http://opcfoundation.org/UA/security/rsa-oaep-sha2-256":
-                raw_pw = uacrypto.decrypt_rsa_oaep_sha256(self.private_key, password)
-            else:
-                self.logger.warning("Unknown password encoding %s", token.EncryptionAlgorithm)
-                raise ValueError("Unknown password encoding")
-            length = unpack_from("<I", raw_pw)[0] - len(isession.nonce)
-            password = raw_pw[4 : 4 + length]
-            password = password.decode("utf-8")
-        elif isinstance(password, bytes):
-            password = password.decode("utf-8")
+        if not token.EncryptionAlgorithm:
+            return user_name, None if password is None else password.decode("utf-8")
+        if password is None:
+            raise ValueError("No password to decrypt")
+        if token.EncryptionAlgorithm == "http://www.w3.org/2001/04/xmlenc#rsa-1_5":
+            raw_pw = uacrypto.decrypt_rsa15(self.private_key, password)
+        elif token.EncryptionAlgorithm == "http://www.w3.org/2001/04/xmlenc#rsa-oaep":
+            raw_pw = uacrypto.decrypt_rsa_oaep(self.private_key, password)
+        elif token.EncryptionAlgorithm == "http://opcfoundation.org/UA/security/rsa-oaep-sha2-256":
+            raw_pw = uacrypto.decrypt_rsa_oaep_sha256(self.private_key, password)
+        else:
+            self.logger.warning("Unknown password encoding %s", token.EncryptionAlgorithm)
+            raise ValueError("Unknown password encoding")
+        return user_name, self._password_from_secret(raw_pw, isession.nonce).decode("utf-8")
 
-        return user_name, password
+    @staticmethod
+    def _password_from_secret(secret: bytes, server_nonce: bytes) -> bytes:
+        if len(secret) < 4:
+            raise ValueError("Wrong length in encrypted password")
+        token_end = 4 + unpack_from("<I", secret)[0]
+        if token_end > len(secret):
+            raise ValueError("Wrong length in encrypted password")
+        password_end = token_end - len(server_nonce)
+        if not server_nonce or password_end < 4 or not compare_digest(secret[password_end:token_end], server_nonce):
+            raise ValueError("Encrypted password does not carry the server nonce of the session")
+        return secret[4:password_end]
 
-    def verify_x509_token(self, isession: Any, token: ua.X509IdentityToken, signature: ua.SignatureData) -> bytes:
+    def verify_x509_token(
+        self, isession: InternalSession, token: ua.X509IdentityToken, signature: ua.SignatureData
+    ) -> bytes:
         """
         verify certificate signature
         """
-        cert = uacrypto.x509_from_der(token.CertificateData)
+        certificate_data = token.CertificateData
+        cert = uacrypto.x509_from_der(certificate_data)
         alg = signature.Algorithm
         sig = signature.Signature
 
@@ -492,6 +602,8 @@ class InternalServer:
 
         if not (alg and sig):
             raise ValueError("No signature")
+        if cert is None or certificate_data is None:
+            raise ValueError("No certificate")
 
         if alg == "http://www.w3.org/2000/09/xmldsig#rsa-sha1":
             uacrypto.verify_sha1(cert, challenge, sig)
@@ -503,4 +615,4 @@ class InternalServer:
             self.logger.warning("Unknown certificate signature algorithm %s", alg)
             raise ValueError("Unknown algorithm")
 
-        return token.CertificateData
+        return certificate_data

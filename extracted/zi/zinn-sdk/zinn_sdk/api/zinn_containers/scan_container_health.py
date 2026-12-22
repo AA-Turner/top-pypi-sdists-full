@@ -68,9 +68,9 @@ def sync_detailed(
 ) -> Response[ContainerHealthScan | Error]:
     """Scan a container app's live address again.
 
-     Gated on `hosting.deploy.manage`. Queues one security scan of a RUNNING app (at most one per app a
-    minute; `queued=false` otherwise, or when the app is not running) and answers 202 with the report
-    stored so far. The scan runs in the background within about a minute.
+     Gated on `hosting.deploy.manage`. Queues one security + runtime scan of a RUNNING app (at most one
+    per app a minute; `queued=false` otherwise, or when the app is not running) and answers 202 with the
+    report stored so far. The scan runs in the background within about a minute.
 
     Args:
         app_id (UUID):
@@ -101,9 +101,9 @@ def sync(
 ) -> ContainerHealthScan | Error | None:
     """Scan a container app's live address again.
 
-     Gated on `hosting.deploy.manage`. Queues one security scan of a RUNNING app (at most one per app a
-    minute; `queued=false` otherwise, or when the app is not running) and answers 202 with the report
-    stored so far. The scan runs in the background within about a minute.
+     Gated on `hosting.deploy.manage`. Queues one security + runtime scan of a RUNNING app (at most one
+    per app a minute; `queued=false` otherwise, or when the app is not running) and answers 202 with the
+    report stored so far. The scan runs in the background within about a minute.
 
     Args:
         app_id (UUID):
@@ -129,9 +129,9 @@ async def asyncio_detailed(
 ) -> Response[ContainerHealthScan | Error]:
     """Scan a container app's live address again.
 
-     Gated on `hosting.deploy.manage`. Queues one security scan of a RUNNING app (at most one per app a
-    minute; `queued=false` otherwise, or when the app is not running) and answers 202 with the report
-    stored so far. The scan runs in the background within about a minute.
+     Gated on `hosting.deploy.manage`. Queues one security + runtime scan of a RUNNING app (at most one
+    per app a minute; `queued=false` otherwise, or when the app is not running) and answers 202 with the
+    report stored so far. The scan runs in the background within about a minute.
 
     Args:
         app_id (UUID):
@@ -160,9 +160,9 @@ async def asyncio(
 ) -> ContainerHealthScan | Error | None:
     """Scan a container app's live address again.
 
-     Gated on `hosting.deploy.manage`. Queues one security scan of a RUNNING app (at most one per app a
-    minute; `queued=false` otherwise, or when the app is not running) and answers 202 with the report
-    stored so far. The scan runs in the background within about a minute.
+     Gated on `hosting.deploy.manage`. Queues one security + runtime scan of a RUNNING app (at most one
+    per app a minute; `queued=false` otherwise, or when the app is not running) and answers 202 with the
+    report stored so far. The scan runs in the background within about a minute.
 
     Args:
         app_id (UUID):

@@ -25,10 +25,12 @@ def centroid_1dg(data, error=None, mask=None):
     Nonfinite values (e.g., NaN or inf) in the ``data`` or ``error``
     arrays are automatically masked. An
     `~astropy.utils.exceptions.AstropyUserWarning` is emitted if any
-    nonfinite ``data`` value is not already masked. The final mask is
-    a logical OR combination of the input ``mask``, the automatically
-    generated mask for nonfinite values, and the mask of the input
-    ``data`` if it is a `~numpy.ma.MaskedArray`.
+    nonfinite ``data`` value is not already masked, and a separate
+    warning is emitted if any nonfinite ``error`` value is not already
+    masked. The final mask is a logical OR combination of the input
+    ``mask``, the automatically generated mask for nonfinite values, and
+    the mask of the input ``data`` if it is a `~numpy.ma.MaskedArray` or
+    an `~astropy.utils.masked.Masked` array.
 
     Masked pixels are excluded by substituting zero into the
     marginal sums, and the fit weights are zeroed only for
@@ -47,8 +49,9 @@ def centroid_1dg(data, error=None, mask=None):
     Parameters
     ----------
     data : 2D array_like
-        The 2D image data. ``data`` can be a `~numpy.ma.MaskedArray`
-        or a `~astropy.units.Quantity`. The image should be a
+        The 2D image data. ``data`` can be a `~numpy.ma.MaskedArray`, an
+        `~astropy.utils.masked.Masked` array, or a
+        `~astropy.units.Quantity`. The image should be a
         background-subtracted cutout image containing a single source.
 
     error : 2D array_like, optional
@@ -58,8 +61,9 @@ def centroid_1dg(data, error=None, mask=None):
     mask : 2D bool `~numpy.ndarray`, optional
         A boolean mask, with the same shape as ``data``, where a `True`
         value indicates the corresponding element of ``data`` is masked.
-        If ``data`` is a `~numpy.ma.MaskedArray`, its mask will be
-        combined (using bitwise OR) with the input ``mask``.
+        If ``data`` is a `~numpy.ma.MaskedArray` or an
+        `~astropy.utils.masked.Masked` array, its mask will be combined
+        (using bitwise OR) with the input ``mask``.
 
     Returns
     -------
@@ -69,25 +73,31 @@ def centroid_1dg(data, error=None, mask=None):
     Examples
     --------
     >>> import numpy as np
-    >>> from photutils.datasets import make_4gaussians_image
+    >>> from photutils.psf import GaussianPRF
+    >>> from photutils.simulation import make_gaussian_noise
     >>> from photutils.centroids import centroid_1dg
-    >>> data = make_4gaussians_image()
-    >>> data -= np.median(data[0:30, 0:125])
-    >>> data = data[40:80, 70:110]
+    >>> yy, xx = np.mgrid[:40, :40]
+    >>> model = GaussianPRF(flux=50000, x_0=20, y_0=20, x_fwhm=19,
+    ...                     y_fwhm=11, theta=60)
+    >>> data = model(xx, yy)
+    >>> data += make_gaussian_noise(data.shape, sigma=5.0, rng=0)
     >>> x1, y1 = centroid_1dg(data)
     >>> print(np.array((x1, y1)))
-    [19.96553246 20.04952841]
+    [19.95719057 20.01366785]
 
     .. plot::
 
         import matplotlib.pyplot as plt
         import numpy as np
         from photutils.centroids import centroid_1dg
-        from photutils.datasets import make_4gaussians_image
+        from photutils.psf import GaussianPRF
+        from photutils.simulation import make_gaussian_noise
 
-        data = make_4gaussians_image()
-        data -= np.median(data[0:30, 0:125])
-        data = data[40:80, 70:110]
+        yy, xx = np.mgrid[:40, :40]
+        model = GaussianPRF(flux=50000, x_0=20, y_0=20, x_fwhm=19,
+                            y_fwhm=11, theta=60)
+        data = model(xx, yy)
+        data += make_gaussian_noise(data.shape, sigma=5.0, rng=0)
         xycen = centroid_1dg(data)
         fig, ax = plt.subplots(figsize=(8, 8))
         ax.imshow(data, origin='lower')
@@ -143,11 +153,13 @@ def centroid_2dg(data, error=None, mask=None):
     Nonfinite values (e.g., NaN or inf) in the ``data`` or ``error``
     arrays are automatically masked. An
     `~astropy.utils.exceptions.AstropyUserWarning` is emitted if any
-    nonfinite ``data`` value is not already masked. The final mask is
-    a logical OR combination of the input ``mask``, the automatically
-    generated mask for nonfinite values, and the mask of the input
-    ``data`` if it is a `~numpy.ma.MaskedArray`. The centroid is
-    calculated using only the unmasked data values.
+    nonfinite ``data`` value is not already masked, and a separate
+    warning is emitted if any nonfinite ``error`` value is not already
+    masked. The final mask is a logical OR combination of the input
+    ``mask``, the automatically generated mask for nonfinite values, and
+    the mask of the input ``data`` if it is a `~numpy.ma.MaskedArray` or
+    an `~astropy.utils.masked.Masked` array. The centroid is calculated
+    using only the unmasked data values.
 
     A `ValueError` is raised if there are fewer than 6 unmasked values
     or if the unmasked data are constant. The fitter emits an
@@ -157,8 +169,9 @@ def centroid_2dg(data, error=None, mask=None):
     Parameters
     ----------
     data : 2D array_like
-        The 2D image data. ``data`` can be a `~numpy.ma.MaskedArray`
-        or a `~astropy.units.Quantity`. The image should be a
+        The 2D image data. ``data`` can be a `~numpy.ma.MaskedArray`, an
+        `~astropy.utils.masked.Masked` array, or a
+        `~astropy.units.Quantity`. The image should be a
         background-subtracted cutout image containing a single source.
 
     error : 2D array_like, optional
@@ -170,8 +183,9 @@ def centroid_2dg(data, error=None, mask=None):
     mask : 2D bool `~numpy.ndarray`, optional
         A boolean mask, with the same shape as ``data``, where a `True`
         value indicates the corresponding element of ``data`` is masked.
-        If ``data`` is a `~numpy.ma.MaskedArray`, its mask will be
-        combined (using bitwise OR) with the input ``mask``.
+        If ``data`` is a `~numpy.ma.MaskedArray` or an
+        `~astropy.utils.masked.Masked` array, its mask will be combined
+        (using bitwise OR) with the input ``mask``.
 
     Returns
     -------
@@ -181,25 +195,31 @@ def centroid_2dg(data, error=None, mask=None):
     Examples
     --------
     >>> import numpy as np
-    >>> from photutils.datasets import make_4gaussians_image
+    >>> from photutils.psf import GaussianPRF
+    >>> from photutils.simulation import make_gaussian_noise
     >>> from photutils.centroids import centroid_2dg
-    >>> data = make_4gaussians_image()
-    >>> data -= np.median(data[0:30, 0:125])
-    >>> data = data[40:80, 70:110]
+    >>> yy, xx = np.mgrid[:40, :40]
+    >>> model = GaussianPRF(flux=50000, x_0=20, y_0=20, x_fwhm=19,
+    ...                     y_fwhm=11, theta=60)
+    >>> data = model(xx, yy)
+    >>> data += make_gaussian_noise(data.shape, sigma=5.0, rng=0)
     >>> x1, y1 = centroid_2dg(data)
     >>> print(np.array((x1, y1)))
-    [19.9851944  20.01490157]
+    [19.98866449 20.00843352]
 
     .. plot::
 
         import matplotlib.pyplot as plt
         import numpy as np
         from photutils.centroids import centroid_2dg
-        from photutils.datasets import make_4gaussians_image
+        from photutils.psf import GaussianPRF
+        from photutils.simulation import make_gaussian_noise
 
-        data = make_4gaussians_image()
-        data -= np.median(data[0:30, 0:125])
-        data = data[40:80, 70:110]
+        yy, xx = np.mgrid[:40, :40]
+        model = GaussianPRF(flux=50000, x_0=20, y_0=20, x_fwhm=19,
+                            y_fwhm=11, theta=60)
+        data = model(xx, yy)
+        data += make_gaussian_noise(data.shape, sigma=5.0, rng=0)
         xycen = centroid_2dg(data)
         fig, ax = plt.subplots(figsize=(8, 8))
         ax.imshow(data, origin='lower')

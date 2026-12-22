@@ -41,7 +41,7 @@ import hashlib
 import json
 import logging
 import random
-from collections.abc import Awaitable, Callable, Collection, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Collection, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Literal, Protocol
@@ -50,15 +50,14 @@ from pydantic import BaseModel, ConfigDict, field_validator, model_validator
 
 from cayu._resource_access_errors import ResourceAccessDenied
 from cayu.knowledge._cannot_tell_flags import RECHECK_CANNOT_TELL_REASON, publish_question
+from cayu.knowledge._list_text import MAX_TEXT_PAGE_BYTES, MAX_TEXT_PAGE_ROWS
 from cayu.knowledge._recheck_charge import KnowledgeRecheckCharge, recheck_charge_scope
 from cayu.knowledge.base import KnowledgeStore
 from cayu.knowledge.flags import (
     KnowledgeFlag,
     NoticeWriter,
+    StoreFlags,
     knowledge_flag_reason,
-    list_knowledge_flags,
-    raise_knowledge_flag,
-    resolve_knowledge_flag,
 )
 from cayu.knowledge.maintenance import (
     MAX_KNOWLEDGE_MAINTENANCE_ROUTING_BYTES,
@@ -86,7 +85,7 @@ from cayu.knowledge.scopes import (
     knowledge_review_scope,
 )
 from cayu.knowledge.search import KnowledgeListQuery, encode_knowledge_list_cursor
-from cayu.notices import NoticeSeverity, NoticeStore
+from cayu.notices import NoticeConflict, NoticeSeverity, NoticeStore
 
 _LOG = logging.getLogger(__name__)
 #: Most entries one pass reads to settle flags its scan didn't cover; the rest wait for the
@@ -136,6 +135,9 @@ class KnowledgeFlagFinding(BaseModel):
     #: Who the flag's text may be shown to (``knowledge_evidence_audience``); ``None``:
     #: anyone who sees the flag.
     audience: str | None = None
+    #: The producer found nothing new: the flag already there stays as it is, while the
+    #: revision is current. The pass never raises it, so one resolved meanwhile stays so.
+    keeps: bool = False
 
     @field_validator("reason")
     @classmethod
@@ -170,10 +172,6 @@ class KnowledgeFlagScan(BaseModel):
     producer's that is still on a current revision only when the scan covered that entry;
     without ``covered`` it assumes the scan covered every entry in the pass's namespace,
     labels and access scope, and nothing outside them.
-
-    ``undecided`` names the revisions and reasons the scan covered but didn't judge (a check
-    that couldn't tell, or wasn't due). A flag found there afterwards was raised by someone
-    else meanwhile, such as another pass, so this scan doesn't resolve it.
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
@@ -181,7 +179,6 @@ class KnowledgeFlagScan(BaseModel):
     findings: tuple[KnowledgeFlagFinding, ...] = ()
     complete: bool = True
     covered: frozenset[str] | None = None
-    undecided: frozenset[tuple[KnowledgeRevisionRef, str]] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -208,7 +205,8 @@ class KnowledgeFlagProducer:
 
 @dataclass(frozen=True)
 class KnowledgeFlagMaintenanceResult:
-    """What one run raised, resolved and couldn't confirm."""
+    """What one run raised, resolved and couldn't confirm. Flags a producer only kept
+    (``KnowledgeFlagFinding.keeps``) aren't among those raised."""
 
     raised: tuple[KnowledgeFlag, ...] = ()
     resolved: tuple[KnowledgeFlag, ...] = ()
@@ -303,19 +301,28 @@ class KnowledgeFlagMaintenance:
         (``cayu.knowledge.agent_checks``): the caller's causal budget and its limits,
         instead of the budget each check names. A recheck those limits refuse counts as
         can't tell, so its entry waits for a later pass.
+
+        A flag is resolved only as the pass read it before its producers scanned, so on a
+        revision they could read, and only while it is still that flag
+        (``NoticeStore.resolve_notice(seen=...)``). One raised or changed meanwhile, by
+        another pass, a check at use or a person, waits for the next pass.
         """
 
         at = now or datetime.now(UTC)
         found: list[tuple[KnowledgeFlagProducer, KnowledgeFlagFinding]] = []
         complete: list[KnowledgeFlagProducer] = []
         covered: dict[str, frozenset[str] | None] = {}
-        undecided: set[tuple[KnowledgeRevisionRef, str]] = set()
+        # The pass reads and writes only its store's flags: one that names another store is
+        # about an entry there, which this pass neither scans nor settles.
+        store_flags = await StoreFlags.of(self._notices, self._store, writer=self._writer)
+        standing = (
+            await store_flags.listed(statuses=("open", "acknowledged")) if self._producers else []
+        )
         incomplete: list[str] = []
         for producer in self._producers:
             with recheck_charge_scope(rechecks):
                 scan = await producer.scan()
             covered[producer.id] = scan.covered
-            undecided |= scan.undecided
             for finding in scan.findings:
                 if finding.reason not in producer.reasons:
                     raise ValueError(
@@ -327,12 +334,19 @@ class KnowledgeFlagMaintenance:
             else:
                 incomplete.append(producer.id)
 
-        confirmed, rejected, unchecked = await self._route(found, at)
+        # Rejected because the entry moved on to another revision, which is for good.
+        replaced: set[tuple[KnowledgeRevisionRef, str]] = set()
+        confirmed, rejected, unchecked = await self._route(found, at, replaced)
         raised: list[KnowledgeFlag] = []
+        # Flags that stay: raised now, kept by their producer, or left unchecked.
+        keep = {(f.ref, f.reason) for f in unchecked}
         for f in confirmed:
+            if f.keeps:
+                keep.add((f.ref, f.reason))
+                continue
             if f.reason == RECHECK_CANNOT_TELL_REASON:
                 question = await publish_question(
-                    self._writer, f, self._entry_state, self._review_entry
+                    store_flags, f, self._entry_state, self._review_entry
                 )
                 if question is None:
                     rejected.append(f)
@@ -340,8 +354,7 @@ class KnowledgeFlagMaintenance:
                 raised.append(question)
             else:
                 raised.append(
-                    await raise_knowledge_flag(
-                        self._writer,
+                    await store_flags.raise_flag(
                         f.ref,
                         f.reason,
                         f.title,
@@ -350,7 +363,7 @@ class KnowledgeFlagMaintenance:
                         audience=f.audience,
                     )
                 )
-        keep = {(f.ref, f.reason) for f in (*raised, *unchecked)}
+        keep.update((flag.ref, flag.reason) for flag in raised)
         # An incomplete scan vouches for no current revision, not even ones it reached, but
         # a flag on an entry that is gone, or on a revision that is no longer current or
         # active, doesn't depend on what the scan reached: those still settle.
@@ -362,11 +375,25 @@ class KnowledgeFlagMaintenance:
             for producer in self._producers
             for reason in producer.reasons
         }
+        # A check that published a correction raised, or updated, the flag on the revision it
+        # replaced during its scan. Read again, such a flag settles only because its revision
+        # is replaced, never on what the scan found: someone else may have changed it too.
+        refused = {(f.ref, f.reason) for f in rejected}
+        flags = {(flag.ref, flag.reason): flag for flag in standing}
+        changed: set[tuple[KnowledgeRevisionRef, str]] = set()
+        reread = await store_flags.current(
+            [ref for ref, _ in refused], statuses=("open", "acknowledged")
+        )
+        for flag in (flag for listed in reread.values() for flag in listed):
+            identity = (flag.ref, flag.reason)
+            if identity in refused and flags.get(identity) != flag:
+                flags[identity] = flag
+                changed.add(identity)
 
         def settles_in(flag: KnowledgeFlag) -> frozenset[str] | None:
-            # Undecided on this revision, the scan vouches for nothing: its flag settles
-            # only once the revision is replaced or gone.
-            if (flag.ref, flag.reason) in undecided:
+            identity = (flag.ref, flag.reason)
+            # The router read that this revision is replaced, so no second read is needed.
+            if identity in changed and identity not in replaced:
                 return frozenset()
             return coverage[flag.reason]
 
@@ -375,9 +402,7 @@ class KnowledgeFlagMaintenance:
         if coverage:
             settle: list[KnowledgeFlag] = []
             to_read: dict[str, list[KnowledgeFlag]] = {}
-            for flag in await list_knowledge_flags(
-                self._notices, statuses=("open", "acknowledged")
-            ):
+            for flag in flags.values():
                 if flag.reason not in coverage or (flag.ref, flag.reason) in keep:
                     continue
                 covered_ids = settles_in(flag)
@@ -422,7 +447,11 @@ class KnowledgeFlagMaintenance:
                     if self._settled(flag, entry_state, settles_in(flag))
                 ]
             for flag in settle:
-                done = await resolve_knowledge_flag(self._writer, flag.ref, flag.reason)
+                try:
+                    done = await store_flags.resolve(flag.ref, flag.reason, seen=flag)
+                except NoticeConflict:
+                    # Changed or resolved by someone else since this pass read it.
+                    continue
                 if done is not None:
                     resolved.append(done)
         return KnowledgeFlagMaintenanceResult(
@@ -498,7 +527,10 @@ class KnowledgeFlagMaintenance:
         return covered is None or entry.id in covered
 
     async def _route(
-        self, found: list[tuple[KnowledgeFlagProducer, KnowledgeFlagFinding]], at: datetime
+        self,
+        found: list[tuple[KnowledgeFlagProducer, KnowledgeFlagFinding]],
+        at: datetime,
+        replaced: set[tuple[KnowledgeRevisionRef, str]],
     ) -> tuple[list[KnowledgeFlagFinding], list[KnowledgeFlagFinding], list[KnowledgeFlagFinding]]:
         confirmed: list[KnowledgeFlagFinding] = []
         rejected: list[KnowledgeFlagFinding] = []
@@ -523,13 +555,13 @@ class KnowledgeFlagMaintenance:
         for index in sorted(rounds):
             batch = rounds[index]
             for part in self._batches(batch):
-                yes, no, cut = await self._route_once(self._router, part, at)
+                yes, no, cut = await self._route_once(self._router, part, at, replaced)
                 confirmed += yes
                 rejected += no
                 # A budget cut in a shared request may clear with the entry routed alone.
                 for identity in cut:
                     yes, no, still = await self._route_once(
-                        self._solo_router, {identity: part[identity]}, at
+                        self._solo_router, {identity: part[identity]}, at, replaced
                     )
                     confirmed += yes
                     rejected += no
@@ -570,9 +602,11 @@ class KnowledgeFlagMaintenance:
         router: KnowledgeMaintenanceRouter,
         part: dict[str, tuple[KnowledgeFlagProducer, KnowledgeFlagFinding]],
         at: datetime,
+        replaced: set[tuple[KnowledgeRevisionRef, str]],
     ) -> tuple[list[KnowledgeFlagFinding], list[KnowledgeFlagFinding], list[str]]:
         """Route ``part`` once: confirmed and rejected findings, and the signal ids a budget
-        or the routing deadline left unchecked."""
+        or the routing deadline left unchecked. ``replaced`` takes the rejected ones whose
+        entry is at another revision."""
         signals = tuple(
             KnowledgeMaintenanceCandidateSignal(
                 id=identity,
@@ -610,6 +644,8 @@ class KnowledgeFlagMaintenance:
                 confirmed.append(finding)
             elif reason in _REJECTED:
                 rejected.append(finding)
+                if reason is KnowledgeMaintenanceRoutingOmissionReason.STALE_REVISION:
+                    replaced.add((finding.ref, finding.reason))
             else:
                 cut.append(identity)
         return confirmed, rejected, cut
@@ -660,6 +696,24 @@ async def run_knowledge_flag_maintenance_worker(
             continue
 
 
+def _active_entries_query(
+    namespace: str, labels: dict[str, str], cursor: str | None = None
+) -> KnowledgeListQuery:
+    """One page of active entries in list order: as many rows as one page with whole text
+    holds on the server's kept and archived lists; the stores set no page bound of their
+    own. ``max_bytes`` bounds the page's previews only: each entry comes whole."""
+
+    return KnowledgeListQuery(
+        namespace=namespace,
+        labels=labels,
+        statuses=[KnowledgeStatus.ACTIVE],
+        cursor=cursor,
+        limit=MAX_TEXT_PAGE_ROWS,
+        max_bytes=MAX_TEXT_PAGE_BYTES,
+        count_total=False,
+    )
+
+
 async def _active_entries(
     store: KnowledgeStore,
     *,
@@ -679,14 +733,7 @@ async def _active_entries(
 
     entries: dict[str, KnowledgeEntry] = {}
     loop = asyncio.get_running_loop()
-    query = KnowledgeListQuery(
-        namespace=namespace,
-        labels=labels,
-        statuses=[KnowledgeStatus.ACTIVE],
-        limit=100,
-        max_bytes=1_000_000,
-        count_total=False,
-    )
+    query = _active_entries_query(namespace, labels)
     while True:
         result = await store.list_entries(query, access_scope=access_scope)
         for item in result.entries:
@@ -724,33 +771,85 @@ def unused_knowledge(
     unused_for: timedelta,
     labels: dict[str, str] | None = None,
     reason: str = "unused",
-    max_entries: int = 1000,
+    max_entries: int | None = None,
     clock: Callable[[], datetime] = lambda: datetime.now(UTC),
 ) -> KnowledgeFlagProducer:
     """A producer that flags active entries no search has returned for ``unused_for``.
 
     Lookups are the ``knowledge.lookup`` events the session store keeps, so set
     ``unused_for`` no longer than its retention: a lookup older than the retained events
-    doesn't count. An entry created or revised within ``unused_for`` isn't flagged. When
-    the namespace holds more than ``max_entries`` active entries, the check is incomplete
-    and the flags it raised before on current, active revisions stay as they are.
+    doesn't count. An entry created or revised within ``unused_for`` isn't flagged. It
+    reads every active entry a list page at a time, so it holds one page (rows, each
+    entry whole), its findings and the ids it covered. With ``max_entries``, when the namespace holds more active
+    entries than that, the check is incomplete and the flags it raised before on current,
+    active revisions stay as they are.
     """
 
     knowledge_flag_reason(reason)
+    if max_entries is not None and (type(max_entries) is not int or max_entries < 1):
+        raise ValueError("max_entries must be a positive int or None.")
     if unused_for <= timedelta(0):
         raise ValueError("unused_for must be positive.")
     scope_labels = dict(labels or {})
     days = max(1, unused_for // timedelta(days=1))
 
+    async def pages() -> AsyncIterator[tuple[list[KnowledgeEntry], bool | None]]:
+        """Each page of active entries, with whether the read is complete once it ends
+        (``None`` while more follow)."""
+
+        if max_entries is not None:
+            entries, complete = await _active_entries(
+                store,
+                namespace=namespace,
+                labels=scope_labels,
+                access_scope=access_scope,
+                max_entries=max_entries,
+            )
+            yield entries, complete
+            return
+        seen: set[str] = set()
+        cursor: str | None = None
+        while True:
+            result = await store.list_entries(
+                _active_entries_query(namespace, scope_labels, cursor), access_scope=access_scope
+            )
+            # An entry that moved in the list while the scan ran is judged once.
+            page = [
+                item.entry
+                for item in result.entries
+                if item.entry.status == KnowledgeStatus.ACTIVE and item.entry.id not in seen
+            ]
+            seen.update(entry.id for entry in page)
+            if not (result.truncated and result.entries):
+                # A page cut short by its byte bound with no entry on it can't advance.
+                yield page, not result.truncated
+                return
+            yield page, None
+            cursor = encode_knowledge_list_cursor(result.entries[-1].entry)
+            # Judged by now: let the page go before the next one is read, so only one is
+            # held at a time.
+            page.clear()
+            del result
+
     async def scan() -> KnowledgeFlagScan:
         threshold = clock() - unused_for
-        entries, complete = await _active_entries(
-            store,
-            namespace=namespace,
-            labels=scope_labels,
-            access_scope=access_scope,
-            max_entries=max_entries,
+        findings: list[KnowledgeFlagFinding] = []
+        covered: set[str] = set()
+        complete = False
+        async for entries, done in pages():
+            covered.update(entry.id for entry in entries)
+            findings.extend(await judge(entries, threshold))
+            if done is not None:
+                complete = done
+        return KnowledgeFlagScan(
+            findings=tuple(findings), complete=complete, covered=frozenset(covered)
         )
+
+    async def judge(
+        entries: list[KnowledgeEntry], threshold: datetime
+    ) -> list[KnowledgeFlagFinding]:
+        if not entries:
+            return []
         totals, _ = await session_store.knowledge_lookup_totals(
             [(namespace, entry.id) for entry in entries]
         )
@@ -774,11 +873,7 @@ def unused_knowledge(
                     threshold_at=threshold,
                 )
             )
-        return KnowledgeFlagScan(
-            findings=tuple(findings),
-            complete=complete,
-            covered=frozenset(entry.id for entry in entries),
-        )
+        return findings
 
     return KnowledgeFlagProducer(
         id="cayu.unused-knowledge", version="1", reasons=frozenset({reason}), scan=scan

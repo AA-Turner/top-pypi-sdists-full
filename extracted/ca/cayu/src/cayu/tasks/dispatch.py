@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import math
 import sys
 from abc import ABC, abstractmethod
 from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine
@@ -252,6 +253,12 @@ class _DispatchLeaseAuthority:
         self.lease_expires_at = lease_expires_at
         self.claim_generation = claim_generation
         self.lock = asyncio.Lock()
+        # Once this claim's terminal write has started, that fenced write
+        # decides whether the claim was lost: a renewal racing it can read the
+        # worker's own terminal row as "not claimed". After the write returns
+        # nothing is left to renew.
+        self.terminal_write_started = False
+        self.terminal_committed = False
 
 
 def _conservative_dispatch_lease_deadline(started: float, lease_seconds: int) -> float:
@@ -2138,7 +2145,7 @@ class TaskStoreDispatcher(Dispatcher):
             peer_terminalization_won = await self._commit_task_terminal(
                 task_id=task.id,
                 worker_id=worker_id,
-                claim_generation=lease_authority.claim_generation,
+                lease_authority=lease_authority,
                 kind=TaskTerminalKind.FAILED,
                 payload=failure_payload,
             )
@@ -2314,91 +2321,126 @@ class TaskStoreDispatcher(Dispatcher):
             assert settlement.terminal_status is not None
             status = settlement.terminal_status
             payload = {**payload, "status": status.value}
+        kind = (
+            TaskTerminalKind.FAILED
+            if status is DispatchStatus.FAILED
+            else TaskTerminalKind.COMPLETED
+        )
+        self._arm_terminal_receipt_reconciliation()
         try:
-            kind = (
-                TaskTerminalKind.FAILED
-                if status is DispatchStatus.FAILED
-                else TaskTerminalKind.COMPLETED
-            )
-            self._arm_terminal_receipt_reconciliation()
-            peer_terminalization_won = await self._commit_task_terminal(
+            reclaimed = await self._commit_task_terminal(
                 task_id=task.id,
                 worker_id=worker_id,
-                claim_generation=lease_authority.claim_generation,
+                lease_authority=lease_authority,
                 kind=kind,
                 payload=payload,
             )
-            terminal_task = await self._tasks.load_task(task.id)
-            if terminal_task is None:
-                raise RuntimeError(
-                    "Queued dispatch task disappeared after terminalization committed."
-                )
-            authoritative_status = await self._acknowledge_terminal_task(
-                runtime,
-                terminal_task,
-                envelope,
+        except TaskClaimLost:
+            logger.warning(
+                "dispatch %s (%s) lost its lease before terminalizing",
+                request.dispatch_id,
+                status.value,
             )
-            if peer_terminalization_won:
+            if not await self._settle_lost_terminal_claim(task, worker_id, lease_authority):
+                return await self._reclaimed_dispatch_handle(task, envelope)
+            reclaimed = True
+        else:
+            if reclaimed:
                 logger.warning(
                     "dispatch %s (%s) observed a peer terminalization winner",
                     request.dispatch_id,
                     status.value,
                 )
-                return self._handle(
-                    request,
-                    authoritative_status,
-                    queue_task_id=task.id,
-                    envelope=envelope,
-                    reclaimed=True,
-                )
-        except TaskClaimLost:
-            # The task is no longer ours (reclaimed / already terminalized elsewhere),
-            # so do not clobber its current owner.
-            logger.warning(
-                "dispatch %s (%s) lost its lease before terminalizing; another worker will re-run it",
-                request.dispatch_id,
-                status.value,
-            )
-            return self._handle(
-                request,
-                status,
-                queue_task_id=task.id,
-                envelope=envelope,
-                reclaimed=True,
-            )
+        terminal_task = await self._tasks.load_task(task.id)
+        if terminal_task is None:
+            raise RuntimeError("Queued dispatch task disappeared after terminalization committed.")
+        authoritative_status = await self._acknowledge_terminal_task(
+            runtime, terminal_task, envelope
+        )
         return self._handle(
             request,
             authoritative_status,
             queue_task_id=task.id,
             envelope=envelope,
+            reclaimed=reclaimed,
         )
+
+    async def _settle_lost_terminal_claim(
+        self,
+        task: Task,
+        worker_id: str,
+        lease_authority: _DispatchLeaseAuthority,
+    ) -> bool:
+        """Settle only the expired execution that returned under this claim."""
+
+        if task.started_at is None:
+            # A claim replaying session evidence has no execution to drain.
+            return False
+        current = await self._tasks.load_task(task.id)
+        generation = lease_authority.claim_generation
+        if (
+            current is None
+            or current.status is not TaskStatus.CLAIMED
+            or current.started_at != task.started_at
+            or current.lease_expires_at is None
+            or not _cancellation_drain_holds(
+                current, worker_id=worker_id, claim_generation=generation
+            )
+        ):
+            return False
+        if not _task_cancellation_requested(current):
+            # Leave a still-live claim available for redelivery. If expiry beat
+            # reclaim, publish the fence ourselves or observe reclaim winning
+            # the race against our generation-fenced request.
+            if (
+                self._tasks.supports_lease_clock
+                and await self._tasks.lease_clock() < current.lease_expires_at
+            ):
+                return False
+            await self._request_dispatch_cancellation_fence(
+                task,
+                worker_id,
+                {"code": "task_worker_lease_expired_after_dispatch"},
+                lease_authority=lease_authority,
+            )
+        await self._settle_dispatch_cancellation_after_quiescence(
+            task.id, worker_id, claim_generation=generation
+        )
+        return True
 
     async def _commit_task_terminal(
         self,
         *,
         task_id: str,
         worker_id: str,
-        claim_generation: int,
+        lease_authority: _DispatchLeaseAuthority,
         kind: TaskTerminalKind,
         payload: dict[str, Any],
     ) -> bool:
-        return await _terminalize_claimed_task_or_detect_peer_winner(
-            self._tasks,
-            TaskTerminalizationRequest(
-                task_id=task_id,
-                worker_id=worker_id,
-                claim_generation=claim_generation,
-                kind=kind,
-                result=payload if kind is TaskTerminalKind.COMPLETED else None,
-                error=payload if kind is TaskTerminalKind.FAILED else None,
-                idempotency_key=_dispatch_terminalization_key(
+        claim_generation = lease_authority.claim_generation
+        lease_authority.terminal_write_started = True
+        try:
+            peer_won = await _terminalize_claimed_task_or_detect_peer_winner(
+                self._tasks,
+                TaskTerminalizationRequest(
                     task_id=task_id,
                     worker_id=worker_id,
-                    kind=kind,
                     claim_generation=claim_generation,
+                    kind=kind,
+                    result=payload if kind is TaskTerminalKind.COMPLETED else None,
+                    error=payload if kind is TaskTerminalKind.FAILED else None,
+                    idempotency_key=_dispatch_terminalization_key(
+                        task_id=task_id,
+                        worker_id=worker_id,
+                        kind=kind,
+                        claim_generation=claim_generation,
+                    ),
                 ),
-            ),
-        )
+            )
+            lease_authority.terminal_committed = True
+        finally:
+            lease_authority.terminal_write_started = False
+        return peer_won
 
     async def _recover_stalled_session(
         self,
@@ -2460,14 +2502,19 @@ class TaskStoreDispatcher(Dispatcher):
         loop = asyncio.get_running_loop()
 
         def current_deadline() -> float:
+            if lease_authority.terminal_committed:
+                return math.inf
             return claim_deadline_monotonic
 
         def expired_lease() -> BaseException:
             return TaskClaimLost("Dispatch task heartbeat acknowledgement expired before renewal.")
 
-        async def heartbeat() -> Task:
+        async def heartbeat() -> Task | None:
             nonlocal claim_deadline_monotonic
             async with lease_authority.lock:
+                if lease_authority.terminal_committed:
+                    # Nothing is left to renew; the owner stops this heartbeat.
+                    return None
                 renewal_started = loop.time()
                 renewal_task = asyncio.create_task(
                     self._tasks.heartbeat(
@@ -2491,7 +2538,13 @@ class TaskStoreDispatcher(Dispatcher):
                         "Dispatch task heartbeat acknowledgement did not arrive before "
                         "the last positively known lease deadline."
                     )
-                renewed = renewal_task.result()
+                try:
+                    renewed = renewal_task.result()
+                except TaskClaimLost:
+                    if lease_authority.terminal_write_started or lease_authority.terminal_committed:
+                        # The fenced terminal write reports a real loss itself.
+                        return None
+                    raise
                 if renewed.lease_expires_at is None:  # pragma: no cover - store contract
                     raise TaskClaimLost("Dispatch heartbeat returned no worker lease.")
                 lease_authority.lease_expires_at = renewed.lease_expires_at
@@ -3162,13 +3215,9 @@ class TaskStoreDispatcher(Dispatcher):
                 backoff_multiplier=configured_demand_policy.backoff_multiplier,
                 jitter_ratio=configured_demand_policy.jitter_ratio,
             )
-        poller = self._tasks._durable_worker_poller(
-            claim_queries,
-            demand_policy,
-            clock=loop.time,
-        )
-        if metrics is not None:
-            poller.set_metrics(metrics)
+        # A closing runtime must not take a polling turn from another worker.
+        if durable_runtime.lifecycle_state != "open":
+            return
         reconciliation_cadence = DurableWorkerCadence(reconciliation_every_s)
         reclaim_cadence = DurableWorkerCadence(reclaim_every_s)
 
@@ -3338,23 +3387,29 @@ class TaskStoreDispatcher(Dispatcher):
                 activity=meaningful_activity,
             )
 
-        # A closing runtime's stores may already be closed.
-        if durable_runtime.lifecycle_state != "open":
-            return
         admission_wakeup = None
         kept_claims = _KeptDispatchClaims(self, stop)
-        # A CayuApp also records the lag on the sessions it slowed.
-        session_lag = app_session_event_loop_lag_recorder(durable_runtime)
-        lag_monitor = worker_event_loop_lag_monitor(
-            metrics,
-            # Only the base claim boundary counts the handlers an override runs.
-            active_sessions=(
-                poller.metrics.active_handler_count if uses_base_claim_boundary else None
-            ),
-            session_lag=session_lag,
-        )
+        session_lag = None
+        lag_monitor = None
         completed = False
+        poller = self._tasks._durable_worker_poller(
+            claim_queries,
+            demand_policy,
+            clock=loop.time,
+        )
         try:
+            if metrics is not None:
+                poller.set_metrics(metrics)
+            # A CayuApp also records the lag on the sessions it slowed.
+            session_lag = app_session_event_loop_lag_recorder(durable_runtime)
+            lag_monitor = worker_event_loop_lag_monitor(
+                metrics,
+                # Only the base claim boundary counts the handlers an override runs.
+                active_sessions=(
+                    poller.metrics.active_handler_count if uses_base_claim_boundary else None
+                ),
+                session_lag=session_lag,
+            )
             lag_monitor.start()
             admission_wakeup = await self._tasks._task_admission_wakeup(claim_queries)
 
@@ -3390,7 +3445,8 @@ class TaskStoreDispatcher(Dispatcher):
                     # Claims kept for an ended run's cleanup go back to the queue.
                     await kept_claims.aclose(leaving=leaving)
                 finally:
-                    lag_monitor.stop()
+                    if lag_monitor is not None:
+                        lag_monitor.stop()
                     # Last: waiting for lag writes in flight can be cancelled.
                     if session_lag is not None:
                         await session_lag.aclose()

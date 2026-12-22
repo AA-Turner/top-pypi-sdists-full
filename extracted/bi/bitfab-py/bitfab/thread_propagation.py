@@ -33,8 +33,12 @@ gives them the ``__func__`` they look for, and the wrapper ignores the thread
 argument they pass because the callable it holds is already bound.
 
 Installed by ``Bitfab(trace_across_threads=True)`` or
-``BITFAB_TRACE_ACROSS_THREADS=1``. Process-global, idempotent, and fail-open:
-any capture or wrap failure degrades to the unwrapped stdlib call.
+``BITFAB_TRACE_ACROSS_THREADS=1``, which carry every trace's context. A replay
+installs them too and carries the context only for work a replay item hands
+off, so a call a replayed function hands to a thread is answered and recorded
+as if it ran in the replayed function. Process-global,
+idempotent, and fail-open: any capture or wrap failure degrades to the
+unwrapped stdlib call.
 """
 
 from __future__ import annotations
@@ -51,6 +55,7 @@ from bitfab.constants import _replay_context, _seed_context, _submit_origin
 
 _install_lock = threading.Lock()
 _installed = False
+_carries_everything = False
 _original_submit: Callable[..., Any] | None = None
 _original_thread_start: Callable[..., Any] | None = None
 
@@ -81,6 +86,8 @@ def _capture() -> _CapturedState | None:
         return None
     submitter = threading.current_thread()
     origin = {"thread_id": submitter.ident, "thread_name": submitter.name}
+    if not _carries_everything and not replay_ctx:
+        return None
     return (stack, enclosing_keys, replay_ctx, seed_ctx, origin)
 
 
@@ -178,7 +185,18 @@ def _patched_thread_start(self: threading.Thread) -> None:
 
 
 def install() -> None:
-    """Install both dispatch patches, once per process."""
+    """Install both dispatch patches, once per process, carrying every trace's context."""
+    global _carries_everything
+    _carries_everything = True
+    _install_patches()
+
+
+def carry_replay_context() -> None:
+    """Install both dispatch patches, carrying only a replay's context unless ``install`` ran."""
+    _install_patches()
+
+
+def _install_patches() -> None:
     global _installed, _original_submit, _original_thread_start
     with _install_lock:
         if _installed:
@@ -192,8 +210,9 @@ def install() -> None:
 
 def uninstall() -> None:
     """Restore the stdlib methods. For tests; never call in production."""
-    global _installed
+    global _installed, _carries_everything
     with _install_lock:
+        _carries_everything = False
         if not _installed:
             return
         ThreadPoolExecutor.submit = _original_submit  # type: ignore[method-assign,assignment]

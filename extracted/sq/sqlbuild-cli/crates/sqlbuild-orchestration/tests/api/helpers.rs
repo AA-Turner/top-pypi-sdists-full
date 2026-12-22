@@ -1,7 +1,6 @@
 use std::time::Duration;
 
 use crate::api::main::serve_api::serve_api;
-use crate::api::models::ApiAuthentication;
 use crate::api::tests::test_types::{LaunchedRun, TestApi};
 use crate::platform::_helpers::health::problems::location_problems;
 use crate::platform::models::{
@@ -12,6 +11,7 @@ use crate::runs::tests::test_types::ExactKeyPlanner;
 use crate::warehouse_metadata::models::{WarehouseHistoryKind, WarehouseStateLocation};
 use chrono::Utc;
 use dagnet_api::tls::main::client_builder::client_builder;
+use dagnet_server::api::models::ApiAuthentication;
 use dagnet_store::store::main::begin::begin;
 use dagnet_store::store::main::commit::commit;
 use dagnet_store::store::main::query::query;
@@ -344,7 +344,7 @@ pub(crate) async fn reports_after_reissue(
     use crate::runs::main::execution::change_run::change_run;
     use crate::runs::main::execution::claim_next_run::claim_next_run;
     use crate::runs::main::execution::observe_run::observe_run;
-    use crate::runs::models::{RunAuthority, RunChange, RunChangeRequest};
+    use crate::runs::models::{RunChange, RunChangeRequest};
     use crate::scheduler::tests::contracts::helpers::{acquire_lease, hold_lease};
     use crate::snapshots::main::publication::publish_snapshot::publish_snapshot;
     use crate::store_migrations::main::migrate_store::migrate_store;
@@ -353,6 +353,7 @@ pub(crate) async fn reports_after_reissue(
     use dagnet_auth::credentials::main::tokens::issue_token::issue_token;
     use dagnet_auth::credentials::main::tokens::reissue_run_token::reissue_run_token;
     use dagnet_auth::credentials::models::{AuditContext, CredentialScope};
+    use dagnet_server::runs::models::RunAuthority;
     let fixture = crate::control_store::tests::store_helpers::open_test_store(backend).await?;
     let store = &fixture.store;
     migrate_store(store).await.expect("migrate");
@@ -504,13 +505,14 @@ pub(crate) async fn launched_run(store: &ControlStore) -> LaunchedRun {
     use crate::authorization::tests::location_helpers::create_location;
     use crate::runs::main::execution::change_run::change_run;
     use crate::runs::main::execution::claim_next_run::claim_next_run;
-    use crate::runs::models::{RunAuthority, RunChange, RunChangeRequest};
+    use crate::runs::models::{RunChange, RunChangeRequest};
     use crate::runs::tests::helpers::{queue, request, snapshot};
     use crate::scheduler::tests::contracts::helpers::{acquire_lease, hold_lease};
     use crate::snapshots::main::publication::publish_snapshot::publish_snapshot;
     use crate::store_migrations::main::migrate_store::migrate_store;
     use dagnet_auth::credentials::main::tokens::issue_token::issue_token;
     use dagnet_auth::credentials::models::{AuditContext, CredentialScope};
+    use dagnet_server::runs::models::RunAuthority;
 
     migrate_store(store).await.expect("migrate");
     let location = create_location(store, "orders", "test-admin")

@@ -304,7 +304,7 @@ PreviewMultiAttachItemPriceInterval = Literal[
 r"""Billing interval. For usage-based features, should match reset.interval, unless the price has graduated tiers and reset.interval is a whole multiple of it: each invoice then bills only the newly owed usage, at the tier the reset period has reached."""
 
 
-PreviewMultiAttachBillingMethod = Literal[
+PreviewMultiAttachPlanBillingMethod = Literal[
     "prepaid",
     "usage_based",
 ]
@@ -435,7 +435,7 @@ class PreviewMultiAttachPriceTypedDict(TypedDict):
 
     interval: PreviewMultiAttachItemPriceInterval
     r"""Billing interval. For usage-based features, should match reset.interval, unless the price has graduated tiers and reset.interval is a whole multiple of it: each invoice then bills only the newly owed usage, at the tier the reset period has reached."""
-    billing_method: PreviewMultiAttachBillingMethod
+    billing_method: PreviewMultiAttachPlanBillingMethod
     r"""'prepaid' for upfront payment (seats), 'usage_based' for pay-as-you-go."""
     amount: NotRequired[float]
     r"""Price per billing_units after included usage. Either 'amount' or 'tiers' is required."""
@@ -467,7 +467,7 @@ class PreviewMultiAttachPrice(BaseModel):
     interval: PreviewMultiAttachItemPriceInterval
     r"""Billing interval. For usage-based features, should match reset.interval, unless the price has graduated tiers and reset.interval is a whole multiple of it: each invoice then bills only the newly owed usage, at the tier the reset period has reached."""
 
-    billing_method: PreviewMultiAttachBillingMethod
+    billing_method: PreviewMultiAttachPlanBillingMethod
     r"""'prepaid' for upfront payment (seats), 'usage_based' for pay-as-you-go."""
 
     amount: Optional[float] = None
@@ -1637,16 +1637,47 @@ PreviewMultiAttachUsageLimitProperties = TypeAliasType(
 )
 
 
+PreviewMultiAttachUsageLimitBillingMethod = Literal[
+    "included",
+    "prepaid",
+    "usage_based",
+]
+r"""Count only usage billed this way. 'prepaid': balances bought up front, such as credit packs. 'usage_based': only paid overage on pay-per-use items, beyond their free allowance. 'included': usage that costs nothing extra, such as a plan's free allowance, the free allowance on a pay-per-use item, or credits granted outside a plan. Other balances can still be spent once the cap is reached."""
+
+
 class PreviewMultiAttachUsageLimitFilterTypedDict(TypedDict):
     r"""When set, only usage from events whose properties match counts toward this cap. Omit to count all usage of the feature."""
 
-    properties: Dict[str, PreviewMultiAttachUsageLimitPropertiesTypedDict]
+    properties: NotRequired[Dict[str, PreviewMultiAttachUsageLimitPropertiesTypedDict]]
+    r"""Event property equality conditions. A usage event counts toward this cap only when every listed property matches (AND)."""
+    billing_method: NotRequired[PreviewMultiAttachUsageLimitBillingMethod]
+    r"""Count only usage billed this way. 'prepaid': balances bought up front, such as credit packs. 'usage_based': only paid overage on pay-per-use items, beyond their free allowance. 'included': usage that costs nothing extra, such as a plan's free allowance, the free allowance on a pay-per-use item, or credits granted outside a plan. Other balances can still be spent once the cap is reached."""
 
 
 class PreviewMultiAttachUsageLimitFilter(BaseModel):
     r"""When set, only usage from events whose properties match counts toward this cap. Omit to count all usage of the feature."""
 
-    properties: Dict[str, PreviewMultiAttachUsageLimitProperties]
+    properties: Optional[Dict[str, PreviewMultiAttachUsageLimitProperties]] = None
+    r"""Event property equality conditions. A usage event counts toward this cap only when every listed property matches (AND)."""
+
+    billing_method: Optional[PreviewMultiAttachUsageLimitBillingMethod] = None
+    r"""Count only usage billed this way. 'prepaid': balances bought up front, such as credit packs. 'usage_based': only paid overage on pay-per-use items, beyond their free allowance. 'included': usage that costs nothing extra, such as a plan's free allowance, the free allowance on a pay-per-use item, or credits granted outside a plan. Other balances can still be spent once the cap is reached."""
+
+    @model_serializer(mode="wrap")
+    def serialize_model(self, handler):
+        optional_fields = set(["properties", "billing_method"])
+        serialized = handler(self)
+        m = {}
+
+        for n, f in type(self).model_fields.items():
+            k = f.alias or n
+            val = serialized.get(k, serialized.get(n))
+
+            if val != UNSET_SENTINEL:
+                if val is not None or k not in optional_fields:
+                    m[k] = val
+
+        return m
 
 
 class PreviewMultiAttachUsageLimitTypedDict(TypedDict):
@@ -1730,16 +1761,47 @@ PreviewMultiAttachUsageAlertProperties = TypeAliasType(
 )
 
 
+PreviewMultiAttachUsageAlertBillingMethod = Literal[
+    "included",
+    "prepaid",
+    "usage_based",
+]
+r"""Count only usage billed this way. 'prepaid': balances bought up front, such as credit packs. 'usage_based': only paid overage on pay-per-use items, beyond their free allowance. 'included': usage that costs nothing extra, such as a plan's free allowance, the free allowance on a pay-per-use item, or credits granted outside a plan. Other balances can still be spent once the cap is reached."""
+
+
 class PreviewMultiAttachUsageAlertFilterTypedDict(TypedDict):
     r"""Only valid with basis usage_limit. Points the alert at the usage limit carrying the same filter."""
 
-    properties: Dict[str, PreviewMultiAttachUsageAlertPropertiesTypedDict]
+    properties: NotRequired[Dict[str, PreviewMultiAttachUsageAlertPropertiesTypedDict]]
+    r"""Event property equality conditions. A usage event counts toward this cap only when every listed property matches (AND)."""
+    billing_method: NotRequired[PreviewMultiAttachUsageAlertBillingMethod]
+    r"""Count only usage billed this way. 'prepaid': balances bought up front, such as credit packs. 'usage_based': only paid overage on pay-per-use items, beyond their free allowance. 'included': usage that costs nothing extra, such as a plan's free allowance, the free allowance on a pay-per-use item, or credits granted outside a plan. Other balances can still be spent once the cap is reached."""
 
 
 class PreviewMultiAttachUsageAlertFilter(BaseModel):
     r"""Only valid with basis usage_limit. Points the alert at the usage limit carrying the same filter."""
 
-    properties: Dict[str, PreviewMultiAttachUsageAlertProperties]
+    properties: Optional[Dict[str, PreviewMultiAttachUsageAlertProperties]] = None
+    r"""Event property equality conditions. A usage event counts toward this cap only when every listed property matches (AND)."""
+
+    billing_method: Optional[PreviewMultiAttachUsageAlertBillingMethod] = None
+    r"""Count only usage billed this way. 'prepaid': balances bought up front, such as credit packs. 'usage_based': only paid overage on pay-per-use items, beyond their free allowance. 'included': usage that costs nothing extra, such as a plan's free allowance, the free allowance on a pay-per-use item, or credits granted outside a plan. Other balances can still be spent once the cap is reached."""
+
+    @model_serializer(mode="wrap")
+    def serialize_model(self, handler):
+        optional_fields = set(["properties", "billing_method"])
+        serialized = handler(self)
+        m = {}
+
+        for n, f in type(self).model_fields.items():
+            k = f.alias or n
+            val = serialized.get(k, serialized.get(n))
+
+            if val != UNSET_SENTINEL:
+                if val is not None or k not in optional_fields:
+                    m[k] = val
+
+        return m
 
 
 class PreviewMultiAttachUsageAlertTypedDict(TypedDict):

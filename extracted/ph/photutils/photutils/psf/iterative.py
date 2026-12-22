@@ -10,22 +10,24 @@ import numpy as np
 from astropy.nddata import NDData
 from astropy.table import QTable, vstack
 
-from photutils.psf._components import (_make_model_image_docstring,
-                                       _make_residual_image_docstring,
-                                       _ModelImageMaker)
+from photutils.psf._components import _ModelImageMixin
 from photutils.psf.flags import decode_psf_flags
 from photutils.psf.photometry import PSFPhotometry
-from photutils.psf.utils import _create_call_docstring
+from photutils.psf.utils import (_create_call_docstring,
+                                 _update_colname_docstring)
 from photutils.utils._deprecation import (deprecated_positional_kwargs,
                                           deprecated_renamed_argument)
-from photutils.utils._parameters import as_pair
-from photutils.utils._repr import make_repr
+from photutils.utils._misc import split_masked_array
+from photutils.utils._repr import make_repr, make_str
+from photutils.utils._validation import as_pair, validate_choice, validate_int
+from photutils.utils._wcs_helpers import ignore_invalid_wcs
 from photutils.utils.exceptions import NoDetectionsWarning
 
 __all__ = ['IterativePSFPhotometry']
 
 
-class IterativePSFPhotometry:
+@_update_colname_docstring
+class IterativePSFPhotometry(_ModelImageMixin):
     """
     Class to iteratively perform PSF photometry.
 
@@ -90,16 +92,14 @@ class IterativePSFPhotometry:
         keyword argument, and return a `~astropy.table.Table` containing
         the x and y centroid positions. These positions are used as
         the starting points for the PSF fitting. The allowed ``x``
-        column names are (same suffix for ``y``): ``'x_init'``,
-        ``'xinit'``, ``'x'``, ``'x_0'``, ``'x0'``, ``'xcentroid'``,
-        ``'x_centroid'``, ``'x_peak'``, ``'xcen'``, ``'x_cen'``,
-        ``'xpos'``, ``'x_pos'``, ``'x_fit'``, and ``'xfit'``. The (x,
-        y) values in ``init_params`` override this keyword *only for
-        the first iteration*. If this class is run on an image that has
-        units (i.e., a `~astropy.units.Quantity` array), then certain
-        ``finder`` keywords (e.g., ``threshold``) must have the same
-        units. Please see the documentation for the specific ``finder``
-        class for more information.
+        column names, in priority order, are (same suffix for ``y``):
+        <x_colnames>
+        The (x, y) values in ``init_params`` override this keyword *only
+        for the first iteration*. If this class is run on an image that
+        has units (i.e., a `~astropy.units.Quantity` array), then
+        certain ``finder`` keywords (e.g., ``threshold``) must have the
+        same units. Please see the documentation for the specific
+        ``finder`` class for more information.
 
     grouper : `~photutils.psf.SourceGrouper` or callable or `None`, optional
         A callable used to group sources. Typically, grouped sources
@@ -139,11 +139,14 @@ class IterativePSFPhotometry:
 
     mode : {'new', 'all'}, optional
         For the 'new' mode, `PSFPhotometry` is run in each iteration
-        only on the new sources detected in the residual image. For the
-        'all' mode, `PSFPhotometry` is run in each iteration on all the
-        detected sources (from all previous iterations) on the original,
-        unsubtracted, data. For the 'all' mode, a source ``grouper``
-        must be input. See the Notes section for more details.
+        only on the new sources detected in the residual image. For
+        the 'all' mode, `PSFPhotometry` is run in each iteration on
+        all the detected sources (from all previous iterations) on the
+        original, unsubtracted, data. For the 'all' mode, a source
+        ``grouper`` must be input. The 'all' mode is recommended for
+        accurate photometry of blended sources if the PSF model is
+        accurate. The 'new' mode is faster and is less affected by false
+        detections. See the Notes section for more details.
 
     aperture_radius : float, optional
         The radius of the circular aperture used to estimate the
@@ -242,17 +245,25 @@ class IterativePSFPhotometry:
     ``fitter`` did not return parameter errors. For the latter case, one
     can try a different Astropy fitter that returns parameter errors.
 
+    Sources in the same group are fit simultaneously to the unmasked
+    pixels in the union of their ``fit_shape`` regions. A pixel in the
+    ``fit_shape`` regions of more than one source of the group is used
+    only once in the fit. The ``n_pixels_fit``, ``qfit``, ``cfit``, and
+    ``reduced_chi2`` values of each source are calculated over the
+    ``fit_shape`` region of that source.
+
     The local background value around each source is optionally
     estimated using the ``local_bkg_estimator`` or obtained from the
     ``local_bkg`` column in the input ``init_params`` table. This local
     background is then subtracted from the data over the ``fit_shape``
-    region for each source before fitting the PSF model. For sources
-    where their ``fit_shape`` regions overlap, the local background will
-    effectively be subtracted twice in the overlapping ``fit_shape``
-    regions, even if the source ``grouper`` is input. This is not an
-    issue if the sources are well-separated. However, for crowded
-    fields, please use the ``local_bkg_estimator`` (or ``local_bkg``
-    column in ``init_params``) with care.
+    region for each source before fitting the PSF model. For a pixel
+    in the ``fit_shape`` regions of more than one source of a group,
+    the mean of the local backgrounds of those sources is subtracted.
+    The local background of each source is estimated independently, so
+    in crowded fields it can include the light of neighboring sources.
+    This is not an issue if the sources are well-separated. However, for
+    crowded fields, please use the ``local_bkg_estimator`` (or
+    ``local_bkg`` column in ``init_params``) with care.
 
     This class has two modes of operation: 'new' and 'all'. For both
     modes, `PSFPhotometry` is first run on the data, a residual image
@@ -272,6 +283,33 @@ class IterativePSFPhotometry:
     mode) to combine close sources to be fit simultaneously, improving
     the fit. Again, the process is repeated until no new sources are
     detected or a maximum number of iterations is reached.
+
+    The 'all' mode is recommended if accurate fluxes and positions of
+    blended sources are needed, e.g., in crowded fields, and the PSF
+    model is accurate. In the 'new' mode, a source is fit only once, in
+    the iteration in which it is detected. If a neighbor is not detected
+    until a later iteration, the source is fit without it, so the source
+    can be assigned some of the neighbor's flux. The 'all' mode corrects
+    this by fitting both sources again, at the same time if they are in
+    the same group.
+
+    The 'new' mode is recommended if the PSF model is not accurate, if
+    the sources are mostly isolated, or if speed is more important. If
+    the PSF model does not match the data, the residuals of bright
+    sources can be detected as new sources. In the 'all' mode, these
+    false detections are fit at the same time as the bright source and
+    can take a large part of its flux, even if it is isolated. The 'new'
+    mode does not have this problem because it does not fit the bright
+    source again. For the 'all' mode, check the residual image for
+    residuals around bright sources and the results for false
+    detections.
+
+    The two modes detect a similar number of sources. The 'all' mode is
+    slower because it fits all of the sources again in each iteration
+    and its groups are larger. The difference increases with the size of
+    the groups. A ``grouper`` is optional for the 'new' mode, but it
+    also improves the fits of blended sources that are detected in the
+    same iteration.
 
     In the 'all' mode, sources whose fitted parameters are nonfinite in
     one iteration are excluded from subsequent iterations. Such sources
@@ -321,11 +359,9 @@ class IterativePSFPhotometry:
                                       n_threads=n_threads,
                                       progress_bar=progress_bar)
 
-        self.maxiters = self._validate_maxiters(maxiters)
+        self.maxiters = validate_int(maxiters, 'maxiters')
 
-        if mode not in ['new', 'all']:
-            msg = "mode must be 'new' or 'all'"
-            raise ValueError(msg)
+        validate_choice(mode, 'mode', ('new', 'all'))
         if mode == 'all' and grouper is None:
             msg = "grouper must be input for the 'all' mode"
             raise ValueError(msg)
@@ -335,7 +371,7 @@ class IterativePSFPhotometry:
             self.sub_shape = sub_shape
         else:
             self.sub_shape = as_pair('sub_shape', sub_shape,
-                                     lower_bound=(0, 0), check_odd=True)
+                                     minimum=1, check_odd=True)
 
         self._reset_results()
 
@@ -346,7 +382,7 @@ class IterativePSFPhotometry:
         self.fit_results = []
         self.results = None
 
-    def __repr__(self):
+    def _repr_str_params(self):
         params = ('psf_model', 'fit_shape', 'finder', 'grouper', 'fitter',
                   'fitter_maxiters', 'xy_bounds', 'maxiters', 'mode',
                   'local_bkg_estimator', 'aperture_radius',
@@ -367,19 +403,15 @@ class IterativePSFPhotometry:
             'n_threads': self._psfphot.n_threads,
             'progress_bar': self._psfphot.progress_bar,
         }
+        return params, overrides
+
+    def __repr__(self):
+        params, overrides = self._repr_str_params()
         return make_repr(self, params, overrides=overrides)
 
-    @staticmethod
-    def _validate_maxiters(maxiters):
-        if (isinstance(maxiters, bool)
-                or not isinstance(maxiters, (int, float, np.number))
-                or not np.isfinite(maxiters) or maxiters <= 0):
-            msg = 'maxiters must be a strictly-positive scalar'
-            raise ValueError(msg)
-        if maxiters != int(maxiters):
-            msg = 'maxiters must be an integer'
-            raise ValueError(msg)
-        return int(maxiters)
+    def __str__(self):
+        params, overrides = self._repr_str_params()
+        return make_str(self, params, overrides=overrides)
 
     @staticmethod
     def _emit_warnings(recorded_warnings):
@@ -445,13 +477,13 @@ class IterativePSFPhotometry:
         The fluxes are added in place to the input ``sources`` table.
 
         The fluxes are measured using aperture photometry with a
-        circular aperture of radius ``aperture_radius``. If ``sources``
-        has a ``local_bkg`` column, each finite value times the aperture
-        area is subtracted from the flux.
+        circular aperture of radius ``aperture_radius``. Each finite
+        ``local_bkg`` value times the unmasked aperture area within the
+        image is subtracted from the flux.
 
         Parameters
         ----------
-        data : 2D `~numpy.ndarray`
+        data : 2D `~numpy.ndarray` or `~astropy.units.Quantity`
             The 2D array on which to perform photometry.
 
         mask : 2D bool `~numpy.ndarray`
@@ -460,19 +492,31 @@ class IterativePSFPhotometry:
             is masked.
 
         sources : `~astropy.table.Table`
-            A table containing the initial (x, y) positions of the
-            sources.
+            A table containing the initial (x, y) positions and the
+            ``local_bkg`` values of the sources.
 
         Returns
         -------
         sources : `~astropy.table.Table`
             The input ``sources`` table with the new flux column added.
         """
-        local_bkg = None
-        if 'local_bkg' in sources.colnames:
-            local_bkg = np.asarray(sources['local_bkg'].value)
+        # The fluxes are measured without units, with the local
+        # background values in the data units, and the data unit is then
+        # attached to the fluxes.
+        unit = getattr(data, 'unit', None)
+        if unit is not None:
+            data = data.value
+
+        local_bkg = sources['local_bkg']
+        if unit is None:
+            local_bkg = np.asarray(local_bkg)
+        else:
+            local_bkg = local_bkg.to_value(unit)
+
         flux = self._psfphot._data_processor.get_aper_fluxes(
             data, mask, sources, local_bkg=local_bkg)
+        if unit is not None:
+            flux <<= unit
         flux_col = self._psfphot._param_mapper.init_colnames['flux']
         sources[flux_col] = flux
         return sources
@@ -519,15 +563,13 @@ class IterativePSFPhotometry:
         prepared_orig['id'] = orig_sources['id']
 
         for alias in param_mapper.alias_to_model_param:
-            init_col = param_mapper.init_colnames.get(alias)
-            if init_col and init_col in orig_sources.colnames:
-                # Use the previous fit result as the initial guess for
-                # the next iteration
-                prepared_orig[init_col] = orig_sources[init_col]
+            # Use the previous fit result as the initial guess for the
+            # next iteration
+            init_col = param_mapper.init_colnames[alias]
+            prepared_orig[init_col] = orig_sources[init_col]
 
         # Carry the local background values into the next iteration
-        if 'local_bkg' in orig_sources.colnames:
-            prepared_orig['local_bkg'] = orig_sources['local_bkg']
+        prepared_orig['local_bkg'] = orig_sources['local_bkg']
 
         # Prepare the newly found sources
         max_id = np.max(orig_sources['id']) if len(orig_sources) > 0 else 0
@@ -536,20 +578,18 @@ class IterativePSFPhotometry:
         # Estimate the local background for the new sources from the
         # residual data. If no estimator was input, use zero, matching
         # the values assigned by PSFPhotometry.
-        if 'local_bkg' in prepared_orig.colnames:
-            estimator = self._psfphot.local_bkg_estimator
-            if estimator is None:
-                local_bkg = np.zeros(len(new_sources))
-                unit = getattr(prepared_orig['local_bkg'], 'unit', None)
-                if unit is not None:
-                    local_bkg <<= unit
-            else:
-                x_col = param_mapper.init_colnames['x']
-                y_col = param_mapper.init_colnames['y']
-                local_bkg = estimator(residual_data,
-                                      new_sources[x_col],
-                                      new_sources[y_col], mask=mask)
-            new_sources['local_bkg'] = local_bkg
+        estimator = self._psfphot.local_bkg_estimator
+        if estimator is None:
+            local_bkg = np.zeros(len(new_sources))
+            unit = getattr(prepared_orig['local_bkg'], 'unit', None)
+            if unit is not None:
+                local_bkg <<= unit
+        else:
+            x_col = param_mapper.init_colnames['x']
+            y_col = param_mapper.init_colnames['y']
+            local_bkg = estimator(residual_data, new_sources[x_col],
+                                  new_sources[y_col], mask=mask)
+        new_sources['local_bkg'] = local_bkg
 
         # Measure initial fluxes and add default values for other model
         # parameters
@@ -558,8 +598,8 @@ class IterativePSFPhotometry:
 
         model_param_mapper = param_mapper.alias_to_model_param
         for alias, model_param_name in model_param_mapper.items():
-            init_col = param_mapper.init_colnames.get(alias)
-            if init_col and init_col not in new_sources.colnames:
+            init_col = param_mapper.init_colnames[alias]
+            if init_col not in new_sources.colnames:
                 default_value = getattr(self._psfphot.psf_model,
                                         model_param_name)
                 new_sources[init_col] = default_value
@@ -570,12 +610,20 @@ class IterativePSFPhotometry:
         return vstack([prepared_orig, new_sources])
 
     @_create_call_docstring(iterative=True)
-    def __call__(self, data, *, mask=None, error=None, init_params=None):
+    def __call__(self, data, *, mask=None, error=None, init_params=None,
+                 wcs=None):
         if isinstance(data, NDData):
-            PSFPhotometry._check_nddata_kwargs(mask=mask, error=error)
+            PSFPhotometry._check_nddata_kwargs(mask=mask, error=error,
+                                               wcs=wcs)
             data_, mask, error = PSFPhotometry._coerce_nddata(data)
+
+            # An invalid NDData WCS is ignored. Remove in 4.0, and pass
+            # the NDData wcs to be validated instead.
+            wcs = ignore_invalid_wcs(data.wcs)
             return self.__call__(data_, mask=mask, error=error,
-                                 init_params=init_params)
+                                 init_params=init_params, wcs=wcs)
+
+        data, mask = split_masked_array(data, mask)
 
         # Reset results from previous runs
         self._reset_results()
@@ -583,7 +631,7 @@ class IterativePSFPhotometry:
         with warnings.catch_warnings(record=True) as rwarn0:
             warnings.simplefilter('always')
             phot_tbl = self._psfphot(data, mask=mask, error=error,
-                                     init_params=init_params)
+                                     init_params=init_params, wcs=wcs)
             self.fit_results.append(deepcopy(self._psfphot))
 
         # This needs to be run outside the context manager to be able
@@ -629,9 +677,7 @@ class IterativePSFPhotometry:
                     keep = PSFPhotometry._finite_fit_mask(prev_init)
                     prev_init = prev_init[keep]
                     prev_init['id'] = np.arange(1, len(prev_init) + 1)
-                    if 'local_bkg' in prev_results.colnames:
-                        prev_init['local_bkg'] = (
-                            prev_results['local_bkg'][keep])
+                    prev_init['local_bkg'] = prev_results['local_bkg'][keep]
                     iter_detected = iter_detected[keep]
 
                     init_params = self._prepare_next_iteration_sources(
@@ -645,12 +691,12 @@ class IterativePSFPhotometry:
                                            dtype=int)
                     iter_detected = np.concatenate((iter_detected,
                                                     current_iter))
-                elif self.mode == 'new':
+                else:  # 'new'
                     # Fit new sources on the residual data
                     init_params = new_sources
 
                 new_tbl = self._psfphot(residual_data, mask=mask, error=error,
-                                        init_params=init_params)
+                                        init_params=init_params, wcs=wcs)
                 self._psfphot.finder_results = finder_results
                 self.fit_results.append(deepcopy(self._psfphot))
 
@@ -658,7 +704,7 @@ class IterativePSFPhotometry:
                     new_tbl['iter_detected'] = iter_detected
                     phot_tbl = new_tbl
 
-                elif self.mode == 'new':
+                else:  # 'new'
                     # Combine tables
                     new_tbl['id'] += np.max(phot_tbl['id'])
                     new_tbl['group_id'] += np.max(phot_tbl['group_id'])
@@ -821,51 +867,9 @@ class IterativePSFPhotometry:
                 for id_, flags in zip(self.results['id'], decoded,
                                       strict=True)}
 
-    def _get_model_image_params(self):
-        # Convert fitted parameters to model parameter names without
-        # filtering, so the row indices align with self.results
-        model_params = self.results_to_model_params(remove_invalid=False)
-
-        # Filter out invalid sources (those with NaN fitted values)
-        keep = np.all([np.isfinite(model_params[col])
-                       for col in model_params.colnames], axis=0)
-        model_params = model_params[keep]
-
-        # Extract local_bkg for the same valid sources
-        local_bkg = self.results['local_bkg'][keep]
-
-        return model_params, local_bkg
-
-    @deprecated_renamed_argument('include_localbkg', 'include_local_bkg',
-                                 '3.0', until='4.0')
-    @_make_model_image_docstring
-    def make_model_image(self, shape, *, psf_shape=None,
-                         include_local_bkg=False):
-        if self.results is None:
-            msg = ('No results available. Please run the '
-                   'IterativePSFPhotometry instance first.')
-            raise ValueError(msg)
-
-        model_params, local_bkg = self._get_model_image_params()
-        maker = _ModelImageMaker(self._psfphot.psf_model, model_params,
-                                 local_bkg=local_bkg,
-                                 progress_bar=self._psfphot.progress_bar)
-        return maker.make_model_image(shape, psf_shape=psf_shape,
-                                      include_local_bkg=include_local_bkg)
-
-    @deprecated_renamed_argument('include_localbkg', 'include_local_bkg',
-                                 '3.0', until='4.0')
-    @_make_residual_image_docstring
-    def make_residual_image(self, data, *, psf_shape=None,
-                            include_local_bkg=False):
-        if self.results is None:
-            msg = ('No results available. Please run the '
-                   'IterativePSFPhotometry instance first.')
-            raise ValueError(msg)
-
-        model_params, local_bkg = self._get_model_image_params()
-        maker = _ModelImageMaker(self._psfphot.psf_model, model_params,
-                                 local_bkg=local_bkg,
-                                 progress_bar=self._psfphot.progress_bar)
-        return maker.make_residual_image(data, psf_shape=psf_shape,
-                                         include_local_bkg=include_local_bkg)
+    @property
+    def _psf_photometry(self):
+        """
+        The `PSFPhotometry` instance used to render the images.
+        """
+        return self._psfphot

@@ -5,6 +5,14 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Union
 
+from bitfab.browserbase_sandbox import (
+    BROWSERBASE_SANDBOX_NAME,
+    BROWSERBASE_SERVICE,
+    WEB_DATA,
+    browserbase_sandbox,
+)
+from bitfab.browserbase_sandbox import RECORDED as BROWSERBASE_RECORDED
+from bitfab.browserbase_sandbox import install as install_browserbase_sandbox
 from bitfab.github_sandbox import GITHUB_SANDBOX_NAME, github_sandbox
 from bitfab.github_sandbox import READ_WHOLE_OBJECT as GITHUB_READ_WHOLE_OBJECT
 from bitfab.gmail_live import (
@@ -503,6 +511,11 @@ SERVICE_MODES: dict[str, ServiceModes] = {
             ),
         },
     ),
+    BROWSERBASE_SERVICE: ServiceModes(
+        sandbox_name=BROWSERBASE_SANDBOX_NAME,
+        default_mode=BROWSERBASE_RECORDED,
+        modes={BROWSERBASE_RECORDED: browserbase_sandbox},
+    ),
 }
 
 
@@ -626,6 +639,7 @@ def default_sandboxes() -> list[Sandbox]:
         jira_sandbox(),
         notion_sandbox(),
         slack_sandbox(),
+        browserbase_sandbox(),
     ]
 
 
@@ -773,6 +787,14 @@ SERVICE_RECORDINGS: dict[str, ServiceRecording] = {
             ),
             READ_REAL_WRITE_FAKE: ModeRecording(
                 frozenset(), (READ_REAL_WRITE_FAKE,), "GitHub snapshot"
+            ),
+        },
+    ),
+    BROWSERBASE_SERVICE: ServiceRecording(
+        widest=BROWSERBASE_RECORDED,
+        modes={
+            BROWSERBASE_RECORDED: ModeRecording(
+                frozenset({WEB_DATA}), (BROWSERBASE_RECORDED,), WEB_DATA
             ),
         },
     ),
@@ -956,6 +978,8 @@ def resolve_client_sandboxes(
             )
         parsed[service] = (value, recorded)
     parsed.update(_sandboxes_from_env(in_code, turned_off))
+    if parsed.get(BROWSERBASE_SERVICE, (False, None))[0] is not False:
+        install_browserbase_sandbox()
     return ClientSandboxes(
         {service: value for service, (value, _recorded) in parsed.items()},
         {

@@ -56,6 +56,7 @@ from bitfab.constants import (
     _replay_context,
     _seed_context,
     _submit_origin,
+    replay_item_running,
 )
 from bitfab.datasets import DatasetsClient
 from bitfab.db_snapshot import DbSnapshotRef, build_snapshot_ref
@@ -727,6 +728,7 @@ class SpanContext(TypedDict, total=False):
     rootOnlyContexts: list[ContextEntry]
     surface: CaptureSurface
     enclosingTrace: TraceLink
+    nestedTrace: TraceLink
     variantChain: VariantChain
     spanName: str
     traceFunctionKey: str
@@ -2147,15 +2149,6 @@ class Bitfab:
         return self.verdicts
 
     @property
-    def assertion_categories(self) -> CategoriesClient:
-        """Deprecated alias for ``categories``. Use ``client.categories`` instead."""
-        warn_once(
-            "deprecated-assertion-categories",
-            "Bitfab.assertion_categories is deprecated; use Bitfab.categories instead.",
-        )
-        return self.categories
-
-    @property
     def enabled(self) -> bool:
         """Deprecated alias for ``capture_enabled``."""
         warn_once(
@@ -2498,29 +2491,29 @@ class Bitfab:
             capture_timeout: Most seconds a step waits for its page to be
                 recorded, in all: for the recording connection, then for the
                 page before and after the step. Omitted, a step waits up to 10
-                seconds for the connection and 8 for each read. Set, the
+                seconds for the connection and 8 for each read. Set, it
+                replaces those limits, shorter or longer, and the
                 connection opens in the background, so a step that comes
                 before it is ready runs at once, and the steps after it are
                 recorded once it is. A step that runs out of time is recorded
                 without its page, with ``browserbase.capture_skipped``
                 metadata on its span saying why (``connecting`` or
                 ``timeout``), and cannot be replayed on its own.
-            request_body_key: A dedicated secret a request body the page sends
-                is hashed with (HMAC-SHA256), after ``redact`` with its step's
-                ``BrowserbaseStepContext``, so a replay can tell which recorded
-                answer to give it. Only the hash is recorded; the key never is,
-                so a short secret in a body cannot be found from its hash by
-                trying every value. Use the same key everywhere steps are
-                recorded and replayed, and keep it when other keys rotate: it
-                is not the Browserbase API key, which is never used for this.
-                Omitted, bodies are recorded without a hash, a warning says so
-                once, and a replay answers requests to the same address in the
-                order they were recorded. A replay whose key differs from the
-                one a step was recorded with, or that has none, warns, ignores
-                that step's hashes, answers by recorded order, and sets
+            request_body_key: Optional, and most people don't need it. Each
+                request body the page sends is passed through ``redact`` with
+                its step's ``BrowserbaseStepContext`` and kept only as a hash,
+                so a replay can tell which recorded answer to give it. Omitted,
+                the hash is a plain SHA-256, and a replay matches by body with
+                no setup. Someone who can read the trace could check a guess at
+                a short body against it, but the same text is usually in the
+                step's arguments, page, and responses too, which only
+                ``redact`` protects. Given, the hash is keyed with this secret
+                (HMAC-SHA256), so a body cannot be guessed from it; use the
+                same key everywhere steps are recorded and replayed. A replay
+                of a step hashed with a key it does not have warns, ignores
+                that step's hashes, answers requests to the same address in
+                the order they were recorded, and sets
                 ``browserbase.request_hash_ignored`` metadata on its trace.
-                Steps recorded before this key existed keep their unkeyed
-                hashes, and replay as before.
 
         Raises:
             ImportError: If ``websockets`` is not installed
@@ -2878,6 +2871,31 @@ class Bitfab:
         Returns:
             The trace ID, usable with ``replay(trace_ids=[...])``.
         """
+        return self._seed_trace(
+            trace_function_key,
+            fn,
+            args=args,
+            kwargs=kwargs,
+            metadata=metadata,
+            session_id=session_id,
+            name=name,
+            sandboxes=sandboxes,
+            trace_id=str(uuid.uuid4()),
+        )
+
+    def _seed_trace(
+        self,
+        trace_function_key: str,
+        fn: Callable,
+        *,
+        args: Sequence[Any],
+        kwargs: Mapping[str, Any] | None,
+        metadata: Mapping[str, Any] | None,
+        session_id: str | None,
+        name: str | None,
+        sandboxes: Sequence[Sandbox] | None,
+        trace_id: str,
+    ) -> str:
         chosen = _seed_sandboxes(sandboxes)
         target, _, _ = _resolve_replay_fn(self, fn, trace_function_key)
         call_args = tuple(args)
@@ -2893,7 +2911,6 @@ class Bitfab:
                 (sandbox.name for sandbox in chosen), run="seed"
             )
 
-        trace_id = str(uuid.uuid4())
         trace_state: TraceState = {
             "traceId": trace_id,
             "traceFunctionKey": trace_function_key,
@@ -2917,6 +2934,11 @@ class Bitfab:
             )
             seed_ctx[SANDBOX_SESSION_KEY] = sandbox_session
         token = _seed_context.set(seed_ctx)
+        seeding = contextlib.ExitStack()
+        if sandbox_session is not None:
+            seeding.enter_context(
+                replay_item_running(sandbox_session.sandboxes, self, seed=True)
+            )
         try:
             result = target(*call_args, **call_kwargs)
             if inspect.isawaitable(result):
@@ -2928,6 +2950,7 @@ class Bitfab:
                     )
                 asyncio.run(_await(result))
         finally:
+            seeding.close()
             _seed_context.reset(token)
             google_calls.restore_replaced_tokens()
             unrecorded = _active_trace_states.pop(trace_id, None)
@@ -3951,6 +3974,9 @@ class Bitfab:
                     enclosing_trace = span_context.get("enclosingTrace")
                     if enclosing_trace is not None:
                         send_kwargs["enclosing_trace"] = enclosing_trace
+                    nested_trace = span_context.get("nestedTrace")
+                    if nested_trace is not None:
+                        send_kwargs["nested_trace"] = nested_trace
                     sandbox_access = span_context.get("sandboxAccess")
                     if sandbox_access is not None:
                         send_kwargs["sandbox_access"] = sandbox_access
@@ -5400,10 +5426,12 @@ class Bitfab:
         span_type = type
 
         def decorator(fn: Callable[P, T]) -> Callable[P, T]:
-            spanned_by_surface = {
-                surface: self._span_impl(
-                    trace_function_key,
-                    name=name,
+            def spanned_as(
+                key: str, surface: str, span_name: str | None
+            ) -> Callable[P, T]:
+                return self._span_impl(
+                    key,
+                    name=span_name,
                     type=span_type,
                     capture_when=capture_when,
                     mock_on_replay=bool(mock_on_replay),
@@ -5414,12 +5442,35 @@ class Bitfab:
                     placeholder_when_unrecorded=placeholder_when_unrecorded,
                     waits_for_simulation_plan=waits_for_simulation_plan,
                 )(fn)
+
+            spanned_by_surface = {
+                surface: spanned_as(trace_function_key, surface, name)
                 for surface in ("opt-in", "opt-out")
             }
             spanned = spanned_by_surface["opt-in"]
+            under_enclosing_key: dict[str, Callable[P, T]] = {}
+
+            def as_recorded_in_enclosing_trace() -> Callable[P, T] | None:
+                stack = _get_span_stack()
+                if not nests_as_own_trace or not subtree.SUPPORTED or not stack:
+                    return None
+                enclosing = _active_trace_function_key() or stack[-1].get(
+                    "traceFunctionKey"
+                )
+                if not enclosing or enclosing == trace_function_key:
+                    return None
+                if enclosing not in under_enclosing_key:
+                    under_enclosing_key[enclosing] = spanned_as(
+                        enclosing, "opt-in", name or trace_function_key
+                    )
+                return under_enclosing_key[enclosing]
 
             def spanned_under_enclosing_surface(*args: P.args, **kwargs: P.kwargs) -> T:
                 surface = _enclosing_surface() or "opt-in"
+                if surface == "opt-in":
+                    recorded_as = as_recorded_in_enclosing_trace()
+                    if recorded_as is not None:
+                        return recorded_as(*args, **kwargs)
                 return spanned_by_surface[surface](*args, **kwargs)
 
             configured = self._subtree_node_wrapper(

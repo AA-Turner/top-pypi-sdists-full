@@ -99,7 +99,7 @@ from ...capabilities.annotations import (
     merge_tool_execution_annotations,
 )
 from ...capabilities.app_tool_calls import tool_call_response
-from ...capabilities.callbacks import describe_tool_from_revisions
+from ...capabilities.callbacks import tool_kind_from_revisions, tool_kinds_from_revisions
 from ...content import is_runtime_meta_key, to_session_content
 from ...logging import get_logger
 from ..commands import ContextMessage
@@ -1456,9 +1456,28 @@ def _public_tool_names(
     if not isinstance(pending, PendingLLMAction):
         return {}
     model_names = [tool.function.name for tool in pending.request.tools]
-    named: dict[str, PublicToolName] = {}
+    routed: list[tuple[str, core_protocol.HarnessHookToolKey]] = []
+    provided_ids: list[str] = []
     for model_name, key_json in zip(model_names, core.direct_tool_keys(model_names), strict=True):
-        name, kind = _name_routed_call(state, model_name, key_json)
+        if key_json is None:
+            continue
+        key = core_protocol.HarnessHookToolKey.model_validate_json(key_json)
+        routed.append((model_name, key))
+        if key.target == "provided":
+            provided_ids.append(key.qualified_name)
+    provided_kinds = (
+        tool_kinds_from_revisions(
+            state.capability_materializations,
+            active_revision=state.active_capability_revision,
+            call_revision=state.active_capability_revision,
+            tool_ids=provided_ids,
+        )
+        if provided_ids
+        else {}
+    )
+    named: dict[str, PublicToolName] = {}
+    for model_name, key in routed:
+        name, kind = _name_routed_key(state, key, provided_kinds=provided_kinds)
         if (name, kind) != (model_name, "builtin"):
             named[model_name] = PublicToolName(name=name, kind=kind)
     return named
@@ -1811,12 +1830,12 @@ def _provided_tool_kind(
     state: RuntimeSessionState, tool_id: str, *, call_revision: int
 ) -> ToolKind:
     # The same rule and revision order as the tool's approval, so both name one kind.
-    return describe_tool_from_revisions(
+    return tool_kind_from_revisions(
         state.capability_materializations,
         active_revision=state.active_capability_revision,
         call_revision=call_revision,
         tool_id=tool_id,
-    ).kind
+    )
 
 
 def tool_result_entry_id(action_id: str) -> str:
@@ -2040,13 +2059,25 @@ def _name_routed_call(
 
     if key_json is None:
         return model_name, "builtin"
-    key = core_protocol.HarnessHookToolKey.model_validate_json(key_json)
+    return _name_routed_key(state, core_protocol.HarnessHookToolKey.model_validate_json(key_json))
+
+
+def _name_routed_key(
+    state: RuntimeSessionState,
+    key: core_protocol.HarnessHookToolKey,
+    *,
+    provided_kinds: Mapping[str, ToolKind] | None = None,
+) -> tuple[str, ToolKind]:
     if key.target != "provided":
         return _public_builtin_tool_name(key.qualified_name), "builtin"
-    # Core refused it before any Action, so the active revision is the call's.
-    return key.qualified_name, _provided_tool_kind(
-        state, key.qualified_name, call_revision=state.active_capability_revision
-    )
+    if provided_kinds is not None:
+        kind = provided_kinds[key.qualified_name]
+    else:
+        # Core refused it before any Action, so the active revision is the call's.
+        kind = _provided_tool_kind(
+            state, key.qualified_name, call_revision=state.active_capability_revision
+        )
+    return key.qualified_name, kind
 
 
 def _add_finished_tool_entries(

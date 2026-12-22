@@ -27,7 +27,7 @@ class MacroGroupsClient:
         """
         Returns all macro groups for the organization.
 
-        **Rate limit:** 300 requests per minute
+        **Rate limit:** 600 requests per minute
 
         Parameters
         ----------
@@ -71,7 +71,7 @@ class AsyncMacroGroupsClient:
         """
         Returns all macro groups for the organization.
 
-        **Rate limit:** 300 requests per minute
+        **Rate limit:** 600 requests per minute
 
         Parameters
         ----------

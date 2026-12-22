@@ -17,6 +17,16 @@ class MiniUser(UniversalBaseModel):
     The ID of the user.
     """
 
+    is_bot: typing.Optional[bool] = pydantic.Field(default=None)
+    """
+    Whether the user is a non-human bot, AI support agent, or API account rather than a human teammate.
+    """
+
+    name: typing.Optional[str] = pydantic.Field(default=None)
+    """
+    The display name of the user.
+    """
+
     if IS_PYDANTIC_V2:
         model_config: typing.ClassVar[pydantic.ConfigDict] = pydantic.ConfigDict(extra="allow", frozen=True)  # type: ignore # Pydantic v2
     else:

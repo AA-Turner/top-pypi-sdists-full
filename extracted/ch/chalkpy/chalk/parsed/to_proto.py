@@ -46,6 +46,7 @@ from chalk.features._encoding.protobuf import (
 )
 from chalk.features._encoding.pyarrow import UnsupportedDecimalDTypeError, rich_to_pyarrow
 from chalk.parsed.materialized_feature_selection import materialized_feature_names
+from chalk.stores.bloom_filter_config import BloomFilterConfig, BloomFilterMode
 
 TRich = TypeVar("TRich")
 from chalk.features._encoding.serialized_rich_type import SerializedRichType
@@ -97,7 +98,7 @@ from chalk.utils.collections import get_unique_item, unwrap_annotated_if_needed
 from chalk.utils.duration import CronTab, Duration, parse_chalk_duration
 from chalk.utils.json import TJSON
 from chalk.utils.log_with_context import get_logger
-from chalk.utils.source_parsing import should_skip_source_code_parsing
+from chalk.utils.source_parsing import SourceLocation, should_skip_source_code_parsing
 
 _logger = get_logger(__name__)
 
@@ -2040,6 +2041,11 @@ class ToProtoConverter:
                 ToProtoConverter._convert_materialized_feature_view(view, features_registry)
             )
 
+        bloom_filter_config_protos: list[pb.BloomFilterConfig] = []
+        for ns, fs in features_registry.items():
+            for bf in fs.__chalk_bloom_filter_configs__:
+                bloom_filter_config_protos.append(ToProtoConverter.convert_bloom_filter(ns, bf))
+
         return pb.Graph(
             feature_sets=feature_sets,
             resolvers=resolvers,
@@ -2053,6 +2059,7 @@ class ToProtoConverter:
             online_store_configs=online_store_configs,
             captured_global_values=captured_global_deduper.to_proto(),
             materialized_feature_views=materialized_feature_views,
+            bloom_filter_configs=bloom_filter_config_protos,
         )
 
     @classmethod
@@ -2193,3 +2200,46 @@ class ToProtoConverter:
                 settings.incremental_column = str(col)
 
         return settings
+
+    @classmethod
+    def _convert_bloom_filter_mode(cls, mode: BloomFilterMode) -> pb.BloomFilterMode:
+        match mode:
+            case BloomFilterMode.SERVING:
+                return pb.BloomFilterMode.BLOOM_FILTER_MODE_SERVING
+            case BloomFilterMode.SHADOW:
+                return pb.BloomFilterMode.BLOOM_FILTER_MODE_SHADOW
+            case BloomFilterMode.WRITE_ONLY:
+                return pb.BloomFilterMode.BLOOM_FILTER_MODE_WRITE_ONLY
+            case _:  # pyright: ignore[reportUnnecessaryComparison]
+                assert_never(mode)
+
+    @classmethod
+    def convert_bloom_filter(cls, feature_namespace: str, config: BloomFilterConfig) -> pb.BloomFilterConfig:
+        source_loc = cls.convert_source_location(config.source_location)
+        return pb.BloomFilterConfig(
+            name=config.name,
+            feature_namespace=feature_namespace,
+            target=pb.BloomFilterTarget(feature_namespace=feature_namespace),
+            num_entries=config.expected_num_entries,
+            false_positive_rate=config.false_positive_rate,
+            read_resource_groups=(config.resource_groups or []),
+            mode=cls._convert_bloom_filter_mode(mode=config.mode),
+            source_file_reference=source_loc,
+        )
+
+    @classmethod
+    def convert_source_location(cls, source: SourceLocation) -> pb.SourceFileReference:
+
+        # Source metadata lines are 1-based inclusive; LSP ranges use 0-based
+        # starts and exclusive ends, so the whole-line end stays unchanged.
+        start: Position | None = (
+            Position(line=source.source_line_start - 1, character=0) if source.source_line_start is not None else None
+        )
+        end: Position | None = (
+            Position(line=source.source_line_end, character=0) if source.source_line_end is not None else None
+        )
+        return pb.SourceFileReference(
+            code=source.code,
+            file_name=source.filename,
+            range=Range(start=start, end=end),
+        )

@@ -307,26 +307,28 @@ class TestDeployAProgram:
         import json
         import zipfile
 
-        inputs = ["question"]
-        routes = [cmpnd.preview.Route.post("/ask", inputs=inputs, output="answer")]
+        def ask(question: str) -> str:
+            return question
+
+        routes = [cmpnd.preview.Route.post("/inner", ask)]
 
         @cmpnd.program("inner", routes=routes)
         class Inner(dspy.Module):
             def forward(self, question):
                 return dspy.Prediction(answer=question)
 
-        inputs.clear()
         routes.clear()
         lm = dspy.LM("openai/gpt-5-mini")
         inner = Inner(lm=lm)
-        assert inner.routes[0].inputs == ("question",)
+        assert inner.routes[0].handler is ask
         outer = cmpnd.Program(
             "outer",
             module=inner,
             lm=lm,
             routes=[
-                cmpnd.preview.Route.get("/", output=cmpnd.preview.latest("page")),
-                cmpnd.preview.Route.get("/pages", output=cmpnd.preview.history("page", limit=20)),
+                cmpnd.preview.Route.get("/", cmpnd.preview.latest("page")),
+                cmpnd.preview.Route.get("/pages", cmpnd.preview.history("page", limit=20)),
+                cmpnd.preview.Route.post("/ask", ask),
             ],
         )
         with _over_the_wire(Server()), mock.patch.object(deployment, "_deploy_prepared", autospec=True) as prepared:
@@ -335,6 +337,14 @@ class TestDeployAProgram:
             assert json.loads(archive.read("manifest.json"))["routes"] == [
                 {"method": "GET", "path": "/", "selector": "latest", "output": "page"},
                 {"method": "GET", "path": "/pages", "selector": "history", "limit": 20, "output": "page"},
+                {
+                    "method": "POST",
+                    "path": "/ask",
+                    "callable": True,
+                    "inputs": ["question"],
+                    "required": ["question"],
+                    "durable": [],
+                },
             ]
 
     def _program(self) -> cmpnd.Program:

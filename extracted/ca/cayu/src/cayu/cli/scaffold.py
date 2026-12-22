@@ -988,8 +988,8 @@ never persisted. Put OpenRouter routing controls such as `provider.order`,
 `provider.allow_fallbacks`, `provider.require_parameters`, `provider.zdr`, and
 `provider.data_collection` in `AgentSpec.provider_options["openrouter"]`.
 
-Cayu Gateway (explicit endpoint; the model is the `primary` model slot's default,
-`bedrock/claude-sonnet-4-5`, which Cayu Cloud can bind to another approved model):
+Cayu Gateway uses `author/model` IDs and defaults to `openai/gpt-6-luna` in new projects.
+To run locally with an explicit endpoint, set the Gateway address and key.
 
 ```bash
 export CAYU_PROVIDER=cayu-gateway
@@ -1020,15 +1020,13 @@ For production, use the OpenAI Platform API or another officially supported
 provider. Run `uv run --no-sync cayu guide providers#openai-subscription` for the local
 support boundary.
 
-Deployed to a Cayu Cloud that runs its Gateway, the project needs none of these
-settings: for an Agent that sets no provider of its own, Cloud sets
-`CAYU_PROVIDER=cayu-gateway` and the Gateway's address and key. The starter agent's
-model comes from its `primary` model
-slot (declared with `app.require_model` in `agents/registration.py`): bind it with
-`cayu cloud connections bind --application AGENT primary --model MODEL` and new
-sessions use that model. Run limits and retries are Agent settings: change them on
-the Agent's Settings page. `CAYU_MODEL` still sets the default model until the model
-slots replace it; set it in `agents/agent.py` instead.
+If your Cayu Cloud installation runs the Gateway and you deploy without a provider
+of your own, Cloud sets `CAYU_PROVIDER=cayu-gateway` and supplies the Gateway's
+address and key.
+
+__MODEL_SELECTION_README__
+
+Change run limits and retries on the Agent's Settings page.
 
 `--agent` is optional while this is the only registered specialist. The checked-in
 `AGENTS.md` is the local instruction surface for coding agents.
@@ -1085,6 +1083,7 @@ that keeps that record instead.
 | The agent asking the user a question mid-task | The `ask_user` tool, a durable user-input pause | `cayu guide references#approvals` |
 | Structured data back (JSON, fields, a list) | `RunRequest(structured_output=StructuredOutputSpec(...))`, then `outcome.structured_output.output`. Do not parse JSON out of `final_text`. | `cayu guide structured-output` |
 | A new capability: call an API, read data, compute | A Cayu part when one exists (the rows here, `cayu.tools`, `cayu.connectors`); otherwise a typed tool with a declared `ToolEffect` | `cayu guide references#domain-tool` |
+| The current date or time, in a timezone | The agent already has `current_time`; your own tools call `ctx.now()`, which follows the app's clock in tests. Do not call `datetime.now()` in a tool or put the date in the prompt. | `cayu guide tool-effects#the-current-time` |
 | Reading a web page | `cayu.tools.WebFetchTool`: public HTTPS only, each redirect hop admitted, a bounded result, HTML turned into text and marked untrusted. Pass a `WebFetchHttpTransport` to change how it fetches. Do not put an HTTP client in a tool of your own. | `cayu guide tool-effects` |
 | Posting to GitHub once (a comment, an issue), with a dry run | `comment_once` and `file_issue_once` from `cayu.connectors.github` look for a hidden `Marker` before they write. GitHub lists a new write a few seconds late, so keep the comment id or issue number a call returns and pass it as `known=` when another process may retry at once. `GitHubClient.read_only_view()` refuses writes for a dry run and lists them in `refused`. Do not keep sent flags, scan comments by hand, or branch around each write. | `cayu guide durable-service-tools` |
 | A side effect that must happen once even if the worker dies (a message, a payment, any outside call) | `task_steps(step_store, task).act_once(step, act, reconcile=...)` from `cayu.tasks` claims the step before the effect and asks `reconcile` after a lost worker; for a model run, `run_once(app, RunRequest(session_id=...))` from `cayu.sessions` with a session id built from the task, not a random one. Do not add status rows or resume flags. | `cayu guide lost-worker` |
@@ -1099,6 +1098,7 @@ that keeps that record instead.
 | Running a fixed command or parsing files in isolation | `cayu new NAME --execution docker` on the agent preset: a hardened per-session sandbox your tools reach with `require_sandbox_runner(ctx)`. Don't switch to the coding preset for this. | `cayu guide references#environments` |
 __CODING_CONVERSION_ROW__| Another agent for a sub-task | Subagent tools | `cayu guide references#subagents` |
 | Spending or usage limits | Budgets and run limits | `cayu guide references#cost-control` |
+| Paying less for prompts the agent repeats (prompt caching) | On by default through Cayu Gateway: `GatewayProvider` sends one prompt cache key per model, tools and system prompt, so the turns of a session and many one-call sessions with the same instructions share a cache. Writing a cached prefix costs more than plain input (1.25x on Claude) and each reuse within the cache's lifetime much less; `GatewayProvider(prompt_cache_key=False)` turns it off for an agent whose calls never repeat a prefix. Keep instructions and tools the same from call to call and put what changes last. | `cayu guide providers#cayu-gateway` |
 | Showing what the agent spent, a daily or monthly cap | `app.get_sessions_cost(EventQuery(...), pricing)`, priced by `default_price_book()` from `cayu.budgets`, or by `await GatewayPrices(provider).priced()` from `cayu.providers` when the model runs through Cayu Gateway. For a cap across the agent's sessions, put `BudgetLimit.usd(amount, scope="agent", key=agent_name, pricing=pricing, window=BudgetWindow.calendar(period="day"))` in the app's `BudgetPolicy` (`"month"` for a monthly cap); the default scope caps each session on its own. Do not keep your own price list or spend table. | `cayu guide references#cost-control` |
 | Large files, transcripts, generated reports | An `ArtifactStore` from `cayu.artifacts`; keep the artifact id in your own rows. For a tool's result, `cayu.tools.terminal_payload_limit(spec.max_terminal_payload_bytes)` is the largest Cayu keeps. Do not store blobs in the application database or copy a size number. | `cayu guide references#artifacts` |
 | Keeping secrets out of logs, notes or captured command output | `cayu.vaults.SecretRedactor(secrets).redact_text(...)`, or `app.redact_json(...)` with the app's own secrets. Do not write your own masking. | `cayu guide references#secrets-egress` |
@@ -3273,6 +3273,16 @@ def _rendered_preset_files(
             # A public service owns its product and operator access policies; every
             # other preset protects `cayu serve` with environment operator credentials.
             "__SERVE_AUTH__": "" if plan.preset == "service" else _SERVE_AUTH,
+            "__MODEL_SELECTION_README__": (
+                "The coding agents use the configured model directly. Set `CAYU_MODEL` to\n"
+                "override their shared default. This preset declares no model slots."
+                if plan.preset == "coding"
+                else "The `primary` slot in `agents/registration.py` uses the configured model by default.\n"
+                "Set `CAYU_MODEL` to override that default. To select an approved model for new\n"
+                "sessions in Cayu Cloud, run\n"
+                "`cayu cloud connections bind primary --model MODEL --application AGENT`.\n"
+                "The binding takes precedence over the default."
+            ),
             "__SERVE_DEPLOYMENT_README__": (
                 "" if plan.preset == "service" else _SERVE_DEPLOYMENT_README
             ),

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import threading
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from contextvars import ContextVar
 from importlib.metadata import PackageNotFoundError, version
 from typing import Any
@@ -26,23 +26,47 @@ INTEGRATION_FIXTURES_KEY = "integration_fixtures"
 _replay_context: ContextVar[dict[str, Any] | None] = ContextVar(
     "bitfab_replay_context", default=None
 )
-_replay_items_running = [0]
+_running_replay_items: list[tuple[tuple[Any, ...], Any, bool]] = []
+_replays_started = [0]
 _replay_items_lock = threading.Lock()
 
 
 @contextlib.contextmanager
-def replay_item_running() -> Iterator[None]:
+def replay_item_running(
+    sandboxes: Sequence[Any] | None = None, client: Any = None, seed: bool = False
+) -> Iterator[None]:
+    item = (tuple(sandboxes or ()), client, seed)
     with _replay_items_lock:
-        _replay_items_running[0] += 1
+        if not _running_replay_items:
+            _replays_started[0] += 1
+        _running_replay_items.append(item)
     try:
         yield
     finally:
         with _replay_items_lock:
-            _replay_items_running[0] -= 1
+            _running_replay_items[:] = [
+                running for running in _running_replay_items if running is not item
+            ]
 
 
 def replay_item_is_running() -> bool:
-    return _replay_items_running[0] > 0
+    return any(not seed for _sandboxes, _client, seed in _running_replay_items)
+
+
+def sandboxed_run_is_running() -> bool:
+    return bool(_running_replay_items)
+
+
+def running_replay_sandboxes() -> tuple[int, tuple[Any, ...], Any] | None:
+    with _replay_items_lock:
+        if not _running_replay_items:
+            return None
+        by_name: dict[Any, Any] = {}
+        for sandboxes, _client, _seed in _running_replay_items:
+            for sandbox in sandboxes:
+                by_name.setdefault(getattr(sandbox, "name", id(sandbox)), sandbox)
+        client = _running_replay_items[0][1]
+        return _replays_started[0], tuple(by_name.values()), client
 
 
 # Set by ``Bitfab.seed_trace`` for the duration of the one call it records:

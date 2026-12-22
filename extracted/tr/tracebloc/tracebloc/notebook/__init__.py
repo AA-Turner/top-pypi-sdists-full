@@ -71,6 +71,8 @@ A cell or fragment is kept only when every condition on its header holds:
 - ``category=a,b`` / ``framework=a,b`` — the pair being rendered;
 - ``single_pass=true|false`` — whether the framework is one the SDK forces to
   one cycle and one epoch (``tracebloc.training.plan._SURVIVAL_FRAMEWORKS``);
+- ``classes=true|false`` — whether the category has classes, i.e. is not in
+  ``tracebloc.utils.constants.CLASSLESS_CATEGORIES`` (``training_classes``);
 - ``flag=allow_feature_modification`` — the dataset flag is ``True`` in the
   context (the feature-interaction block);
 - ``model_type=yolo`` — the picked model's ``model_type`` (YOLO's required
@@ -102,8 +104,10 @@ Template format
 ``# %% [markdown] name=facts`` starts a cell; ``plan`` marks the settings
 cell, ``fragment`` a block appended to it, and the conditions above gate
 either. A line that is exactly ``{{> name }}`` includes a block from
-``_partials.tpl``; ``{{ key }}`` is a placeholder. Text before the first
-header is a comment for maintainers and is not rendered.
+``_partials.tpl``, which may include another; a partial's header may carry
+conditions, and its lines are kept only where they hold. ``{{ key }}`` is a
+placeholder. Text before the first header is a comment for maintainers and is
+not rendered.
 """
 
 from __future__ import annotations
@@ -118,6 +122,7 @@ from importlib import resources
 from typing import Any, TypedDict, cast
 
 from tracebloc.exceptions import NotebookContextError, UnsupportedPairError
+from tracebloc.utils.constants import CLASSLESS_CATEGORIES
 from tracebloc.utils.constants import TaskCategory as Category
 from tracebloc.utils.registry import legal_pairs
 
@@ -174,17 +179,21 @@ _PLAN_FOOTER = "# Show the plan as it stands\ntraining.get_training_plan()"
 _HEADER = re.compile(r"^# %%(?P<attrs>.*)$")
 _INCLUDE = re.compile(r"^\{\{>\s*(\w+)\s*\}\}$")
 _PLACEHOLDER = re.compile(r"\{\{\s*(\w+)\s*\}\}")
-_CONDITIONS = ("category", "framework", "single_pass", "model_type", "flag")
+_CONDITIONS = ("category", "framework", "single_pass", "classes", "model_type", "flag")
 _ATTRS = {"cell_type", "name", "plan", "fragment", "partial", *_CONDITIONS}
 # Filled in from the pair, never from the context.
 _DERIVED = ("category", "framework", "loss_default", "loss_allowed")
 
 
 class _Cell(TypedDict):
-    """A template cell with its includes expanded: header attributes and body."""
+    """A template cell with its includes expanded: header attributes and lines.
+
+    Each line carries the headers of the partials it came from; it is kept
+    only where all of their conditions hold.
+    """
 
     attrs: dict[str, Any]
-    body: str
+    lines: tuple[tuple[tuple[Mapping[str, Any], ...], str], ...]
 
 
 def render(category: str, framework: str, context: Mapping[str, Any] | None = None) -> str:
@@ -228,15 +237,20 @@ def render_cells(
         attrs = cell["attrs"]
         if not _applies(attrs, category, framework, ctx):
             continue
+        body = "\n".join(
+            line
+            for guards, line in cell["lines"]
+            if all(_applies(g, category, framework, ctx) for g in guards)
+        )
         if attrs.get("fragment"):
             plan = _plan_cell(plan, family)
-            plan["source"] += "\n\n" + _fill(cell["body"], code, text, False)
+            plan["source"] += "\n\n" + _fill(body, code, text, False)
             continue
         markdown = attrs.get("cell_type") == "markdown"
         rendered = {
             "name": attrs.get("name", ""),
             "cell_type": "markdown" if markdown else "code",
-            "source": _fill(cell["body"], code, text, markdown),
+            "source": _fill(body, code, text, markdown),
         }
         if attrs.get("plan"):
             plan = rendered
@@ -274,6 +288,7 @@ def _applies(
         "category": category,
         "framework": framework,
         "single_pass": "true" if framework in _SURVIVAL_FRAMEWORKS else "false",
+        "classes": "false" if category in CLASSLESS_CATEGORIES else "true",
         "model_type": ctx.get("model_type"),
     }
     if any(key in attrs and actual[key] not in attrs[key] for key in actual):
@@ -392,24 +407,36 @@ def _context_keys() -> frozenset[str]:
     keys: set[str] = {"model_type"}
     for family in FAMILIES:
         for cell in _template(family):
-            keys.update(_PLACEHOLDER.findall(cell["body"]))
+            for guards, line in cell["lines"]:
+                keys.update(_PLACEHOLDER.findall(line))
+                keys.update(flag for g in guards for flag in g.get("flag", ()))
             keys.update(cell["attrs"].get("flag", ()))
     return frozenset(keys - set(_DERIVED))
 
 
 @lru_cache(maxsize=None)
 def _template(family: str) -> tuple[_Cell, ...]:
-    partials: dict[str, str] = {
-        cell["attrs"]["partial"]: cell["body"] for cell in _parse("_partials")
+    partials: dict[str, dict[str, Any]] = {
+        cell["attrs"]["partial"]: cell for cell in _parse("_partials")
     }
-    cells: list[_Cell] = []
-    for cell in _parse(family):
-        lines: list[str] = []
-        for line in cell["body"].split("\n"):
+
+    def expand(body: str, guards: tuple[Mapping[str, Any], ...]) -> list[Any]:
+        lines: list[Any] = []
+        for line in body.split("\n"):
             include = _INCLUDE.match(line)
-            lines.append(partials[include[1]] if include else line)
-        cells.append({"attrs": cell["attrs"], "body": "\n".join(lines)})
-    return tuple(cells)
+            if include is None:
+                lines.append((guards, line))
+                continue
+            partial = partials[include[1]]
+            conditional = any(key in partial["attrs"] for key in _CONDITIONS)
+            inner = (*guards, partial["attrs"]) if conditional else guards
+            lines.extend(expand(partial["body"], inner))
+        return lines
+
+    return tuple(
+        {"attrs": cell["attrs"], "lines": tuple(expand(cell["body"], ()))}
+        for cell in _parse(family)
+    )
 
 
 def _parse(name: str) -> list[dict[str, Any]]:

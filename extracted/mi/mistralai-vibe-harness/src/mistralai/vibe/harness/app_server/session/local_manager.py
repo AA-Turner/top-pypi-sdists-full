@@ -118,7 +118,10 @@ from ...runtime.session.processes import (
 from ...runtime.session.programs import DEFAULT_PROGRAM_EXECUTION_POLICY, ProgramExecutionPolicy
 from ...runtime.session.state import RuntimeSessionState
 from ...runtime.session.turn_policy import DEFAULT_TURN_EXECUTION_POLICY, TurnExecutionPolicy
+from ...runtime.session_directory import SessionToolsHandler, SessionToolsPolicy
+from ...runtime.session_directory.tools import SESSIONS_LIST_TOOL_NAME, SESSIONS_READ_TOOL_NAME
 from ...runtime.task_ownership import wait_for_owned_task
+from ...runtime.tools.handler import BuiltinToolHandler
 from ...runtime.tools.processes import BUILTIN_PROCESS_TOOLS
 from .cold_history import ColdHistory
 from .local_binding import (
@@ -147,6 +150,7 @@ from .local_execution import (
 from .local_lifetime import finish_local_cleanup
 from .local_listing import (
     ListedSession,
+    is_listed,
     list_catalog,
     list_subagents,
     listed_session_ids,
@@ -179,6 +183,7 @@ from .local_saved import (
     file_journal,
     inspect_unloaded_children,
     load_saved_journal,
+    read_saved_files,
     read_session_summary,
     saved_journal,
     saved_running_turn_id,
@@ -186,6 +191,7 @@ from .local_saved import (
     with_committed_config,
 )
 from .local_saved_tail import SavedEventsTailSource
+from .local_session_directory import LocalSessionDirectory
 from .local_store import (
     LocalSessionFiles,
     SavedSessionFence,
@@ -205,7 +211,7 @@ from .models.events import (
     TransportStreamStarted,
 )
 from .models.history import CheckpointHistoryEntry
-from .models.state import SessionState
+from .models.state import Session, SessionState
 from .procedures.session import (
     BackgroundProcessOutputChunk,
     BackgroundProcessOutputParams,
@@ -353,9 +359,17 @@ class LocalSessionManager(SessionControlPlane):
         http_transport_pool: HttpTransportPool | None = None,
         fork_session_id_factory: Callable[[str], str] | None = None,
         on_tree_forgotten: Callable[[str, tuple[str, ...]], None] | None = None,
+        session_tools: SessionToolsPolicy | None = None,
     ) -> None:
         """``saved_sessions`` makes the manager serve Sessions saved by earlier processes; see
         ``SavedSessionsPolicy``. Without it, only ``reopen`` brings a saved Session back.
+
+        ``session_tools`` gives each Session this manager starts the experimental
+        ``tools.sessions.list`` and ``tools.sessions.read``, with these text limits, when it has
+        programmatic tool calling: each Session lists and reads the other Sessions of this
+        manager through a ``LocalSessionDirectory``. ``None`` (the default) gives no Session the
+        tools. A Session keeps the tools it started with: a saved Session reopened with another
+        setting keeps its own, and fails a call of a tool this manager no longer runs.
 
         ``replay_from_event_log`` opts ``events/read`` into replaying cursors older than
         ``residency_policy.max_retained_events`` from ``event_log_factory`` (``events.jsonl``).
@@ -449,6 +463,7 @@ class LocalSessionManager(SessionControlPlane):
         # held root so unloaded children follow them when reopened on demand.
         self._reopen_moves: dict[str, tuple[int, tuple[str | None, str | None]]] = {}
         self._on_tree_forgotten = on_tree_forgotten
+        self._session_tools = session_tools
         # Ended root Sessions retained when ``max_retained_sessions`` is set, oldest first.
         self._ended_roots: dict[str, None] = {}
         # Non-streaming client holds per root Session ID (``retain_tree`` / ``unretain_tree``).
@@ -1524,6 +1539,63 @@ class LocalSessionManager(SessionControlPlane):
             return self.list_catalog(params)
         self._ensure_open()
         return await self._storage.list_roots(params, self._sessions.records, self._listing_owner)
+
+    async def listed_session(self, session_id: str) -> Session | None:
+        """The catalog entry of ``session_id`` when a catalog scope lists it, else ``None``.
+
+        It reads the entry without loading, reopening or locking the Session: a held Session
+        once the catalog lists it (a subagent once its first Turn was admitted), an unloaded
+        subagent from the summary its tree's reopen read, and a saved root this manager does not
+        hold from its saved files, as ``list_saved_catalog`` reads it. A saved Session whose
+        entry cannot be read is not listed, so it gives ``None`` too.
+        """
+        self._ensure_open()
+        record = self._sessions.records.get(session_id)
+        if record is not None:
+            if record.state is None or not is_listed(record):
+                return None
+            return record.state.session.model_copy(deep=True)
+        unloaded = self._sessions.unloaded_child(session_id)
+        if unloaded is not None:
+            return unloaded.session.model_copy(deep=True) if unloaded.session is not None else None
+        return await self._storage.saved_root(session_id)
+
+    async def read_without_loading(self, params: SessionReadParams) -> SessionReadResponse:
+        """Answer ``app_server/session/read`` without loading, reopening or waking a Session.
+
+        A held Session is read from memory, as ``request`` reads it. An unloaded subagent, and a
+        saved root this manager does not hold, are read from their saved files without their
+        lock, so the read shows their last save; ``request`` reopens an unloaded subagent first
+        instead. An unknown Session raises ``SESSION_NOT_FOUND``, and saved files that cannot be
+        read ``SESSION_UNREADABLE`` or ``STORE_REQUIRES_NEWER_READER``.
+        """
+        self._ensure_open()
+        method = "app_server/session/read"
+        session_id = params.session_id
+        held = self._sessions.records.get(session_id)
+        if held is not None:
+            held.validate_public_procedure(method)
+            return _expect(method, await held.request(method, params), SessionReadResponse)
+        budget = self._saved_read_budget(params)
+        snapshot, cold = (
+            # An unloaded subagent has its own saved files also when this manager serves no
+            # saved Sessions: its tree's reopen found it in them.
+            await read_saved_files(self._journal_factory, session_id, budget)
+            if self._sessions.unloaded_child(session_id) is not None
+            else await self._storage.read_saved(session_id, budget)
+        )
+        try:
+            if snapshot is None:
+                raise SessionControlPlaneError(
+                    SESSION_NOT_FOUND, f"Unknown local Session {session_id!r}"
+                )
+            record = LocalSessionRecord.from_snapshot(snapshot)
+            record.cold = cold
+            record.validate_public_procedure(method)
+            return _expect(method, await record.request(method, params), SessionReadResponse)
+        finally:
+            if cold is not None:
+                await asyncio.to_thread(cold.retire)
 
     def listed_session_ids(self) -> list[str]:
         """Return the IDs of every Session the catalog lists, roots and subagents, archived ones
@@ -3699,6 +3771,14 @@ class LocalSessionManager(SessionControlPlane):
         seed: ForkCut | None = None,
     ) -> LocalSessionExecution:
         agents = self._build_agent_binding(record, binding.definition, record.subagent_policy)
+        runtime_builtin_tools: Mapping[core_protocol.RuntimeBuiltinToolName, BuiltinToolHandler] = (
+            binding.runtime_builtin_tools
+        )
+        if self._session_tools is not None:
+            runtime_builtin_tools = {
+                **runtime_builtin_tools,
+                **self._build_session_tools(record, self._session_tools),
+            }
         return LocalSessionExecution(
             completion_provider_factory=(
                 binding.completion_provider_factory
@@ -3708,7 +3788,7 @@ class LocalSessionManager(SessionControlPlane):
             provider_credentials=binding.provider_credentials,
             registrations=binding.registrations,
             message_files=binding.message_files,
-            runtime_builtin_tools=binding.runtime_builtin_tools,
+            runtime_builtin_tools=runtime_builtin_tools,
             callback_timeout=self._callback_timeout,
             command_environment=binding.command_environment,
             large_output=binding.large_output,
@@ -3748,6 +3828,19 @@ class LocalSessionManager(SessionControlPlane):
             sandbox=binding.sandbox,
             http_transport_pool=self._http_transport_pool,
         )
+
+    def _build_session_tools(
+        self, record: LocalSessionRecord, policy: SessionToolsPolicy
+    ) -> dict[core_protocol.RuntimeBuiltinToolName, BuiltinToolHandler]:
+        """The ``sessions.list`` and ``sessions.read`` handler of one Session of this manager."""
+        handler = SessionToolsHandler(
+            directory=LocalSessionDirectory(
+                self, session_id=record.session_id, root_session_id=record.root_session_id
+            ),
+            current_session_id=record.session_id,
+            policy=policy,
+        )
+        return {SESSIONS_LIST_TOOL_NAME: handler, SESSIONS_READ_TOOL_NAME: handler}
 
     def _completion_budget(
         self, record: LocalSessionRecord, binding: LocalSessionBinding

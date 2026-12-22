@@ -13,7 +13,7 @@ create table t(
   foreign key (e) references u (f)
 );
 "), @"
-    error: column `b` does not exist
+    error: cannot find column `b`
       ╭▸ 
     4 │   a int check (b > 0),
       │                ━
@@ -23,19 +23,19 @@ create table t(
     4 -   a int check (b > 0),
     4 +   a int check (a > 0),
       ╰╴
-    error: column `c` does not exist
+    error: cannot find column `c`
       ╭▸ 
     5 │   primary key (c),
       ╰╴               ━
-    error: column `d` does not exist
+    error: cannot find column `d`
       ╭▸ 
     6 │   unique (a) include (d),
       ╰╴                      ━
-    error: column `e` does not exist
+    error: cannot find column `e`
       ╭▸ 
     7 │   foreign key (e) references u (f)
       ╰╴               ━
-    error: column `f` does not exist
+    error: cannot find column `f`
       ╭▸ 
     7 │   foreign key (e) references u (f)
       ╰╴                                ━
@@ -47,7 +47,7 @@ fn constraint_unknown_referenced_table() {
     assert_snapshot!(check("
 create table t(a int references u(x), foreign key (a) references v);
 "), @"
-    error: relation `u` does not exist
+    error: cannot find relation `u`
       ╭▸ 
     2 │ create table t(a int references u(x), foreign key (a) references v);
       │                                 ━
@@ -57,7 +57,7 @@ create table t(a int references u(x), foreign key (a) references v);
     2 - create table t(a int references u(x), foreign key (a) references v);
     2 + create table t(a int references t(x), foreign key (a) references v);
       ╰╴
-    error: relation `v` does not exist
+    error: cannot find relation `v`
       ╭▸ 
     2 │ create table t(a int references u(x), foreign key (a) references v);
       │                                                                  ━
@@ -79,11 +79,11 @@ alter table t drop constraint if exists d;
 alter table t drop constraint t_pkey;
 alter table t drop constraint t_pkey;
 "), @"
-    error: constraint `c` does not exist
+    error: cannot find constraint `c`
       ╭▸ 
     3 │ alter table t drop constraint c;
       ╰╴                              ━
-    error: constraint `t_pkey` does not exist
+    error: cannot find constraint `t_pkey`
       ╭▸ 
     6 │ alter table t drop constraint t_pkey;
       ╰╴                              ━━━━━━
@@ -114,7 +114,7 @@ fn on_conflict_on_constraint_unknown() {
 create table t(a int);
 insert into t values (1) on conflict on constraint c do nothing;
 "), @"
-    error: constraint `c` does not exist
+    error: cannot find constraint `c`
       ╭▸ 
     3 │ insert into t values (1) on conflict on constraint c do nothing;
       ╰╴                                                   ━
@@ -127,7 +127,7 @@ fn set_constraints_unknown() {
 set constraints c deferred;
 set constraints all immediate;
 "), @"
-    error: constraint `c` does not exist
+    error: cannot find constraint `c`
       ╭▸ 
     2 │ set constraints c deferred;
       ╰╴                ━
@@ -143,7 +143,7 @@ alter table t add constraint c check (a > 0);
 rollback;
 alter table t drop constraint c;
 "), @"
-    error: constraint `c` does not exist
+    error: cannot find constraint `c`
       ╭▸ 
     6 │ alter table t drop constraint c;
       ╰╴                              ━
@@ -158,7 +158,7 @@ alter table t add constraint c check (b > 0);
 alter table t add constraint t unique (a);
 create table u (a int constraint c check (a > 0));
 "), @"
-    error: constraint `c` for relation `t` already exists
+    error: constraint `c` on `t` already exists
       ╭▸ 
     3 │ alter table t add constraint c check (b > 0);
       ╰╴                             ━
@@ -183,19 +183,19 @@ rollback;
 alter table t drop constraint c2;
 alter table t drop constraint c3;
 "), @"
-    error: constraint `c` does not exist
+    error: cannot find constraint `c`
       ╭▸ 
     4 │ alter table t drop constraint c;
       ╰╴                              ━
-    error: constraint `d` for relation `t` already exists
+    error: constraint `d` on `t` already exists
       ╭▸ 
     5 │ alter table t rename constraint c2 to d;
       ╰╴                                      ━
-    error: constraint `nope` does not exist
+    error: cannot find constraint `nope`
       ╭▸ 
     6 │ alter table t rename constraint nope to x;
       ╰╴                                ━━━━
-    error: constraint `c3` does not exist
+    error: cannot find constraint `c3`
        ╭▸ 
     11 │ alter table t drop constraint c3;
        ╰╴                              ━━
@@ -215,15 +215,15 @@ alter table t drop constraint u2;
 drop index u2;
 alter table t rename constraint pk2 to t;
 "), @"
-    error: index `pk` does not exist
+    error: cannot find index `pk`
       ╭▸ 
     4 │ drop index pk;
       ╰╴           ━━
-    error: constraint `u` does not exist
+    error: cannot find constraint `u`
       ╭▸ 
     7 │ alter table t drop constraint u;
       ╰╴                              ━
-    error: index `u2` does not exist
+    error: cannot find index `u2`
       ╭▸ 
     9 │ drop index u2;
       ╰╴           ━━
@@ -249,27 +249,27 @@ create table t (
   exclude using gist (a with &&)
 );
 "), @"
-    error: data type `int4` has no default operator class for access method `gist`
+    error: type `int4` has no default operator class for access method `gist`
       ╭▸ 
     7 │   exclude using gist (a with =, r with &&),
       │                       ━
       │
-      ╰ hint: specify an operator class for the index or define a default operator class for the data type
-    error: operator `===` does not exist
+      ╰ help: specify an operator class
+    error: cannot find operator `===`
       ╭▸ 
     9 │   exclude (a with operator(public.===)),
       ╰╴                                  ━━━
-    error: operator `!!!` does not exist
+    error: cannot find operator `!!!`
        ╭▸ 
     10 │   exclude (a with !!!),
        ╰╴                  ━━━
-    error: data type `int4` has no default operator class for access method `gist`
+    error: type `int4` has no default operator class for access method `gist`
        ╭▸ 
     11 │   exclude using gist (a with &&)
        │                       ━
        │
-       ╰ hint: specify an operator class for the index or define a default operator class for the data type
-    error: operator `&&` does not exist
+       ╰ help: specify an operator class
+    error: cannot find operator `&&`
        ╭▸ 
     11 │   exclude using gist (a with &&)
        ╰╴                             ━━
@@ -372,43 +372,43 @@ create table l6 (
   primary key (b)
 );
 "), @"
-    error: multiple primary keys for table `t` are not allowed
+    error: table `t` has multiple primary keys
       ╭▸ 
     4 │   b int primary key
       ╰╴        ━━━━━━━━━━━
-    error: multiple primary keys for table `u` are not allowed
+    error: table `u` has multiple primary keys
        ╭▸ 
     10 │   primary key (b)
        ╰╴  ━━━━━━━━━━━━━━━
-    error: multiple primary keys for table `v` are not allowed
+    error: table `v` has multiple primary keys
        ╭▸ 
     17 │ alter table v add primary key (b);
        ╰╴                  ━━━━━━━━━━━━━━━
-    error: multiple primary keys for table `l2` are not allowed
+    error: table `l2` has multiple primary keys
        ╭▸ 
     41 │   primary key (b)
        ╰╴  ━━━━━━━━━━━━━━━
-    error: multiple primary keys for table `l3` are not allowed
+    error: table `l3` has multiple primary keys
        ╭▸ 
     44 │   primary key (b),
        ╰╴  ━━━━━━━━━━━━━━━
-    error: multiple primary keys for table `l4` are not allowed
+    error: table `l4` has multiple primary keys
        ╭▸ 
     49 │ alter table l4 add primary key (b);
        ╰╴                   ━━━━━━━━━━━━━━━
-    error: multiple primary keys for table `pc` are not allowed
+    error: table `pc` has multiple primary keys
        ╭▸ 
     62 │   partition of pp (primary key (b))
        ╰╴                   ━━━━━━━━━━━━━━━
-    error: multiple primary keys for table `pd` are not allowed
+    error: table `pd` has multiple primary keys
        ╭▸ 
     68 │ alter table pd add primary key (b);
        ╰╴                   ━━━━━━━━━━━━━━━
-    error: multiple primary keys for table `pg` are not allowed
+    error: table `pg` has multiple primary keys
        ╭▸ 
     75 │   partition of pm (primary key (b))
        ╰╴                   ━━━━━━━━━━━━━━━
-    error: multiple primary keys for table `l6` are not allowed
+    error: table `l6` has multiple primary keys
        ╭▸ 
     80 │   primary key (b)
        ╰╴  ━━━━━━━━━━━━━━━
@@ -523,31 +523,31 @@ create table n7 (
 );
 alter table n7 add column e int not null null;
 "), @"
-    error: conflicting `null`/`not null` declarations for column `a` of table `n1`
+    error: conflicting `null`/`not null` declarations for column `n1.a`
       ╭▸ 
     2 │ create table n1 (a int primary key null);
       ╰╴                                   ━━━━
-    error: conflicting `null`/`not null` declarations for column `a` of table `n2`
+    error: conflicting `null`/`not null` declarations for column `n2.a`
       ╭▸ 
     3 │ create table n2 (a int null primary key);
       ╰╴                            ━━━━━━━━━━━
-    error: conflicting `null`/`not null` declarations for column `a` of table `n3`
+    error: conflicting `null`/`not null` declarations for column `n3.a`
       ╭▸ 
     4 │ create table n3 (a int null not null);
       ╰╴                            ━━━━━━━━
-    error: conflicting `null`/`not null` declarations for column `a` of table `n4`
+    error: conflicting `null`/`not null` declarations for column `n4.a`
       ╭▸ 
     5 │ create table n4 (a int not null null);
       ╰╴                                ━━━━
-    error: conflicting `null`/`not null` declarations for column `a` of table `n5`
+    error: conflicting `null`/`not null` declarations for column `n5.a`
       ╭▸ 
     6 │ create table n5 (a int generated always as identity null);
       ╰╴                                                    ━━━━
-    error: conflicting `null`/`not null` declarations for column `a` of table `n6`
+    error: conflicting `null`/`not null` declarations for column `n6.a`
       ╭▸ 
     7 │ create table n6 (a int null generated always as identity);
       ╰╴                            ━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-    error: conflicting `null`/`not null` declarations for column `e` of table `n7`
+    error: conflicting `null`/`not null` declarations for column `n7.e`
        ╭▸ 
     14 │ alter table n7 add column e int not null null;
        ╰╴                                         ━━━━
@@ -572,19 +572,19 @@ create table n2 (a int not null primary key null);
 create table n3 (a int generated always as identity not null null);
 create table n4 (a int not null generated always as identity null);
 "), @"
-    error: conflicting `null`/`not null` declarations for column `a` of table `n1`
+    error: conflicting `null`/`not null` declarations for column `n1.a`
       ╭▸ 
     2 │ create table n1 (a int primary key not null null);
       ╰╴                                            ━━━━
-    error: conflicting `null`/`not null` declarations for column `a` of table `n2`
+    error: conflicting `null`/`not null` declarations for column `n2.a`
       ╭▸ 
     3 │ create table n2 (a int not null primary key null);
       ╰╴                                            ━━━━
-    error: conflicting `null`/`not null` declarations for column `a` of table `n3`
+    error: conflicting `null`/`not null` declarations for column `n3.a`
       ╭▸ 
     4 │ create table n3 (a int generated always as identity not null null);
       ╰╴                                                             ━━━━
-    error: conflicting `null`/`not null` declarations for column `a` of table `n4`
+    error: conflicting `null`/`not null` declarations for column `n4.a`
       ╭▸ 
     5 │ create table n4 (a int not null generated always as identity null);
       ╰╴                                                             ━━━━
@@ -620,39 +620,39 @@ create table pt_1
   partition of pt
   for values from (a) to (10);
 "), @"
-    error: cannot use column reference in `default` expression
+    error: column references are not allowed in `default` expressions
       ╭▸ 
     4 │   b int default a,
       ╰╴                ━
-    error: cannot use column reference in `default` expression
+    error: column references are not allowed in `default` expressions
       ╭▸ 
     5 │   c int default t.a,
       ╰╴                ━━━
-    error: cannot use column reference in `default` expression
+    error: column references are not allowed in `default` expressions
       ╭▸ 
     6 │   d int default (t).a,
       ╰╴                ━━━━━
-    error: cannot use column reference in `default` expression
+    error: column references are not allowed in `default` expressions
       ╭▸ 
     7 │   e int default t
       ╰╴                ━
-    error: cannot use column reference in `default` expression
+    error: column references are not allowed in `default` expressions
       ╭▸ 
     9 │ alter table t add column f int default b + 1;
       ╰╴                                       ━
-    error: column `c` does not exist
+    error: cannot find column `c`
        ╭▸ 
     10 │ alter table t alter column a set default c;
        ╰╴                                         ━
-    error: column `a` does not exist
+    error: cannot find column `a`
        ╭▸ 
     13 │ alter view v alter column a set default a;
        ╰╴                                        ━
-    error: column `x` does not exist
+    error: cannot find column `x`
        ╭▸ 
     14 │ create function f(x int, y int default x) returns int
        ╰╴                                       ━
-    error: column `a` does not exist
+    error: cannot find column `a`
        ╭▸ 
     26 │   for values from (a) to (10);
        ╰╴                   ━
@@ -693,27 +693,27 @@ create table g6 (
   e int generated always as (d + 1) stored
 );
 "), @"
-    error: cannot use generated column `b` in column generation expression
+    error: cannot use generated column `b` in a generation expression
       ╭▸ 
     5 │   c int generated always as (b + 1) stored
       ╰╴                             ━
-    error: cannot use generated column `b` in column generation expression
+    error: cannot use generated column `b` in a generation expression
       ╭▸ 
     9 │   c int generated always as (b + 1) stored,
       ╰╴                             ━
-    error: cannot use generated column `a` in column generation expression
+    error: cannot use generated column `a` in a generation expression
        ╭▸ 
     12 │ create table g3 (a int generated always as (a + 1) stored);
        ╰╴                                            ━
-    error: cannot use generated column `b` in column generation expression
+    error: cannot use generated column `b` in a generation expression
        ╭▸ 
     16 │   c int generated always as (g4.b + 1) stored
        ╰╴                                ━
-    error: cannot use generated column `b` in column generation expression
+    error: cannot use generated column `b` in a generation expression
        ╭▸ 
     23 │ alter table g5 add column d int generated always as (b * 2) stored;
        ╰╴                                                     ━
-    error: cannot use generated column `b` in column generation expression
+    error: cannot use generated column `b` in a generation expression
        ╭▸ 
     24 │ alter table g5 alter column c set expression as(b + 2);
        ╰╴                                                ━
@@ -806,39 +806,39 @@ create table ok6 (
   foreign key (x, y) references e (b, a)
 );
 "), @"
-    error: there is no unique constraint matching given keys for referenced table `p`
+    error: referenced table `p` has no unique constraint matching the given keys
        ╭▸ 
     12 │ create table c1 (pid int references p (x));
        ╰╴                                       ━
-    error: there is no unique constraint matching given keys for referenced table `p`
+    error: referenced table `p` has no unique constraint matching the given keys
        ╭▸ 
     16 │   foreign key (pid, u) references p (id, u)
        ╰╴                                    ━━━━━━━
-    error: there is no primary key for referenced table `t`
+    error: referenced table `t` has no primary key
        ╭▸ 
     20 │ create table c3 (a int references t);
        ╰╴                                  ━
-    error: there is no primary key for referenced table `t`
+    error: referenced table `t` has no primary key
        ╭▸ 
     23 │   foreign key (a) references t
        ╰╴                             ━
-    error: there is no unique constraint matching given keys for referenced table `p`
+    error: referenced table `p` has no unique constraint matching the given keys
        ╭▸ 
     35 │ create table c5 (a int references p (w));
        ╰╴                                     ━
-    error: there is no unique constraint matching given keys for referenced table `r`
+    error: referenced table `r` has no unique constraint matching the given keys
        ╭▸ 
     57 │ alter table r add constraint r_fk foreign key (u) references r (u);
        ╰╴                                                               ━━━
-    error: there is no unique constraint matching given keys for referenced table `inc`
+    error: referenced table `inc` has no unique constraint matching the given keys
        ╭▸ 
     66 │ create table c6 (b int references inc (b));
        ╰╴                                       ━
-    error: there is no primary key for referenced table `d`
+    error: referenced table `d` has no primary key
        ╭▸ 
     71 │ create table c7 (id int references d);
        ╰╴                                   ━
-    error: there is no unique constraint matching given keys for referenced table `e`
+    error: referenced table `e` has no unique constraint matching the given keys
        ╭▸ 
     78 │ create table c8 (a int references e (a));
        ╰╴                                     ━
@@ -947,55 +947,55 @@ create table fk2 (
   foreign key (a, b, c) references pk2
 );
 "), @"
-    error: foreign key constraint `bad_e_fkey` cannot be implemented
+    error: mismatched types in foreign key constraint `bad_e_fkey`
        ╭▸ 
     24 │   e numeric references p (i),
        │             ━━━━━━━━━━━━━━━━
        │
-       ╰ note: key columns `e` and `i` are of incompatible types: `numeric` and `int4`
-    error: foreign key constraint `bad_f_fkey` cannot be implemented
+       ╰ note: column `e` has type `numeric` but referenced column `i` has type `int4`
+    error: mismatched types in foreign key constraint `bad_f_fkey`
        ╭▸ 
     25 │   f float8 references p (i),
        │            ━━━━━━━━━━━━━━━━
        │
-       ╰ note: key columns `f` and `i` are of incompatible types: `float8` and `int4`
-    error: foreign key constraint `bad_f4_fkey` cannot be implemented
+       ╰ note: column `f` has type `float8` but referenced column `i` has type `int4`
+    error: mismatched types in foreign key constraint `bad_f4_fkey`
        ╭▸ 
     26 │   f4 float4 references p (n),
        │             ━━━━━━━━━━━━━━━━
        │
-       ╰ note: key columns `f4` and `n` are of incompatible types: `float4` and `numeric`
-    error: foreign key constraint `bad_k_fkey` cannot be implemented
+       ╰ note: column `f4` has type `float4` but referenced column `n` has type `numeric`
+    error: mismatched types in foreign key constraint `bad_k_fkey`
        ╭▸ 
     27 │   k int references p (t),
        │         ━━━━━━━━━━━━━━━━
        │
-       ╰ note: key columns `k` and `t` are of incompatible types: `int4` and `text`
-    error: foreign key constraint `bad_l_fkey` cannot be implemented
+       ╰ note: column `k` has type `int4` but referenced column `t` has type `text`
+    error: mismatched types in foreign key constraint `bad_l_fkey`
        ╭▸ 
     28 │   l text references p (i),
        │          ━━━━━━━━━━━━━━━━
        │
-       ╰ note: key columns `l` and `i` are of incompatible types: `text` and `int4`
-    error: foreign key constraint `bad_q_fkey` cannot be implemented
+       ╰ note: column `l` has type `text` but referenced column `i` has type `int4`
+    error: mismatched types in foreign key constraint `bad_q_fkey`
        ╭▸ 
     29 │   q text references p (u)
        │          ━━━━━━━━━━━━━━━━
        │
-       ╰ note: key columns `q` and `u` are of incompatible types: `text` and `uuid`
-    error: foreign key constraint `c2_x_y_fkey` cannot be implemented
+       ╰ note: column `q` has type `text` but referenced column `u` has type `uuid`
+    error: mismatched types in foreign key constraint `c2_x_y_fkey`
        ╭▸ 
     39 │   foreign key (x, y) references p2
        │   ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
        │
-       ╰ note: key columns `y` and `b` are of incompatible types: `int4` and `text`
-    error: foreign key constraint `fk2_a_b_c_fkey` cannot be implemented
+       ╰ note: column `y` has type `int4` but referenced column `b` has type `text`
+    error: mismatched types in foreign key constraint `fk2_a_b_c_fkey`
        ╭▸ 
     51 │   foreign key (a, b, c) references pk2
        │   ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
        │
-       ├ note: key columns `a` and `a` are of incompatible types: `text` and `int4`
-       ╰ note: key columns `c` and `c` are of incompatible types: `bool` and `int4`
+       ├ note: column `a` has type `text` but referenced column `a` has type `int4`
+       ╰ note: column `c` has type `bool` but referenced column `c` has type `int4`
     ");
 }
 
@@ -1034,36 +1034,36 @@ create table bad (
   e int8range references p (r)
 );
 "), @"
-    error: foreign key constraint `bad_a_fkey` cannot be implemented
+    error: mismatched types in foreign key constraint `bad_a_fkey`
        ╭▸ 
     27 │   a int references p (v),
        │         ━━━━━━━━━━━━━━━━
        │
-       ╰ note: key columns `a` and `v` are of incompatible types: `int4` and `varchar`
-    error: foreign key constraint `bad_b_fkey` cannot be implemented
+       ╰ note: column `a` has type `int4` but referenced column `v` has type `varchar`
+    error: mismatched types in foreign key constraint `bad_b_fkey`
        ╭▸ 
     28 │   b int8[] references p (ai),
        │            ━━━━━━━━━━━━━━━━━
        │
-       ╰ note: key columns `b` and `ai` are of incompatible types: `int8[]` and `int4[]`
-    error: foreign key constraint `bad_c_fkey` cannot be implemented
+       ╰ note: column `b` has type `int8[]` but referenced column `ai` has type `int4[]`
+    error: mismatched types in foreign key constraint `bad_c_fkey`
        ╭▸ 
     29 │   c text[] references p (ai),
        │            ━━━━━━━━━━━━━━━━━
        │
-       ╰ note: key columns `c` and `ai` are of incompatible types: `text[]` and `int4[]`
-    error: foreign key constraint `bad_d_fkey` cannot be implemented
+       ╰ note: column `c` has type `text[]` but referenced column `ai` has type `int4[]`
+    error: mismatched types in foreign key constraint `bad_d_fkey`
        ╭▸ 
     30 │   d e2 references p (en),
        │        ━━━━━━━━━━━━━━━━━
        │
-       ╰ note: key columns `d` and `en` are of incompatible types: `e2` and `e1`
-    error: foreign key constraint `bad_e_fkey` cannot be implemented
+       ╰ note: column `d` has type `e2` but referenced column `en` has type `e1`
+    error: mismatched types in foreign key constraint `bad_e_fkey`
        ╭▸ 
     31 │   e int8range references p (r)
        │               ━━━━━━━━━━━━━━━━
        │
-       ╰ note: key columns `e` and `r` are of incompatible types: `int8range` and `int4range`
+       ╰ note: column `e` has type `int8range` but referenced column `r` has type `int4range`
     ");
 }
 
@@ -1101,36 +1101,36 @@ create table p6 (k int, a int references r6) partition by range (k);
 create table c6 partition of p6 for values from (1) to (10);
 alter table p6 alter column a type text;
 "), @"
-    error: foreign key constraint `c1_pid_fkey` cannot be implemented
+    error: mismatched types in foreign key constraint `c1_pid_fkey`
        ╭▸ 
     10 │ alter table c1 alter pid type text using pid::text;
        │                ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
        │
-       ╰ note: key columns `pid` and `id` are of incompatible types: `text` and `int4`
-    error: foreign key constraint `c3_pid_fkey` cannot be implemented
+       ╰ note: column `pid` has type `text` but referenced column `id` has type `int4`
+    error: mismatched types in foreign key constraint `c3_pid_fkey`
        ╭▸ 
     17 │ alter table p3 alter id type text using id::text;
        │                ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
        │
-       ╰ note: key columns `pid` and `id` are of incompatible types: `int4` and `text`
-    error: foreign key constraint `c4_a_fkey` cannot be implemented
+       ╰ note: column `pid` has type `int4` but referenced column `id` has type `text`
+    error: mismatched types in foreign key constraint `c4_a_fkey`
        ╭▸ 
     23 │ alter table p4 alter column a type text;
        │                ━━━━━━━━━━━━━━━━━━━━━━━━
        │
-       ╰ note: key columns `a` and `a` are of incompatible types: `text` and `int4`
-    error: foreign key constraint `x5_a_fkey` cannot be implemented
+       ╰ note: column `a` has type `text` but referenced column `a` has type `int4`
+    error: mismatched types in foreign key constraint `x5_a_fkey`
        ╭▸ 
     27 │ alter table p5 alter column a type text;
        │                ━━━━━━━━━━━━━━━━━━━━━━━━
        │
-       ╰ note: key columns `a` and `a` are of incompatible types: `int4` and `text`
-    error: foreign key constraint `p6_a_fkey` cannot be implemented
+       ╰ note: column `a` has type `int4` but referenced column `a` has type `text`
+    error: mismatched types in foreign key constraint `p6_a_fkey`
        ╭▸ 
     31 │ alter table p6 alter column a type text;
        │                ━━━━━━━━━━━━━━━━━━━━━━━━
        │
-       ╰ note: key columns `a` and `a` are of incompatible types: `text` and `int4`
+       ╰ note: column `a` has type `text` but referenced column `a` has type `int4`
     ");
 }
 
@@ -1153,7 +1153,7 @@ alter table two drop constraint two_check;
 alter table two drop constraint two_b_check;
 alter table two drop constraint two_c_check;
 "), @"
-    error: constraint `two_c_check` does not exist
+    error: cannot find constraint `two_c_check`
        ╭▸ 
     16 │ alter table two drop constraint two_c_check;
        ╰╴                                ━━━━━━━━━━━
@@ -1193,15 +1193,15 @@ create table y (
   b int constraint y_a_not_null unique
 );
 "), @"
-    error: constraint `w_a_check` for relation `w` already exists
+    error: constraint `w_a_check` on `w` already exists
        ╭▸ 
     21 │   constraint w_a_check check (a > 1)
        ╰╴             ━━━━━━━━━
-    error: constraint `x_a_not_null` for relation `x` already exists
+    error: constraint `x_a_not_null` on `x` already exists
        ╭▸ 
     25 │   b int constraint x_a_not_null not null
        ╰╴                   ━━━━━━━━━━━━
-    error: constraint `y_a_not_null` for relation `y` already exists
+    error: constraint `y_a_not_null` on `y` already exists
        ╭▸ 
     29 │   b int constraint y_a_not_null unique
        ╰╴                   ━━━━━━━━━━━━
@@ -1297,7 +1297,7 @@ create table t (
   constraint c unique (a) deferrable
 );
 "), @"
-    error: constraint `c` for relation `t` already exists
+    error: constraint `c` on `t` already exists
       ╭▸ 
     5 │   constraint c unique (a) deferrable
       ╰╴             ━
@@ -1314,7 +1314,7 @@ create table t (
 alter table t drop constraint t_a_key1;
 alter table t drop constraint t_a_key;
 "), @"
-    error: constraint `t_a_key1` does not exist
+    error: cannot find constraint `t_a_key1`
       ╭▸ 
     6 │ alter table t drop constraint t_a_key1;
       ╰╴                              ━━━━━━━━

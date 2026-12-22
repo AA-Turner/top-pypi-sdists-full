@@ -438,6 +438,20 @@ class _Page:
     def wait_for_load_state(self, state, timeout=None):
         self.log.append("load " + state)
 
+    def _sync(self, coro):
+        """What the sync client does with a coroutine over the impl object: run it to its end."""
+        import asyncio
+
+        return asyncio.run(coro)
+
+    @property
+    def _impl_obj(self):
+        class Impl:
+            async def wait_for_load_state(self, state=None, timeout=None):
+                return None         # networkidle has already come
+
+        return Impl()
+
     def wait_for_selector(self, selector):
         self.log.append("selector " + selector)
 
@@ -451,13 +465,15 @@ class _Page:
         self.log.append("close")
 
 
-def _waited_before(log, what):
-    """Every `what` of the log comes right after a wait for the page's declaration, with a deadline of at least 30 s."""
+def _waited_before(log, what, closes=False):
+    """Every `what` of the log comes right after a wait for the page's declaration (with `closes`, the wait that also tells the page that its tab closes), with a deadline of
+    at least 30 s."""
     from fakeweb import profile_p4
 
+    ready = profile_p4.NOISE_DONE + " && " + profile_p4.TAB_CLOSES if closes else profile_p4.NOISE_DONE
     at = [i for i, entry in enumerate(log) if entry == what]
     assert at, "the walk did not %s" % what
-    return all(i > 0 and log[i - 1][:2] == ("wait", profile_p4.NOISE_DONE) and log[i - 1][2] >= 30000 for i in at)
+    return all(i > 0 and log[i - 1][:2] == ("wait", ready) and log[i - 1][2] >= 30000 for i in at)
 
 
 def test_step_15_leaves_the_home_page_only_once_its_noise_is_done():
@@ -513,11 +529,7 @@ def test_the_tab_and_the_last_page_are_left_only_once_their_noise_is_done(monkey
             self.page.log.append("step")
             return self.page, None
 
-    class Tracer:
-        events, step = None, 0
-
-        def snapshot(self):
-            return []
+    tracer = profile_p4.Tracer(types.SimpleNamespace(on=lambda *a: None))
 
     log = []
     page = _Page(log, A + "/")
@@ -525,15 +537,17 @@ def test_the_tab_and_the_last_page_are_left_only_once_their_noise_is_done(monkey
     walk.ctx = type("Context", (), {"pages": [page]})()
     monkeypatch.setattr(profile_p4, "STEPS", [("the only step", "s_only")])
     monkeypatch.setattr(journey_site, "STATE", journey_site.State())
-    records = profile_p4.run_round(walk, Tracer(), 1, 30000)
+    records = profile_p4.run_round(walk, tracer, 1)
     assert records[0]["ok"] and log[0] == "step" and log[-1][:2] == ("wait", profile_p4.NOISE_DONE)
 
 
-def test_step_10_closes_the_partner_tab_only_once_its_noise_is_done():
+def test_step_10_closes_the_partner_tab_only_once_its_noise_is_done(monkeypatch):
     """The cleanup step 10 returns closes the tab the click opened, and only after the wait for the tab's own declaration (the last stage of
     the partner page comes seconds after `load`: a tab closed at once never sends its late stylesheet)."""
-    from fakeweb import profile_p4
+    from fakeweb import journey_site, profile_p4
 
+    state = journey_site.State()
+    monkeypatch.setattr(journey_site, "STATE", state)
     log = []
 
     class Tab(_Page):
@@ -542,6 +556,10 @@ def test_step_10_closes_the_partner_tab_only_once_its_noise_is_done():
 
         def wait_for_selector(self, selector):
             self.log.append("selector " + selector)
+
+        def close(self):
+            super().close()         # the request of its pagehide, the keep-alive POST, reaches the site: the walk then waits for it on the site's events
+            state.record(1, "POST", "/beacon", {"t": ["pagehide"], "n": ["2"]})
 
     tab = Tab(log, O + "/partner/8")
 
@@ -564,13 +582,13 @@ def test_step_10_closes_the_partner_tab_only_once_its_noise_is_done():
     seen, cleanup = journey.s10_blank_tab()
     assert seen is tab and "close" not in log
     cleanup()
-    assert log[-1] == "close" and _waited_before(log, "close")
+    assert log[-1] == "close" and _waited_before(log, "close", closes=True)
 
 
 def test_every_navigation_back_forward_and_close_of_the_walk_goes_through_its_one_point_of_leaving():
     """Read from the source: the walk waits for a navigation only in Journey.navigate, presses back or forward only in Journey._press
     (and in the popstate step, which stays on its document), opens an address only to open the first page, never reloads, and closes
-    a page only through Journey.leave."""
+    a page only through Journey.leave, which tells the page so (`closes=True`: such a page sends no beacon, profile_p4.TAB_CLOSES)."""
     import ast
 
     from fakeweb import profile_p4
@@ -581,12 +599,14 @@ def test_every_navigation_back_forward_and_close_of_the_walk_goes_through_its_on
                "goto": {"s1_open_home"}, "reload": set()}      # goto: the first page, from a blank one
     wrong = []
     for method in (n for n in journey.body if isinstance(n, ast.FunctionDef)):
-        passed_to_leave = {id(a) for c in ast.walk(method) if isinstance(c, ast.Call) and isinstance(c.func, ast.Attribute)
-                           and c.func.attr == "leave" for a in c.args}
+        leaves = [c for c in ast.walk(method) if isinstance(c, ast.Call) and isinstance(c.func, ast.Attribute) and c.func.attr == "leave"]
+        passed_to_leave = {a for c in leaves for a in c.args}
+        wrong += ["%s: a tab closed without telling its page" % method.name for c in leaves if any(isinstance(a, ast.Attribute) and a.attr == "close" for a in c.args)
+                  and not any(k.arg == "closes" and isinstance(k.value, ast.Constant) and k.value.value is True for k in c.keywords)]
         for node in ast.walk(method):
             if isinstance(node, ast.Attribute) and node.attr in allowed and method.name not in allowed[node.attr]:
                 wrong.append("%s: %s" % (method.name, node.attr))
-            if (isinstance(node, ast.Attribute) and node.attr == "close" and id(node) not in passed_to_leave
+            if (isinstance(node, ast.Attribute) and node.attr == "close" and node not in passed_to_leave
                     and not (isinstance(node.value, ast.Name) and node.value.id == "os")):      # os.close: a file, not a page
                 wrong.append("%s: close not through leave" % method.name)
     assert wrong == []
@@ -629,8 +649,10 @@ def test_the_workflow_has_four_legs_and_one_verdict_job():
 
 
 def test_every_action_is_pinned_to_a_commit():
+    # A local path (`./.github/workflows/...`, `./.github/actions/...`) is read from the commit of the run itself, so it is pinned by construction: the rule of
+    # tests/test_every_action_is_pinned_by_commit_sha.py for every workflow ("a local path, or a full commit SHA"), applied here to the fake web's.
     uses = re.findall(r"uses: (\S+)", WORKFLOW)
-    assert uses and all(re.fullmatch(r"[\w./-]+@[0-9a-f]{40}", u) or u.startswith("./.github/workflows/") for u in uses), uses
+    assert uses and all(re.fullmatch(r"[\w./-]+@[0-9a-f]{40}", u) or u.startswith("./") for u in uses), uses
 
 
 def test_the_workflow_runs_stock_and_ours_and_never_reruns_or_forgives():
@@ -657,11 +679,11 @@ def test_both_legs_of_the_journey_keep_the_same_input_log_and_the_environment_is
     monkeypatch.setenv("MOZ_LOG", "before")
     monkeypatch.delenv("MOZ_LOG_FILE", raising=False)
     for leg in ("stock", "candidate"):
-        with profile_p4._input_log(tmp_path, leg) as folder:
+        with profile_p4._engine_log(leg, tmp_path) as folder:
             assert os.environ["MOZ_LOG"] == profile_p4.INPUT_LOG
             assert os.environ["MOZ_LOG_FILE"] == os.path.join(str(tmp_path), leg, "engine%PID") and Path(folder).is_dir()
         assert os.environ["MOZ_LOG"] == "before" and "MOZ_LOG_FILE" not in os.environ
-    with profile_p4._input_log(None, "stock") as folder:
+    with profile_p4._engine_log("stock") as folder:
         assert folder is None and os.environ["MOZ_LOG"] == "before"
     assert "--moz-log-dir fakeweb-p4-moz-log" in WORKFLOW and "fakeweb-p4-moz-log/" in WORKFLOW
 
@@ -929,7 +951,8 @@ def test_the_two_programs_judge_with_one_function():
 
 # How long the client waits is read from its driver, not chosen ------------------------------------------------------------------------
 
-#: The method of the frame that starts the wait (playwright 1.61.0, playwright/driver/package/lib/coreBundle.js lines 23632 to 23640).
+#: The method of the frame that starts the wait (playwright 1.61.0, playwright/driver/package/lib/coreBundle.js lines 23632 to 23640), and the lines of `_recalculateNetworkIdle` (22642 to 22645) that
+#: delete the event.
 DRIVER_SNIPPET = """      _startNetworkIdleTimer() {
         assert(!this._networkIdleTimer);
         if (this._firedLifecycleEvents.has("networkidle") || this._detachedScope.isClosed())
@@ -940,6 +963,12 @@ DRIVER_SNIPPET = """      _startNetworkIdleTimer() {
         }, %s);
       }
       _stopNetworkIdleTimer() {
+      _recalculateNetworkIdle(frameThatAllowsRemovingNetworkIdle) {
+        if (frameThatAllowsRemovingNetworkIdle !== this && this._firedLifecycleEvents.has("networkidle") && !isNetworkIdle) {
+          this._firedLifecycleEvents.delete("networkidle");
+          this.emit(_Frame.Events.RemoveLifecycle, "networkidle");
+        }
+      }
 """
 
 
@@ -957,6 +986,15 @@ def test_how_long_the_client_waits_is_read_from_its_driver(tmp_path):
     other = tmp_path / "other"
     other.mkdir()
     assert profile_p4.read_stock_idle_quiet_s(_driver(other, DRIVER_SNIPPET % "750")) == 0.75
+
+
+@pytest.mark.parametrize("fixed", [('this._firedLifecycleEvents.delete("networkidle");', ""),
+                                   ('this._firedLifecycleEvents.has("networkidle") || ', "")], ids=["no delete", "no early return"])
+def test_a_driver_that_no_longer_has_the_fault_gives_no_number_and_the_exception_goes_off(tmp_path, fixed):
+    profile_p4 = runner.profile_p4
+    snippet = DRIVER_SNIPPET % "500"
+    assert snippet.count(fixed[0]) == 1
+    assert profile_p4.read_stock_idle_quiet_s(_driver(tmp_path, snippet.replace(*fixed))) is None
 
 
 def test_a_driver_without_the_timer_gives_no_number_and_the_exception_stays_off(tmp_path):

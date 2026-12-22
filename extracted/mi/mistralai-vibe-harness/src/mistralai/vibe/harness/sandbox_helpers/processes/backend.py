@@ -1,6 +1,7 @@
 """Operating-system boundary for the background-process server."""
 
 import sys
+from collections.abc import Mapping
 from typing import Protocol
 
 from .protocol import (
@@ -67,6 +68,7 @@ class ProcessBackend(Protocol):
         command_environment: ProcessCommandEnvironment,
         cwd: str,
         env: dict[str, str],
+        base_env: Mapping[str, str] | None = None,
         env_base: ProcessEnvBase = "inherit",
         stdio: ProcessStdio = "terminal",
     ) -> ProcessHandle: ...

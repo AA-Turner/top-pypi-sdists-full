@@ -92,9 +92,11 @@ def test_download_with_prefix(srt):
 
 
 @mock.patch("pytube.captions.Caption.generate_srt_captions")
-def test_download_with_output_path(srt):
+def test_download_with_output_path(srt, monkeypatch):
     open_mock = mock_open()
-    captions.target_directory = MagicMock(return_value="/target")
+    monkeypatch.setattr(
+        captions, "target_directory", MagicMock(return_value="/target")
+    )
     with patch("builtins.open", open_mock):
         srt.return_value = ""
         caption = Caption(
@@ -167,3 +169,109 @@ def test_generate_srt_captions(request):
         "00:00:08,300 --> 00:00:11,000\n"
         "如要啓動字幕，請按一下這裡的圖示。"
     )
+
+
+@mock.patch("pytube.captions.request")
+def test_generate_srt_captions_format3(request):
+    # Shape of YouTube's current srv3 (format 3) captions: times in ms,
+    # words in <s> elements, and empty "append" paragraphs.
+    request.get.return_value = (
+        '<?xml version="1.0" encoding="utf-8" ?><timedtext format="3"><head>'
+        '<ws id="0"/><wp id="0"/></head><body>'
+        '<w t="0" id="1" wp="1" ws="1"/>'
+        '<p t="12559" d="4480" w="1"><s ac="0">so</s><s t="200" ac="0"> in</s></p>'
+        '<p t="14350" d="2689" w="1" a="1">\n</p>'
+        '<p t="14360" d="5280" w="1"><s ac="0">college</s><s t="1000" ac="0"> I</s>'
+        '<s t="1080" ac="0"> was</s></p>'
+        '<p t="20000" d="1500">Tom &amp;amp; Jerry</p>'
+        "</body></timedtext>"
+    )
+    caption = Caption(
+        {"url": "url1", "name": {"simpleText": "name1"}, "languageCode": "en", "vssId": ".en"}
+    )
+    assert caption.generate_srt_captions() == (
+        "1\n"
+        "00:00:12,559 --> 00:00:17,039\n"
+        "so in\n"
+        "\n"
+        "2\n"
+        "00:00:14,360 --> 00:00:19,640\n"
+        "college I was\n"
+        "\n"
+        "3\n"
+        "00:00:20,000 --> 00:00:21,500\n"
+        "Tom & Jerry"
+    )
+
+
+@pytest.mark.parametrize(
+    ("url", "expected"),
+    [
+        (
+            "https://www.youtube.com/api/timedtext?v=x&lang=en&fmt=srv3",
+            "https://www.youtube.com/api/timedtext?v=x&lang=en&fmt=json3",
+        ),
+        (
+            "https://www.youtube.com/api/timedtext?v=x&lang=en",
+            "https://www.youtube.com/api/timedtext?v=x&lang=en&fmt=json3",
+        ),
+    ],
+)
+@mock.patch("pytube.captions.request")
+def test_json_captions_requests_json3(request, url, expected):
+    request.get.return_value = '{"wireMagic": "pb3", "events": []}'
+    caption = Caption(
+        {"baseUrl": url, "name": {"simpleText": "name1"}, "vssId": ".en"}
+    )
+    assert caption.json_captions == {"wireMagic": "pb3", "events": []}
+    request.get.assert_called_once_with(expected)
+
+
+def test_caption_vtt_txt_and_json_formats():
+    import json
+
+    xml = (
+        '<timedtext format="3"><body>'
+        '<p t="1000" d="2500"><s>Hello </s><s>world</s></p>'
+        '<p t="4000" d="1000">Second line</p>'
+        '</body></timedtext>'
+    )
+    cap = Caption({
+        "baseUrl": "https://example.com/cap",
+        "name": {"simpleText": "English"},
+        "vssId": ".en",
+    })
+    vtt = cap.xml_caption_to_vtt(xml)
+    assert vtt.startswith("WEBVTT\n\n")
+    assert "00:00:01.000 --> 00:00:03.500\nHello world" in vtt
+    assert "00:00:04.000 --> 00:00:05.000\nSecond line" in vtt
+
+    txt = cap.xml_caption_to_txt(xml)
+    assert txt == "Hello world\nSecond line"
+
+    cues = json.loads(cap.xml_caption_to_json(xml))
+    assert cues == [
+        {"start": 1.0, "duration": 2.5, "text": "Hello world"},
+        {"start": 4.0, "duration": 1.0, "text": "Second line"},
+    ]
+
+    with patch.object(
+        Caption, "xml_captions", new_callable=mock.PropertyMock, return_value=xml
+    ):
+        assert cap.generate_vtt_captions() == vtt
+        assert cap.generate_txt_captions() == txt
+        assert json.loads(cap.generate_json_captions()) == cues
+
+    assert cap.float_to_vtt_time_format(3.9999) == "00:00:04.000"
+    assert cap.float_to_srt_time_format(3.9999) == "00:00:04,000"
+    assert cap.float_to_srt_time_format(90000.0) == "25:00:00,000"
+
+    escaped_xml = (
+        '<transcript><text start="1" dur="2">'
+        'Use &lt;name&gt; &amp; a --&gt; b &amp;#10;c'
+        '</text></transcript>'
+    )
+    assert cap.xml_caption_to_vtt(escaped_xml) == (
+        "WEBVTT\n\n00:00:01.000 --> 00:00:03.000\nUse &lt;name&gt; &amp; a --&gt; b c"
+    )
+    assert cap.xml_caption_to_txt(escaped_xml) == "Use <name> & a --> b c"

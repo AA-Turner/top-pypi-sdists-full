@@ -68,6 +68,7 @@ from adp_operator.c2c.handlers.identity import handle_identify
 from adp_operator.c2c.handlers.http import handle_http_stream
 from adp_operator.c2c.handlers.frontend import handle_frontend_stream
 from adp_operator.c2c.handlers.proxy import handle_proxy_stream
+from adp_operator.c2c.handlers.subscription import handle_subscription_stream
 from adp_operator.c2c.capabilities import executor_has_capability
 from adp_operator.c2c.handlers.file import (
     handle_file_manifest,
@@ -134,7 +135,7 @@ BUSINESS_ENDPOINT_TYPES = {
     "run", "call", "close_session", "file_stream", "receive_file",
     "file_manifest", "sync_files", "http_stream", "frontend_stream",
     "proxy_stream",
-    "channel", "channel_close", "scan", "data",
+    "channel", "channel_close", "scan", "data", "subscription_stream",
 }
 
 
@@ -562,6 +563,10 @@ def _handle_tcp_message(
         # 业务进程只接收标准业务消息，不需要认识宿主的内部实例 ID。
         business_message = dict(message)
         business_message.pop("route", None)
+        if message_type == "subscription_stream":
+            # identifier 指向已经消费本次路由的物理父层。继续传给
+            # Generation 会让它把长连接重新路由回父层，形成循环。
+            business_message.pop("identifier", None)
         target_executor.forward(connection, business_message)
         return
     if message_type == "bridge_sync":
@@ -952,7 +957,7 @@ def _handle_tcp_message(
     if missing_dependencies and message_type not in {
         "identify", "info", "discover", "join", "handshake",
         "shutdown", "kill", "close_session", "event",
-        "frontend_stream", "http_stream", "proxy_stream",
+        "frontend_stream", "http_stream", "proxy_stream", "subscription_stream",
         "operator_member_create", "operator_member_terminate",
     }:
         return
@@ -1078,6 +1083,11 @@ def _handle_tcp_message(
         return
     if message_type == "proxy_stream":
         handle_proxy_stream(connection, message, node_id, target_executor)
+        return
+    if message_type == "subscription_stream":
+        handle_subscription_stream(
+            connection, message, node_id, target_executor
+        )
         return
     if message_type == "channel_close":
         session_id = message.get("channel_session_id")

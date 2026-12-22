@@ -59,14 +59,12 @@ class ChunkHandler: public ResponseHandler
         delete response;
       }
 
-      if( !chunk && status->IsOK() ) // if the response is not there make sure the status is error
+      if( status->IsOK() )
       {
-        *status = XRootDStatus( stError, errInternal );
-      }
-
-      if( status->IsOK() && chunk->GetLength() != pSize ) // the file size on the server is different
-      {                                              // than the one specified in metalink file
-        *status = XRootDStatus( stError, errDataError );
+        if( !chunk ) // if the response is not there make sure the status is error
+          *status = XRootDStatus( stError, errInternal );
+        else if( chunk->GetLength() != pSize ) // the file size on the server is different
+          *status = XRootDStatus( stError, errDataError ); // than the one in the metalink file
       }
 
       if( !status->IsOK() )
@@ -94,7 +92,8 @@ class ChunkHandler: public ResponseHandler
       {
         ChunkInfo *rsp = nullptr;
         response->Get( rsp );
-        chunk = new PageInfo( rsp->offset, rsp->length, rsp->buffer );
+        if( rsp )
+          chunk = new PageInfo( rsp->offset, rsp->length, rsp->buffer );
       }
     }
 
@@ -124,8 +123,17 @@ XCpSrc::~XCpSrc()
 
 int XCpSrc::Start()
 {
+  //----------------------------------------------------------------------------
+  // The thread deletes this source at its end, and nothing joins it, thus it
+  // starts detached. After a start, this object can already be deleted.
+  //----------------------------------------------------------------------------
   pRunning = true;
-  int rc = pthread_create( &pThread, 0, Run, this );
+  pthread_t      tid;
+  pthread_attr_t attr;
+  pthread_attr_init( &attr );
+  pthread_attr_setdetachstate( &attr, PTHREAD_CREATE_DETACHED );
+  int rc = pthread_create( &tid, &attr, Run, this );
+  pthread_attr_destroy( &attr );
   if( rc ) pRunning = false;
   return rc;
 }
@@ -313,12 +321,14 @@ XRootDStatus XCpSrc::Recover()
     st = pFile->Open( pUrl, OpenFlags::Read );
     if( !st.IsOK() )
     {
-      DeletePtr( pFile );
       log->Warning( UtilityMsg, "Failed to open %s for reading: %s", pUrl.c_str(), st.GetErrorMessage().c_str() );
+      DeletePtr( pFile );
+      continue;
     }
 
     URL url( pUrl );
-    if( ( !url.IsLocalFile() && pFile->IsSecure() ) ||
+    pUsePgRead = false;
+    if( ( !url.IsLocalFile() && !pFile->IsSecure() ) ||
         ( url.IsLocalFile() && url.IsMetalink() ) )
     {
       std::string datasrv;

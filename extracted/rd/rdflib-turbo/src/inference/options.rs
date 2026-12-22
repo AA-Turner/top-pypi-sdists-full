@@ -6,6 +6,7 @@ use oxigraph::io::{RdfFormat, RdfParser};
 use oxigraph::model::*;
 
 use super::backend::Graph;
+use super::publication::{InferenceOutput, Publication};
 use super::{InferenceOutcome, InferenceRequest, expand_inner};
 use crate::graph::{RDF, RDFS, iri};
 use crate::{Error, Result};
@@ -15,6 +16,7 @@ pub(crate) struct InferenceOptions {
     pub axiomatic_triples: bool,
     pub datatype_axioms: bool,
     pub(crate) rdfs_literal_rules: RdfsLiteralRules,
+    pub(crate) output: InferenceOutput,
 }
 
 /// The "hidden" literal sameAs rules in owlrl's `RDFS_Semantics.one_time_rules`.
@@ -34,10 +36,27 @@ pub(crate) enum RdfsLiteralRules {
 }
 
 impl InferenceOptions {
+    /// The options a caller selects by name through the Python API.
+    pub(crate) fn requested(
+        axiomatic_triples: bool,
+        datatype_axioms: bool,
+        output: &str,
+    ) -> Result<Self> {
+        Ok(Self {
+            axiomatic_triples,
+            datatype_axioms,
+            output: InferenceOutput::parse(output)?,
+            ..Self::default()
+        })
+    }
+
     /// pySHACL 0.40.2 pre-inference: `CustomRDFSSemantics` for `rdfs`, without axioms.
     pub(crate) fn pyshacl_pre_inference() -> Self {
+        // pySHACL validates its reference closure, generalized statements included,
+        // whatever the public default output becomes.
         Self {
             rdfs_literal_rules: RdfsLiteralRules::Omitted,
+            output: InferenceOutput::Generalized,
             ..Self::default()
         }
     }
@@ -145,7 +164,19 @@ impl<'a> PreparedOptions<'a> {
     }
 }
 
+/// Run one closure and publish the selected statements in its destination.
 pub(super) fn expand_configured<'a>(
+    data: &mut impl Graph,
+    mode: &'a str,
+    request: InferenceRequest,
+) -> Result<(PreparedOptions<'a>, InferenceOutcome)> {
+    let mut publication = Publication::new(data, request.options.output);
+    let expanded = expand_generalized(&mut publication, mode, request)?;
+    publication.finish()?;
+    Ok(expanded)
+}
+
+fn expand_generalized<'a>(
     data: &mut impl Graph,
     mode: &'a str,
     request: InferenceRequest,
@@ -213,6 +244,14 @@ mod tests {
     use super::*;
     use crate::graph::XSD;
     use oxrdf::GeneralizedDataset;
+
+    #[test]
+    fn pyshacl_pre_inference_publishes_the_generalized_closure() {
+        assert_eq!(
+            InferenceOptions::pyshacl_pre_inference().output,
+            InferenceOutput::Generalized
+        );
+    }
 
     #[test]
     fn pyshacl_pre_inference_omits_the_rdfs_literal_identity_rules() {

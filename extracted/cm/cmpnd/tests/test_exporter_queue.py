@@ -948,6 +948,126 @@ def test_a_backlog_flushes_in_a_few_round_trips_on_a_slow_link():
         exporter.shutdown()
 
 
+def test_finished_trace_over_server_limit_keeps_every_fact_and_span():
+    from cmpnd_ingest.bodies import completed_trace_body
+
+    trace = completed_trace((str(i) + "x" * 32768 for i in range(810)), module_class="Large")
+    expected = completed_trace_body(trace)
+    requests: list[tuple[str, int, dict]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        raw = gzip.decompress(request.content)
+        if len(raw) > 25 * 1024**2:
+            return httpx.Response(413, json={"error_code": "body_too_large"})
+        requests.append((request.url.path, len(raw), json.loads(raw)))
+        return httpx.Response(202)
+
+    exporter = _make_exporter(handler)
+    before, after = _make_trace(), _make_trace()
+    exporter.export_trace(before)
+    exporter.export_trace_start(start_of(trace))
+    exporter.export_trace(trace)
+    exporter.export_trace(after)
+    assert exporter._flush_batch(exporter._drain_pending())
+    assert max(size for _, size, _ in requests) <= 4 * 1024**2
+    assert {body["trace_id"] for path, _, body in requests if path == "/api/v1/traces"} == {
+        str(before.trace_id),
+        str(after.trace_id),
+    }
+    prefix = f"/api/v1/traces/{trace.trace_id}/"
+    parts = [(path.removeprefix(prefix), body) for path, _, body in requests if path.startswith(prefix)]
+    (first, start), *chunks, (last, end) = parts
+    assert (first, last) == ("start", "finalize")
+    assert "completion_fact" not in start and "started_fact" not in end
+    assert start | end == {k: v for k, v in expected.items() if k != "spans"}
+    assert all(route == "spans" for route, _ in chunks)
+    spans = [span for _, body in chunks for span in body["spans"]]
+    assert sorted(spans, key=lambda s: s["span_id"]) == sorted(expected["spans"], key=lambda s: s["span_id"])
+
+
+@pytest.mark.parametrize("extra", [0, 1])
+def test_finished_trace_split_boundary(extra: int, monkeypatch: pytest.MonkeyPatch):
+    from cmpnd_ingest.bodies import completed_trace_body
+
+    trace = completed_trace(["é" * 100, "b" * 600])
+    monkeypatch.setattr(exporter_http, "_REQUEST_BYTES", len(json.dumps(completed_trace_body(trace))) - extra)
+    paths: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        paths.append(request.url.path.split("/")[-1])
+        return httpx.Response(202)
+
+    exporter = _make_exporter(handler)
+    exporter.export_trace(trace)
+    assert exporter._flush_batch(exporter._drain_pending())
+    assert paths == (["start", "spans", "finalize"] if extra else ["traces"])
+
+
+@pytest.mark.parametrize("status", [429, 413])
+def test_finished_trace_chunk_failure_is_local(status: int, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(exporter_http, "_REQUEST_BYTES", 2000)
+    trace = completed_trace(["a", "b" * 3000, "c"])
+    attempts: list[bytes] = []
+    paths: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        paths.append(request.url.path.split("/")[-1])
+        if paths[-1] == "spans" and len(gzip.decompress(request.content)) > 2000:
+            attempts.append(request.content)
+            if len(attempts) == 1:
+                return httpx.Response(
+                    status,
+                    headers={"Retry-After": "1"},
+                    json={
+                        "error_code": "trace_rate_limit" if status == 429 else "body_too_large",
+                        "retryable": status == 429,
+                    },
+                )
+        return httpx.Response(202)
+
+    exporter = _make_exporter(handler, max_export_workers=1)
+    exporter.export_trace(trace)
+    assert exporter._flush_batch(exporter._drain_pending()) == (status == 429)
+    assert paths == ["start", *(["spans"] * (4 if status == 429 else 3)), "finalize"]
+    assert len(attempts) == (2 if status == 429 else 1) and len(set(attempts)) == 1
+    assert [s["name"] for s in json.loads(gzip.decompress(attempts[0]))["spans"]] == ["b" * 3000]
+    assert exporter.health().dropped_by_reason.get("rejected", 0) == int(status == 413)
+
+
+def test_slow_chunk_does_not_block_a_small_trace_in_the_same_flush(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(exporter_http, "_REQUEST_BYTES", 2000)
+    small_sent = asyncio.Event()
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/spans"):
+            await asyncio.wait_for(small_sent.wait(), timeout=2)
+        elif request.url.path.endswith("/traces"):
+            small_sent.set()
+        return httpx.Response(202)
+
+    exporter = _make_exporter(handler, max_export_workers=2)
+    exporter.export_trace(completed_trace(["x" * 3000]))
+    exporter.export_trace(_make_trace())
+    assert exporter._flush_batch(exporter._drain_pending())
+
+
+def test_chunk_shutdown_only_drops_the_unfinished_trace_entry(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(exporter_http, "_REQUEST_BYTES", 2000)
+    trace = completed_trace(["a" * 1500, "b" * 1500])
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/finalize"):
+            await asyncio.sleep(60)
+        return httpx.Response(202)
+
+    exporter = _make_exporter(handler)
+    exporter.export_trace_start(start_of(trace))
+    exporter.export_span(trace.spans[0])
+    exporter.export_trace(trace)
+    assert not exporter._flush_batch(exporter._drain_pending(), timeout=0.5)
+    assert exporter.health().dropped_by_reason == {"shutdown_timeout": 1}
+
+
 def test_a_traces_spans_pack_into_bodies_under_the_request_limit(monkeypatch: pytest.MonkeyPatch):
     """A backlog of one trace's spans leaves as several requests under the limit, each
     byte for byte what json.dumps gives for its spans, and every span exactly once."""
@@ -969,7 +1089,7 @@ def test_a_traces_spans_pack_into_bodies_under_the_request_limit(monkeypatch: py
     sent: list[dict] = []
     for body in bodies:
         text = gzip.decompress(body.content).decode("utf-8")
-        assert len(text) <= 10_000 + 20
+        assert len(text) <= 10_000
         assert text == json.dumps({"spans": [spans[i] for i in body.records]})
         sent.extend(json.loads(text)["spans"])
     assert sent == spans
@@ -985,13 +1105,14 @@ def test_full_traces_pack_into_bodies_under_the_request_limit(monkeypatch: pytes
     from cmpnd_ingest import exporter_http
 
     monkeypatch.setattr(exporter_http, "_REQUEST_BYTES", 10_000)
-    sizes = [1000, 1000, 1000, 9000, 1000, 12_000, 500]
+    sizes = [1000, 1000, 1000, 9000, 1000, 9500, 500]
     traces = [{"trace_id": str(i), "spans": [{"inputs": "\u00e9" + "a" * size}]} for i, size in enumerate(sizes)]
 
     bodies = []
     start, carried = 0, None
     while start < len(traces):
         body, start, carried = exporter_http._encode_next_traces(traces, start, carried)
+        assert isinstance(body, exporter_http._Body)
         bodies.append(body)
 
     assert [body.records for body in bodies] == [(0, 1, 2), (3,), (4,), (5,), (6,)]
@@ -1004,7 +1125,7 @@ def test_full_traces_pack_into_bodies_under_the_request_limit(monkeypatch: pytes
             assert text == json.dumps(carried_traces[0])
             sent.append(json.loads(text))
         else:
-            assert len(text) <= 10_000 + 20
+            assert len(text) <= 10_000
             assert text == json.dumps(carried_traces)
             sent.extend(json.loads(text))
     assert sent == traces

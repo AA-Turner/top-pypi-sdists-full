@@ -188,14 +188,17 @@ def _without(acl, s):
         if not o and not a.AddAce(out, rev, W.DWORD(0xFFFFFFFF), ace, h.size): raise _fail('AddAce')
     return out
 
-def set_ace(path, s, mode: int, mask: int = 0):
+def set_ace(path, s, mode: int, mask: int = 0, walk: bool = True):
     """Put SID `s`'s explicit ACEs on `path` (its earlier ones of ours go first): GRANT or DENY `mask` as aces() shapes it, or REVOKE to only
     take ours off (_without). Windows carries an inheritable change down the tree (that walk is what a big folder costs) - so where what is inherited
-    stays as it is (only the folder's own ACE changes), the ACL is written on the folder alone, and nothing under it is walked."""
+    stays as it is (only the folder's own ACE changes), the ACL is written on the folder alone, and nothing under it is walked. `walk` False:
+    the folder alone - the uninstall, whose user is deleted next, so what is left under it names nobody. A DENY
+    where no grant of ours reached under the folder is its alone too: nothing under it lets the agents in, and a new file takes the deny."""
     a, k = _dll('advapi32'), _dll('kernel32')
     want = aces(path, mode, mask) if mode != REVOKE else []
-    alone = want and os.path.isdir(path) and has(path, s, [x for x in want if x[2] & INHERIT])
     (pd, acl), made = _dacl(path), []
+    alone = os.path.isdir(path) and (not walk or bool(want) and has(path, s, [x for x in want if x[2] & INHERIT])
+                                     or mode == DENY and not _carries(acl, s))
     try:
         if not acl.value and not want: return                                   # ...no DACL: nothing of ours to take off
         acl = _without(acl, s) if acl.value else None
@@ -243,40 +246,87 @@ def mend_one(p, s, mode: int, mask: int) -> bool:
     with _LOCK: lk = _MENDING.setdefault(os.path.normcase(str(p)), threading.Lock())
     with lk:
         if not os.path.lexists(p) or has(p, s, aces(p, mode, mask)): return False
-        set_ace(p, s, mode, mask); return True
+        set_ace(p, s, mode, mask)
+        return True
+
+INHERITED = 0x10
+
+def _carries(acl, s) -> bool:
+    "Does `acl` hold an ACE of SID `s` it inherited?"
+    a = _dll('advapi32')
+    for i in range(ctypes.cast(acl, ctypes.POINTER(W.WORD))[2] if acl.value else 0):
+        ace = ctypes.c_void_p()
+        if a.GetAce(acl, i, ctypes.byref(ace)):
+            h = ctypes.cast(ace, ctypes.POINTER(_ACE)).contents
+            if h.type in (0, 1) and h.flags & INHERITED and a.EqualSid(ctypes.c_void_p(ace.value + 8), s): return True
+    return False
+
+def inherits(path, s) -> bool:
+    "Does `path` carry an ACE of `s` handed down to it - a grant that reached under it?"
+    pd, acl = _dacl(path)
+    try: return _carries(acl, s)
+    finally: _dll('kernel32').LocalFree(pd)
 
 def mend(policy: dict, s=None) -> list:
     """Put on each ACE the wall is missing on a place that exists now - at Set up, and at every start for what was made since (never one build()
-    is still mending in an older shape that already serves: it is on it). Returns what went on."""
-    s, skip = s or sid(), set(GOING)
-    return [p for p, mode, mask in places(policy) if p not in skip and os.path.lexists(p) and not has(p, s, aces(p, mode, mask)) and mend_one(p, s, mode, mask)]
+    is still mending in an older shape that already serves: it is on it). Returns what went on. HIS PROFILE'S GRANT IS NEVER A START'S: it is
+    reach, not the wall, and a walk of his files - where it is missing, build() is set going behind (his live app, 2026-12-21: each start ran
+    it itself, and failed on it)."""
+    s, skip, home = s or sid(), set(GOING), os.path.normcase(str(Path.home()))
+    out = []
+    for p, mode, mask in places(policy):
+        if p in skip or not os.path.lexists(p) or has(p, s, aces(p, mode, mask)): continue
+        if os.path.normcase(p) == home: build(policy); continue
+        # ...A FOLDER THAT CANNOT BE OPENED TO THE AGENTS STOPS ONLY WHAT RUNS FROM IT (a review of 2026-12-21: one AI CLI's folder Windows
+        # would not let us change refused every start, of every AI): a grant is reach, and what needs it says so when it starts. A deny that
+        # cannot go on is the wall itself - every start stops on it
+        try:
+            if mend_one(p, s, mode, mask): out.append(p)
+        except OSError as e:
+            if mode == DENY: raise
+            _log(f'{p} could not be opened to the agents - {e}; what runs from it will not start')
+    return out
 
 _BUILD, GOING = threading.Lock(), set()       # GOING: the places build() is still mending in an older shape that already serves - a start leaves them to it
 
-def build(policy: dict = None, then=None) -> bool:
-    """Every ACE the wall is missing put on, in a thread of its own, as HIM - he may change the ACL of his own files, no admin - at background
-    CPU and disk priority: Windows walks every file under a place to carry an inherited ACE, which on a large profile is many minutes and must
-    never stop the machine. Starts meanwhile wait (popen); `then()` once it is done. False where one is already going."""
+def build(policy: dict = None, then=None, background: bool = True, rest: bool = True) -> bool:
+    """Every ACE the wall is missing put on, in a thread of its own, as HIM - he may change the ACL of his own files, no admin. Windows walks
+    every file under a place to carry an inherited ACE, many minutes on a large profile: what starts wait on goes at full speed, the mends of
+    an older shape behind it at background CPU and disk priority, never stopping the machine. Starts meanwhile wait (popen); `then()` once it is done. False where one is already going. `background` False: at
+    full speed - the installer, where he waits on it. `rest` False: only what starts wait on (the installer: seconds, never his profile's walk).
+    BUILD['at']: the place it is on."""
     if not _BUILD.acquire(blocking=False): return False
     from . import sandbox
     BUILD = sandbox.BUILD
     def go():
-        k = _dll('kernel32'); me = k.GetCurrentThread(); k.SetThreadPriority(me, 0x00010000)       # THREAD_MODE_BACKGROUND_BEGIN
+        k, low = _dll('kernel32'), False; me = k.GetCurrentThread()
         try:
             pol, s = policy or sandbox.policy(), sid()
             todo = [x for x in places(pol) if os.path.lexists(x[0]) and not has(x[0], s, aces(*x))]
             # ...starts wait only for a place the wall does not yet do its work on, and those go first; a place already walled in an older
-            # shape is mended behind them while agents run
-            wait = [x for x in todo if not serves(x[0], s, aces(*x))]
+            # shape is mended behind them while agents run. HIS PROFILE'S GRANT NEVER HOLDS A START (the owner, 2026-12-21: "no app should take
+            # that long to install. It has to be 30 seconds max"): it is reach, not the wall - Windows stamps it on every file under his profile,
+            # half an hour on a full one - so it goes behind, and until it is on an agent is refused his files, never let into a secret
+            home = os.path.normcase(str(Path.home()))
+            wait = [x for x in todo if os.path.normcase(x[0]) != home and not serves(x[0], s, aces(*x))]
             BUILD.update(of=len(wait), left=len(wait)); GOING.update(x[0] for x in todo if x not in wait)
-            for x in wait + [x for x in todo if x not in wait]:
+            behind = [x for x in todo if x not in wait] if rest else []
+            BUILD.update(behind=len(behind), behind_of=len(behind))
+            for x in wait + behind:
+                # ...WHAT A START WAITS ON GOES AT FULL SPEED (the owner, 2026-12-21: "it's taking forever ... any way to speed up"): Windows'
+                # background disk priority made the walk he sat waiting on many times slower; only the mends behind it go low
+                if background and not low and x not in wait: k.SetThreadPriority(me, 0x00010000); low = True     # THREAD_MODE_BACKGROUND_BEGIN
+                BUILD['at'] = x[0]
                 try: mend_one(x[0], s, *x[1:])
-                except OSError as e: _log(f'the wall could not go on {x[0]} - {e}; the next start tries it again')
+                except Exception as e: _log(f'the wall could not go on {x[0]} - {e}; the next start tries it again')
                 if x in wait: BUILD['left'] -= 1
+                else: BUILD['behind'] -= 1
                 GOING.discard(x[0])
             if then: then()
         except Exception as e: _log(f'the wall was not put on: {e}')
-        finally: BUILD['left'] = 0; GOING.clear(); k.SetThreadPriority(me, 0x00020000); _BUILD.release()     # THREAD_MODE_BACKGROUND_END
+        finally:
+            BUILD.update(left=0, at='', behind=0, behind_of=0); GOING.clear(); _BUILD.release()
+            if low: k.SetThreadPriority(me, 0x00020000)                              # THREAD_MODE_BACKGROUND_END
     threading.Thread(target=go, daemon=True, name='wall-build').start()
     return True
 
@@ -332,9 +382,12 @@ def uninstall(policy: dict = None) -> dict:
     from . import sandbox
     policy, name = policy or sandbox.policy(), user_name()
     if (s := sid(name)):
+        # ...EACH PLACE'S OWN ACE ONLY, NEVER A WALK (a fresh-machine uninstall, 2026-12-21: past his admin yes it stood at "Uninstalling
+        # Taskuary..." - taking the profile's inherited ACE back rewrote every file of his profile): the user goes next, and an ACE left on a
+        # file under it names a SID nobody has any more
         for p, *_ in places(policy):
             if os.path.lexists(p):
-                try: set_ace(p, s, REVOKE)
+                try: set_ace(p, s, REVOKE, walk=False)
                 except OSError: pass
         ss = sid_str(s)
         _dll('netapi32').NetUserDel(None, name)

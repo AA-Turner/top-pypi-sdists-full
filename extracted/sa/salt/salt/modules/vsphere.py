@@ -477,7 +477,7 @@ def _gets_service_instance_via_proxy(fn):
             if local_service_instance:
                 salt.utils.vmware.disconnect(local_service_instance)
             return ret
-        except Exception as e:  # pylint: disable=broad-except
+        except Exception:  # pylint: disable=broad-except
             # Disconnect if connected in the decorator
             if local_service_instance:
                 salt.utils.vmware.disconnect(local_service_instance)
@@ -8222,7 +8222,7 @@ def add_host_to_dvs(
         )
         host_ref = _get_host_ref(service_instance, host, host_name)
         if not host_ref:
-            ret[host_name].update({"message": "Host {1} not found".format(host_name)})
+            ret[host_name].update({"message": f"Host {host_name} not found"})
             ret["success"] = False
             continue
 

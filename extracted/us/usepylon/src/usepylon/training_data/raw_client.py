@@ -42,7 +42,7 @@ class RawTrainingDataClient:
         """
         Returns all training data configurations for the organization.
 
-        **Rate limit:** 300 requests per minute
+        **Rate limit:** 600 requests per minute
 
         Parameters
         ----------
@@ -540,7 +540,7 @@ class RawTrainingDataClient:
         """
         Returns a single training data configuration by ID.
 
-        **Rate limit:** 300 requests per minute
+        **Rate limit:** 600 requests per minute
 
         Parameters
         ----------
@@ -656,7 +656,7 @@ class AsyncRawTrainingDataClient:
         """
         Returns all training data configurations for the organization.
 
-        **Rate limit:** 300 requests per minute
+        **Rate limit:** 600 requests per minute
 
         Parameters
         ----------
@@ -1154,7 +1154,7 @@ class AsyncRawTrainingDataClient:
         """
         Returns a single training data configuration by ID.
 
-        **Rate limit:** 300 requests per minute
+        **Rate limit:** 600 requests per minute
 
         Parameters
         ----------

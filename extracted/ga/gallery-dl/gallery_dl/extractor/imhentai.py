@@ -23,8 +23,9 @@ class ImhentaiExtractor(BaseExtractor):
         while True:
             page = self.request(url).text
 
-            pos = page.find('class="ranking_list"')
-            if pos >= 0:
+            if (pos := page.find('class="ranking_list"')) >= 0:
+                page = page[:pos]
+            elif (pos := page.find('-home-ranking')) >= 0:
                 page = page[:pos]
 
             extr = text.extract_from(page)
@@ -39,6 +40,8 @@ class ImhentaiExtractor(BaseExtractor):
                 prev = gallery_id
 
             href = text.rextr(page, "class='page-link' href='", "'")
+            if not href and (next := text.iextr(page, 'rel="next"', "<", ">")):
+                href = text.unescape(text.extr(next, 'href="', '"'))
             if not href or href == "#":
                 return
             if href[0] == "/":
@@ -89,13 +92,20 @@ class ImhentaiGalleryExtractor(ImhentaiExtractor, GalleryExtractor):
 
     def metadata(self, page):
         extr = text.extract_from(page)
-        title = extr("<h1>", "<")
-        title_alt = extr('class="subtitle">', "<")
-        end = "</li>" if extr('<ul class="galleries_info', ">") else "</ul>"
+
+        title = extr("<h1", "<")
+        if pages := text.extr(page, "$.parseJSON('", "'"):
+            self._pages = pages
+            title_alt = extr('class="subtitle">', "<")
+            end = "</li" if extr('<ul class="galleries_info', ">") else "</ul"
+        else:
+            self._pages = None
+            title_alt = extr('-gallery-description">', "<")
+            end = "</div"
 
         data = {
             "gallery_id": text.parse_int(self.gallery_id),
-            "title"     : text.unescape(title),
+            "title"     : text.unescape(title[title.find(">")+1:]),
             "title_alt" : text.unescape(title_alt),
             "parody"    : self._split(extr(">Parodies", end)),
             "character" : self._split(extr(">Characters", end)),
@@ -103,7 +113,7 @@ class ImhentaiGalleryExtractor(ImhentaiExtractor, GalleryExtractor):
             "artist"    : self._split(extr(">Artists", end)),
             "group"     : self._split(extr(">Groups", end)),
             "language"  : self._split(extr(">Languages", end)),
-            "type"      : extr("href='/category/", "/"),
+            "type"      : extr("/category/", "/"),
         }
 
         if data["language"]:
@@ -114,21 +124,35 @@ class ImhentaiGalleryExtractor(ImhentaiExtractor, GalleryExtractor):
     def _split(self, html):
         results = []
         for tag in text.extract_iter(html, ">", "</a>"):
-            badge = ("badge'>" in tag or "class='badge" in tag)
+            trim = ("-gallery-tag__count" in tag or
+                    "badge'>" in tag or
+                    "class='badge" in tag)
             tag = text.remove_html(tag)
-            if badge:
+            if trim:
                 tag = tag.rpartition(" ")[0]
             results.append(tag)
         results.sort()
         return results
 
     def images(self, page):
+        if self._pages is None:
+            # extract from reader page
+            url = f"{self.root}/g/{self.gallery_id}/1/"
+            page = self.request(url).text
+            base = text.extr(page, 'data-reader-image-base="', '"')
+            data = util.json_loads(text.extr(page, '="readerPagesJson">', "<"))
+
+            return [
+                (f"{base}/{img['page']}.{img['ext']}", img)
+                for img in data
+            ]
+
         base = text.extr(page, 'data-src="', '"').rpartition("/")[0] + "/"
         exts = {"j": "jpg", "p": "png", "g": "gif", "w": "webp", "a": "avif"}
 
         try:
-            data = util.json_loads(text.extr(page, "$.parseJSON('", "'"))
-        except Exception:
+            data = util.json_loads(self._pages)
+        except ValueError:
             data = None
 
         if data is None:

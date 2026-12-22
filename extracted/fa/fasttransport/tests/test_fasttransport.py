@@ -1,6 +1,6 @@
 import asyncio, httpx2, json, pytest, sys, time
 from fasttransport.core import AsyncHttpCli, AsyncTransport, HttpCli, ProtocolError, SyncTransport
-from fasttransport.errors import APIError, api_error_from_event
+from fasttransport.errors import APIError, api_error_from_event, ContextWindowExceededError, model_error, retry_model_call
 
 
 def _flaky_handler():
@@ -94,3 +94,26 @@ def test_errors_and_events():
     assert not APIError("Bad credentials", status_code=401, error_type="authentication_error").retryable
     filled = APIError("boom").with_context(provider="openai", model="gpt-4o", endpoint="POST /v1")
     assert (filled.provider, filled.model, filled.endpoint) == ("openai", "gpt-4o", "POST /v1")
+
+
+def test_error_classification_and_retry():
+    e_oai = APIError("This model's maximum context length is 4097 tokens", status_code=400, code='context_length_exceeded')
+    e_gem = APIError("The input token count (300000) exceeds the maximum number of tokens allowed (262144).", status_code=400)
+    e_jev = APIError("Request exceeded max_tokens_exceeded limit", status_code=400, code='max_tokens_exceeded', response='raw-resp')
+    e_str = APIError("Invalid 'user': string_above_max_length", status_code=400)
+    for e in (e_oai, e_gem, e_jev): assert isinstance(model_error(e), ContextWindowExceededError)
+    assert (type(model_error(e_str)), model_error(e_jev).response) == (APIError, 'raw-resp')
+
+    async def _run():
+        attempts = 0
+        async def flaky():
+            nonlocal attempts
+            attempts += 1
+            if attempts < 2: raise APIError('rate limited', status_code=429, retryable=True)
+            return 'ok'
+        assert await retry_model_call(flaky, retries=2, retry_delay=0) == 'ok'
+        assert attempts == 2
+        async def bad_req(): raise APIError('bad request', status_code=400, retryable=False)
+        with pytest.raises(APIError, match='bad request'): await retry_model_call(bad_req, retries=2, retry_delay=0)
+        with pytest.raises(ValueError, match='retries'): await retry_model_call(flaky, retries=-1)
+    asyncio.run(_run())

@@ -37,7 +37,6 @@ import salt.utils.error
 import salt.utils.event
 import salt.utils.files
 import salt.utils.jid
-import salt.utils.master
 import salt.utils.minion
 import salt.utils.platform
 import salt.utils.process
@@ -261,7 +260,17 @@ class Schedule:
         if "jid_include" not in data or data["jid_include"]:
             jobcount = 0
             if self.opts["__role"] == "master":
-                current_jobs = salt.utils.master.get_running_jobs(self.opts)
+                # Deferred: keep salt.utils.master + its transitive imports
+                # (~few MB on the minion side) out of the daemon baseline.
+                # This branch only runs on master-role processes.  Use ``as``
+                # alias so this function-local binding does NOT shadow the
+                # top-level ``salt`` name used by the else branch and
+                # elsewhere in this method.
+                from salt.utils import (  # noqa: PLC0415  pylint: disable=import-outside-toplevel
+                    master as _master,
+                )
+
+                current_jobs = _master.get_running_jobs(self.opts)
             else:
                 current_jobs = salt.utils.minion.running(self.opts)
             for job in current_jobs:
@@ -800,6 +809,11 @@ class Schedule:
 
         data_returner = data.get("returner", None)
 
+        # Only created for master-role jobs, and only once the function has
+        # been validated. Initialize here so the ``finally`` cleanup below can
+        # run even if the job fails before the event is created.
+        namespaced_event = None
+
         # Salt-internal scheduled jobs use the ``__``-prefix convention on
         # their schedule key (``__mine_interval``, ``__master_alive_*``,
         # ``__master_failback``, ``__ping_master``) -- see
@@ -997,15 +1011,18 @@ class Schedule:
                         )
                     try:
                         event.fire_event(load, "__schedule_return")
-                    except Exception as exc:  # pylint: disable=broad-except
+                    except Exception:  # pylint: disable=broad-except
                         log.exception(
                             "Unhandled exception firing __schedule_return event"
                         )
                     finally:
                         event.destroy()
 
-            if self.opts["__role"] == "master":
-                namespaced_event.destroy()
+            if namespaced_event is not None:
+                try:
+                    namespaced_event.destroy()
+                except Exception:  # pylint: disable=broad-except
+                    log.exception("Unhandled exception destroying namespaced event")
 
             if not self.standalone:
                 log.debug("schedule.handle_func: Removing %s", proc_fn)

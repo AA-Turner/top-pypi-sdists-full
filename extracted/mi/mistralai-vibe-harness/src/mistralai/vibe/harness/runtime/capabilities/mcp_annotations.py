@@ -3,7 +3,7 @@
 from collections.abc import Mapping
 from typing import Final, Literal, Protocol, cast
 
-from pydantic import JsonValue, TypeAdapter
+from pydantic import Field, JsonValue, TypeAdapter
 
 from ...app_server.session.models.configuration import ToolAnnotations
 from ...core import protocol as core_protocol
@@ -61,6 +61,10 @@ class McpToolUiMetadata(RuntimeModel):
 class McpAppMetadata(RuntimeModel):
     ui_resource_uri: str
     connector_id: str
+    # A plugin server's: the plugin version's mount reference, as the Host gave it, so a host
+    # reads the View from the version the Session runs (an Agents SDK Registry plugin's is
+    # `registry:<id>@<version>`).
+    mount_ref: str | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 def parse_mcp_tool_ui_metadata(meta: Mapping[str, JsonValue] | None) -> McpToolUiMetadata:
@@ -91,6 +95,7 @@ def mcp_app_metadata_from_tool(
     *,
     meta: Mapping[str, JsonValue] | None,
     connector_id: str | None,
+    mount_ref: str | None = None,
 ) -> McpAppMetadata | None:
     if connector_id is None:
         return None
@@ -100,18 +105,20 @@ def mcp_app_metadata_from_tool(
     return McpAppMetadata(
         ui_resource_uri=ui_metadata.app_resource_uri,
         connector_id=connector_id,
+        mount_ref=mount_ref,
     )
 
 
 def mcp_app_running_annotations(metadata: McpAppMetadata | None) -> dict[str, JsonValue]:
     if metadata is None:
         return {}
-    return {
-        MCP_APP_ANNOTATION_KEY: {
-            "uri": metadata.ui_resource_uri,
-            "connector_id": metadata.connector_id,
-        }
+    payload: dict[str, JsonValue] = {
+        "uri": metadata.ui_resource_uri,
+        "connector_id": metadata.connector_id,
     }
+    if metadata.mount_ref is not None:
+        payload["mount_ref"] = metadata.mount_ref
+    return {MCP_APP_ANNOTATION_KEY: payload}
 
 
 def mcp_integration_running_annotations(
@@ -161,12 +168,9 @@ def with_mcp_app_completed_tool_result(
     connector_id = payload.get("connector_id")
     if not isinstance(uri, str) or not isinstance(connector_id, str):
         return updated
+    # Keep what the call's annotation names besides the View, such as a plugin's `mount_ref`.
     updated[MCP_APP_ANNOTATION_KEY] = _JSON_OBJECT_ADAPTER.validate_python(
-        {
-            "uri": uri,
-            "connector_id": connector_id,
-            "tool_result": _mcp_app_tool_result(result),
-        }
+        {**payload, "tool_result": _mcp_app_tool_result(result)}
     )
     return updated
 

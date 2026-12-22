@@ -45,6 +45,7 @@ from ..logging import get_logger
 from ..observability import ModelAttemptProgress, ObservabilitySink, guarded_sink
 from .aggregation import CompletionResultAssembler
 from .first_output import activate_stream_guard
+from .image_refusal_telemetry import report_image_refusal
 from .image_source_resolution import require_resolved, resolve_image_sources
 from .models import (
     CompletionError,
@@ -626,6 +627,9 @@ async def execute_observed_completion(
 ) -> CompletionExecutionResult:
     """Run `execute_completion` while emitting a model operation to `sink` per provider call.
 
+    A call that fails because the provider refused the request's images is also logged and
+    counted, with `provider_name` and `model` (`image_refusal_telemetry`).
+
     Each provider call is its own model operation, so a stream retried from the start
     records the broken attempt and the retry separately. `next_attempt` numbers them: it
     is called once per provider call. The source images are resolved once, before any
@@ -644,7 +648,7 @@ async def execute_observed_completion(
     resolved_request, call_deadline = prepared
     sink = guarded_sink(sink)
     if sink is None:
-        return await _execute_completion(
+        outcome = await _execute_completion(
             resolved_request,
             provider,
             live_output,
@@ -659,6 +663,8 @@ async def execute_observed_completion(
             operations=None,
             retry_reporter=retry_reporter,
         )
+        report_image_refusal(outcome, resolved_request, provider=provider_name, model=model)
+        return outcome
 
     description = _described_request(provider, resolved_request)
 
@@ -702,6 +708,7 @@ async def execute_observed_completion(
         raise
     # A call deadline stops an attempt whose operation is still open.
     operations.finish(_model_operation_outcome(outcome))
+    report_image_refusal(outcome, resolved_request, provider=provider_name, model=model)
     return outcome
 
 

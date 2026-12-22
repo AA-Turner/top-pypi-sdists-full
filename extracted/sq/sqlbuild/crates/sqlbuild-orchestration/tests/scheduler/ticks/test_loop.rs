@@ -1,15 +1,14 @@
 //! Embedded and standalone schedulers share takeover and shutdown semantics.
 
+use crate::scheduler::models::ProjectScheduler;
 use std::time::Duration;
 
-use crate::health::models::{ComponentState, ServerHealth};
 use crate::health::tests::helpers::read_timed_out;
-use crate::scheduler::_helpers::cycle_outcome::next_cycle;
-use crate::scheduler::main::_scheduler_cycle::scheduler_cycle;
 use crate::scheduler::main::run_scheduler::run_scheduler;
-use crate::scheduler::models::{SchedulerRetries, SchedulerState};
 use crate::snapshots::main::publication::publish_snapshot::publish_snapshot;
 use crate::store_migrations::main::migrate_store::migrate_store;
+use dagnet_server::health::models::ServerHealth;
+use dagnet_server::scheduler::models::{SchedulerRetries, SchedulerState};
 use dagnet_store::store::errors::ControlError;
 use uuid::Uuid;
 
@@ -66,15 +65,12 @@ fn given_a_stuck_launcher_when_it_stalls_repeatedly_then_old_epochs_are_fenced_a
                     tokio::time::sleep(Duration::from_secs(31)).await;
                     tokio::time::resume();
                 }
-                let state = health.state();
-                let scheduler = state.scheduler.as_ref().expect("scheduler");
-                assert!(scheduler.failing(), "{}", test_case.description);
+                assert!(health.scheduler_failing(), "{}", test_case.description);
                 assert!(
-                    scheduler
-                        .last_failure
-                        .as_ref()
+                    health
+                        .last_failures()
+                        .1
                         .expect("failure")
-                        .reason
                         .contains(test_case.expected_step),
                     "{}",
                     test_case.description
@@ -121,26 +117,29 @@ fn given_embedded_and_standalone_schedulers_when_taking_over_then_only_one_drain
             let second = second_store(store).await;
             let first_state = SchedulerState::new(Uuid::now_v7());
             let second_state = SchedulerState::new(Uuid::now_v7());
-            let (first_state, first) = scheduler_cycle(store, first_state)
-                .await
-                .expect("initial cycle");
+            let (first_state, first) =
+                SchedulerState::scheduler_cycle::<ProjectScheduler>(store, first_state)
+                    .await
+                    .expect("initial cycle");
             assert!(first.leader, "{}", test_case.description);
             assert_eq!(first.evaluated, 1);
             assert_eq!(first.ticks, test_case.expected_ticks);
             assert_eq!(first.wait_for, Duration::from_secs(5));
-            let (second_state, follower) = scheduler_cycle(&second, second_state)
-                .await
-                .expect("follower cycle");
+            let (second_state, follower) =
+                SchedulerState::scheduler_cycle::<ProjectScheduler>(&second, second_state)
+                    .await
+                    .expect("follower cycle");
             assert!(!follower.leader);
             assert_eq!(follower.ticks, 0);
             expire_lease(store).await;
-            let (second_state, successor) = scheduler_cycle(&second, second_state)
-                .await
-                .expect("takeover cycle");
+            let (second_state, successor) =
+                SchedulerState::scheduler_cycle::<ProjectScheduler>(&second, second_state)
+                    .await
+                    .expect("takeover cycle");
             assert!(successor.leader);
             assert_eq!(successor.ticks, 0, "takeover never repeats durable work");
             assert!(
-                !scheduler_cycle(store, first_state)
+                !SchedulerState::scheduler_cycle::<ProjectScheduler>(store, first_state)
                     .await
                     .expect("fenced cycle")
                     .1
@@ -248,7 +247,7 @@ fn given_a_cycle_stopped_at_the_statement_limit_when_the_loop_continues_then_it_
             };
             let store = &fixture.store;
             migrate_store(store).await.expect("migrate loop store");
-            let health = crate::health::models::ServerHealth::new("test", true);
+            let health = dagnet_server::health::models::ServerHealth::new("test", true);
             let mut polls = Vec::new();
             let (stop, shutdown) = tokio::sync::watch::channel(false);
             let finished = tokio::time::timeout(
@@ -359,13 +358,13 @@ fn given_cycles_timing_out_between_launcher_failures_when_the_streak_lasts_then_
             .cycles
             .iter()
             .map(|polled| {
-                next_cycle(Some(&health), polled(), (&mut IdleLauncher, &mut streak))
-                    .expect("the scheduler retries");
-                health
-                    .state()
-                    .scheduler
-                    .as_ref()
-                    .is_some_and(ComponentState::failing)
+                SchedulerRetries::next_cycle::<ProjectScheduler>(
+                    Some(&health),
+                    polled(),
+                    (&mut IdleLauncher, &mut streak),
+                )
+                .expect("the scheduler retries");
+                health.scheduler_failing()
             })
             .collect();
         assert_eq!(
@@ -379,7 +378,7 @@ fn given_cycles_timing_out_between_launcher_failures_when_the_streak_lasts_then_
 #[test]
 fn given_the_same_step_fenced_three_times_in_a_row_when_the_loop_retries_then_the_scheduler_row_fails_naming_it_backs_off_and_clears_on_success()
  {
-    use crate::health::models::HealthStatus::{Degraded, Healthy};
+    use dagnet_server::health::models::HealthStatus::{Degraded, Healthy};
     let test_cases = [
         RepeatedFenceTestCase {
             description: "SQLite scheduler loop",
@@ -403,7 +402,7 @@ fn given_the_same_step_fenced_three_times_in_a_row_when_the_loop_retries_then_th
             };
             let store = &fixture.store;
             migrate_store(store).await.expect("migrate loop store");
-            let health = crate::health::models::ServerHealth::new("test", true);
+            let health = dagnet_server::health::models::ServerHealth::new("test", true);
             let mut polls = Vec::new();
             let (stop, shutdown) = tokio::sync::watch::channel(false);
 

@@ -1,6 +1,7 @@
 //! A polling sensor's function answers over the real outbound HTTP boundary, which returns data, never scheduler authority.
 
-use crate::platform::models::LocationWorkScope;
+use dagnet_server::platform::models::LocationWorkScope;
+
 use std::time::Duration;
 
 use chrono::{TimeDelta, Utc};
@@ -21,21 +22,23 @@ use crate::declarations::main::triggers::list_triggers::list_triggers;
 use crate::platform::main::health::report_location_health::report_location_health;
 use crate::platform::main::work::connect_location_work::connect_location_work;
 use crate::platform::models::{
-    LocationHealth, LocationHealthReport, LocationWork, LocationWorkOutcome, LocationWorkPoll,
-    LocationWorkResult,
+    LocationHealth, LocationHealthReport, LocationWork, LocationWorkOutcome, LocationWorkResult,
 };
 use crate::runs::main::listings::list_runs::list_runs;
 use crate::runs::models::RunOrigin;
 use crate::scheduler::tests::contracts::helpers::acquire_lease;
 use crate::sensors::main::begin_sensor_evaluation::begin_sensor_evaluation;
 use crate::sensors::main::complete_sensor::complete_sensor;
-use crate::sensors::models::{RequestedRun, SensorEvaluationOutcome, SensorFunctionOutcome};
 use crate::sensors::tests::helpers::{evaluations, snapshot};
 use crate::sensors::tests::test_types::{CustomSensorResultCase, SensorTestCase};
 use crate::snapshots::main::publication::publish_snapshot::publish_snapshot;
 use crate::store_migrations::main::migrate_store::migrate_store;
 use dagnet_auth::credentials::main::tokens::issue_token::issue_token;
 use dagnet_auth::credentials::models::{AuditContext, CredentialScope};
+use dagnet_server::platform::models::LocationWorkPoll;
+use dagnet_server::sensors::models::{
+    RequestedRun, SensorEvaluationOutcome, SensorFunctionOutcome,
+};
 use dagnet_store::store::errors::ControlError;
 
 #[test]

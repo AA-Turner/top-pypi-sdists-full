@@ -13,6 +13,7 @@ mod conjugate;
 mod density;
 mod diagnostics;
 mod eta;
+mod experiment;
 mod filter;
 mod gamma;
 mod gmm;
@@ -27,6 +28,7 @@ mod screen;
 mod simd;
 mod sample;
 mod special;
+mod statespace;
 mod structural;
 mod umap;
 
@@ -49,6 +51,12 @@ fn _accel(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(eta::nig_predict, m)?)?;
     m.add_function(wrap_pyfunction!(structural::fit_structural, m)?)?;
     m.add_function(wrap_pyfunction!(filter::filter_errors, m)?)?;
+    m.add_function(wrap_pyfunction!(filter::filter_errors_robust, m)?)?;
+    m.add_function(wrap_pyfunction!(filter::ewma, m)?)?;
+    m.add_function(wrap_pyfunction!(experiment::split_log_ratio, m)?)?;
+    m.add_function(wrap_pyfunction!(experiment::unit_totals, m)?)?;
+    m.add_function(wrap_pyfunction!(statespace::kalman_run, m)?)?;
+    m.add_function(wrap_pyfunction!(statespace::kalman_smooth, m)?)?;
     m.add_function(wrap_pyfunction!(beta::beta_cdf, m)?)?;
     m.add_function(wrap_pyfunction!(beta::beta_ppf, m)?)?;
     m.add_function(wrap_pyfunction!(beta::t_cdf, m)?)?;

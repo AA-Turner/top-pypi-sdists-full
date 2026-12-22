@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: an
-Version: 0.1.466
+Version: 0.1.470
 Summary: AI-driven structured animation in Python: scene.md to rendered video.
 Project-URL: Homepage, https://github.com/reeleehq/an
 Project-URL: Repository, https://github.com/reeleehq/an
@@ -49,6 +49,11 @@ Requires-Dist: manim; extra == 'manim'
 Requires-Dist: manimkit; extra == 'manim'
 Provides-Extra: mcp
 Requires-Dist: py2mcp; extra == 'mcp'
+Provides-Extra: previz
+Requires-Dist: ffmpeg-python; extra == 'previz'
+Requires-Dist: numpy; extra == 'previz'
+Requires-Dist: pillow; extra == 'previz'
+Requires-Dist: playwright==1.55.0; extra == 'previz'
 Provides-Extra: recorded
 Requires-Dist: scribed; extra == 'recorded'
 Provides-Extra: remotion

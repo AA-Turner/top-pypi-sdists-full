@@ -13,8 +13,10 @@ from photutils.detection.core import (StarFinderBase, StarFinderCatalogBase,
 from photutils.utils._convolution import _filter_data
 from photutils.utils._deprecation import (deprecated_positional_kwargs,
                                           deprecated_renamed_argument)
+from photutils.utils._misc import split_masked_array
 from photutils.utils._quantity_helpers import check_units
-from photutils.utils._repr import make_repr
+from photutils.utils._repr import make_repr, make_str
+from photutils.utils._validation import validate_array, validate_number
 from photutils.utils.exceptions import NoDetectionsWarning
 
 __all__ = ['StarFinder']
@@ -43,6 +45,13 @@ class StarFinder(StarFinderBase):
         (min(kernel.shape) // 2)``. If 0, a local peak is required only
         within a region with the shape of the kernel. Note that large
         values may result in long run times.
+
+        A star is not detected if the convolved image has a brighter
+        pixel within ``min_separation`` of its peak, e.g., from a
+        brighter neighbor, even if the two stars are resolved. In
+        crowded fields, such as star clusters, the default can therefore
+        miss many resolved stars. Set ``min_separation=0`` to keep them,
+        at the cost of more detections of noise peaks.
 
         .. versionchanged:: 3.0
             The default ``min_separation`` changed from 5 to ``2.5
@@ -80,8 +89,25 @@ class StarFinder(StarFinderBase):
     For the convolution step, this routine sets pixels beyond the image
     borders to 0.0.
 
+    The ``mask`` is used only to find the peaks of the convolved data.
+    Masked pixels cannot be detected as stars, but their data values
+    are still used to convolve the data and to measure the properties
+    of nearby stars (e.g., the centroid, sharpness, and roundness).
+
+    Nonfinite (NaN or inf) data values, even if they are masked,
+    propagate through the convolution and into the star properties. A
+    star near such a value can be missed or have nonfinite properties,
+    which removes it from the results. Replace the nonfinite values
+    before finding stars, e.g., with the background level of the data
+    (zero for background-subtracted data)::
+
+        data = np.where(np.isfinite(data), data, 0.0)
+
     The source properties are calculated using image moments.
     """
+
+    _repr_params = ('threshold', 'kernel', 'min_separation',
+                    'exclude_border', 'n_brightest', 'peak_max')
 
     @deprecated_positional_kwargs(since='3.0', until='4.0')
     @deprecated_renamed_argument('brightest', 'n_brightest', '3.0',
@@ -95,10 +121,7 @@ class StarFinder(StarFinderBase):
 
         self.threshold = threshold
 
-        kernel = np.asarray(kernel)
-        if kernel.ndim != 2:
-            msg = 'kernel must be a 2D array'
-            raise ValueError(msg)
+        kernel = validate_array(np.asarray(kernel), 'kernel')
         if not np.all(np.isfinite(kernel)):
             msg = 'kernel must contain only finite values'
             raise ValueError(msg)
@@ -108,9 +131,8 @@ class StarFinder(StarFinderBase):
         self.kernel = kernel
 
         if min_separation is not None:
-            if min_separation < 0:
-                msg = 'min_separation must be >= 0'
-                raise ValueError(msg)
+            validate_number(min_separation, 'min_separation',
+                            allow_zero=True)
             self.min_separation = min_separation
         else:
             self.min_separation = 2.5 * (min(self.kernel.shape) // 2)
@@ -118,22 +140,11 @@ class StarFinder(StarFinderBase):
         self.n_brightest = _validate_n_brightest(n_brightest)
         self.peak_max = peak_max
 
-    def _repr_str_params(self):
-        params = ('threshold', 'kernel', 'min_separation',
-                  'exclude_border', 'n_brightest', 'peak_max')
-        overrides = {'kernel': f'<array; shape={self.kernel.shape}>'}
-        if not np.isscalar(self.threshold):
-            overrides['threshold'] = (
-                f'<array; shape={np.shape(self.threshold)}>')
-        return params, overrides
-
     def __repr__(self):
-        params, overrides = self._repr_str_params()
-        return make_repr(self, params, overrides=overrides)
+        return make_repr(self, self._repr_params)
 
     def __str__(self):
-        params, overrides = self._repr_str_params()
-        return make_repr(self, params, overrides=overrides, long=True)
+        return make_str(self, self._repr_params)
 
     def _get_raw_catalog(self, data, *, mask=None):
         """
@@ -188,15 +199,19 @@ class StarFinder(StarFinderBase):
 
         Parameters
         ----------
-        data : 2D `~numpy.ndarray` or `~astropy.units.Quantity`
+        data : 2D `~numpy.ndarray`, `~numpy.ma.MaskedArray`, \
+                `~astropy.utils.masked.Masked`, or `~astropy.units.Quantity`
             The 2D image array. The image should be
-            background-subtracted.
+            background-subtracted. If ``data`` is a
+            `~numpy.ma.MaskedArray` or an `~astropy.utils.masked.Masked`
+            array, its mask is combined with the input ``mask``.
 
         mask : 2D bool array, optional
             A boolean mask with the same shape as ``data``, where a
             `True` value indicates the corresponding element of ``data``
-            is masked. Masked pixels are ignored when searching for
-            stars.
+            is masked. Masked pixels cannot be detected as stars, but
+            their data values are still used to convolve the data and
+            to measure the star properties (see Notes).
 
         Returns
         -------
@@ -204,22 +219,31 @@ class StarFinder(StarFinderBase):
             A table of found sources with the following parameters:
 
             * ``id``: unique source identification number.
+
             * ``x_centroid, y_centroid``: source centroid.
+
             * ``fwhm``: source FWHM.
+
             * ``roundness``: source roundness.
+
             * ``orientation``: the angle between the x-axis and the
               major axis of the source, measured counterclockwise, in
               the range (-90, 90] degrees.
+
             * ``max_value``: the maximum pixel value in the source.
+
             * ``flux``: the source instrumental flux calculated as the
               sum of the nonnegative data values within a cutout with
               the shape of the kernel.
+
             * ``mag``: the source instrumental magnitude calculated as
               ``-2.5 * log10(flux)``.
 
             `None` is returned if no stars are found or no stars meet
             the ``peak_max`` criterion.
         """
+        data, mask = split_masked_array(data, mask)
+
         # Validate the units
         check_units((data, self.threshold, self.peak_max),
                     ('data', 'threshold', 'peak_max'))

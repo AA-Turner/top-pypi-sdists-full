@@ -12,6 +12,7 @@ from ...types.create_article_response_body import CreateArticleResponseBody
 from ...types.delete_article_response_body import DeleteArticleResponseBody
 from ...types.get_article_response_body import GetArticleResponseBody
 from ...types.get_articles_response_body import GetArticlesResponseBody
+from ...types.publish_article_translations_response_body import PublishArticleTranslationsResponseBody
 from ...types.request_article_review_response_body import RequestArticleReviewResponseBody
 from ...types.update_article_response_body import UpdateArticleResponseBody
 from .raw_client import AsyncRawArticlesClient, RawArticlesClient
@@ -50,7 +51,7 @@ class ArticlesClient:
         """
         Returns a paginated list of articles for the specified knowledge base.
 
-        **Rate limit:** 120 requests per minute
+        **Rate limit:** 240 requests per minute
 
         Parameters
         ----------
@@ -122,7 +123,7 @@ class ArticlesClient:
         """
         Creates a new article within a knowledge base.
 
-        **Rate limit:** 30 requests per minute
+        **Rate limit:** 45 requests per minute
 
         Parameters
         ----------
@@ -210,7 +211,7 @@ class ArticlesClient:
         """
         Returns a single article by ID within the specified knowledge base.
 
-        **Rate limit:** 300 requests per minute
+        **Rate limit:** 600 requests per minute
 
         Parameters
         ----------
@@ -310,7 +311,7 @@ class ArticlesClient:
         """
         Updates an existing article. Only provided fields are modified.
 
-        **Rate limit:** 120 requests per minute
+        **Rate limit:** 180 requests per minute
 
         Parameters
         ----------
@@ -395,6 +396,47 @@ class ArticlesClient:
             title=title,
             visibility_config=visibility_config,
             request_options=request_options,
+        )
+        return _response.data
+
+    def publish_translations(
+        self, knowledge_base_id: str, article_id: str, *, request_options: typing.Optional[RequestOptions] = None
+    ) -> PublishArticleTranslationsResponseBody:
+        """
+        Queues regeneration and publication of missing or outdated Auto-translate languages for one published article. Uses the published source version, even when a newer draft exists. Manual translations are skipped and Auto-translate stays enabled. Requires article publishing permission and Auto-translate access. One request covers all supported languages. The response confirms queueing only. Languages are skipped if the source version changes or Auto-translate is turned off before publication.
+
+        **Rate limit:** 30 requests per minute
+
+        Parameters
+        ----------
+        knowledge_base_id : str
+            The ID of the knowledge base.
+
+        article_id : str
+            The ID of the article.
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        PublishArticleTranslationsResponseBody
+
+
+        Examples
+        --------
+        from usepylon import Pylon
+
+        client = Pylon(
+            token="YOUR_TOKEN",
+        )
+        client.knowledge_bases.articles.publish_translations(
+            knowledge_base_id="id",
+            article_id="article_id",
+        )
+        """
+        _response = self._raw_client.publish_translations(
+            knowledge_base_id, article_id, request_options=request_options
         )
         return _response.data
 
@@ -484,7 +526,7 @@ class AsyncArticlesClient:
         """
         Returns a paginated list of articles for the specified knowledge base.
 
-        **Rate limit:** 120 requests per minute
+        **Rate limit:** 240 requests per minute
 
         Parameters
         ----------
@@ -565,7 +607,7 @@ class AsyncArticlesClient:
         """
         Creates a new article within a knowledge base.
 
-        **Rate limit:** 30 requests per minute
+        **Rate limit:** 45 requests per minute
 
         Parameters
         ----------
@@ -661,7 +703,7 @@ class AsyncArticlesClient:
         """
         Returns a single article by ID within the specified knowledge base.
 
-        **Rate limit:** 300 requests per minute
+        **Rate limit:** 600 requests per minute
 
         Parameters
         ----------
@@ -777,7 +819,7 @@ class AsyncArticlesClient:
         """
         Updates an existing article. Only provided fields are modified.
 
-        **Rate limit:** 120 requests per minute
+        **Rate limit:** 180 requests per minute
 
         Parameters
         ----------
@@ -870,6 +912,55 @@ class AsyncArticlesClient:
             title=title,
             visibility_config=visibility_config,
             request_options=request_options,
+        )
+        return _response.data
+
+    async def publish_translations(
+        self, knowledge_base_id: str, article_id: str, *, request_options: typing.Optional[RequestOptions] = None
+    ) -> PublishArticleTranslationsResponseBody:
+        """
+        Queues regeneration and publication of missing or outdated Auto-translate languages for one published article. Uses the published source version, even when a newer draft exists. Manual translations are skipped and Auto-translate stays enabled. Requires article publishing permission and Auto-translate access. One request covers all supported languages. The response confirms queueing only. Languages are skipped if the source version changes or Auto-translate is turned off before publication.
+
+        **Rate limit:** 30 requests per minute
+
+        Parameters
+        ----------
+        knowledge_base_id : str
+            The ID of the knowledge base.
+
+        article_id : str
+            The ID of the article.
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        PublishArticleTranslationsResponseBody
+
+
+        Examples
+        --------
+        import asyncio
+
+        from usepylon import AsyncPylon
+
+        client = AsyncPylon(
+            token="YOUR_TOKEN",
+        )
+
+
+        async def main() -> None:
+            await client.knowledge_bases.articles.publish_translations(
+                knowledge_base_id="id",
+                article_id="article_id",
+            )
+
+
+        asyncio.run(main())
+        """
+        _response = await self._raw_client.publish_translations(
+            knowledge_base_id, article_id, request_options=request_options
         )
         return _response.data
 

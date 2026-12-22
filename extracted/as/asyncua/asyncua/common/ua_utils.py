@@ -6,12 +6,13 @@ from __future__ import annotations
 
 import logging
 import uuid
+from collections.abc import Sequence
 from dataclasses import fields
-from datetime import UTC, datetime
+from datetime import datetime
 from enum import Enum, IntEnum, IntFlag
 from typing import TYPE_CHECKING, Any
 
-from dateutil import parser  # type: ignore[attr-defined]
+from dateutil import parser
 
 from asyncua import ua
 
@@ -19,19 +20,9 @@ from ..ua.ua_binary import get_string_encoding
 
 if TYPE_CHECKING:
     from asyncua.common.node import Node
+    from asyncua.server.server import Server
 
 _logger = logging.getLogger(__name__)
-
-
-def value_to_datavalue(val: Any, varianttype: ua.VariantType | None = None) -> ua.DataValue:
-    """
-    convert anything to a DataValue using varianttype
-    """
-    if isinstance(val, ua.DataValue):
-        return val
-    if isinstance(val, ua.Variant):
-        return ua.DataValue(val, SourceTimestamp=datetime.now(UTC))
-    return ua.DataValue(ua.Variant(val, varianttype), SourceTimestamp=datetime.now(UTC))
 
 
 def val_to_string(val: Any, truncate: bool = False) -> str:
@@ -56,7 +47,7 @@ def val_to_string(val: Any, truncate: bool = False) -> str:
     elif isinstance(val, Enum | IntEnum | IntFlag):
         val = val.name
     elif isinstance(val, ua.DataValue):
-        val = variant_to_string(val.Value)
+        val = variant_to_string(val.Value) if val.Value is not None else ""
     elif isinstance(val, ua.XmlElement):
         val = val.Value
     elif isinstance(val, str):
@@ -90,7 +81,7 @@ def variant_to_string(var: ua.Variant) -> str:
     return val_to_string(var.Value)
 
 
-def string_to_val(string: str, vtype: Any) -> Any:
+def string_to_val(string: str, vtype: ua.VariantType | type) -> Any:
     """
     Convert back a string to a python or python-asyncua object
     Note: no error checking is done here, supplying null strings could raise exceptions (datetime and guid)
@@ -135,8 +126,10 @@ def string_to_val(string: str, vtype: Any) -> Any:
         val = string
     elif vtype == ua.VariantType.ByteString:
         val = string.encode(get_string_encoding(), errors="surrogateescape")
-    elif vtype in (ua.VariantType.NodeId, ua.VariantType.ExpandedNodeId):
+    elif vtype == ua.VariantType.NodeId:
         val = ua.NodeId.from_string(string)
+    elif vtype == ua.VariantType.ExpandedNodeId:
+        val = ua.ExpandedNodeId.from_string(string)
     elif vtype == ua.VariantType.QualifiedName:
         val = ua.QualifiedName.from_string(string)
     elif vtype == ua.VariantType.DateTime:
@@ -147,43 +140,48 @@ def string_to_val(string: str, vtype: Any) -> Any:
         val = ua.StatusCode(string)
     elif vtype == ua.VariantType.Guid:
         val = uuid.UUID(string)
-    elif issubclass(vtype, Enum):
-        if string.isdigit():
-            enum_int = int(string)
+    elif isinstance(vtype, type) and issubclass(vtype, Enum):
+        if string in vtype.__members__:
+            val = vtype[string]
         else:
-            enum_int = int(string.rsplit("_", 1)[1])
-        val = vtype(enum_int)
+            try:
+                enum_int = int(string)
+            except ValueError:
+                _, sep, tail = string.rpartition("_")
+                if not sep:
+                    raise ValueError(f"Unknown {vtype.__name__} enum value: {string!r}") from None
+                enum_int = int(tail)
+            val = vtype(enum_int)
     else:
         # FIXME: Some types are probably missing!
         raise NotImplementedError
     return val
 
 
-def string_to_variant(string: str, vtype: Any) -> ua.Variant:
+def string_to_variant(string: str, vtype: ua.VariantType) -> ua.Variant:
     """
     convert back a string to an ua.Variant
     """
     return ua.Variant(string_to_val(string, vtype), vtype)
 
 
-async def get_node_children(node: Node, nodes: list[Node] | None = None) -> list[Node]:
+async def get_node_children(node: Node) -> list[Node]:
     """
-    Get recursively all children of a node
+    Get the node followed by all its descendants, recursively
     """
-    if nodes is None:
-        nodes = [node]
+    nodes = [node]
     for child in await node.get_children():
-        nodes.append(child)
-        await get_node_children(child, nodes)
+        nodes.extend(await get_node_children(child))
     return nodes
 
 
-async def get_node_subtypes(node: Node, nodes: list[Node] | None = None) -> list[Node]:
-    if nodes is None:
-        nodes = [node]
-    for child in await node.get_children(refs=ua.ObjectIds.HasSubtype):
-        nodes.append(child)
-        await get_node_subtypes(child, nodes)
+async def get_node_subtypes(node: Node) -> list[Node]:
+    """
+    Get the node followed by all its subtypes, recursively
+    """
+    nodes = [node]
+    for child in await node.get_children(refs=ua.NodeIds.HasSubtype):
+        nodes.extend(await get_node_subtypes(child))
     return nodes
 
 
@@ -221,7 +219,7 @@ async def get_node_supertype(node: Node) -> Node | None:
     """
     return node supertype or None
     """
-    supertypes = await node.get_referenced_nodes(refs=ua.ObjectIds.HasSubtype, direction=ua.BrowseDirection.Inverse)
+    supertypes = await node.get_referenced_nodes(refs=ua.NodeIds.HasSubtype, direction=ua.BrowseDirection.Inverse)
     if supertypes:
         return supertypes[0]
     return None
@@ -231,23 +229,21 @@ async def is_subtype(node: Node, supertype: ua.NodeId) -> bool:
     """
     return if a node is a subtype of a specified nodeid
     """
-    while node:
-        if node.nodeid == supertype:
+    current: Node | None = node
+    while current is not None:
+        if current.nodeid == supertype:
             return True
-        node = await get_node_supertype(node)
+        current = await get_node_supertype(current)
     return False
 
 
-async def is_child_present(node: Node, browsename: ua.QualifiedName) -> bool:
+async def is_child_present(node: Node, bname: ua.QualifiedName) -> bool:
     """
-    return if a browsename is present a child from the provide node
-    :param node: node wherein to find the browsename
-    :param browsename: browsename to search
-    :returns returns True if the browsename is present else False
+    Return True if the node has a child with the browse name bname.
     """
     child_descs = await node.get_children_descriptions()
     for child_desc in child_descs:
-        if child_desc.BrowseName == browsename:
+        if child_desc.BrowseName == bname:
             return True
     return False
 
@@ -257,14 +253,16 @@ async def data_type_to_variant_type(dtype_node: Node) -> ua.VariantType:
     Given a Node datatype, find out the variant type to encode
     data. This is not exactly straightforward...
     """
-    base = await get_base_data_type(dtype_node)
-    if base.nodeid.Identifier == 29:
+    base_id = (await get_base_data_type(dtype_node)).nodeid.Identifier
+    if base_id == 29:
         # we have an enumeration, value is an Int32
         return ua.VariantType.Int32
-    if base.nodeid.Identifier in [24, 26, 27, 28]:
+    if base_id in [24, 26, 27, 28]:
         # BaseDataType, Number, Integer, UInteger -> Variant
         return ua.VariantType.Variant
-    return ua.VariantType(base.nodeid.Identifier)
+    if not isinstance(base_id, int):
+        raise ua.UaError(f"Base datatype of {dtype_node} has a non-numeric NodeId")
+    return ua.VariantType(base_id)
 
 
 async def get_base_data_type(datatype: Node) -> Node:
@@ -278,15 +276,17 @@ async def get_base_data_type(datatype: Node) -> Node:
     Returns:
         NodeId of datatype base or None in case base datype can not be determined
     """
-    base = datatype
-    while base:
+    base: Node | None = datatype
+    while base is not None:
         if base.nodeid.NamespaceIndex == 0 and isinstance(base.nodeid.Identifier, int) and base.nodeid.Identifier < 30:
             return base
         base = await get_node_supertype(base)
     raise ua.UaError(f"Datatype must be a subtype of builtin types {datatype!s}")
 
 
-async def get_nodes_of_namespace(server: Any, namespaces: list[str | int] | None = None) -> list[Node]:
+async def get_nodes_of_namespace(
+    server: Server, namespaces: Sequence[str | int] | str | int | None = None
+) -> list[Node]:
     """
     Get the nodes of one or more namespaces .
     Args:
@@ -297,7 +297,6 @@ async def get_nodes_of_namespace(server: Any, namespaces: list[str | int] | None
     """
     if namespaces is None:
         namespaces = []
-    assert namespaces is not None
     ns_available = await server.get_namespace_array()
 
     if not namespaces:
@@ -317,7 +316,7 @@ async def get_nodes_of_namespace(server: Any, namespaces: list[str | int] | None
     return nodes
 
 
-def get_default_value(uatype: Any) -> Any:
+def get_default_value(uatype: ua.VariantType | str) -> Any:
     if isinstance(uatype, ua.VariantType):
         return ua.get_default_value(uatype)
     if hasattr(ua.VariantType, uatype):
@@ -341,3 +340,24 @@ def copy_dataclass_attr(dc_source: Any, dc_dest: Any) -> None:
     common_params = set(f.name for f in fields(dc_source)) & set(f.name for f in fields(dc_dest))
     for c in common_params:
         setattr(dc_dest, c, getattr(dc_source, c))
+
+
+def require_type(value: object, expected: type, name: str, hint: str) -> None:
+    if not isinstance(value, expected):
+        raise TypeError(f"{name} must be of type {expected.__name__}, got {type(value).__name__}: {hint}")
+
+
+def require_nodeid(value: object, name: str) -> None:
+    require_type(value, ua.NodeId, name, "use ua.NodeIds.X, ua.NodeId(...), ua.NodeId.from_string(text) or node.nodeid")
+
+
+def require_ns_and_name(ns: object, name: object) -> None:
+    hint = "pass a namespace index and a plain name, or a ua.NodeId and a ua.QualifiedName to the _with_id method"
+    require_type(ns, int, "ns", hint)
+    require_type(name, str, "name", hint)
+
+
+def require_nodeid_and_bname(nodeid: object, bname: object) -> None:
+    hint = "use ua.NodeId.from_string and ua.QualifiedName.from_string, or the method taking ns and name"
+    require_type(nodeid, ua.NodeId, "nodeid", hint)
+    require_type(bname, ua.QualifiedName, "bname", hint)

@@ -30,8 +30,11 @@ def state(store, key: str, rs: list = None) -> dict:
     rs = rows(store, key) if rs is None else rs
     went = {str(r['ReviewId']): r['Went'] for r in rs if r.get('Went')}
     tid = rs[0]['TaskId'] if rs else None; now = cardrow.run(store, tid, rs[0]['ReviewId']) if tid else {}
+    # A command is approved before its exit is known. Keep it in the total until Went lands.
+    from . import card
+    total = sum(1 for r in rs if r.get('Went') or r['Status'] == 'pending' or card.execution(r) == 'running')
     return {'key': key, 'tid': tid, 'state': now.get('state') or 'idle', 'id': now.get('id'),       # ...`id`: which press's run this is (the page: newest)
-            'total': sum(1 for r in rs if r.get('Went') or r['Status'] == 'pending'), 'done': sum(1 for x in went.values() if x == OK),
+            'total': total, 'done': sum(1 for x in went.values() if x == OK),
             'failed': sum(1 for x in went.values() if x not in (OK, OUT)), 'left': sum(1 for x in went.values() if x == OUT), 'rows': went}
 
 
@@ -53,10 +56,16 @@ def pressed(r: dict) -> list:
     return [r.get('Kind'), r.get('TaskId'), r.get('MessageId'), r.get('AnswersMid'), r.get('DraftText'), verdicts.content_envelope(r)]
 
 
+def _failure(reason) -> str:
+    """Keep an error message from becoming a successful or skipped Went value."""
+    text = str(reason)[:300] or 'it did not go'
+    return f'Failed: {text}' if text in (OK, OUT) else text
+
+
 def _went(out: dict) -> str:
     "'' when the row's press went through, else why not - in the words its own card would have said."
-    if not out.get('ok'): return str(out.get('send_error') or out.get('why') or out.get('error') or 'it did not go')[:300]
-    if out.get('act_failed') or out.get('delivery') in ('failed', 'unknown'): return str(out.get('send_error') or out.get('act_failed') or 'it did not go')[:300]
+    if not out.get('ok'): return _failure(out.get('send_error') or out.get('why') or out.get('error') or 'it did not go')
+    if out.get('act_failed') or out.get('delivery') in ('failed', 'unknown'): return _failure(out.get('send_error') or out.get('act_failed') or 'it did not go')
     return ''
 
 
@@ -79,11 +88,13 @@ def run(store, key: str, skip=(), actor: str = 'owner', wait: bool = False, draw
     # found the other's row in hand, counted it failed, and its agent heard the run twice, half of it "failed"
     with _CLAIM:
         rs = rows(store, key); todo = [r for r in rs if r['Status'] == 'pending']
+        # The reply watch still belongs to this press after its last row settles.
+        if rs and rs[0]['TaskId'] and cardrow.run(store, rs[0]['TaskId'], rs[0]['ReviewId']).get('state') in (cardrow.RUNNING, cardrow.CANCELLING):
+            return state(store, key, rs)
         # ...one his line set aside (in the line's own write, proposals.pass_cards) says so, as its own press would
         if not todo and (past := next((r for r in rs if proposals.passed(r)), None)): raise ValueError(proposals.passed_why(store, past))
         if not todo: raise ValueError('nothing on this card waits any more')
         tid, first, skip = todo[0]['TaskId'], rs[0]['ReviewId'], {int(x) for x in skip or ()}
-        if tid and cardrow.run(store, tid, first).get('state') in (cardrow.RUNNING, cardrow.CANCELLING): return state(store, key, rs)
         # ...A CARD THE CHAT MOVED PAST PRESSES NOTHING (verdicts._decide's rule): asked here, before the run is marked at work - a bulk card at
         # work is never written past (proposals._older), so each row's own refusal would read it as still standing
         if tid and (gone := proposals.written_past(store, tid)) and (past := [r for r in todo if r['ReviewId'] in gone]): raise ValueError(proposals.passed_why(store, past[0]))
@@ -99,9 +110,6 @@ def run(store, key: str, skip=(), actor: str = 'owner', wait: bool = False, draw
             from . import chatlog
             chatlog.advance(store, tid); mine = cardrow.run_set(store, tid, first, cardrow.RUNNING)
             if not mine: raise ValueError('this card is not on your screen yet - the one before it waits first')
-        # ...a row an earlier press could not do is tried again: its old word goes as this press takes it up, the rest stay counted
-        if again := [r['ReviewId'] for r in todo if r.get('Went')]:
-            store._exec(f"UPDATE review SET Went=NULL WHERE ReviewId IN ({','.join('?' * len(again))})", again)
         st = state(store, key, [{**r, 'Went': None} if r['Status'] == 'pending' else r for r in rs]); _push(store, st)
     # ...whether a call of its agent waits at this card, read as the run begins: by its end the rows are settled and that call may be gone on
     from . import presswait
@@ -115,27 +123,34 @@ def run(store, key: str, skip=(), actor: str = 'owner', wait: bool = False, draw
         tok, sent = verdicts.QUIET.set(True), []
         try:
             for r in todo:
-                if tid and live() != cardrow.RUNNING:
-                    if live() != cardrow.CANCELLING or proposals._action(r) != 'shell_act': break
-                    rid = r['ReviewId']
-                    store.decide_review(rid, 'superseded', None, actor, 'Not run - stopped')
-                    store._exec("UPDATE review SET Went='Not run - stopped' WHERE ReviewId=?", (rid,))
-                    st['rows'][str(rid)] = 'Not run - stopped'
-                    st['failed'] += 1
-                    continue      # ...stopped by him, or cut by a restart: nothing after the row at work starts
+                current = live() if tid else cardrow.RUNNING
+                if current != cardrow.RUNNING:
+                    if current != cardrow.CANCELLING: return
+                    if proposals._action(r) != 'shell_act':
+                        st.update(state(store, key))
+                        break
                 rid = r['ReviewId']
+                # Only the row about to be retried loses its previous result. Stop may leave the rest waiting.
+                if r.get('Went'):
+                    store._exec('UPDATE review SET Went=NULL WHERE ReviewId=?', (rid,))
                 try:
-                    if rid in skip:
+                    now = store.get_review(rid) or r
+                    # Stop and Skip both close rows, so both need the same snapshot check as approval.
+                    if rid in stale or pressed(now) != shown[rid]:
+                        why = CHANGED
+                    elif current == cardrow.CANCELLING:
+                        why = 'Not run - stopped'
+                        store.decide_review(rid, 'superseded', None, actor, why)
+                    elif rid in skip:
                         store.decide_review(rid, 'closed_unsent' if r['Kind'] != 'action' else 'rejected', r.get('DraftText'), actor, LEFT); why = OUT
                     else:
-                        now = store.get_review(rid) or r         # ...as it stands (its delivery state too), and only if it is what he pressed
                         def stopped():
                             return tid and live() != cardrow.RUNNING
                         token = commandrun.CURRENT.set({'review': rid, 'attempt': mine, 'cancelled': stopped, 'store': store})
                         try:
                             from . import systemaccess
                             with systemaccess.choice(selection):
-                                out = {} if rid in stale or pressed(now) != shown[rid] else verdicts.decide(store, now, YES, actor=actor)
+                                out = verdicts.decide(store, now, YES, actor=actor)
                         finally: commandrun.CURRENT.reset(token)
                         result = out.get('result') or {}
                         why = (_went(out) if out else CHANGED) or OK
@@ -145,7 +160,7 @@ def run(store, key: str, skip=(), actor: str = 'owner', wait: bool = False, draw
                             why = 'Released - outcome unconfirmed'
                         if why == OK and now.get('Kind') != 'action': sent.append(now)
                 except Exception as e:
-                    logger.warning(f'batch {key}: rv{rid} - {e}'); why = str(e)[:300] or 'it did not go'
+                    logger.warning(f'batch {key}: rv{rid} - {e}'); why = _failure(e)
                 # ...EACH ITEM'S RESULT ON ITS OWN ROW, and the count pushed as it lands
                 store._exec('UPDATE review SET Went=? WHERE ReviewId=?', (why, rid))
                 st['rows'][str(rid)] = why; st['done' if why == OK else 'left' if why == OUT else 'failed'] += 1
@@ -169,11 +184,11 @@ def run(store, key: str, skip=(), actor: str = 'owner', wait: bool = False, draw
     if wait: go()
     else:
         try: threading.Thread(target=go, daemon=True, name=f'batch-{key}').start()
-        except RuntimeError as exc:
+        except (RuntimeError, OSError) as exc:
             # No worker will reach go's finally. Release only this press and update the live card too.
             with _CLAIM:
                 if tid and cardrow.run_set(store, tid, first, cardrow.STOPPED, mine):
-                    _push(store, {**st, 'state': cardrow.STOPPED})
+                    _push(store, state(store, key))
             raise ValueError('It did not start - try again') from exc
     return st
 
@@ -184,7 +199,10 @@ def cancel(store, key: str, run_id: str | None = None) -> dict:
     if rs and rs[0].get('TaskId') and (now := cardrow.run(store, rs[0]['TaskId'], rs[0]['ReviewId'])).get('state') == cardrow.RUNNING:
         # A delayed second Stop belongs to the press he saw. Older clients only sent the batch key.
         cardrow.run_set(store, rs[0]['TaskId'], rs[0]['ReviewId'], cardrow.CANCELLING, now['id'] if run_id is None else run_id)
-    st = state(store, key, rs); _push(store, st)
+    # The worker may have finished since Stop read the rows. Pair the latest counts with the run state.
+    with store.lock:
+        st = state(store, key)
+    _push(store, st)
     return st
 
 

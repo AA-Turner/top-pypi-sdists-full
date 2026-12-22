@@ -1,7 +1,0 @@
-param:
-  description : A dummy description
-  values:
-    2015-12-01:
-      value: 1.0
-      metadata:
-        reference: A dummy reference

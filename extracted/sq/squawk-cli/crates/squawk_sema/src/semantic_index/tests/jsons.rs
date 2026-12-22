@@ -7,19 +7,19 @@ fn invalid_json_cast() {
     assert_snapshot!(check(r#"
 select '{"a": 1,}'::json, ''::jsonb, '[1 2]'::json, '{"a": tru}'::jsonb;
 "#), @r#"
-    error: invalid input value for type `json`
+    error: invalid JSON syntax for type `json`
       ╭▸ 
     2 │ select '{"a": 1,}'::json, ''::jsonb, '[1 2]'::json, '{"a": tru}'::jsonb;
       ╰╴       ━━━━━━━━━━━
-    error: invalid input value for type `jsonb`
+    error: invalid JSON syntax for type `jsonb`
       ╭▸ 
     2 │ select '{"a": 1,}'::json, ''::jsonb, '[1 2]'::json, '{"a": tru}'::jsonb;
       ╰╴                          ━━
-    error: invalid input value for type `json`
+    error: invalid JSON syntax for type `json`
       ╭▸ 
     2 │ select '{"a": 1,}'::json, ''::jsonb, '[1 2]'::json, '{"a": tru}'::jsonb;
       ╰╴                                     ━━━━━━━
-    error: invalid input value for type `jsonb`
+    error: invalid JSON syntax for type `jsonb`
       ╭▸ 
     2 │ select '{"a": 1,}'::json, ''::jsonb, '[1 2]'::json, '{"a": tru}'::jsonb;
       ╰╴                                                    ━━━━━━━━━━━━
@@ -39,7 +39,7 @@ select
       ╭▸ 
     3 │   '["a", "\u0000"]'::jsonb,
       ╰╴          ━━━━━━
-    error: invalid input value for type `jsonb`
+    error: invalid Unicode surrogate `\ud800` for type `jsonb`
       ╭▸ 
     4 │   '{"a": "\ud800"}'::jsonb,
       ╰╴          ━━━━━━
@@ -97,7 +97,7 @@ select *
 from t
 where b = '[1,]' or b in ('{}', 'x');
 "#), @r#"
-    error: invalid input value for type `json`
+    error: invalid JSON syntax for type `json`
       ╭▸ 
     7 │ insert into t values ('{', '["\u0000"]');
       ╰╴                      ━━━
@@ -105,13 +105,65 @@ where b = '[1,]' or b in ('{}', 'x');
       ╭▸ 
     7 │ insert into t values ('{', '["\u0000"]');
       ╰╴                              ━━━━━━
-    error: invalid input value for type `jsonb`
+    error: invalid JSON syntax for type `jsonb`
        ╭▸ 
     10 │ where b = '[1,]' or b in ('{}', 'x');
        ╰╴          ━━━━━━
-    error: invalid input value for type `jsonb`
+    error: invalid JSON syntax for type `jsonb`
        ╭▸ 
     10 │ where b = '[1,]' or b in ('{}', 'x');
        ╰╴                                ━━━
+    "#);
+}
+
+#[test]
+fn json_returning_restrictions() {
+    assert_snapshot!(check(r#"
+select json_serialize('{}' returning int);
+select json_serialize('{}' returning "char");
+select json_serialize('{}' returning varchar(3));
+select json_serialize('{}' returning bytea format json encoding utf8);
+
+select json_serialize('{}' returning bytea format json encoding utf16);
+select json_serialize('{}' returning text format json encoding utf8);
+select json_query('{}', '$' returning bytea format json encoding utf32);
+select json_object('a': 1 returning bytea format json encoding utf16);
+"#), @r#"
+    error: cannot return type `int4` from `json_serialize`
+      ╭▸ 
+    2 │ select json_serialize('{}' returning int);
+      │                                      ━━━
+      │
+      ╰ help: return a string type or `bytea`
+    error: cannot return type `char` from `json_serialize`
+      ╭▸ 
+    3 │ select json_serialize('{}' returning "char");
+      │                                      ━━━━━━
+      │
+      ╰ help: return a string type or `bytea`
+    error: unsupported JSON encoding
+      ╭▸ 
+    7 │ select json_serialize('{}' returning bytea format json encoding utf16);
+      │                                                                 ━━━━━
+      │
+      ╰ help: only `utf8` is supported
+    error: cannot set a JSON encoding when returning type `text`
+      ╭▸ 
+    8 │ select json_serialize('{}' returning text format json encoding utf8);
+      │                                                       ━━━━━━━━━━━━━
+      │
+      ╰ help: return `bytea` or remove the encoding
+    error: unsupported JSON encoding
+      ╭▸ 
+    9 │ select json_query('{}', '$' returning bytea format json encoding utf32);
+      │                                                                  ━━━━━
+      │
+      ╰ help: only `utf8` is supported
+    error: unsupported JSON encoding
+       ╭▸ 
+    10 │ select json_object('a': 1 returning bytea format json encoding utf16);
+       │                                                                ━━━━━
+       │
+       ╰ help: only `utf8` is supported
     "#);
 }

@@ -621,14 +621,40 @@ class ChatCompletionsProvider(ModelProvider):
             raise TypeError("prompt_cache_key must be a bool or None.")
         # Many compatible servers refuse unknown body fields, so the cache key is
         # sent by default only to OpenAI's own API, which documents it.
-        self._prompt_cache_key_default = _is_openai_api_host(urlsplit(effective_url).hostname)
+        prompt_cache_key_default = _is_openai_api_host(urlsplit(effective_url).hostname)
         self.send_prompt_cache_key = (
-            self._prompt_cache_key_default if prompt_cache_key is None else prompt_cache_key
+            prompt_cache_key_default if prompt_cache_key is None else prompt_cache_key
         )
+
+    def _prompt_cache_key(self, request: ModelRequest) -> str | None:
+        """The ``prompt_cache_key`` sent when the setting is on and no option sets one.
+
+        Chosen here, not by rewriting the request, so the request the runtime
+        observes is the one that is sent.
+        """
+
+        return request.cache_affinity_key
+
+    def _apply_prompt_cache(self, request: ModelRequest, payload: dict[str, Any]) -> None:
+        """Add the prompt cache fields to a built payload, in place."""
+
+        if self.send_prompt_cache_key and "prompt_cache_key" not in payload:
+            cache_key = self._prompt_cache_key(request)
+            if cache_key is not None:
+                payload["prompt_cache_key"] = cache_key
+
+    def _request_options(self, request: ModelRequest) -> dict[str, Any]:
+        """The options this provider sends ``request`` with.
+
+        A subclass that adds its own returns a copy here, never a changed request: the
+        runtime checks that the request it serialized is the one it built.
+        """
+
+        return request.options
 
     def request_footprint_options(self, request: ModelRequest) -> dict[str, Any]:
         effective_options = _effective_chat_completions_request_options(
-            request.options,
+            self._request_options(request),
             model=request.model,
             options_key=self.name,
         )
@@ -637,7 +663,7 @@ class ChatCompletionsProvider(ModelProvider):
 
     def request_fingerprint_options(self, request: ModelRequest) -> dict[str, Any]:
         effective = _effective_chat_completions_request_options(
-            request.options,
+            self._request_options(request),
             model=request.model,
             options_key=self.name,
         )
@@ -678,8 +704,10 @@ class ChatCompletionsProvider(ModelProvider):
                 document_encoding=self.document_encoding,
                 include_usage=self.stream_include_usage,
                 provider_state_target_sha256=provider_state_target_sha256,
-                prompt_cache_key=self.send_prompt_cache_key,
+                prompt_cache_key=False,
+                options=self._request_options(request),
             )
+            self._apply_prompt_cache(request, payload)
             from cayu.providers.base import record_peer_serialization
 
             await record_peer_serialization(request)
@@ -836,11 +864,14 @@ def build_chat_completions_payload(
     include_usage: bool = True,
     provider_state_target_sha256: str | None = None,
     prompt_cache_key: bool = False,
+    options: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Build one Chat Completions request body.
 
     With ``prompt_cache_key``, the request's ``cache_affinity_key`` is sent as
-    ``prompt_cache_key`` unless the caller's options already set one.
+    ``prompt_cache_key`` unless the caller's options already set one. ``options``
+    replaces the request's options when a provider adds its own (the default is
+    ``request.options``), so the request itself is sent as the caller built it.
     """
     if type(request) is not ModelRequest:
         raise TypeError("request must be a ModelRequest.")
@@ -857,12 +888,13 @@ def build_chat_completions_payload(
     )
     document_encoding = _validate_document_encoding(document_encoding)
 
+    request_options = request.options if options is None else options
     options = _effective_chat_completions_request_options(
-        request.options,
+        request_options,
         model=request.model,
         options_key=options_key,
     )
-    resolved_attachments = resolved_file_attachments_from_options(request.options)
+    resolved_attachments = resolved_file_attachments_from_options(request_options)
 
     messages: list[dict[str, Any]] = []
     # The leading system run is merged into one leading system message; later
@@ -2556,8 +2588,8 @@ def _configuration_material(provider: ChatCompletionsProvider) -> dict[str, Any]
     """Secret-free adapter configuration; the caller vouches for the transport.
 
     Leaves out the endpoint, which a caller pins when it names the service, and
-    what only decides how a call runs: the timeout, stream deadlines and the
-    variable the key is read from.
+    what only decides how a call runs: the timeout, stream deadlines, the
+    variable the key is read from and whether a prompt cache key is sent.
     """
     if provider.extra_headers:
         return None
@@ -2574,11 +2606,7 @@ def _configuration_material(provider: ChatCompletionsProvider) -> dict[str, Any]
         "openrouter_http_referer_configured": provider.openrouter_http_referer is not None,
         "openrouter_app_title_configured": provider.openrouter_app_title is not None,
         "openrouter_router_metadata": provider.openrouter_router_metadata,
-        # Present only when it differs from the endpoint's default, so providers
-        # built before the setting existed keep their material.
-        **(
-            {}
-            if provider.send_prompt_cache_key == provider._prompt_cache_key_default
-            else {"prompt_cache_key": provider.send_prompt_cache_key}
-        ),
+        # prompt_cache_key is left out: a cache key changes neither what the
+        # model is asked nor what it may do, so turning it on must not strand
+        # sessions started before.
     }

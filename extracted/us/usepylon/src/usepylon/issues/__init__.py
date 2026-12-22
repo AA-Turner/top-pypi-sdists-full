@@ -7,6 +7,9 @@ from importlib import import_module
 
 if typing.TYPE_CHECKING:
     from .types import (
+        CreateDraftIssuesRequestDestinationMetadata,
+        CreateDraftIssuesRequestDestinationMetadataDestination,
+        CreateDraftIssuesRequestPriority,
         CreateIssueRequestPriority,
         CreateIssueRequestType,
         LinkExternalIncidentRequestBodySource,
@@ -16,6 +19,9 @@ if typing.TYPE_CHECKING:
     )
     from . import followers, messages, slas, survey_responses, threads, voice_calls
 _dynamic_imports: typing.Dict[str, str] = {
+    "CreateDraftIssuesRequestDestinationMetadata": ".types",
+    "CreateDraftIssuesRequestDestinationMetadataDestination": ".types",
+    "CreateDraftIssuesRequestPriority": ".types",
     "CreateIssueRequestPriority": ".types",
     "CreateIssueRequestType": ".types",
     "LinkExternalIncidentRequestBodySource": ".types",
@@ -53,6 +59,9 @@ def __dir__():
 
 
 __all__ = [
+    "CreateDraftIssuesRequestDestinationMetadata",
+    "CreateDraftIssuesRequestDestinationMetadataDestination",
+    "CreateDraftIssuesRequestPriority",
     "CreateIssueRequestPriority",
     "CreateIssueRequestType",
     "LinkExternalIncidentRequestBodySource",

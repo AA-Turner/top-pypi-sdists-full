@@ -9,12 +9,15 @@ import itertools
 import logging
 import re
 import types
+import typing
 import uuid
 from base64 import b64decode, b64encode
+from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from enum import IntEnum
-from typing import TYPE_CHECKING, Any, ClassVar, Self, Union, get_args, get_origin
+from typing import TYPE_CHECKING, Any, ClassVar, Self, TypeAlias, TypeVar, get_args, get_origin
+from urllib.parse import unquote
 
 from asyncua.ua.object_ids import ObjectIds
 
@@ -41,19 +44,11 @@ MAX_INT64 = 2**63 - 1
 
 
 def type_is_optional(uatype: Any) -> bool:
-    origin = get_origin(uatype)
-    union_types = (Union,)
-    if hasattr(types, "UnionType"):
-        union_types += (types.UnionType,)  # type: ignore[attr-defined]
-    return origin in union_types and type(None) in get_args(uatype)
+    return type_is_union(uatype) and type(None) in get_args(uatype)
 
 
 def type_is_union(uatype: Any) -> bool:
-    origin = get_origin(uatype)
-    union_types = (Union,)
-    if hasattr(types, "UnionType"):
-        union_types += (types.UnionType,)  # type: ignore[attr-defined]
-    return origin in union_types
+    return get_origin(uatype) in (typing.Union, types.UnionType)
 
 
 def type_is_list(uatype: Any) -> bool:
@@ -61,7 +56,7 @@ def type_is_list(uatype: Any) -> bool:
 
 
 def type_allow_subclass(uatype: Any) -> bool:
-    return get_origin(uatype) not in [types.UnionType, Union, list, None]
+    return get_origin(uatype) not in [types.UnionType, typing.Union, list, None]
 
 
 def types_or_list_from_union(uatype: Any) -> tuple[bool, Any]:
@@ -87,7 +82,7 @@ def types_or_list_from_union(uatype: Any) -> tuple[bool, Any]:
 def types_from_union(uatype: Any, origin: Any = None) -> list[Any]:
     if origin is None:
         origin = get_origin(uatype)
-    if origin != Union:
+    if origin != typing.Union:
         raise ValueError(f"{uatype} is not an Union")
     # need to find out what real type is
     types = list(filter(lambda subtype: not isinstance(None, subtype), get_args(uatype)))
@@ -108,19 +103,17 @@ def type_from_allow_subtype(uatype: Any) -> Any:
     return get_args(uatype)[0]
 
 
+_TYPE_STRING_WRAPPER = re.compile(r"(?:[\w.]+\.)?(?:Optional|list|List|Nullable|AllowSubtypes)\[")
+_TYPE_STRING_NOISE = str.maketrans("", "", "]'\"")
+
+
 def type_string_from_type(uatype: Any) -> str:
     if isinstance(uatype, str):
         # PEP 563 / Python 3.14: type annotations may surface as strings from
         # dataclasses.fields(). Strip optional/list wrappers, quotes, and module
         # prefixes so callers get the bare class name (e.g. "QualifiedName").
-        s = uatype.strip("'\" ")
-        for prefix in ("Optional[", "list[", "List["):
-            if s.startswith(prefix):
-                s = s[len(prefix) : -1]
-        s = s.strip("'\" ")
-        # Strip "| None" (PEP 604 unions used for Optional fields).
-        s = s.split("|", 1)[0].strip()
-        return s.rsplit(".", 1)[-1]
+        s = _TYPE_STRING_WRAPPER.sub("", uatype).translate(_TYPE_STRING_NOISE)
+        return s.split("|", 1)[0].strip().rsplit(".", 1)[-1]
     if type_is_optional(uatype):
         uatype = type_from_optional(uatype)
     if type_is_union(uatype):
@@ -137,76 +130,93 @@ class UaUnion:
     _union_types: ClassVar[list[Any]] = []
 
 
-class SByte(int):
-    pass
+if TYPE_CHECKING:
+    SByte = int
+    Byte = int
+    Bytes = bytes
+    ByteString = bytes
+    Int16 = int
+    Int32 = int
+    Int64 = int
+    UInt16 = int
+    UInt32 = int
+    UInt64 = int
+    Boolean = bool
+    Double = float
+    Float = float
+    Null = None
+    String = str
+    CharArray = str
+    DateTime = datetime
+    Guid = uuid.UUID
+else:
+
+    class SByte(int):
+        pass
+
+    class Byte(int):
+        pass
+
+    class Bytes(bytes):
+        pass
+
+    class ByteString(bytes):  # what is the difference between Bytes and ByteString??
+        pass
+
+    class Int16(int):
+        pass
+
+    class Int32(int):
+        pass
+
+    class Int64(int):
+        pass
+
+    class UInt16(int):
+        pass
+
+    class UInt32(int):
+        pass
+
+    class UInt64(int):
+        pass
+
+    class Boolean:  # Boolean(bool) is not supported in Python
+        pass
+
+    class Double(float):
+        pass
+
+    class Float(float):
+        pass
+
+    class Null:  # Null(NoneType) is not supported in Python
+        pass
+
+    class String(str):
+        pass
+
+    class CharArray(str):
+        pass
+
+    class DateTime(datetime):
+        pass
+
+    class Guid(uuid.UUID):
+        pass
 
 
-class Byte(int):
-    pass
+_FieldT = TypeVar("_FieldT")
 
+if TYPE_CHECKING:
+    AllowSubtypes: TypeAlias = _FieldT
+    Nullable: TypeAlias = _FieldT | None
+else:
+    AllowSubtypes = type
 
-class Bytes(bytes):
-    pass
-
-
-class ByteString(bytes):  # what is the difference between Bytes and ByteString??
-    pass
-
-
-class Int16(int):
-    pass
-
-
-class Int32(int):
-    pass
-
-
-class Int64(int):
-    pass
-
-
-class UInt16(int):
-    pass
-
-
-class UInt32(int):
-    pass
-
-
-class UInt64(int):
-    pass
-
-
-class Boolean:  # Boolean(bool) is not supported in Python
-    pass
-
-
-class Double(float):
-    pass
-
-
-class Float(float):
-    pass
-
-
-class Null:  # Null(NoneType) is not supported in Python
-    pass
-
-
-class String(str):
-    pass
-
-
-class CharArray(str):
-    pass
-
-
-class DateTime(datetime):
-    pass
-
-
-class Guid(uuid.UUID):
-    pass
+    class Nullable:
+        def __class_getitem__(cls, item: Any) -> Any:
+            return item
 
 
 class Enumeration(IntEnum):
@@ -247,7 +257,10 @@ def win_epoch_to_datetime(epch: int) -> datetime:
     return FILETIME_EPOCH_AS_UTC_DATETIME + timedelta(microseconds=epch // 10)
 
 
-def _keep_slots_pickle_state(cls: type) -> type:
+_ClassT = TypeVar("_ClassT", bound=type)
+
+
+def _keep_slots_pickle_state(cls: _ClassT) -> _ClassT:
     """
     Frozen dataclasses pickle their fields as a list; keep the (None, {field: value}) state of the
     former non-frozen classes so that pickles are exchangeable with older versions.
@@ -292,7 +305,7 @@ class _MaskEnum(IntEnum):
         return {cls(b) for b in cls._bits(the_int) if b in cls._value2member_map_}
 
     @classmethod
-    def to_bitfield(cls, collection: Any) -> int:
+    def to_bitfield(cls, collection: Iterable[Self]) -> int:
         """Takes some enum values and creates an integer from them."""
         # make sure all elements are of the correct type (use itertools.tee in case we get passed an
         # iterator)
@@ -306,7 +319,7 @@ class _MaskEnum(IntEnum):
         return 1 << self.value
 
     @staticmethod
-    def _bits(n: int) -> Any:
+    def _bits(n: int) -> Iterator[int]:
         """Iterate over the bits in n.
 
         e.g. bits(44) yields at 2, 3, 5
@@ -477,6 +490,73 @@ class NodeIdType(IntEnum):
 _TWO_BYTE, _FOUR_BYTE, _NUMERIC, _STRING, _GUID, _BYTESTRING = NodeIdType
 
 
+_ParsedNodeIdString = tuple[int | str | uuid.UUID | bytes, int, "NodeIdType | None", str | None, int | None]
+
+
+def _parse_nodeid_string(string: str) -> _ParsedNodeIdString:
+    try:
+        return _split_nodeid_string(string)
+    except ValueError as ex:
+        raise UaStringParsingError(f"Error parsing string {string}", ex) from ex
+
+
+def _split_nodeid_string(string: str) -> _ParsedNodeIdString:
+    elements = string.split(";")
+    identifier: int | str | uuid.UUID | bytes | None = None
+    namespace = 0
+    ntype: NodeIdType | None = None
+    srv: int | None = None
+    nsu: str | None = None
+    while elements:
+        el = elements.pop(0)  # consume exactly one part of the node name, left-to-right
+        if not el:
+            continue
+        k, v = el.split("=", 1)
+        k = k.strip()
+        if k == "ns":
+            namespace = int(v.strip())
+        elif k == "i":
+            ntype = NodeIdType.Numeric
+            identifier = int(v.strip())
+        elif k == "s":
+            ntype = NodeIdType.String
+            # As per https://reference.opcfoundation.org/Core/Part3/v105/docs/8.2.4 and https://reference.opcfoundation.org/Core/Part3/v104/docs/8.2.4,
+            # strings may contain arbitrary non-control unicode characters, even semicolons and equals.
+            # We must now consume the whole rest of the identifier.
+            identifier = String(";".join((v, *elements)))
+            elements = []  # consume everything immediately
+        elif k == "g":
+            ntype = NodeIdType.Guid
+            identifier = uuid.UUID(f"urn:uuid:{v}")
+        elif k == "b":
+            ntype = NodeIdType.ByteString
+            if v[0:2] == "0x":
+                # our custom handling, normaly all bytestring nodes are base64
+                identifier = bytes.fromhex(v[2:])
+            else:
+                try:
+                    # this should be the default case base64
+                    identifier = b64decode(v.encode("ascii"))
+                except (binascii.Error, ValueError):
+                    # fallback for backwards compatiblity just use the bytestring
+                    identifier = v.encode("ascii")
+        elif k in ("svr", "srv"):
+            srv = int(v.strip())
+        elif k == "nsu":
+            nsu = unquote(v)
+    if identifier is None:
+        raise UaStringParsingError(f"Could not find identifier in string: {string}")
+    return identifier, namespace, ntype, nsu, srv
+
+
+def _bytestring_identifier(identifier: int | str | uuid.UUID | bytes) -> bytes:
+    if isinstance(identifier, str):
+        return identifier.encode("utf-8")
+    if isinstance(identifier, bytes):
+        return identifier
+    raise UaError(f"ByteString NodeId has an identifier of type {type(identifier)}")
+
+
 @_keep_slots_pickle_state
 @dataclass(eq=False, order=False, slots=True, frozen=True, init=False)
 class NodeId:
@@ -502,7 +582,7 @@ class NodeId:
 
     Identifier: "ua.Int32 | ua.String | ua.Guid | ua.ByteString" = 0
     NamespaceIndex: "ua.Int16" = 0
-    NodeIdType: "ua.NodeIdType" = None
+    NodeIdType: "ua.NodeIdType" = _TWO_BYTE
 
     def __init__(
         self,
@@ -608,60 +688,9 @@ class NodeId:
 
     @staticmethod
     def from_string(string: str) -> NodeId:
-        try:
-            return NodeId._from_string(string)
-        except ValueError as ex:
-            raise UaStringParsingError(f"Error parsing string {string}", ex) from ex
-
-    @staticmethod
-    def _from_string(string: str) -> NodeId:
-        elements = string.split(";")
-        identifier = None
-        namespace = 0
-        ntype = None
-        srv = None
-        nsu = None
-        while elements:
-            el = elements.pop(0)  # consume exactly one part of the node name, left-to-right
-            if not el:
-                continue
-            k, v = el.split("=", 1)
-            k = k.strip()
-            if k == "ns":
-                namespace = int(v.strip())
-            elif k == "i":
-                ntype = NodeIdType.Numeric
-                identifier = int(v.strip())
-            elif k == "s":
-                ntype = NodeIdType.String
-                # As per https://reference.opcfoundation.org/Core/Part3/v105/docs/8.2.4 and https://reference.opcfoundation.org/Core/Part3/v104/docs/8.2.4,
-                # strings may contain arbitrary non-control unicode characters, even semicolons and equals.
-                # We must now consume the whole rest of the identifier.
-                identifier = String(";".join((v, *elements)))
-                elements = []  # consume everything immediately
-            elif k == "g":
-                ntype = NodeIdType.Guid
-                identifier = uuid.UUID(f"urn:uuid:{v}")
-            elif k == "b":
-                ntype = NodeIdType.ByteString
-                if v[0:2] == "0x":
-                    # our custom handling, normaly all bytestring nodes are base64
-                    identifier = bytes.fromhex(v[2:])
-                else:
-                    try:
-                        # this should be the default case base64
-                        identifier = b64decode(v.encode("ascii"))
-                    except (binascii.Error, ValueError):
-                        # fallback for backwards compatiblity just use the bytestring
-                        identifier = v.encode("ascii")
-            elif k == "srv":
-                srv = int(v.strip())
-            elif k == "nsu":
-                nsu = v
-        if identifier is None:
-            raise UaStringParsingError(f"Could not find identifier in string: {string}")
+        identifier, namespace, ntype, nsu, srv = _parse_nodeid_string(string)
         if nsu is not None or srv is not None:
-            return ExpandedNodeId(identifier, namespace, ntype, NamespaceUri=nsu, ServerIndex=srv)
+            raise UaStringParsingError(f"{string} is an ExpandedNodeId, use ExpandedNodeId.from_string")
         return NodeId(identifier, namespace, ntype)
 
     def to_string(self) -> str:
@@ -682,14 +711,14 @@ class NodeId:
             ntype = "g"
         elif self.NodeIdType == NodeIdType.ByteString:
             ntype = "b"
-            identifier = b64encode(identifier).decode("ascii")
+            identifier = b64encode(_bytestring_identifier(identifier)).decode("ascii")
         string.append(f"{ntype}={identifier!s}")
         return ";".join(string)
 
     def to_binary(self) -> bytes | bytearray:
-        import asyncua
+        from asyncua.ua.ua_binary import nodeid_to_binary
 
-        return asyncua.ua.ua_binary.nodeid_to_binary(self)
+        return nodeid_to_binary(self)
 
 
 _set_identifier = NodeId.__dict__["Identifier"].__set__
@@ -777,18 +806,28 @@ class ExpandedNodeId(NodeId):
         _set_namespace_uri(self, NamespaceUri)
         _set_server_index(self, ServerIndex)
 
+    @staticmethod
+    def from_string(string: str) -> ExpandedNodeId:
+        identifier, namespace, ntype, nsu, srv = _parse_nodeid_string(string)
+        return ExpandedNodeId(identifier, namespace, ntype, NamespaceUri=nsu, ServerIndex=srv or 0)
+
     def to_string(self) -> str:
-        nid_string = NodeId.to_string(self)
-        string = [nid_string]
+        string = []
         if self.ServerIndex:
-            string.append(f"srv={self.ServerIndex}")
+            string.append(f"svr={self.ServerIndex}")
         if self.NamespaceUri:
-            string.append(f"nsu={self.NamespaceUri}")
+            string.append(f"nsu={self.NamespaceUri.replace('%', '%25').replace(';', '%3B')}")
+        string.append(NodeId.to_string(self))
         return ";".join(string)
 
 
 _set_namespace_uri = ExpandedNodeId.__dict__["NamespaceUri"].__set__
 _set_server_index = ExpandedNodeId.__dict__["ServerIndex"].__set__
+
+if TYPE_CHECKING:
+    ExpandedNodeIdField: TypeAlias = NodeId | ExpandedNodeId
+else:
+    ExpandedNodeIdField = ExpandedNodeId
 
 
 @dataclass(init=False, order=True, slots=True)
@@ -819,8 +858,8 @@ class QualifiedName:
     def from_string(string: str, default_idx: int = 0) -> QualifiedName:
         if ":" in string:
             try:
-                idx, name = string.split(":", 1)
-                idx = int(idx)
+                idx_text, name = string.split(":", 1)
+                idx = int(idx_text)
             except (TypeError, ValueError) as ex:
                 raise UaStringParsingError(f"Error parsing string {string}", ex) from ex
         else:
@@ -870,6 +909,23 @@ class RelativePath:
         from asyncua.ua.relative_path import RelativePathFormatter
 
         return RelativePathFormatter.parse(string).build()
+
+    @staticmethod
+    def from_browse_names(names: Sequence[QualifiedName]) -> RelativePath:
+        """
+        Build a path through the given browse names, following forward hierarchical references and their subtypes.
+        """
+        return RelativePath(
+            Elements=[
+                RelativePathElement(
+                    ReferenceTypeId=NodeId(ObjectIds.HierarchicalReferences),
+                    IsInverse=False,
+                    IncludeSubtypes=True,
+                    TargetName=name,
+                )
+                for name in names
+            ]
+        )
 
     def to_string(self) -> str:
         from asyncua.ua.relative_path import RelativePathFormatter
@@ -936,6 +992,18 @@ class ExtensionObject:
 
     def __bool__(self) -> bool:
         return self.Body is not None
+
+
+if TYPE_CHECKING:
+    ExtensionObjectField: TypeAlias = _FieldT | ExtensionObject
+    AnyExtensionObjectField: TypeAlias = Any
+else:
+
+    class ExtensionObjectField:
+        def __class_getitem__(cls, item: Any) -> Any:
+            return ExtensionObject
+
+    AnyExtensionObjectField = ExtensionObject
 
 
 class VariantType(IntEnum):
@@ -1024,16 +1092,20 @@ class VariantTypeCustom:
         return self.value.__hash__()
 
 
-_VariantTypeUnion = VariantType | VariantTypeCustom
+def _checked_variant_type(value: Any, vtype: "VariantType | None") -> "VariantType":
+    if isinstance(vtype, (VariantType, VariantTypeCustom)):
+        return vtype
+    if vtype is not None or value is not None:
+        raise UaError(f"Variant needs a VariantType, got {vtype!r}; use Variant.from_python to guess it")
+    return VariantType.Null
 
 
-@dataclass(slots=True)
+@dataclass(slots=True, init=False)
 class Variant:
     """
     Create an OPC-UA Variant object.
     if no argument a Null Variant is created.
-    if not variant type is given, attempts to guess type from python type
-    if a variant is given as value, the new objects becomes a copy of the argument
+    A value needs its VariantType; Variant.from_python guesses it from the python type.
 
     :ivar Value:
     :vartype Value: Any supported type
@@ -1045,32 +1117,31 @@ class Variant:
     :vartype is_array: If the variant is an array. Always True if Dimension is specified
     """
 
-    # FIXME: typing is wrong here
     Value: Any = None
-    VariantType: "ua.VariantType" = None
-    Dimensions: "list[ua.Int32]" | None = None
+    VariantType: "ua.VariantType" = VariantType.Null
+    Dimensions: "list[ua.Int32] | None" = None
     is_array: bool | None = None
 
-    def __post_init__(self) -> None:
-        if self.is_array is None:
-            if isinstance(self.Value, (list, tuple)) or self.Dimensions:
-                object.__setattr__(self, "is_array", True)
-            else:
-                object.__setattr__(self, "is_array", False)
+    def __init__(
+        self,
+        Value: Any = None,
+        VariantType: "ua.VariantType | None" = None,
+        Dimensions: "list[ua.Int32] | None" = None,
+        is_array: bool | None = None,
+    ) -> None:
+        self.Value = Value
+        self.VariantType = _checked_variant_type(Value, VariantType)
+        self.Dimensions = Dimensions
+        if is_array is None:
+            is_array = isinstance(Value, (list, tuple)) or bool(Dimensions)
+        self.is_array = is_array
+        self._check_null_value()
+        if Dimensions is None and isinstance(Value, (list, tuple)):
+            dims = get_shape(Value)
+            if len(dims) > 1:
+                self.Dimensions = dims
 
-        if isinstance(self.Value, Variant):
-            object.__setattr__(self, "VariantType", self.Value.VariantType)
-            object.__setattr__(self, "Value", self.Value.Value)
-
-        if not isinstance(self.VariantType, (VariantType, VariantTypeCustom)):
-            if self.VariantType is None:
-                object.__setattr__(self, "VariantType", self._guess_type(self.Value))
-            else:
-                if hasattr(VariantType, self.VariantType.__name__):
-                    object.__setattr__(self, "VariantType", VariantType[self.VariantType.__name__])
-                else:
-                    raise ValueError("VariantType argument must be an instance of VariantType")
-
+    def _check_null_value(self) -> None:
         if self.Value is None and not self.is_array:
             # only some types of Variants can be NULL when not in an array
             if self.VariantType == VariantType.NodeId:
@@ -1084,11 +1155,6 @@ class Variant:
                 VariantType.ByteString,
             ):
                 raise UaError(f"Non array Variant of type {self.VariantType} cannot have value None")
-
-        if self.Dimensions is None and isinstance(self.Value, (list, tuple)):
-            dims = get_shape(self.Value)
-            if len(dims) > 1:
-                object.__setattr__(self, "Dimensions", dims)
 
     def __eq__(self, other: object) -> bool:
         if isinstance(other, Variant) and self.VariantType == other.VariantType and self.Value == other.Value:
@@ -1197,7 +1263,27 @@ class Variant:
     def null(cls) -> Self:
         return cls(None, VariantType.Null)
 
-    def _guess_type(self, val: Any) -> _VariantTypeUnion:
+    @classmethod
+    def from_python(cls, value: Any, varianttype: "ua.VariantType | None" = None) -> Self:
+        """
+        Create a Variant from a python value, guessing the VariantType when it is not given.
+        """
+        if isinstance(value, Variant):
+            raise UaError("value is already a Variant")
+        if varianttype is None:
+            if isinstance(value, DataValue):
+                raise UaError("value is a DataValue, not a python value")
+            varianttype = cls._guess_type(value)
+        return cls(value, varianttype)
+
+    @classmethod
+    def array(
+        cls, varianttype: "ua.VariantType", values: Sequence[Any], dimensions: "list[ua.Int32] | None" = None
+    ) -> Self:
+        return cls(list(values), varianttype, dimensions, is_array=True)
+
+    @staticmethod
+    def _guess_type(val: Any) -> "ua.VariantType":
         error_val = None
         if isinstance(val, (list, tuple)):
             error_val = val
@@ -1313,11 +1399,25 @@ class DataValue:
     def __post_init__(
         self,
     ) -> None:
-        if not isinstance(self.Value, Variant):
-            object.__setattr__(self, "Value", Variant(self.Value))
+        if self.Value is None:
+            object.__setattr__(self, "Value", Variant())
+        elif not isinstance(self.Value, Variant):
+            raise UaError("DataValue needs a Variant, use DataValue.from_python for a python value")
 
     def to_python(self) -> Any:
         return None if self.Value is None else self.Value.Value
+
+    @classmethod
+    def from_python(
+        cls,
+        value: Any,
+        varianttype: "ua.VariantType | None" = None,
+        source_timestamp: datetime | None = None,
+    ) -> Self:
+        """
+        Create a DataValue from a python value, guessing the VariantType when it is not given.
+        """
+        return cls(Variant.from_python(value, varianttype), SourceTimestamp=source_timestamp)
 
 
 @dataclass(slots=True)
@@ -1363,14 +1463,13 @@ def datatype_to_varianttype(int_type: int | NodeId) -> VariantType | VariantType
     At low level we do not have access to address space thus decoding is limited
     a better version of this method can be find in ua_utils.py
     """
-    if isinstance(int_type, NodeId):
-        int_type = int_type.Identifier
-    if not isinstance(int_type, int):
-        raise UaError(f"Expected int type for VariantType, got {type(int_type)}")
+    type_id = int_type.Identifier if isinstance(int_type, NodeId) else int_type
+    if not isinstance(type_id, int):
+        raise UaError(f"Expected int type for VariantType, got {type(type_id)}")
 
-    if int_type <= 25:
-        return VariantType(int_type)
-    return VariantTypeCustom(int_type)
+    if type_id <= 25:
+        return VariantType(type_id)
+    return VariantTypeCustom(type_id)
 
 
 def get_default_value(vtype: VariantType) -> Any:
@@ -1498,7 +1597,7 @@ def register_extension_object(
     _set_ua_attribute(name, class_type, datatype_nodeid)
 
 
-def get_type(node_id: NodeId) -> type:
+def get_type(node_id: NodeId) -> type[Any]:
     """
     Resolve a DataType NodeId to its registered Python class.
 

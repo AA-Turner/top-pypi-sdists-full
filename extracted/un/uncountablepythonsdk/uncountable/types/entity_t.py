@@ -333,7 +333,6 @@ __all__: list[str] = [
         "publication": "Publication",
         "quantity_basis_default": "Quantity Basis Default",
         "queue": "Queue",
-        "queue_task": "Queue Task",
         "rationalization_config": "Rationalization Configuration",
         "recipe": "Experiment",
         "recipe_audit_log": "Experiment Audit Log",
@@ -844,7 +843,6 @@ class EntityType(StrEnum):
     PUBLICATION = "publication"
     QUANTITY_BASIS_DEFAULT = "quantity_basis_default"
     QUEUE = "queue"
-    QUEUE_TASK = "queue_task"
     RATIONALIZATION_CONFIG = "rationalization_config"
     RECIPE = "recipe"
     RECIPE_AUDIT_LOG = "recipe_audit_log"

@@ -92,7 +92,14 @@ def env_for(env=None):
     if not m: return env
     e = {k: v for k, v in (os.environ if env is None else env).items() if not k.upper().startswith(('_PYI_', '_MEIPASS'))}
     e['PYINSTALLER_RESET_ENVIRONMENT'] = '1'
-    for k in [k for k in e if k.upper() == 'PATH']: e[k] = os.pathsep.join(p for p in e[k].split(os.pathsep) if not inside(p, m))
+    # ...and a Taskuary.exe started from here draws no splash: its bootloader puts it up before any of our code runs, so every background
+    # `Taskuary.exe -m ...` flashed it over his screen (the owner, 2026-12-21: "it flickers the app blue screen")
+    e['PYINSTALLER_SUPPRESS_SPLASH_SCREEN'] = '1'
+    # ...the folder's entries by their text, as the bootloader wrote them: no folder on PATH is asked of Windows (a vendor's junction Windows
+    # would not follow - WinError 448 - stopped every child on a fresh install, 2026-12-21)
+    mine = {os.path.normcase(os.path.abspath(x)) for x in (m, getattr(sys, '_MEIPASS', '') or m)}
+    ours = lambda p: any(os.path.normcase(os.path.abspath(p)) == x or os.path.normcase(os.path.abspath(p)).startswith(x + os.sep) for x in mine)
+    for k in [k for k in e if k.upper() == 'PATH']: e[k] = os.pathsep.join(p for p in e[k].split(os.pathsep) if p and not ours(p))
     return e
 
 

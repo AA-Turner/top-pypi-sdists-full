@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 
-# Copyright 2018-2025 Mike Fährmann
+# Copyright 2018-2026 Mike Fährmann
 #
 # This program is free software; you can redistribute it and/or modify
 # it under the terms of the GNU General Public License version 2 as
@@ -21,7 +21,7 @@ import threading
 import http.server
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from gallery_dl import downloader, extractor, output, config, path  # noqa E402
+from gallery_dl import downloader, extractor, output, config, path, text  # noqa E402
 from gallery_dl.downloader.http import MIME_TYPES, SIGNATURE_CHECKS # noqa E402
 
 
@@ -237,6 +237,7 @@ class TestHTTPDownloader(TestDownloaderBase):
     @classmethod
     def setUpClass(cls):
         TestDownloaderBase.setUpClass()
+        config.setg("sleep-retries", "0")
         cls.downloader = downloader.find("http")(cls.job)
 
         host = "127.0.0.1"
@@ -257,6 +258,14 @@ class TestHTTPDownloader(TestDownloaderBase):
         TestDownloaderBase._run_test(
             self, f"{self.address}/{ext}", input, output,
             extension, expected_extension)
+
+    def _run_test_fail(self, path):
+        url = self.address + path
+        pathfmt = self._prepare_destination(None, extension=None)
+        with self.assertLogs(self.downloader.log, "WARNING") as log_info:
+            success = self.downloader.download(url, pathfmt)
+        self.assertFalse(success)
+        return log_info.output
 
     def tearDown(self):
         self.downloader.minsize = self.downloader.maxsize = None
@@ -300,13 +309,30 @@ class TestHTTPDownloader(TestDownloaderBase):
         self.assertEqual(pathfmt.temppath, "")
 
     def test_http_empty(self):
-        url = f"{self.address}/~NUL"
-        pathfmt = self._prepare_destination(None, extension=None)
-        with self.assertLogs(self.downloader.log, "WARNING") as log_info:
-            success = self.downloader.download(url, pathfmt)
-        self.assertFalse(success)
-        self.assertEqual(log_info.output[0],
-                         "WARNING:downloader.http:Empty file")
+        out = self._run_test_fail("/~NUL")
+        self.assertEqual(out[0], "WARNING:downloader.http:Empty file")
+
+    def test_http_empty_contentlength_invalid(self):
+        out = self._run_test_fail("/~NUL?cl=invalid")
+        retries = self.downloader.retries + 1
+        self.assertEqual(len(out), retries)
+        for i in range(retries):
+            self.assertEqual(
+                out[i],
+                f"WARNING:downloader.http:No data received ({i+1}/{retries})")
+
+    def test_http_empty_contentlength_missing(self):
+        out = self._run_test_fail("/~NUL?cl=")
+        retries = self.downloader.retries + 1
+        self.assertEqual(len(out), retries)
+        for i in range(retries):
+            self.assertEqual(
+                out[i],
+                f"WARNING:downloader.http:No data received ({i+1}/{retries})")
+
+    def test_http_html_wrong_contenttype(self):
+        out = self._run_test_fail("/htm?ct=video/mp4")
+        self.assertEqual(out[0], "WARNING:downloader.http:HTML response")
 
 
 class TestTextDownloader(TestDownloaderBase):
@@ -330,13 +356,22 @@ class HttpRequestHandler(http.server.BaseHTTPRequestHandler):
 
     def do_GET(self):
         try:
-            output = DATA[self.path[1:]]
+            path, sep, query = self.path[1:].partition("?")
+            output = DATA[path]
         except KeyError:
             self.send_response(404)
             self.wfile.write(self.path.encode())
             return
 
-        headers = {"Content-Length": len(output)}
+        if sep:
+            params = text.parse_query(query)
+            headers = {}
+            if cl := params.get("cl"):
+                headers["Content-Length"] = cl
+            if ct := params.get("ct"):
+                headers["Content-Type"] = ct
+        else:
+            headers = {"Content-Length": len(output)}
 
         if "Range" in self.headers:
             status = 206
@@ -436,7 +471,8 @@ MIME_TYPES = {
 def generate_tests():
     def generate_test(idx, ext, content):
         def test(self):
-            self._run_test(f"S{idx:>02}", None, content, "bin", ext)
+            extension = ext if ext in {"htm", "html"} else "bin"
+            self._run_test(f"S{idx:>02}", None, content, extension, ext)
         test.__name__ = f"test_http_ext_{idx:>02}_{ext}"
         return test
 

@@ -50,6 +50,7 @@ class PawchiveExtractor(Extractor):
         else:
             self.deferred = self.deferred_only = False
 
+        self.offset = 0
         self.api = PawchiveAPI(self)
         self._find_inline = text.re(
             r'src="(?:https?://(?:pawchive\.(?:pw|st)))?(/inline/[^"]+'
@@ -239,6 +240,7 @@ class PawchiveExtractor(Extractor):
                             continue
                         post.update(file)
                         yield Message.Url, url, post
+                        post.pop("_fallback", None)
             else:
                 for post["num"], file in enumerate(files, 1):
                     if file["extension"] in exts_thmb:
@@ -249,6 +251,11 @@ class PawchiveExtractor(Extractor):
                     else:
                         self.log.warning("%s: Skipping %s",
                                          post["id"], file["path"][7:])
+
+    def skip_posts(self, num):
+        pages, rest = divmod(num, 50)
+        self.offset += pages * 50
+        return rest
 
     def _extract_file(self, post):
         file = post["file"]
@@ -617,7 +624,7 @@ class PawchiveAPI():
             encoding="utf-8", fatal=fatal)
 
     def _pagination(self, endpoint, params, batch=50, key=None):
-        offset = text.parse_int(params.get("o"))
+        offset = text.parse_int(params.get("o")) + self.extractor.offset
         params["o"] = offset - offset % batch
 
         while True:

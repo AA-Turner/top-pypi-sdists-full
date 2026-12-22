@@ -22,6 +22,7 @@ from ..types.contact import Contact
 from ..types.create_contact_response_body import CreateContactResponseBody
 from ..types.custom_field_value import CustomFieldValue
 from ..types.delete_contact_response_body import DeleteContactResponseBody
+from ..types.erase_contacts_response_body import EraseContactsResponseBody
 from ..types.error_api_response_body import ErrorApiResponseBody
 from ..types.external_id import ExternalId
 from ..types.filter import Filter
@@ -52,7 +53,7 @@ class RawContactsClient:
         """
         Returns a paginated list of contacts for the organization.
 
-        **Rate limit:** 300 requests per minute
+        **Rate limit:** 600 requests per minute
 
         Parameters
         ----------
@@ -194,7 +195,7 @@ class RawContactsClient:
         """
         Creates a new contact with the specified email and optional metadata.
 
-        **Rate limit:** 300 requests per minute
+        **Rate limit:** 450 requests per minute
 
         Parameters
         ----------
@@ -315,6 +316,116 @@ class RawContactsClient:
                 )
             if _response.status_code == 404:
                 raise NotFoundError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        ErrorApiResponseBody,
+                        parse_obj_as(
+                            type_=ErrorApiResponseBody,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 429:
+                raise TooManyRequestsError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        ErrorApiResponseBody,
+                        parse_obj_as(
+                            type_=ErrorApiResponseBody,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 500:
+                raise InternalServerError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        ErrorApiResponseBody,
+                        parse_obj_as(
+                            type_=ErrorApiResponseBody,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            _response_json = _response.json()
+        except JSONDecodeError:
+            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
+        except ValidationError as e:
+            raise ParsingError(
+                status_code=_response.status_code, headers=dict(_response.headers), body=_response.json(), cause=e
+            )
+        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
+
+    def erase(
+        self, *, emails: typing.Sequence[str], request_options: typing.Optional[RequestOptions] = None
+    ) -> HttpResponse[EraseContactsResponseBody]:
+        """
+        Finds the contacts with the given email addresses and erases their personal data from their messages, issues and attachments in the background. Only available to admins. Addresses that match no contact are returned in `not_found` and nothing is erased for them. When at least one address matches, the response is 202 with the ID of the job that performs the erasure.
+
+        **Rate limit:** 30 requests per minute
+
+        Parameters
+        ----------
+        emails : typing.Sequence[str]
+            The email addresses to erase, from 1 to 100. Matching ignores case. Every contact with one of these addresses is erased.
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        HttpResponse[EraseContactsResponseBody]
+
+        """
+        _request_options_with_retries_disabled: typing.Optional[RequestOptions] = (
+            {**request_options, "max_retries": 0} if request_options is not None else {"max_retries": 0}
+        )
+        _response = self._client_wrapper.httpx_client.request(
+            "contacts/erase",
+            method="POST",
+            json={
+                "emails": emails,
+            },
+            headers={
+                "content-type": "application/json",
+            },
+            request_options=_request_options_with_retries_disabled,
+            omit=OMIT,
+        )
+        try:
+            if 200 <= _response.status_code < 300:
+                _data = typing.cast(
+                    EraseContactsResponseBody,
+                    parse_obj_as(
+                        type_=EraseContactsResponseBody,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
+                return HttpResponse(response=_response, data=_data)
+            if _response.status_code == 400:
+                raise BadRequestError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        ErrorApiResponseBody,
+                        parse_obj_as(
+                            type_=ErrorApiResponseBody,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 401:
+                raise UnauthorizedError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        ErrorApiResponseBody,
+                        parse_obj_as(
+                            type_=ErrorApiResponseBody,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 403:
+                raise ForbiddenError(
                     headers=dict(_response.headers),
                     body=typing.cast(
                         ErrorApiResponseBody,
@@ -514,7 +625,7 @@ class RawContactsClient:
 
         Set `field` to the custom field's slug. A custom field with the slug `updated_at` takes precedence over the built-in field.
 
-        **Rate limit:** 120 requests per minute
+        **Rate limit:** 240 requests per minute
 
         Parameters
         ----------
@@ -645,7 +756,7 @@ class RawContactsClient:
         """
         Returns a single contact by ID or external ID.
 
-        **Rate limit:** 300 requests per minute
+        **Rate limit:** 600 requests per minute
 
         Parameters
         ----------
@@ -751,10 +862,10 @@ class RawContactsClient:
         raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
 
     def delete(
-        self, id: str, *, request_options: typing.Optional[RequestOptions] = None
+        self, id: str, *, erase: typing.Optional[bool] = OMIT, request_options: typing.Optional[RequestOptions] = None
     ) -> HttpResponse[DeleteContactResponseBody]:
         """
-        Permanently deletes a contact by ID or external ID.
+        Permanently deletes a contact by ID or external ID. With `erase`, the contact's personal data is erased in the background before the contact is deleted.
 
         **Rate limit:** 30 requests per minute
 
@@ -762,6 +873,10 @@ class RawContactsClient:
         ----------
         id : str
             The ID or external ID of the contact to delete.
+
+        erase : typing.Optional[bool]
+            Erase the contact's personal data from its messages, issues and attachments before deleting it. Only available to admins.
+            The erasure runs in the background: the response is 202 with the ID of the job that performs it.
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
@@ -774,7 +889,14 @@ class RawContactsClient:
         _response = self._client_wrapper.httpx_client.request(
             f"contacts/{encode_path_param(id)}",
             method="DELETE",
+            json={
+                "erase": erase,
+            },
+            headers={
+                "content-type": "application/json",
+            },
             request_options=request_options,
+            omit=OMIT,
         )
         try:
             if 200 <= _response.status_code < 300:
@@ -786,6 +908,17 @@ class RawContactsClient:
                     ),
                 )
                 return HttpResponse(response=_response, data=_data)
+            if _response.status_code == 400:
+                raise BadRequestError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        ErrorApiResponseBody,
+                        parse_obj_as(
+                            type_=ErrorApiResponseBody,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
             if _response.status_code == 401:
                 raise UnauthorizedError(
                     headers=dict(_response.headers),
@@ -871,7 +1004,7 @@ class RawContactsClient:
         """
         Updates a contact by ID or external ID. Only provided fields are modified.
 
-        **Rate limit:** 300 requests per minute
+        **Rate limit:** 450 requests per minute
 
         Parameters
         ----------
@@ -1169,7 +1302,7 @@ class AsyncRawContactsClient:
         """
         Returns a paginated list of contacts for the organization.
 
-        **Rate limit:** 300 requests per minute
+        **Rate limit:** 600 requests per minute
 
         Parameters
         ----------
@@ -1314,7 +1447,7 @@ class AsyncRawContactsClient:
         """
         Creates a new contact with the specified email and optional metadata.
 
-        **Rate limit:** 300 requests per minute
+        **Rate limit:** 450 requests per minute
 
         Parameters
         ----------
@@ -1435,6 +1568,116 @@ class AsyncRawContactsClient:
                 )
             if _response.status_code == 404:
                 raise NotFoundError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        ErrorApiResponseBody,
+                        parse_obj_as(
+                            type_=ErrorApiResponseBody,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 429:
+                raise TooManyRequestsError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        ErrorApiResponseBody,
+                        parse_obj_as(
+                            type_=ErrorApiResponseBody,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 500:
+                raise InternalServerError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        ErrorApiResponseBody,
+                        parse_obj_as(
+                            type_=ErrorApiResponseBody,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            _response_json = _response.json()
+        except JSONDecodeError:
+            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
+        except ValidationError as e:
+            raise ParsingError(
+                status_code=_response.status_code, headers=dict(_response.headers), body=_response.json(), cause=e
+            )
+        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
+
+    async def erase(
+        self, *, emails: typing.Sequence[str], request_options: typing.Optional[RequestOptions] = None
+    ) -> AsyncHttpResponse[EraseContactsResponseBody]:
+        """
+        Finds the contacts with the given email addresses and erases their personal data from their messages, issues and attachments in the background. Only available to admins. Addresses that match no contact are returned in `not_found` and nothing is erased for them. When at least one address matches, the response is 202 with the ID of the job that performs the erasure.
+
+        **Rate limit:** 30 requests per minute
+
+        Parameters
+        ----------
+        emails : typing.Sequence[str]
+            The email addresses to erase, from 1 to 100. Matching ignores case. Every contact with one of these addresses is erased.
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        AsyncHttpResponse[EraseContactsResponseBody]
+
+        """
+        _request_options_with_retries_disabled: typing.Optional[RequestOptions] = (
+            {**request_options, "max_retries": 0} if request_options is not None else {"max_retries": 0}
+        )
+        _response = await self._client_wrapper.httpx_client.request(
+            "contacts/erase",
+            method="POST",
+            json={
+                "emails": emails,
+            },
+            headers={
+                "content-type": "application/json",
+            },
+            request_options=_request_options_with_retries_disabled,
+            omit=OMIT,
+        )
+        try:
+            if 200 <= _response.status_code < 300:
+                _data = typing.cast(
+                    EraseContactsResponseBody,
+                    parse_obj_as(
+                        type_=EraseContactsResponseBody,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
+                return AsyncHttpResponse(response=_response, data=_data)
+            if _response.status_code == 400:
+                raise BadRequestError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        ErrorApiResponseBody,
+                        parse_obj_as(
+                            type_=ErrorApiResponseBody,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 401:
+                raise UnauthorizedError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        ErrorApiResponseBody,
+                        parse_obj_as(
+                            type_=ErrorApiResponseBody,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 403:
+                raise ForbiddenError(
                     headers=dict(_response.headers),
                     body=typing.cast(
                         ErrorApiResponseBody,
@@ -1634,7 +1877,7 @@ class AsyncRawContactsClient:
 
         Set `field` to the custom field's slug. A custom field with the slug `updated_at` takes precedence over the built-in field.
 
-        **Rate limit:** 120 requests per minute
+        **Rate limit:** 240 requests per minute
 
         Parameters
         ----------
@@ -1768,7 +2011,7 @@ class AsyncRawContactsClient:
         """
         Returns a single contact by ID or external ID.
 
-        **Rate limit:** 300 requests per minute
+        **Rate limit:** 600 requests per minute
 
         Parameters
         ----------
@@ -1874,10 +2117,10 @@ class AsyncRawContactsClient:
         raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
 
     async def delete(
-        self, id: str, *, request_options: typing.Optional[RequestOptions] = None
+        self, id: str, *, erase: typing.Optional[bool] = OMIT, request_options: typing.Optional[RequestOptions] = None
     ) -> AsyncHttpResponse[DeleteContactResponseBody]:
         """
-        Permanently deletes a contact by ID or external ID.
+        Permanently deletes a contact by ID or external ID. With `erase`, the contact's personal data is erased in the background before the contact is deleted.
 
         **Rate limit:** 30 requests per minute
 
@@ -1885,6 +2128,10 @@ class AsyncRawContactsClient:
         ----------
         id : str
             The ID or external ID of the contact to delete.
+
+        erase : typing.Optional[bool]
+            Erase the contact's personal data from its messages, issues and attachments before deleting it. Only available to admins.
+            The erasure runs in the background: the response is 202 with the ID of the job that performs it.
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
@@ -1897,7 +2144,14 @@ class AsyncRawContactsClient:
         _response = await self._client_wrapper.httpx_client.request(
             f"contacts/{encode_path_param(id)}",
             method="DELETE",
+            json={
+                "erase": erase,
+            },
+            headers={
+                "content-type": "application/json",
+            },
             request_options=request_options,
+            omit=OMIT,
         )
         try:
             if 200 <= _response.status_code < 300:
@@ -1909,6 +2163,17 @@ class AsyncRawContactsClient:
                     ),
                 )
                 return AsyncHttpResponse(response=_response, data=_data)
+            if _response.status_code == 400:
+                raise BadRequestError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        ErrorApiResponseBody,
+                        parse_obj_as(
+                            type_=ErrorApiResponseBody,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
             if _response.status_code == 401:
                 raise UnauthorizedError(
                     headers=dict(_response.headers),
@@ -1994,7 +2259,7 @@ class AsyncRawContactsClient:
         """
         Updates a contact by ID or external ID. Only provided fields are modified.
 
-        **Rate limit:** 300 requests per minute
+        **Rate limit:** 450 requests per minute
 
         Parameters
         ----------

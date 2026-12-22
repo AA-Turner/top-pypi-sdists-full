@@ -1,7 +1,7 @@
 import json
 import warnings
 from enum import Enum
-from typing import Annotated, Optional, List, Dict
+from typing import Annotated, Optional, List, Dict, Literal
 from pydantic import BaseModel, Field, model_validator, ConfigDict
 
 def _validate_exactly_one_of_fields(object: BaseModel, object_name: str, fields: list[str]):
@@ -15,7 +15,6 @@ def _validate_language_uniqueness(config: BaseModel):
   if hasattr(config,'language') and hasattr(config,'additional_languages'):
     if config.language and config.additional_languages and config.language in config.additional_languages:
       raise ValueError(f"Language '{config.language}' cannot be in both the default language and additional_languages")
-
 
 class WatsonSTTConfig(BaseModel):
   api_url: Annotated[str, Field(min_length=1,max_length=2048)]
@@ -91,7 +90,8 @@ class DeepgramSTTConfig(BaseModel):
   
   # v1/listen endpoint parameters
   channels: Optional[int] = Field(default=None, description="Number of audio channels")
-  diarize: Optional[bool] = Field(default=None, description="Enable speaker diarization")
+  diarize: Optional[bool] = Field(default=None, description="Enable speaker diarization. **NOTE**: Deprecated: use diarize_model")
+  diarize_model: Optional[str] = Field(default=None, description="Recognizes speaker changes and assigns a speaker to each word in the transcript. Allowed values: latest, v1")
   dictation: Optional[bool] = Field(default=None, description="Enable dictation mode")
   endpointing: Optional[int] = Field(default=None, description="Endpointing silence duration in seconds, or false to disable")
   extra: Optional[List[str]] = Field(default=None, description="Extra parameters to pass to Deepgram")
@@ -107,9 +107,11 @@ class DeepgramSTTConfig(BaseModel):
   smart_format: Optional[bool] = Field(default=None, description="Apply smart formatting to the transcript")
   tag: Optional[List[str]] = Field(default=None, description="Tag for the request")
   utterance_end_ms: Optional[int] = Field(default=None, description="How long Deepgram will wait to send UtteranceEnd message after word has been transcribed")
+  no_delay: Optional[bool] = Field(default=None, description="Forces the API to immediately finalize a streaming transcript rather than waiting for natural pauses")
   vad_events: Optional[bool] = Field(default=None, description="Enable Deepgram's voice activity detection events")
   version: Optional[str] = Field(default=None, description="API version")
   # v2/listen endpoint parameters
+  language_hint: Optional[List[str]] = Field(default=None, description="Language hints constrain and prioritize language detection for the flux-general-multi model.")
   eager_eot_threshold: Optional[float] = Field(
     default=None,
     ge=0.3,
@@ -136,20 +138,6 @@ class DeepgramSTTConfig(BaseModel):
         UserWarning,
         stacklevel=2
       )
-    
-    # Block keyterm usage on non-nova-3 models
-    if self.keyterm is not None and len(self.keyterm) > 0:
-      if not self.model.startswith("nova-3"):
-        raise ValueError(
-          f"keyterm parameter is only supported for nova-3 models. Current model: {self.model}"
-        )
-    
-    # Block keywords usage on non-nova-2 models
-    if self.keywords is not None and len(self.keywords) > 0:
-      if not self.model.startswith("nova-2"):
-        raise ValueError(
-          f"keywords parameter is only supported for nova-2 models. Current model: {self.model}"
-        )
     
     return self
 
@@ -180,12 +168,57 @@ class AzureSTTConfig(BaseModel):
   profanity_filter: Optional[AzureProfanityFilter] = Field(default=None, description="Profanity handling, default 'masked'")
   phrase_list: Optional[Annotated[List[str], Field(max_length=500)]] = Field(default=None, description="Custom vocabulary phrases to boost recognition")
 
+class ElevenLabsSTTConfig(BaseModel):
+  api_key: Optional[Annotated[str, Field(min_length=1, max_length=2048)]] = None
+  api_url: Optional[Annotated[str, Field(min_length=1, max_length=2048)]] = Field(
+    default=None, description="ElevenLabs API URL"
+  )
+  model_id: Optional[Annotated[str, Field(min_length=1, max_length=128)]] = Field(
+    default="scribe_v2_realtime",
+    description="ElevenLabs STT model ID, e.g., 'scribe_v2_realtime'"
+  )
+  language_code: Optional[Annotated[str, Field(min_length=2, max_length=16)]] = Field(
+    default=None,
+    description="ISO-639-1 or ISO-639-3 language code. None enables automatic language detection."
+  )
+  commit_strategy: Optional[Literal["manual", "vad"]] = Field(
+    default=None,
+    description="Commit strategy: 'manual' (use Pipecat VAD) or 'vad' (use ElevenLabs VAD). Defaults to 'manual'."
+  )
+  include_timestamps: Optional[bool] = Field(
+    default=False,
+    description="Whether to include word-level timestamps in transcripts"
+  )
+  enable_logging: Optional[bool] = Field(
+    default=False,
+    description="Whether to enable logging on ElevenLabs' side"
+  )
+  include_language_detection: Optional[bool] = Field(
+    default=False,
+    description="Whether to include language detection metadata in transcripts"
+  )
+  vad_silence_threshold_secs: Optional[Annotated[float, Field(ge=0.3, le=3.0)]] = Field(
+    default=None,
+    description="Seconds of silence before ElevenLabs VAD commits (0.3-3.0)."
+  )
+  vad_threshold: Optional[Annotated[float, Field(ge=0.1, le=0.9)]] = Field(
+    default=None,
+    description="VAD sensitivity (0.1-0.9, lower is more sensitive)."
+  )
+  min_speech_duration_ms: Optional[Annotated[int, Field(ge=50, le=2000)]] = Field(
+    default=None,
+    description="Minimum speech duration in ms for VAD (50-2000)."
+  )
+  min_silence_duration_ms: Optional[Annotated[int, Field(ge=50, le=2000)]] = Field(
+    default=None,
+    description="Minimum silence duration in ms for VAD (50-2000)."
+  )
+
 class GoogleSTTConfig(BaseModel):
   project_id: Annotated[str, Field(min_length=1, max_length=256)]
   credentials_json: Annotated[str, Field(min_length=1, max_length=65536)]
   language_code: Optional[Annotated[str, Field(min_length=2, max_length=16)]] = None
   model: Optional[Annotated[str, Field(min_length=1, max_length=128)]] = None
-  sample_rate_hertz: Optional[Annotated[int, Field(gt=0)]] = None
   enable_automatic_punctuation: Optional[bool] = None
   enable_interim_results: Optional[bool] = None
   enable_word_time_offsets: Optional[bool] = None
@@ -195,6 +228,9 @@ class GoogleSTTConfig(BaseModel):
   use_enhanced: Optional[bool] = None
   max_alternatives: Optional[Annotated[int, Field(ge=0, le=30)]] = None
   enable_spoken_punctuation: Optional[bool] = None
+  location: Optional[Annotated[str, Field(min_length=1, max_length=128)]] = Field(
+    default="global", description="Google Cloud location (e.g., 'global', 'us-central1')"
+  )
 
 class SpeechToTextConfig(BaseModel):
   provider: Annotated[str, Field(min_length=1,max_length=128)]
@@ -203,10 +239,11 @@ class SpeechToTextConfig(BaseModel):
   deepgram_stt_config: Optional[DeepgramSTTConfig] = None
   azure_stt_config: Optional[AzureSTTConfig] = None
   google_stt_config: Optional[GoogleSTTConfig] = None
+  elevenlabs_stt_config: Optional[ElevenLabsSTTConfig] = None
 
   @model_validator(mode='after')
   def validate_providers(self):
-    _validate_exactly_one_of_fields(self,'SpeechToTextConfig',['watson_stt_config','emotech_stt_config','deepgram_stt_config','google_stt_config', 'azure_stt_config'])
+    _validate_exactly_one_of_fields(self,'SpeechToTextConfig',['watson_stt_config','emotech_stt_config','deepgram_stt_config','google_stt_config', 'azure_stt_config', 'elevenlabs_stt_config'])
     return self
 
 class WatsonTTSConfig(BaseModel):
@@ -249,6 +286,8 @@ class ElevenLabsTTSConfig(BaseModel):
   pronunciation_dictionary_locators: Optional[List[ElevenLabsPronounciationDict]] = Field(default=None, description="List of pronunciation dictionary locators")
   seed: Optional[int] = Field(default=None, description="Seed for deterministic audio generation")
   voice_settings: Optional[ElevenLabsVoiceSettings] = None
+  previous_text: Optional[str] = Field(default=None, description="Previous text for context")
+  next_text: Optional[str] = Field(default=None, description="Next text for context")
 
   @model_validator(mode="after")
   def validate_language_text_normalization(self):
@@ -260,13 +299,21 @@ class ElevenLabsTTSConfig(BaseModel):
         )
     return self
 
+# Note: "pronounciation" matches the property name used in wxo-server.
+class DeepgramPronounciationDict(BaseModel):
+  word: str = Field(..., description="The word where pronounciation should instead follow specified IPA notation.")
+  pronounce: str = Field(..., description="International Phonetic Alphabet notation to specify how a word should be pronounced.")
+
 class DeepgramTTSConfig(BaseModel):
   api_key: Optional[Annotated[str, Field(min_length=1, max_length=2048)]] = None
   api_url: Optional[Annotated[str, Field(min_length=1, max_length=2048)]] = None
   language: Optional[Annotated[str, Field(min_length=1, max_length=128)]] = None
   model: Optional[Annotated[str, Field(min_length=1, max_length=128)]] = None
   mip_opt_out: Optional[bool] = None
-  normalize_volume: Optional[bool] = None
+  normalize_volume: Optional[bool] = Field(default=None, description="Whether to normalize volume variance in the audio output.")
+  speed: Optional[float] = Field(default=None, description="Speech speed multiplier (1.0 is normal).")
+  pronounciation: Optional[List[DeepgramPronounciationDict]] = Field(default=None, description="List of words and their corresponding pronounciations.")
+  expressivity: Optional[Annotated[int, Field(ge=-2, le=2)]] = Field(default=None, description="Shift a Flux TTS voice's delivery register along a calm to animated axis (-2 to 2).")
 
 class AzureTTSConfig(BaseModel):
   """Text to speech settings for the Azure AI Speech service.
@@ -287,14 +334,12 @@ class AzureTTSConfig(BaseModel):
   role: Optional[Annotated[str, Field(min_length=1, max_length=128)]] = Field(default=None, description="Speaking persona, e.g. 'YoungAdultFemale'")
 
 class GoogleTTSConfig(BaseModel):
-  project_id: Annotated[str, Field(min_length=1, max_length=256)]
+  project_id: Optional[Annotated[str, Field(min_length=1, max_length=256)]] = None
   credentials_json: Optional[Annotated[str, Field(min_length=1, max_length=65536)]] = None
   api_key: Optional[Annotated[str, Field(min_length=1, max_length=2048)]] = None
   voice: Annotated[str, Field(min_length=1, max_length=128)]
   language_code: Optional[Annotated[str, Field(min_length=2, max_length=16)]] = None
-  speaking_rate: Optional[Annotated[float, Field(ge=0.25, le=4.0)]] = None
-  pitch: Optional[Annotated[float, Field(ge=-20.0, le=20.0)]] = None
-  volume_gain_db: Optional[Annotated[float, Field(ge=-96.0, le=16.0)]] = None
+  speaking_rate: Optional[Annotated[float, Field(ge=0.25, le=2.0)]] = None
   effects_profile_id: Optional[List[Annotated[str, Field(min_length=1, max_length=128)]]] = None
   ssml_gender: Optional[Annotated[str, Field(min_length=1, max_length=32)]] = None
 

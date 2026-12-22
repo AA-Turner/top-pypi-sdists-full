@@ -75,10 +75,13 @@ def back() -> list:
 def runtimes() -> list:
     """The folders of his profile that Node and his AI CLIs run from, read+execute for the agents (a client's live app on 0.5.0.18: Node and
     Codex in a per-user install folder the agents' user could not open - "'"node"' is not recognized" on every start, where the same Node ran
-    for him). Outside his profile they are Windows' own to share; a denied place is never one of them."""
-    from . import agents, pathcache
+    for him). Outside his profile they are Windows' own to share; a denied place is never one of them. TASKUARY'S OWN TOO (his fresh install,
+    2026-12-21: Sign in opens a live pane through Taskuary.exe as the agents' user, and Taskuary installs under his profile - "starting as the
+    agents' user: Access is denied" until his profile's grant, behind, reached it): the interpreter that runs us, and every AI CLI it installs."""
+    from . import agents, cliinstall, pathcache
     h, no = Path.home(), denied()
-    found = [agents.node_exe()] + [pathcache.which(c) for c in ('codex', 'claude')]
+    # ...each CLI where Sign in finds it (cliinstall.find: PATH, then where its installer puts it - one this process's PATH predates)
+    found = [agents.node_exe(), sys.executable, getattr(sys, '_base_executable', '')] + [pathcache.which(c) or cliinstall.find(n) for n, c in cliinstall.BINARY.items()]
     dirs = {os.path.dirname(os.path.realpath(f)) for f in found if f}
     return sorted(d for d in dirs if _under(d, h) and not any(_under(d, x) for x in no))
 
@@ -86,11 +89,19 @@ def policy() -> dict:
     "The one policy both walls are built from."
     return {'deny': denied(), 'back': back(), 'home': str(agent_home())}
 
-BUILD = {'left': 0, 'of': 0}           # the wall going on his places in the background (sandbox_win.build): how many left, of how many
+BUILD = {'left': 0, 'of': 0, 'at': '', 'behind': 0, 'behind_of': 0}           # the wall going on his places in the background (sandbox_win.build): how many left, of how many
 
 def building() -> str:
     "'' unless the wall is still going on his folders - then that fact in one line (a start waits for it, the card says it)."
     return f"the wall is still going on your folders ({BUILD['of'] - BUILD['left']} of {BUILD['of']} done)" if BUILD['left'] else ''
+
+def opening() -> str:
+    """'' unless his folders are still being opened to the agents behind the wall (sandbox_win.build's `behind`: his profile's grant, mends of an
+    older shape) - then that, with how far it is, in one line. Nothing waits on it (the owner, 2026-12-21: "tell the user we will keep working
+    in the background")."""
+    if BUILD['left'] or not BUILD.get('behind'): return ''
+    done, of, at = BUILD['behind_of'] - BUILD['behind'], BUILD['behind_of'], os.path.basename(str(BUILD.get('at') or '').rstrip('\\/'))
+    return f"opening your folders to the agents in the background ({done} of {of}{': ' + at if at else ''}) - you can carry on"
 
 SEEN = {}       # the wall's last look: it starts a process (sandbox_mac) or signs a user in (sandbox_win), so a page reads it kept
 

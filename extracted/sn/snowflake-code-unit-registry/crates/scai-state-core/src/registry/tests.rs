@@ -634,6 +634,111 @@ fn test_find_all_include_dependencies_noop_without_filter() {
     assert_eq!(default_ids, include_ids);
 }
 
+/// A chain root → mid → leaf plus an unrelated unit, for the count and
+/// cursor tests.
+fn registry_with_dependency_chain(dir: &std::path::Path) -> CodeUnitRegistry {
+    let registry = CodeUnitRegistry::init(dir).unwrap();
+    let mut root = make_code_unit("root", "RootProc", CodeUnitObjectType::Procedure);
+    let mut mid = make_code_unit("mid", "MidTable", CodeUnitObjectType::Table);
+    let mut leaf = make_code_unit("leaf", "LeafView", CodeUnitObjectType::View);
+    let mut other = make_code_unit("other", "OtherTable", CodeUnitObjectType::Table);
+    set_dependencies(&mut root, &[("mid", Some(false))]);
+    set_dependencies(&mut mid, &[("leaf", Some(false))]);
+    for unit in [&mut root, &mut mid, &mut leaf, &mut other] {
+        registry.create(unit, None).unwrap();
+    }
+    registry
+}
+
+#[test]
+fn test_count_matches_find_all_for_every_option_shape() {
+    let dir = temp_dir();
+    let registry = registry_with_dependency_chain(dir.path());
+    let fields: &[&str] = &["id"];
+    let bindings = HashMap::from([("X".to_string(), "Y".to_string())]);
+    let cases = [
+        FindOptions::default(),
+        FindOptions {
+            filter: Some("objectType = 'table'"),
+            ..FindOptions::default()
+        },
+        FindOptions {
+            filter: Some("source.name = 'RootProc'"),
+            include_dependencies: true,
+            ..FindOptions::default()
+        },
+        FindOptions {
+            filter: Some("source.name = 'nothing'"),
+            ..FindOptions::default()
+        },
+        FindOptions {
+            fields: Some(fields),
+            bindings: Some(&bindings),
+            ..FindOptions::default()
+        },
+    ];
+    for options in cases {
+        assert_eq!(
+            registry.count(options).unwrap(),
+            registry.find_all(options).unwrap().len(),
+            "{options:?}"
+        );
+    }
+}
+
+#[test]
+fn test_count_rejects_malformed_json_like_find_all() {
+    let dir = temp_dir();
+    let registry = init_bare(dir.path());
+    write_raw(&registry, "broken", "{ not json");
+
+    assert!(registry.count(FindOptions::default()).is_err());
+    assert!(registry.find_all(FindOptions::default()).is_err());
+}
+
+#[test]
+fn test_count_rejects_an_invalid_filter() {
+    let dir = temp_dir();
+    let registry = registry_with_dependency_chain(dir.path());
+    let err = registry
+        .count(FindOptions {
+            filter: Some("objectType = "),
+            ..FindOptions::default()
+        })
+        .unwrap_err();
+    assert!(matches!(err, Error::FilterError { .. }), "{err:?}");
+}
+
+#[test]
+fn test_find_cursor_hands_out_the_find_all_result_in_batches() {
+    let dir = temp_dir();
+    let registry = registry_with_dependency_chain(dir.path());
+    let options = FindOptions {
+        filter: Some("source.name = 'RootProc'"),
+        include_dependencies: true,
+        ..FindOptions::default()
+    };
+    let expected: Vec<Option<String>> = registry
+        .find_all(options)
+        .unwrap()
+        .into_iter()
+        .map(|u| u.id)
+        .collect();
+
+    let mut cursor = registry.find_cursor(options).unwrap();
+    let two = std::num::NonZeroUsize::new(2).unwrap();
+    assert_eq!(cursor.remaining(), 3);
+    let first = cursor.next_batch(two);
+    assert_eq!(cursor.remaining(), 1);
+    let last = cursor.next_batch(two);
+    assert_eq!((first.len(), last.len()), (2, 1));
+    assert!(cursor.next_batch(two).is_empty());
+    assert_eq!(cursor.remaining(), 0);
+
+    let drained: Vec<Option<String>> = first.into_iter().chain(last).map(|u| u.id).collect();
+    assert_eq!(drained, expected, "same units, same order as find_all");
+}
+
 #[test]
 fn test_batch_result_default() {
     let result = BatchResult::default();

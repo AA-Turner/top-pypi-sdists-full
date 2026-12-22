@@ -235,7 +235,7 @@ class TasksClient:
 
         Set `field` to the custom field's slug.
 
-        **Rate limit:** 120 requests per minute
+        **Rate limit:** 240 requests per minute
 
         Parameters
         ----------
@@ -275,7 +275,7 @@ class TasksClient:
         """
         Returns a single task by ID.
 
-        **Rate limit:** 300 requests per minute
+        **Rate limit:** 600 requests per minute
 
         Parameters
         ----------
@@ -783,7 +783,7 @@ class AsyncTasksClient:
 
         Set `field` to the custom field's slug.
 
-        **Rate limit:** 120 requests per minute
+        **Rate limit:** 240 requests per minute
 
         Parameters
         ----------
@@ -832,7 +832,7 @@ class AsyncTasksClient:
         """
         Returns a single task by ID.
 
-        **Rate limit:** 300 requests per minute
+        **Rate limit:** 600 requests per minute
 
         Parameters
         ----------

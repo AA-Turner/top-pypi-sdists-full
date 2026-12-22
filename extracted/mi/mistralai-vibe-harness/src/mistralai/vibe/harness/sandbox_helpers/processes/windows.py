@@ -11,12 +11,13 @@ import subprocess
 import threading
 import time
 from _thread import LockType
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from ctypes import wintypes
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import IO, Any, cast
 
+from ..process_tree import merge_env_case_insensitive
 from ..shell import windows_shell_args
 from .backend import ProcessBackend, ProcessHandle
 from .protocol import (
@@ -871,13 +872,13 @@ class WindowsProcessBackend(ProcessBackend):
         command_environment: ProcessCommandEnvironment,
         cwd: str,
         env: dict[str, str],
+        base_env: Mapping[str, str] | None = None,
         env_base: ProcessEnvBase = "inherit",
         stdio: ProcessStdio = "terminal",
     ) -> WindowsProcessHandle:
         del env_base  # Only `inherit`: see `env_bases`.
-        child_env = os.environ.copy()
-        child_env.update(env)
-        argv = _command_argv(command_environment, command)
+        child_env = merge_env_case_insensitive(os.environ if base_env is None else base_env, env)
+        argv = _command_argv(command_environment, command, env=base_env)
         job = _JobObject.create()
         process: subprocess.Popen[bytes] | None = None
         try:
@@ -1070,13 +1071,15 @@ def _read_directory_security(handle: int) -> ctypes.Array[ctypes.c_char]:
 def _command_argv(
     command_environment: ProcessCommandEnvironment,
     command: str,
+    *,
+    env: Mapping[str, str] | None = None,
 ) -> list[str]:
     if command_environment == "unix":
         raise ProcessProtocolError(
             "unsupported_command_environment",
             f"Windows does not support the {command_environment} command environment",
         )
-    return windows_shell_args(command_environment, command)
+    return windows_shell_args(command_environment, command, env=env)
 
 
 @functools.lru_cache(maxsize=1)

@@ -6,6 +6,7 @@ import contextvars
 import inspect
 import json
 import logging
+import time
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from contextvars import ContextVar
@@ -14,7 +15,7 @@ from pathlib import Path
 from typing import Any, Union
 
 from google.protobuf import json_format
-from livekit.agents import Agent, AgentSession, RunContext, get_job_context
+from livekit.agents import Agent, AgentSession, RunContext, ToolError, get_job_context
 from livekit.agents import llm as lk_llm
 from livekit.agents.simulation import SimulationContext
 from livekit.agents.testing import fake_job_context
@@ -46,12 +47,26 @@ from bitfab.integration_fixture import (
     create_integration_fixture_context,
     has_integration_fixture,
 )
+from bitfab.livekit_import import (
+    HANDOFF_MARKER,
+    ImportedCall,
+    ImportedToolCall,
+    ImportedTurn,
+    call_output,
+    checked_call_direction,
+    content_hash,
+    job_metadata_text,
+    read_report,
+    recorded_tool_error,
+    tool_recording,
+)
 from bitfab.livekit_simulate import (
     MAX_CONCURRENT_SCENARIOS,
     REPLAY_USERDATA_KEY,
     AdaptScenario,
     SimulationMode,
     build_livekit_simulate_launcher,
+    recorded_call_scenario,
     sandbox_settings_for_job,
 )
 from bitfab.mock_matching import MATCHER
@@ -64,7 +79,9 @@ from bitfab.replay import (
     execute_replay_item_async,
     serialize_replay_item,
 )
+from bitfab.stable_ids import stable_ids, stable_uuid
 from bitfab.stream_finalization import StreamFinalizationError
+from bitfab.timestamp import RecordedClock, recorded_clock
 from bitfab.unrecorded_tools import (
     RECORDED_OR_PLACEHOLDER,
     MockToolsOnReplay,
@@ -80,7 +97,6 @@ from bitfab.voice_turn import (
 from bitfab.warn_once import warn_once
 
 INSTRUMENTATION = "livekit-agents"
-HANDOFF_MARKER = "__bitfabLiveKitHandoff"
 _INSTRUCTIONS_ID_PREFIX = "lk.agent_task.instructions"
 _RECORDER_ATTRIBUTE = "_bitfab_livekit_recorder"
 USER_LATENCY_FIELDS = (
@@ -658,6 +674,9 @@ class _SessionRecorder:
         value = await execute(_tool_arguments(signature, args, kwargs))
         if _is_handoff(value):
             return await _call_tool(tool, args, kwargs)
+        error = recorded_tool_error(value)
+        if error is not None:
+            raise ToolError(error)
         return value
 
     async def _llm_node(
@@ -1556,7 +1575,412 @@ class BitfabLiveKitIntegration:
         run_in_livekit = _runs_in_livekit("simulate_call()")
         run_in_livekit._bitfab_trace_function_key = call_key  # type: ignore[attr-defined]
         run_in_livekit._bitfab_replay_options = replay_options  # type: ignore[attr-defined]
+        run_in_livekit._bitfab_livekit_integration = self  # type: ignore[attr-defined]
         return run_in_livekit
+
+    def import_call(
+        self,
+        report: Any,
+        *,
+        job_metadata: str | Mapping[str, Any] | None = None,
+        replay_userdata: Mapping[str, Any] | None = None,
+        call_direction: str | None = None,
+        name: str | None = None,
+        external_id: str | None = None,
+        turns: bool = False,
+    ) -> str:
+        """Record a LiveKit call Bitfab did not record, from its session report, as a call trace.
+
+        The trace goes under the integration's ``call_trace_function_key`` in
+        the shape ``instrument()`` records a real call, so ``simulate_call()``,
+        ``replay_calls()``, and ``run_call()`` replay it like any recorded call:
+        the replay's scenario is written from the imported transcript, and
+        every tool the call used is answered with the result or error the
+        report holds, per ``mock_tools_on_replay``. Its root input carries the
+        job (job ID, room, ``job_metadata``, ``replay_userdata``), its output
+        the transcript, ``toolCalls``, ``endedBy`` (from the report's close
+        reason), and ``callDirection``, and each user turn is a span beneath it
+        named after the integration's turn key. The trace starts at the
+        report's first timestamp and carries ``livekit.conversation_id``,
+        ``livekit.room_sid``, ``livekit.room_name``, and ``livekit.agent`` (the
+        name the agent was dispatched with) as metadata, which Bitfab stores
+        lowercased, as it does for every recorded call. TTS markup such as
+        ``<expr type="break" .../>`` is left out of the agent's lines. Nothing
+        runs and no LLM is called. A call whose other party never spoke is
+        imported, with a warning that it cannot be replayed. Call from
+        synchronous code: from inside a running event loop it raises.
+
+        Args:
+            report: A LiveKit session report as ``SessionReport.to_dict()``
+                writes it (``job_id``, ``room_id``, ``room``, ``chat_history``,
+                ``close_reason``, ...), the ``SessionReport`` itself, or just
+                its chat history items.
+            job_metadata: The job's dispatch metadata, which reports leave out:
+                the string your agent reads from ``ctx.job.metadata``, or a
+                dict, stored as its JSON. Omitted, the job has empty metadata.
+            replay_userdata: What a replay hands the agent as the scenario's
+                ``userdata``, as ``instrument(session, replay_userdata=)``
+                records it. Must be a dict of plain JSON values; anything else
+                is left out with a warning.
+            call_direction: ``"outbound"`` when the agent placed the call, so a
+                replay casts the simulated person as the party it called;
+                ``"inbound"`` or omitted casts them as the caller.
+            name: The trace's title. Defaults to ``LiveKit conversation <id>``,
+                with the report's job ID, else its room ID.
+            external_id: Your name for this call, so importing it again finds
+                the same trace: unchanged when everything imported matches,
+                else updated in place, keeping its assertions, verdicts, and
+                datasets. Defaults to the report's room ID. Without either,
+                every import adds a new trace.
+            turns: Also record each user turn as its own trace under the
+                integration's key, as ``instrument()`` records a real call's
+                turns, so ``run_turn()`` replays one turn on its own: the turn
+                starts from the conversation before it, and its tools are
+                answered from the report. Each turn's trace links to its span
+                in the call's trace, and importing again finds the same turn
+                traces. Off by default, which records only the call's trace.
+
+        Returns:
+            The trace ID, usable with ``bitfab-replay --trace-ids``.
+
+        Raises:
+            ValueError: Without a ``call_trace_function_key``, for a report
+                with no chat history, a ``call_direction`` other than
+                ``"inbound"`` or ``"outbound"``, or a blank ``external_id``.
+            RuntimeError: When called inside a running event loop.
+        """
+        return self._import_call(
+            report,
+            job_metadata=job_metadata,
+            replay_userdata=replay_userdata,
+            call_direction=call_direction,
+            name=name,
+            external_id=external_id,
+            turns=turns,
+        )["id"]
+
+    def _import_call(
+        self,
+        report: Any,
+        *,
+        job_metadata: str | Mapping[str, Any] | None = None,
+        replay_userdata: Mapping[str, Any] | None = None,
+        call_direction: str | None = None,
+        name: str | None = None,
+        external_id: str | None = None,
+        turns: bool = False,
+    ) -> dict[str, Any]:
+        call_key = self._required_call_key("import_call()")
+        direction = checked_call_direction(call_direction)
+        if external_id is not None and not external_id.strip():
+            raise ValueError(
+                "import_call needs an external_id with text when one is passed."
+            )
+        call = read_report(report)
+        external = external_id if external_id is not None else call.room_sid
+        conversation = call.job_id or call.room_sid or external or str(uuid.uuid4())
+        job: dict[str, Any] = {
+            "id": call.job_id or "",
+            "metadata": job_metadata_text(job_metadata),
+        }
+        if call.room_sid is not None:
+            job["room"] = {"sid": call.room_sid, "name": call.room_name or ""}
+        userdata = (
+            None
+            if replay_userdata is None
+            else _checked_replay_userdata(replay_userdata)
+        )
+        if userdata:
+            job["replay_userdata"] = userdata
+        metadata = {
+            "livekit.conversation_id": conversation,
+            "livekit.agent": call.agent_name,
+            "livekit.room_sid": call.room_sid,
+            "livekit.room_name": call.room_name,
+        }
+        imported = _ImportedCallTrace(
+            call=call,
+            job=job,
+            output=call_output(call, direction),
+            name=name or f"LiveKit conversation {conversation}",
+            conversation=conversation,
+            metadata={key: value for key, value in metadata.items() if value},
+        )
+        replayable = recorded_call_scenario(imported.output) is not None
+        if not replayable:
+            warn_once(
+                f"livekit-import-unreplayable:{external or conversation}",
+                f"Bitfab imported LiveKit call {conversation}, but its transcript has "
+                "no line from the other party, so it cannot be replayed: a replay "
+                "writes the simulated person's part from what they said. Seed a "
+                "scenario for the call key to test this situation instead.",
+            )
+        recording = self._import_recording(imported)
+        if turns:
+            recording["turnTraces"] = True
+        recording_hash = content_hash(recording)
+        target = self._imported_target(call_key, external)
+        if target.unchanged(recording_hash):
+            return {
+                "id": target.final_id,
+                "outcome": "unchanged",
+                "replayable": replayable,
+                **self._unchanged_turn_ids(imported, external, turns),
+            }
+        turn_targets = [
+            self._imported_target(
+                self._trace_function_key, _turn_external_id(external, index)
+            )
+            for index in (range(len(call.turns)) if turns else ())
+        ]
+        turn_span_ids = self._record_imported_call(
+            imported,
+            target.record_id,
+            [
+                {
+                    "trace_id": turn_target.final_id,
+                    "trace_function_key": self._trace_function_key,
+                    "span_id": stable_uuid(turn_target.record_id, "0"),
+                }
+                for turn_target in turn_targets
+            ],
+        )
+        for index, turn_target in enumerate(turn_targets):
+            self._record_imported_turn_trace(
+                imported,
+                index,
+                turn_target.record_id,
+                {
+                    "trace_id": target.final_id,
+                    "trace_function_key": call_key,
+                    "span_id": turn_span_ids[index],
+                },
+            )
+            turn_target.save(content_hash({"call": recording_hash, "turn": index}))
+        saved = target.save(recording_hash)
+        result: dict[str, Any] = {
+            "id": saved["traceId"],
+            "outcome": saved.get("outcome") or "created",
+            "replayable": replayable,
+        }
+        if turns:
+            result["turnIds"] = [turn_target.final_id for turn_target in turn_targets]
+        return result
+
+    def _imported_target(self, key: str, external: str | None) -> _ImportTarget:
+        http_client = self._client.http_client
+        if external is None:
+            fresh = str(uuid.uuid4())
+            return _ImportTarget(http_client, key, None, fresh, fresh, None)
+        found = http_client.lookup_imported_trace(key, external)
+        exists = bool(found.get("exists"))
+        return _ImportTarget(
+            http_client,
+            key,
+            external,
+            found["traceId"],
+            str(uuid.uuid4()) if exists else found["traceId"],
+            found.get("contentHash") if exists else None,
+        )
+
+    def _unchanged_turn_ids(
+        self, imported: _ImportedCallTrace, external: str | None, turns: bool
+    ) -> dict[str, Any]:
+        if not turns:
+            return {}
+        return {
+            "turnIds": [
+                self._imported_target(
+                    self._trace_function_key, _turn_external_id(external, index)
+                ).final_id
+                for index in range(len(imported.call.turns))
+            ]
+        }
+
+    def _import_recording(self, imported: _ImportedCallTrace) -> dict[str, Any]:
+        call = imported.call
+        return {
+            "callKey": self._call_key,
+            "turnKey": self._trace_function_key,
+            "name": imported.name,
+            "conversation": imported.conversation,
+            "metadata": imported.metadata,
+            "job": imported.job,
+            "output": imported.output,
+            "startedAt": call.started_at,
+            "endedAt": call.ended_at,
+            "openingTools": [tool_recording(tool) for tool in call.opening_tool_calls],
+            "turns": [
+                {
+                    "userText": turn.user_text,
+                    "startedAt": turn.started_at,
+                    "endedAt": turn.ended_at,
+                    "output": turn.output(),
+                    "tools": [tool_recording(tool) for tool in turn.tool_calls],
+                }
+                for turn in call.turns
+            ],
+            "mockedTools": sorted(
+                {tool.name for tool in call.tool_calls if self._should_mock(tool.name)}
+            ),
+        }
+
+    def _record_imported_call(
+        self,
+        imported: _ImportedCallTrace,
+        trace_id: str,
+        turn_links: list[dict[str, str]],
+    ) -> list[str]:
+        client = self._client
+        call_key = self._call_key
+        call = imported.call
+        started_at = call.started_at if call.started_at is not None else time.time()
+        turn_span_ids: list[str] = []
+        with recorded_clock(started_at) as clock:
+
+            @client._integration_span(
+                call_key,
+                name=call_key,
+                type="agent",
+                finalize=lambda _value: imported.output,
+                instrumentation=INSTRUMENTATION,
+                waits_for_simulation_plan=False,
+            )
+            async def call_root(
+                _scenario: dict[str, Any] | None, _job: dict[str, Any] | None
+            ) -> None:
+                trace = get_current_trace()
+                trace.set_session_id(imported.conversation)
+                trace.set_name(imported.name)
+                trace.set_metadata(imported.metadata)
+                for tool in call.opening_tool_calls:
+                    await self._record_imported_tool(tool, clock, call_key)
+                for index, turn in enumerate(call.turns):
+                    link = turn_links[index] if index < len(turn_links) else None
+                    turn_span_ids.append(
+                        await self._record_imported_turn(turn, clock, link)
+                    )
+                clock.move_to(call.ended_at)
+
+            client._seed_trace(
+                call_key,
+                call_root,
+                args=(None, imported.job),
+                kwargs=None,
+                metadata=None,
+                session_id=None,
+                name=None,
+                sandboxes=None,
+                trace_id=trace_id,
+            )
+        return turn_span_ids
+
+    async def _record_imported_turn(
+        self,
+        turn: ImportedTurn,
+        clock: RecordedClock,
+        link: dict[str, str] | None,
+    ) -> str:
+        clock.move_to(turn.started_at)
+        call_key = self._call_key
+
+        @self._client._integration_span(
+            call_key,
+            name=self._trace_function_key,
+            type="agent",
+            finalize=lambda _value: turn.output(),
+            instrumentation=INSTRUMENTATION,
+        )
+        async def turn_span(_user_input: str) -> str:
+            span = _get_span_stack()[-1]
+            if link is not None:
+                span["nestedTrace"] = link
+            for tool in turn.tool_calls:
+                await self._record_imported_tool(tool, clock, call_key)
+            clock.move_to(turn.ended_at)
+            return span["spanId"]
+
+        return await turn_span(turn.user_text)
+
+    def _record_imported_turn_trace(
+        self,
+        imported: _ImportedCallTrace,
+        index: int,
+        trace_id: str,
+        enclosing: dict[str, str],
+    ) -> None:
+        client = self._client
+        key = self._trace_function_key
+        turn = imported.call.turns[index]
+        kept, dropped = most_recent_within_budget(imported.call.history_before(turn))
+        history: dict[str, Any] = {"items": kept, "job": imported.job}
+        if dropped:
+            history["droppedItems"] = dropped
+        started_at = turn.started_at
+        if started_at is None:
+            started_at = imported.call.started_at or time.time()
+        with recorded_clock(started_at) as clock, stable_ids(trace_id):
+
+            @client._integration_span(
+                key,
+                name=key,
+                type="agent",
+                finalize=lambda _value: turn.output(),
+                instrumentation=INSTRUMENTATION,
+                waits_for_simulation_plan=False,
+            )
+            async def turn_root(_user_input: str) -> None:
+                root = _trace_root_span_context()
+                root["enclosingTrace"] = enclosing
+                trace = get_current_trace()
+                trace.set_session_id(imported.conversation)
+                trace.set_name(
+                    turn_trace_name(
+                        "LiveKit conversation", imported.conversation, index
+                    )
+                )
+                trace.set_metadata({**imported.metadata, "livekit.turn_index": index})
+                CurrentSpan(root).add_context(
+                    create_integration_fixture_context(
+                        history_fixture_name(key), history
+                    )
+                )
+                for tool in turn.tool_calls:
+                    await self._record_imported_tool(tool, clock, key)
+                clock.move_to(turn.ended_at)
+
+            client._seed_trace(
+                key,
+                turn_root,
+                args=(turn.user_text,),
+                kwargs=None,
+                metadata=None,
+                session_id=None,
+                name=None,
+                sandboxes=None,
+                trace_id=trace_id,
+            )
+
+    async def _record_imported_tool(
+        self, tool: ImportedToolCall, clock: RecordedClock, key: str
+    ) -> None:
+        if not tool.answered:
+            return
+        clock.move_to(tool.called_at)
+
+        @self._client._integration_span(
+            key,
+            name=tool.name,
+            type="function",
+            capture_when="nested",
+            mock_on_replay=self._should_mock(tool.name),
+            instrumentation=INSTRUMENTATION,
+        )
+        async def execute(_arguments: Any) -> Any:
+            clock.move_to(tool.answered_at)
+            return tool.recorded_result()
+
+        await execute(tool.arguments)
 
     def _required_call_key(self, caller: str) -> str:
         if self._call_trace_function_key is None:
@@ -1805,6 +2229,40 @@ class BitfabLiveKitIntegration:
                 f'No recorded LiveKit tool result for "{tool_name}" at call '
                 f"{call_index + 1}; refusing to run the live tool during replay."
             )
+
+
+@dataclass
+class _ImportedCallTrace:
+    call: ImportedCall
+    job: dict[str, Any]
+    output: dict[str, Any]
+    name: str
+    conversation: str
+    metadata: dict[str, str]
+
+
+@dataclass
+class _ImportTarget:
+    http_client: Any
+    key: str
+    external: str | None
+    final_id: str
+    record_id: str
+    content_hash: str | None
+
+    def unchanged(self, recording_hash: str) -> bool:
+        return self.external is not None and self.content_hash == recording_hash
+
+    def save(self, recording_hash: str) -> dict[str, Any]:
+        if self.external is None:
+            return {"traceId": self.final_id, "outcome": "created"}
+        return self.http_client.save_imported_trace(
+            self.key, self.external, recording_hash, self.record_id
+        )
+
+
+def _turn_external_id(external: str | None, index: int) -> str | None:
+    return None if external is None else f"{external}:turn-{index}"
 
 
 def _check_max_concurrency(max_concurrency: Any) -> None:

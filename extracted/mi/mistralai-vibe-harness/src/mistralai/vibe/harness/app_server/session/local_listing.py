@@ -192,7 +192,7 @@ def list_catalog(
         (record.creation_order, record.session_id, record.state.session)
         for record in records.values()
         if record.state is not None
-        and _is_listed(record)
+        and is_listed(record)
         and (params.include_archived or record.state.session.archived_at is None)
         and (after is None or record.creation_order < after)
         and (
@@ -237,13 +237,14 @@ def listed_session_ids(
     listed: list[tuple[int, str]] = [
         (record.creation_order, record.session_id)
         for record in records.values()
-        if record.state is not None and _is_listed(record)
+        if record.state is not None and is_listed(record)
     ]
     listed.extend((order, session_id) for session_id, order in unloaded_orders.items())
     listed.sort(key=lambda item: item[0])
     return [session_id for _order, session_id in listed]
 
 
-def _is_listed(record: LocalSessionRecord) -> bool:
-    # A child is listed once its first Turn was admitted.
+def is_listed(record: LocalSessionRecord) -> bool:
+    """Whether a catalog scope lists ``record``: a root always, a child once its first Turn was
+    admitted."""
     return record.parent_session_id is None or record.child_admitted

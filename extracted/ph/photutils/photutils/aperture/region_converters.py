@@ -50,6 +50,10 @@ def region_to_aperture(region):
         The input is not a `regions.Region` object, or the given
         `regions.Region` object is not supported.
 
+    See Also
+    --------
+    aperture_to_region
+
     Notes
     -----
     The ellipse ``width`` and ``height`` region parameters represent
@@ -76,30 +80,43 @@ def region_to_aperture(region):
 
     * `~regions.CirclePixelRegion` |rarr|
       `~photutils.aperture.CircularAperture`
+
     * `~regions.CircleSkyRegion` |rarr|
       `~photutils.aperture.SkyCircularAperture`
+
     * `~regions.EllipsePixelRegion` |rarr|
       `~photutils.aperture.EllipticalAperture`
+
     * `~regions.EllipseSkyRegion` |rarr|
       `~photutils.aperture.SkyEllipticalAperture`
+
     * `~regions.RectanglePixelRegion` |rarr|
       `~photutils.aperture.RectangularAperture`
+
     * `~regions.RectangleSkyRegion` |rarr|
       `~photutils.aperture.SkyRectangularAperture`
+
     * `~regions.CircleAnnulusPixelRegion` |rarr|
       `~photutils.aperture.CircularAnnulus`
+
     * `~regions.CircleAnnulusSkyRegion` |rarr|
       `~photutils.aperture.SkyCircularAnnulus`
+
     * `~regions.EllipseAnnulusPixelRegion` |rarr|
       `~photutils.aperture.EllipticalAnnulus`
+
     * `~regions.EllipseAnnulusSkyRegion` |rarr|
       `~photutils.aperture.SkyEllipticalAnnulus`
+
     * `~regions.RectangleAnnulusPixelRegion` |rarr|
       `~photutils.aperture.RectangularAnnulus`
+
     * `~regions.RectangleAnnulusSkyRegion` |rarr|
       `~photutils.aperture.SkyRectangularAnnulus`
+
     * `~regions.PolygonPixelRegion` |rarr|
       `~photutils.aperture.PolygonAperture`
+
     * `~regions.PolygonSkyRegion` |rarr|
       `~photutils.aperture.SkyPolygonAperture`
 
@@ -110,8 +127,9 @@ def region_to_aperture(region):
     >>> region = CirclePixelRegion(center=PixCoord(x=10, y=20), radius=5)
     >>> aperture = region_to_aperture(region)
     >>> aperture
-    <CircularAperture([10., 20.], r=5.0)>
+    CircularAperture([10., 20.], r=5.0)
     """
+    # regions is an optional dependency
     from regions import (CircleAnnulusPixelRegion, CircleAnnulusSkyRegion,
                          CirclePixelRegion, CircleSkyRegion,
                          EllipseAnnulusPixelRegion, EllipseAnnulusSkyRegion,
@@ -232,6 +250,10 @@ def aperture_to_region(aperture):
         the given `~photutils.aperture.Aperture` object is not
         supported.
 
+    See Also
+    --------
+    region_to_aperture
+
     Notes
     -----
     The elliptical aperture ``a`` and ``b`` parameters represent the
@@ -256,30 +278,43 @@ def aperture_to_region(aperture):
 
     * `~photutils.aperture.CircularAperture` |rarr|
       `~regions.CirclePixelRegion`
+
     * `~photutils.aperture.SkyCircularAperture` |rarr|
       `~regions.CircleSkyRegion`
+
     * `~photutils.aperture.EllipticalAperture` |rarr|
       `~regions.EllipsePixelRegion`
+
     * `~photutils.aperture.SkyEllipticalAperture` |rarr|
       `~regions.EllipseSkyRegion`
+
     * `~photutils.aperture.RectangularAperture` |rarr|
       `~regions.RectanglePixelRegion`
+
     * `~photutils.aperture.SkyRectangularAperture` |rarr|
       `~regions.RectangleSkyRegion`
+
     * `~photutils.aperture.CircularAnnulus` |rarr|
       `~regions.CircleAnnulusPixelRegion`
+
     * `~photutils.aperture.SkyCircularAnnulus` |rarr|
       `~regions.CircleAnnulusSkyRegion`
+
     * `~photutils.aperture.EllipticalAnnulus` |rarr|
       `~regions.EllipseAnnulusPixelRegion`
+
     * `~photutils.aperture.SkyEllipticalAnnulus` |rarr|
       `~regions.EllipseAnnulusSkyRegion`
+
     * `~photutils.aperture.RectangularAnnulus` |rarr|
       `~regions.RectangleAnnulusPixelRegion`
+
     * `~photutils.aperture.SkyRectangularAnnulus` |rarr|
       `~regions.RectangleAnnulusSkyRegion`
+
     * `~photutils.aperture.PolygonAperture` |rarr|
       `~regions.PolygonPixelRegion`
+
     * `~photutils.aperture.SkyPolygonAperture` |rarr|
       `~regions.PolygonSkyRegion`
 
@@ -299,6 +334,7 @@ def aperture_to_region(aperture):
       <CirclePixelRegion(center=PixCoord(x=30.0, y=40.0), radius=5.0)>
     ])>
     """
+    # regions is an optional dependency
     from regions import Regions
 
     if not isinstance(aperture, Aperture):
@@ -329,6 +365,7 @@ def _scalar_aperture_to_region(aperture):
     region : `regions.Region`
         An equivalent `regions.Region` object.
     """
+    # regions is an optional dependency
     from regions import (CircleAnnulusPixelRegion, CircleAnnulusSkyRegion,
                          CirclePixelRegion, CircleSkyRegion,
                          EllipseAnnulusPixelRegion, EllipseAnnulusSkyRegion,
@@ -466,6 +503,7 @@ def _shapely_polygon_to_region(polygon, *, label=None, visual_kwargs=None):
     <PolygonPixelRegion(vertices=PixCoord(x=[1.0 3.0 2.0 1.0],
                                           y=[1.0 1.0 4.0 2.0]))>
     """
+    # regions and shapely are optional dependencies
     from regions import PixCoord, PolygonPixelRegion, Regions, RegionVisual
     from shapely import MultiPolygon, Polygon
 

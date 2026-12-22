@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "render"
-version = "1.16.0"
+version = "1.17.0"
 description = "Python SDK for Render Workflows"
 authors = [{ name = "Render", email = "support@render.com" }]
 readme = "README.md"
@@ -23,8 +23,11 @@ classifiers = [
 dependencies = [
   "aiohttp>=3.12.14,<4",
   "httpx2>=2.13.1,<3",
+  # Exec sessions (spawn) talk to the sandbox over a WebSocket.
+  "websockets>=17.4,<18",
   # Runtime deps of the generated public_api client.
   "attrs>=23.2.0",
+  "backports-zstd>=1.0.0,<2; python_version < '3.14'",
   "python-dateutil>=2.8.2,<3",
 ]
 
@@ -40,6 +43,7 @@ dev = [
   "pytest-cov>=4.0,<5",
   "pytest-asyncio>=0.21.0,<0.22",
   "pytest-mock>=3.10.0,<4",
+  "pytest-timeout>=2.3,<3",
   "mypy>=1.18.2,<2",
   "tox>=4.0,<5",
   "types-python-dateutil>=2.9,<3",
@@ -88,6 +92,9 @@ markers = [
   "sandbox_e2e: e2e tests needing a sandbox runner (renderd) fleet; routed to their own CI job so they report separately",
 ]
 addopts = "-m 'not e2e'"
+# A hung test fails with its stack instead of stalling CI. e2e tests set
+# their own with @pytest.mark.timeout where they need longer.
+timeout = 60
 
 [tool.ruff]
 line-length = 88

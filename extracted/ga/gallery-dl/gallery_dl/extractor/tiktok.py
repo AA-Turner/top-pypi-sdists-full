@@ -246,7 +246,7 @@ class TiktokExtractor(Extractor):
 
     def _solve_challenge(self, html):
         cs = text.extr(text.extr(html, 'id="cs"', '>'), 'class="', '"')
-        c = util.json_loads(util.b64decode(cs + "=="))
+        c = util.json_loads(util.b64decode(cs))
 
         # find index of expected digest
         expected = util.b64rdecode(c["v"]["c"] + "==")

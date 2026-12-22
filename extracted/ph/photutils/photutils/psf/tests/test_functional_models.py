@@ -171,7 +171,7 @@ class TestFitDeriv:
     gaussian_params = (71.4, 24.3, 25.2, 10.1, 5.82, 21.7)
     circular_params = (71.4, 24.3, 25.2, 10.1)
 
-    def numerical_deriv(self, model, params, index, step=1e-6):
+    def numerical_deriv(self, model, params, index, *, step=1e-6):
         """
         Calculate the central-difference derivative of a model with
         respect to a single parameter.
@@ -232,6 +232,20 @@ class TestFitDeriv:
         elliptical = GaussianPSF.fit_deriv(self.xx, self.yy, flux, x_0, y_0,
                                            fwhm, fwhm, 0.0)
         assert_allclose(circular[3], elliptical[3] + elliptical[4])
+
+    def test_gaussian_fit_deriv_quantity_theta(self):
+        """
+        Test that the GaussianPSF derivatives are the same for a theta
+        input in degrees and as an angular Quantity.
+        """
+        params = self.gaussian_params
+        theta = params[-1]
+        derivs = GaussianPSF.fit_deriv(self.xx, self.yy, *params)
+        derivs_quantity = GaussianPSF.fit_deriv(
+            self.xx, self.yy, *params[:-1], np.deg2rad(theta) * u.rad)
+        for deriv, deriv_quantity in zip(derivs, derivs_quantity,
+                                         strict=True):
+            assert_allclose(deriv_quantity, deriv)
 
     def test_gaussian_fit_deriv_zero_flux(self):
         """
@@ -456,7 +470,7 @@ def test_gaussian_prf_matches_analytic_integral():
     assert_allclose(model(xx, yy), expected)
 
 
-def _numerical_pixel_integral(model, xx, yy, n_sub=101):
+def _numerical_pixel_integral(model, xx, yy, *, n_sub=101):
     """
     Integrate a model over the unit pixels centered at the input
     positions with the midpoint rule.
@@ -976,10 +990,16 @@ class TestPixelIntegratedProfiles:
         assert model_class().n_nodes == 9
 
         match = 'n_nodes must be a positive integer'
-        for n_nodes in (0, -1, 2.5, True):
+        for n_nodes in (0, -1):
             with pytest.raises(ValueError, match=match):
                 model_class(n_nodes=n_nodes)
             with pytest.raises(ValueError, match=match):
+                model.n_nodes = n_nodes
+        match = 'n_nodes must be an integer'
+        for n_nodes in (2.0, 2.5, True):
+            with pytest.raises(TypeError, match=match):
+                model_class(n_nodes=n_nodes)
+            with pytest.raises(TypeError, match=match):
                 model.n_nodes = n_nodes
         assert model.n_nodes == 5
 
@@ -1121,3 +1141,21 @@ class TestPixelIntegratedProfiles:
     def test_scalar_coords(self, model):
         yy, xx = np.mgrid[0:3, 0:3]
         assert_allclose(model(1.0, 2.0), model(xx, yy)[2, 1])
+
+
+@pytest.mark.parametrize('model_class', [GaussianPSF, CircularGaussianPSF,
+                                         GaussianPRF, CircularGaussianPRF,
+                                         CircularGaussianSigmaPRF, MoffatPSF,
+                                         MoffatPRF, AiryDiskPSF, AiryDiskPRF])
+def test_invalid_bbox_factor(model_class):
+    """
+    Test that an invalid bbox_factor raises an error.
+    """
+    match = 'bbox_factor must be a finite positive number'
+    for bbox_factor in (0, -1.0, np.nan, np.inf):
+        with pytest.raises(ValueError, match=match):
+            model_class(bbox_factor=bbox_factor)
+
+    match = 'bbox_factor must be a real number'
+    with pytest.raises(TypeError, match=match):
+        model_class(bbox_factor=True)

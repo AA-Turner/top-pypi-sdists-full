@@ -7,7 +7,7 @@ from ..core.pydantic_utilities import IS_PYDANTIC_V2, UniversalBaseModel
 
 
 class CsatResponse(UniversalBaseModel):
-    comment: typing.Optional[str] = pydantic.Field(default=None)
+    comment: typing.Optional[str] = pydantic.Field(...)
     """
     The comment of the CSAT response.
     """

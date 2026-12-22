@@ -2,17 +2,36 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import warnings
 from collections.abc import Callable, MutableMapping
 from contextlib import suppress
 from datetime import timedelta
+from typing import TypeGuard
 
+import anyio
 import croniter
 
 from pgqueuer.core import executors, logconfig, tm
 from pgqueuer.domain import models, types
 from pgqueuer.domain.types import ScheduleId
 from pgqueuer.ports import RepositoryPort
-from pgqueuer.ports.repository import SchemaVerifier
+from pgqueuer.ports.repository import (
+    FencedScheduleRepository,
+    ScheduleRepositoryPort,
+    SchemaVerifier,
+    accepts_keyword,
+)
+
+
+def supports_fenced_schedule_release(
+    repository: ScheduleRepositoryPort,
+) -> TypeGuard[FencedScheduleRepository]:
+    """Return True when *repository* accepts ``expected_updated`` on ``set_schedule_queued``."""
+    return accepts_keyword(repository.set_schedule_queued, "expected_updated")
+
+
+# A release that does not finish in time is skipped: the stale-heartbeat reclaim frees the row.
+RELEASE_TIMEOUT = timedelta(seconds=10)
 
 
 @dataclasses.dataclass
@@ -35,6 +54,32 @@ class SchedulerManager:
         init=False,
         default_factory=set,
     )
+    fenced_queries: FencedScheduleRepository | None = dataclasses.field(
+        init=False,
+        default=None,
+    )
+    warned_unfenced_release: bool = dataclasses.field(
+        init=False,
+        default=False,
+    )
+
+    def __post_init__(self) -> None:
+        if supports_fenced_schedule_release(self.queries):
+            self.fenced_queries = self.queries
+
+    def warn_unfenced_release(self) -> None:
+        if self.warned_unfenced_release:
+            return
+        self.warned_unfenced_release = True
+        warnings.warn(
+            f"{type(self.queries).__name__}.set_schedule_queued does not accept "
+            "expected_updated, so schedule releases are not fenced to this run. "
+            "Add the expected_updated keyword argument (see "
+            "pgqueuer.ports.repository.FencedScheduleRepository). "
+            "The next major release requires it.",
+            DeprecationWarning,
+            stacklevel=3,
+        )
 
     def schedule(
         self,
@@ -103,6 +148,9 @@ class SchedulerManager:
                 "please run 'pgq upgrade'"
             )
 
+        if self.fenced_queries is None:
+            self.warn_unfenced_release()
+
         if to_clean := {k.entrypoint for k, v in self.registry.items() if v.parameters.clean_old}:
             # Spare expressions still registered, so a due next_run survives restart.
             await self.queries.delete_schedule(
@@ -111,7 +159,8 @@ class SchedulerManager:
                 keep={key for key in self.registry if key.entrypoint in to_clean},
             )
 
-        await self.queries.insert_schedule({k: v.next_in() for k, v in self.registry.items()})
+        if self.registry:
+            await self.queries.insert_schedule({k: v.next_in() for k, v in self.registry.items()})
 
         finished = asyncio.Event()
         async with (
@@ -127,15 +176,33 @@ class SchedulerManager:
                 await asyncio.sleep(0)
 
     async def _poll_schedules(self, task_manager: tm.TaskManager) -> None:
+        poll_failures = 0
         while not self.shutdown.is_set():
+            if not self.registry:
+                await self._wait_for_next_tick()
+                continue
             due = {key: executor.next_in() for key, executor in self.registry.items()}
-            for schedule in await self.queries.fetch_schedule(due):
+            try:
+                schedules = await self.queries.fetch_schedule(due)
+            except Exception:
+                # One failed query is not a dead connection: three in a row end the run.
+                poll_failures += 1
+                if poll_failures >= 3:
+                    raise
+                logconfig.logger.warning("Schedule poll %d/3 failed.", poll_failures, exc_info=True)
+                wait = min(timedelta(seconds=poll_failures), self.next_tick_delay())
+                with suppress(TimeoutError):
+                    async with asyncio.timeout(wait.total_seconds()):
+                        await self.shutdown.wait()
+                continue
+            poll_failures = 0
+            for schedule in schedules:
                 key = models.CronExpressionEntrypoint(schedule.entrypoint, schedule.expression)
                 task = asyncio.create_task(self.dispatch(self.registry[key], schedule))
                 task_manager.add(task)
             await self._wait_for_next_tick()
 
-    async def _wait_for_next_tick(self) -> None:
+    def next_tick_delay(self) -> timedelta:
         # Each tick runs once, at most about 0.5 s late, while query latency stays under 0.5 s.
         # Worker and database clock skew does not change this for one scheduler process.
         leeway = timedelta(milliseconds=500)
@@ -144,8 +211,11 @@ class SchedulerManager:
             if self.registry
             else timedelta(seconds=1)
         )
+        return delay + leeway
+
+    async def _wait_for_next_tick(self) -> None:
         with suppress(TimeoutError):
-            async with asyncio.timeout((delay + leeway).total_seconds()):
+            async with asyncio.timeout(self.next_tick_delay().total_seconds()):
                 await self.shutdown.wait()
 
     async def dispatch(
@@ -178,9 +248,18 @@ class SchedulerManager:
             )
         finally:
             self.active_heartbeat_ids.discard(schedule.id)
-            await asyncio.shield(
-                self.queries.set_schedule_queued({schedule.id}),
-            )
+            with (
+                anyio.CancelScope(shield=True),
+                anyio.move_on_after(RELEASE_TIMEOUT.total_seconds()),
+            ):
+                if self.fenced_queries is not None:
+                    await self.fenced_queries.set_schedule_queued(
+                        {schedule.id},
+                        expected_updated={schedule.id: schedule.updated},
+                    )
+                else:
+                    self.warn_unfenced_release()
+                    await self.queries.set_schedule_queued({schedule.id})
 
     async def _heartbeat_loop(self, finished: asyncio.Event) -> None:
         """Send heartbeats until schedule fetching and dispatch have finished.

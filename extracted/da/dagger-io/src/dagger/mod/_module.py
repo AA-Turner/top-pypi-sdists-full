@@ -7,29 +7,44 @@ import os
 import textwrap
 import typing
 from collections.abc import Awaitable, Callable, Mapping
-from typing import Any, TypeVar, cast
+from functools import wraps
+from typing import Any, TypeVar, cast, dataclass_transform, overload
 
 import anyio
 import cattrs
 import cattrs.gen
 from cattrs.preconf import is_primitive_enum
 from cattrs.preconf.json import JsonConverter
-from typing_extensions import dataclass_transform, overload
 
-import dagger
-from dagger import dag
+from dagger._exceptions import QueryError
 from dagger.client._core import configure_converter_enum
-from dagger.mod._converter import make_converter, to_typedef
+from dagger.mod import _api
+from dagger.mod._converter import make_converter, to_interface_impl, typedef_from
+from dagger.mod._describe import (
+    ArgumentDescription,
+    EnumDescription,
+    EnumMemberDescription,
+    FieldDescription,
+    FunctionDescription,
+    ModuleDescription,
+    ObjectDescription,
+    describe_type,
+)
 from dagger.mod._exceptions import (
     BadUsageError,
     FunctionError,
     InvalidInputError,
     InvalidResultError,
+    ModuleError,
     ObjectNotFoundError,
     RegistrationError,
+    errors_to_show,
+    has_error_origin,
     log_exception_only,
+    print_user_traceback,
     transform_error,
 )
+from dagger.mod._naming import ModuleNames, module_names
 from dagger.mod._resolver import (
     Constructor,
     Field,
@@ -39,7 +54,14 @@ from dagger.mod._resolver import (
     P,
     R,
 )
-from dagger.mod._types import APIName, FieldDefinition, FunctionDefinition, PythonName
+from dagger.mod._types import (
+    COLLECTION_BASE_ATTR,
+    COLLECTION_BASE_FIELD,
+    APIName,
+    FieldDefinition,
+    FunctionDefinition,
+    PythonName,
+)
 from dagger.mod._utils import (
     asyncify,
     extract_enum_member_doc,
@@ -56,6 +78,9 @@ FUNCTION_DEF_KEY: typing.Final[str] = "__dagger_function__"
 CHECK_DEF_KEY: typing.Final[str] = "__dagger_check__"
 GENERATOR_DEF_KEY: typing.Final[str] = "__dagger_generate__"
 UP_DEF_KEY: typing.Final[str] = "__dagger_up__"
+AGENT_DEF_KEY: typing.Final[str] = "__dagger_agent__"
+COLLECTION_DEF_KEY: typing.Final[str] = "__dagger_collection__"
+COLLECTION_GET_DEF_KEY: typing.Final[str] = "__dagger_get__"
 MODULE_NAME: typing.Final[str] = os.getenv("DAGGER_MODULE", "")
 MAIN_OBJECT: typing.Final[str] = os.getenv("DAGGER_MAIN_OBJECT", "")
 TYPE_DEF_FILE: typing.Final[str] = os.getenv("DAGGER_MODULE_FILE", "/module.json")
@@ -72,22 +97,61 @@ class Module:
         self._objects: dict[str, ObjectType] = {}
         self._enums: dict[str, type[enum.Enum]] = {}
         self._main: ObjectType | None = None
+        self._names: ModuleNames | None = None
         # Escape hatch if there's too much noise from showing stack traces
         # from exceptions raised in functions by default. Not documented
         # intentionally for now.
         self.log_exceptions = True
+        # Whether a function's errors are shown with a short traceback, through
+        # the user's code only. A call that reports its error in the file the
+        # engine gives it turns this on, the file keeping the whole traceback.
+        # An API error is then not shown at all when the engine shows its
+        # origin, the call that failed with its logs.
+        self.short_tracebacks = False
 
     @property
     def main_cls(self) -> type[ObjectType]:
         assert self._main is not None
         return self._main.cls
 
+    @property
+    def names(self) -> ModuleNames:
+        """The engine's names for the module's interfaces and enums.
+
+        Calls through the module's own interfaces select them. Asked for by
+        ``load_names``, before anything is invoked.
+        """
+        if self._names is None:
+            msg = "The module's schema names were not asked for before the call"
+            raise ModuleError(msg)
+        return self._names
+
+    async def load_names(self) -> None:
+        """Ask the engine how it names the module, before anything is invoked.
+
+        A module without interfaces makes no call by the engine's names of its
+        own declarations, so it asks nothing.
+        """
+        if self._names is not None:
+            return
+        interfaces = [obj for obj in self._objects.values() if obj.interface]
+        if not interfaces:
+            self._names = ModuleNames()
+            return
+        self._names = await module_names(interfaces, self._enums.values())
+        # Bindings are built with the names they have when first used.
+        to_interface_impl.cache_clear()
+
+    def is_own_enum(self, cls: Any) -> bool:
+        """Whether a class is one of the enums this module declares."""
+        return isinstance(cls, type) and self._enums.get(cls.__name__) is cls
+
     def is_main(self, other: ObjectType) -> bool:
         """Check if the given object is the main object of the module."""
         return self.main_cls is other.cls
 
     async def serve(self):
-        if await dag.current_function_call().parent_name():
+        if await _api.current_function_call().parent_name():
             result = await self.invoke()
         else:
             try:
@@ -111,7 +175,7 @@ class Module:
                 textwrap.shorten(repr(output), 144),
             )
 
-        await dag.current_function_call().return_value(dagger.JSON(output))
+        await _api.current_function_call().return_value(output)
 
     async def register(self):
         """Register the module and its types with the Dagger API."""
@@ -122,7 +186,11 @@ class Module:
             raise RegistrationError(str(e), e) from e
         await anyio.Path(TYPE_DEF_FILE).write_text(output)
 
-    async def _typedefs(self) -> str:  # noqa: C901, PLR0912, PLR0915
+    async def _typedefs(self) -> str:
+        return await _module_from(self.describe()).id()
+
+    def describe(self) -> ModuleDescription:
+        """Describe the registered types as plain data."""
         if not self._main_name:
             msg = "Main object name can't be empty"
             raise ValueError(msg)
@@ -137,145 +205,29 @@ class Module:
             )
             raise ObjectNotFoundError(msg, extra=e.extra) from None
 
-        mod = dag.module()
-
-        # Object types
+        description = None
+        objects = []
         for obj_name, obj_type in self._objects.items():
             if self.is_main(obj_type):
                 # Only the main object's constructor is needed.
                 # It's the entrypoint to the module.
                 obj_type.get_constructor(self._converter)
+                description = get_parent_module_doc(obj_type.cls)
+            objects.append(_describe_object(obj_name, obj_type))
 
-                # Module description from main object's parent module
-                if desc := get_parent_module_doc(obj_type.cls):
-                    mod = mod.with_description(desc)
-
-            # Object/interface type
-            type_def = dag.type_def()
-            if obj_type.interface:
-                type_def = type_def.with_interface(
-                    obj_name,
-                    description=get_doc(obj_type.cls),
-                )
-            else:
-                type_def = type_def.with_object(
-                    obj_name,
-                    description=get_doc(obj_type.cls),
-                    deprecated=obj_type.deprecated,
-                )
-
-            # Object fields
-            if obj_type.fields:
-                types = typing.get_type_hints(obj_type.cls)
-
-                for field_name, field in obj_type.fields.items():
-                    ctx = f"type for field '{field.original_name}' in {obj_type}"
-                    type_def = type_def.with_field(
-                        field_name,
-                        to_typedef(types[field.original_name], ctx),
-                        description=get_doc(field.return_type),
-                        deprecated=field.meta.deprecated,
-                    )
-
-            # Object/interface functions
-            for func_name, func in obj_type.functions.items():
-                what = f"function '{func_name}'" if func_name else "constructor"
-
-                func_def = dag.function(
-                    func_name,
-                    to_typedef(
-                        func.return_type,
-                        f"return type for {what} in {obj_type}",
-                    ),
-                )
-
-                if doc := func.doc:
-                    func_def = func_def.with_description(doc)
-
-                if func.cache_policy is not None:
-                    if func.cache_policy == "never":
-                        func_def = func_def.with_cache_policy(
-                            dagger.FunctionCachePolicy.Never,
-                        )
-                    elif func.cache_policy == "session":
-                        func_def = func_def.with_cache_policy(
-                            dagger.FunctionCachePolicy.PerSession,
-                        )
-                    elif func.cache_policy != "":
-                        func_def = func_def.with_cache_policy(
-                            dagger.FunctionCachePolicy.Default,
-                            time_to_live=func.cache_policy,
-                        )
-                if deprecated := func.deprecated:
-                    func_def = func_def.with_deprecated(reason=deprecated)
-                if func.check:
-                    func_def = func_def.with_check()
-                if func.generate:
-                    func_def = func_def.with_generator()
-                if func.service:
-                    func_def = func_def.with_up()
-
-                for param in func.parameters.values():
-                    arg_def = to_typedef(
-                        param.resolved_type,
-                        f"parameter type for '{param.name}' in {what} and {obj_type}",
-                    )
-
-                    if param.is_nullable:
-                        arg_def = arg_def.with_optional(True)
-
-                    func_def = func_def.with_arg(
-                        param.name,
-                        arg_def,
-                        description=param.doc,
-                        default_value=param.default_value,
-                        default_path=param.default_path,
-                        default_address=param.default_address,
-                        ignore=param.ignore,
-                        deprecated=param.deprecated,
-                    )
-
-                type_def = (
-                    type_def.with_constructor(func_def)
-                    if func_name == ""
-                    else type_def.with_function(func_def)
-                )
-
-            # Add object/interface to module
-            mod = (
-                mod.with_interface(type_def)
-                if obj_type.interface
-                else mod.with_object(type_def)
-            )
-
-        # Enum types
-        for name, cls in self._enums.items():
-            enum_def = dag.type_def().with_enum(name, description=get_doc(cls))
-            member_docs = extract_enum_member_doc(cls)
-
-            for member in cls:
-                description = getattr(member, "description", None)
-                meta = member_docs.get(member.name)
-
-                if description is None and meta and meta.description is not None:
-                    description = meta.description
-
-                enum_def = enum_def.with_enum_member(
-                    member.name,
-                    value=str(member.value),
-                    description=description,
-                    deprecated=meta.deprecated if meta else None,
-                )
-            mod = mod.with_enum(enum_def)
-
-        return await mod.id()
+        return ModuleDescription(
+            main_object=self._main_name,
+            description=description,
+            objects=tuple(objects),
+            enums=tuple(_describe_enum(name, cls) for name, cls in self._enums.items()),
+        )
 
     async def invoke(self) -> str:
         """Invoke a function and return its result.
 
         This includes getting the call context from the API and deserializing data.
         """
-        fn_call = dag.current_function_call()
+        fn_call = _api.current_function_call()
         parent_name = await fn_call.parent_name()
 
         if not parent_name:
@@ -303,19 +255,15 @@ class Module:
 
         inputs = {}
         for arg in input_args:
-            # NB: These are already loaded by `input_args`,
-            # the await just returns the cached value.
-            arg_name = await arg.name()
-            arg_value = await arg.value()
             try:
                 # Cattrs can decode JSON strings but use `json` directly
                 # for more granular control over the error.
-                inputs[arg_name] = json.loads(arg_value)
+                inputs[arg.name] = json.loads(arg.value)
             except ValueError as e:
                 logger.exception("Failed to decode JSON input value")
-                msg = f"Unable to decode input argument '{arg_name}'"
+                msg = f"Unable to decode input argument '{arg.name}'"
                 extra = {
-                    "json_value": arg_value,
+                    "json_value": arg.value,
                 }
                 raise InvalidInputError(msg, extra=extra) from e
 
@@ -329,6 +277,8 @@ class Module:
                     "input_args": textwrap.shorten(repr(inputs), 144),
                 },
             )
+
+        await self.load_names()
 
         result = await self.get_result(
             parent_name,
@@ -344,6 +294,44 @@ class Module:
             )
 
         return result
+
+    async def dispatch(self, request: Mapping[str, Any]) -> Any:
+        """Run the call a ModuleEntrypoint forwards.
+
+        The receiver state and the arguments arrive as JSON text.
+        """
+        receiver = request.get("receiverValue") or ""
+        try:
+            parent_state = json.loads(receiver) if receiver.strip() else None
+            inputs = json.loads(request["fnArgs"])
+        except ValueError as e:
+            msg = "Unable to decode the call request"
+            raise InvalidInputError(msg, extra={"request": request}) from e
+        try:
+            await self.load_names()
+            return await self.get_result(
+                request["receiverType"],
+                parent_state or {},
+                request["fnName"],
+                inputs,
+            )
+        except QueryError as e:
+            # The engine shows where an API error comes from, the call that
+            # failed with its logs, unless it names no origin, such as an ID
+            # that fails to load: then show where the function got it,
+            # whether in its own code or loading its arguments or result.
+            if self.short_tracebacks and not has_error_origin(e):
+                print_user_traceback(e)
+            raise
+
+    def _raises_api_error(self, e: Exception) -> bool:
+        """Whether an API error goes on as it is rather than wrapped.
+
+        A call that reports its error in the engine's file fails with the
+        API error itself, which names where it comes from, as `dispatch`
+        shows it, rather than as an invalid input or result.
+        """
+        return self.short_tracebacks and isinstance(e, QueryError)
 
     async def get_result(
         self,
@@ -363,6 +351,9 @@ class Module:
             try:
                 return await self.unstructure(result, fn.return_type)
             except Exception as e:
+                if self._raises_api_error(e):
+                    # Such as the ID of a returned object that fails to load.
+                    raise
                 log_exception_only(e, "Invalid result from function")
                 msg = transform_error(
                     e,
@@ -441,27 +432,43 @@ class Module:
         except FunctionError:
             # Escape hatch to fully control logging from user code.
             raise
-        except dagger.QueryError as e:
-            tb = e.__traceback__
-            # Exclude the line in "try" above
-            if tb:
-                tb = tb.tb_next
+        except QueryError as e:
             # Exclude the underlying TransportQueryError to reduce noise
             e.__cause__ = None
-            logger.exception(
-                "API error while executing function",
-                exc_info=(type(e), e, tb),
-            )
+            self._show_api_error(e)
             # Preserve API error so it's properly propagated.
             raise e from None
         except Exception as e:
             # Escape hatch if too noisy.
             if self.log_exceptions:
-                # Logging the exception will show the full stack trace on stderr.
-                logger.exception("Unhandled exception while executing function")
+                self._show_exception(e)
             raise FunctionError(str(e)) from e
 
         return result
+
+    def _show_api_error(self, e: QueryError) -> None:
+        """Show an API error a function raised in the function's logs."""
+        if self.short_tracebacks:
+            # `dispatch` shows it, as any API error the call fails with.
+            return
+        tb = e.__traceback__
+        # Exclude the line in "try" in `call`
+        if tb:
+            tb = tb.tb_next
+        logger.exception(
+            "API error while executing function",
+            exc_info=(type(e), e, tb),
+        )
+
+    def _show_exception(self, e: Exception) -> None:
+        """Show an exception a function raised in the function's logs."""
+        if self.short_tracebacks:
+            # A task group raises API errors in a group.
+            if (shown := errors_to_show(e)) is not None:
+                print_user_traceback(shown)
+            return
+        # Logging the exception will show the full stack trace on stderr.
+        logger.exception("Unhandled exception while executing function")
 
     async def structure(self, obj: Any, cl: type[T]) -> T:
         """Convert a primitive value to the expected type."""
@@ -491,6 +498,8 @@ class Module:
         try:
             return await self.structure(state, obj_type.cls)
         except Exception as e:
+            if self._raises_api_error(e):
+                raise
             log_exception_only(e, "Failed to instantiate parent object")
             msg = transform_error(
                 e,
@@ -535,6 +544,8 @@ class Module:
             try:
                 kwargs[python_name] = await self.structure(value, type_)
             except Exception as e:
+                if self._raises_api_error(e):
+                    raise
                 log_exception_only(
                     e,
                     "Failed to convert from primitive input value for argument '%s'",
@@ -618,6 +629,64 @@ class Module:
             **kwargs,
         )
 
+    def collection(self, cls: T) -> T:
+        """Mark an exposed object type as a collection."""
+        setattr(cls, COLLECTION_DEF_KEY, True)
+        obj_def = cls.__dict__.get("__dagger_object_type__")
+        if obj_def and COLLECTION_BASE_ATTR not in cls.__dataclass_fields__:
+            # @object_type already made the dataclass, without the base.
+            cls.__dataclass_fields__[COLLECTION_BASE_ATTR] = _COLLECTION_BASE
+            setattr(cls, COLLECTION_BASE_ATTR, None)
+            _keep_base_through_init(cls)
+            self._process_type(cls, deprecated=obj_def.deprecated)
+        return cls
+
+    def get(self, func: Func[P, R]) -> Func[P, R]:
+        """Select the exposed item lookup function of a collection."""
+        setattr(func, COLLECTION_GET_DEF_KEY, True)
+        return func
+
+    def keys(
+        self,
+        *,
+        default: Callable[[], Any] | object = ...,
+        name: APIName | None = None,
+        init: bool = True,
+        deprecated: str | None = None,
+    ) -> Any:
+        """Expose the stored keys field of a collection."""
+        return self._collection_field("keys", default, name, init, deprecated)
+
+    def delta(
+        self,
+        *,
+        default: Callable[[], Any] | object = None,
+        name: APIName | None = None,
+        init: bool = False,
+        deprecated: str | None = None,
+    ) -> Any:
+        """Expose a field that receives the collection delta."""
+        return self._collection_field("delta", default, name, init, deprecated)
+
+    def _collection_field(
+        self,
+        role: str,
+        default: Callable[[], Any] | object,
+        name: APIName | None,
+        init: bool,
+        deprecated: str | None,
+    ) -> Any:
+        field = self.field(default=default, name=name, init=init, deprecated=deprecated)
+        meta = dataclasses.replace(field.metadata[FIELD_DEF_KEY], collection_role=role)
+        field.metadata = {**field.metadata, FIELD_DEF_KEY: meta}
+        return field
+
+    @overload
+    def check(self, func: Func[P, R]) -> Func[P, R]: ...
+
+    @overload
+    def check(self) -> Callable[[Func[P, R]], Func[P, R]]: ...
+
     def check(
         self,
         func: Func[P, R] | None = None,
@@ -649,6 +718,12 @@ class Module:
             return fn
 
         return wrapper(func) if func else wrapper
+
+    @overload
+    def generate(self, func: Func[P, R]) -> Func[P, R]: ...
+
+    @overload
+    def generate(self) -> Callable[[Func[P, R]], Func[P, R]]: ...
 
     def generate(
         self,
@@ -683,6 +758,12 @@ class Module:
 
         return wrapper(func) if func else wrapper
 
+    @overload
+    def up(self, func: Func[P, R]) -> Func[P, R]: ...
+
+    @overload
+    def up(self) -> Callable[[Func[P, R]], Func[P, R]]: ...
+
     def up(
         self,
         func: Func[P, R] | None = None,
@@ -691,6 +772,46 @@ class Module:
 
         def wrapper(fn: Func[P, R]) -> Func[P, R]:
             setattr(fn, UP_DEF_KEY, True)
+            return fn
+
+        return wrapper(func) if func else wrapper
+
+    @overload
+    def agent(self, func: Func[P, R]) -> Func[P, R]: ...
+
+    @overload
+    def agent(self) -> Callable[[Func[P, R]], Func[P, R]]: ...
+
+    def agent(
+        self,
+        func: Func[P, R] | None = None,
+    ) -> Func[P, R] | Callable[[Func[P, R]], Func[P, R]]:
+        """Mark a function as an agent middleware.
+
+        Agent middlewares take a base :py:class:`dagger.LLM` and return an
+        ``LLM`` with the module's tools and prompting folded onto it. They are
+        discovered and composed by ``dagger agent``. Besides the base ``LLM``,
+        an agent function may not declare any other required argument. This
+        decorator can be combined with :py:meth:`function`.
+
+        Example usage::
+
+            @object_type
+            class MyModule:
+                @function
+                @agent
+                def agent(self, base: dagger.LLM) -> dagger.LLM:
+                    return base.with_tools(dag.current_node())
+
+        Parameters
+        ----------
+        func:
+            The function to mark as an agent middleware. Should be an instance
+            method in a class decorated with :py:meth:`object_type`.
+        """
+
+        def wrapper(fn: Func[P, R]) -> Func[P, R]:
+            setattr(fn, AGENT_DEF_KEY, True)
             return fn
 
         return wrapper(func) if func else wrapper
@@ -759,6 +880,7 @@ class Module:
             check = getattr(func, CHECK_DEF_KEY, False)
             generator = getattr(func, GENERATOR_DEF_KEY, False)
             service = getattr(func, UP_DEF_KEY, False)
+            agent = getattr(func, AGENT_DEF_KEY, False)
 
             meta = FunctionDefinition(
                 name=name,
@@ -768,6 +890,7 @@ class Module:
                 check=check,
                 generator=generator,
                 service=service,
+                agent=agent,
             )
 
             if inspect.isclass(func):
@@ -782,14 +905,28 @@ class Module:
     @overload
     @dataclass_transform(
         kw_only_default=True,
-        field_specifiers=(function, dataclasses.field, dataclasses.Field),
+        field_specifiers=(
+            function,
+            field,
+            keys,
+            delta,
+            dataclasses.field,
+            dataclasses.Field,
+        ),
     )
     def object_type(self, cls: T, /, *, deprecated: str | None = None) -> T: ...
 
     @overload
     @dataclass_transform(
         kw_only_default=True,
-        field_specifiers=(function, dataclasses.field, dataclasses.Field),
+        field_specifiers=(
+            function,
+            field,
+            keys,
+            delta,
+            dataclasses.field,
+            dataclasses.Field,
+        ),
     )
     def object_type(self, *, deprecated: str | None = None) -> Callable[[T], T]: ...
 
@@ -840,6 +977,14 @@ class Module:
                     )
                     raise BadUsageError(msg)
 
+            # A collection keeps opaque engine state as an ordinary private
+            # field so copy.copy, deepcopy, and dataclasses.replace all
+            # preserve it. @collection adds it if it runs after this.
+            if getattr(cls, COLLECTION_DEF_KEY, False):
+                cls.__annotations__ = dict(getattr(cls, "__annotations__", {}))
+                cls.__annotations__[COLLECTION_BASE_ATTR] = str | None
+                setattr(cls, COLLECTION_BASE_ATTR, _collection_base_field())
+                _keep_base_through_init(cls)
             wrapped = dataclasses.dataclass(kw_only=True)(cls)
             return self._process_type(wrapped, deprecated=deprecated)
 
@@ -884,7 +1029,11 @@ class Module:
             return cls
 
         # Register hooks for renaming field names in `mod.field()`.
-        attr_overrides = {}
+        attr_overrides = {
+            COLLECTION_BASE_ATTR: cattrs.gen.override(
+                rename=COLLECTION_BASE_FIELD, omit_if_default=True
+            )
+        }
 
         # Find all fields exposed with `mod.field()`.
         for field in dataclasses.fields(cls):
@@ -1001,3 +1150,236 @@ class Module:
             return cls
 
         return wrapper(cls) if cls else wrapper
+
+
+def _collection_base_field() -> Any:
+    return dataclasses.field(default=None, repr=False, compare=False)
+
+
+_COLLECTION_BASE = dataclasses.fields(
+    dataclasses.make_dataclass(
+        "_CollectionBase",
+        [(COLLECTION_BASE_ATTR, str | None, _collection_base_field())],
+        kw_only=True,
+    )
+)[0]
+
+
+def _keep_base_through_init(cls: type) -> None:
+    """Take the base out of the arguments of an __init__ that does not know it."""
+    if init := cls.__dict__.get("__init__"):
+
+        @wraps(init)
+        def init_with_state(instance, *args, **kwargs):
+            base = kwargs.pop(COLLECTION_BASE_ATTR, None)
+            init(instance, *args, **kwargs)
+            setattr(instance, COLLECTION_BASE_ATTR, base)
+
+        cls.__init__ = init_with_state
+
+
+def _describe_object(name: str, obj_type: ObjectType) -> ObjectDescription:
+    fields: tuple[FieldDescription, ...] = ()
+    if obj_type.fields:
+        types = typing.get_type_hints(obj_type.cls)
+        fields = tuple(
+            FieldDescription(
+                name=field.name,
+                type=describe_type(
+                    types[field.original_name],
+                    f"type for field '{field.original_name}' in {obj_type}",
+                ),
+                description=get_doc(field.return_type),
+                deprecated=field.meta.deprecated,
+                collection_role=field.meta.collection_role,
+            )
+            for field in obj_type.fields.values()
+        )
+
+    functions = []
+    constructor = None
+    for func_name, func in obj_type.functions.items():
+        described = _describe_function(func_name, func, obj_type)
+        if func_name == "":
+            constructor = described
+        else:
+            functions.append(described)
+
+    collection = getattr(obj_type.cls, COLLECTION_DEF_KEY, False)
+    # A collection without a get function fails to load, and the engine's
+    # error names neither the method marked @get nor the missing @function.
+    if collection and not any(f.collection_get or f.name == "get" for f in functions):
+        for member, value in inspect.getmembers(obj_type.cls):
+            if hasattr(value, COLLECTION_GET_DEF_KEY):
+                msg = (
+                    f"Method '{member}' of '{name}' is marked @get but not "
+                    "@function. Add @function: a collection's get function must "
+                    "be exposed."
+                )
+                raise BadUsageError(msg)
+
+    return ObjectDescription(
+        name=name,
+        interface=obj_type.interface,
+        collection=collection,
+        description=get_doc(obj_type.cls),
+        deprecated=obj_type.deprecated,
+        fields=fields,
+        functions=tuple(functions),
+        constructor=constructor,
+    )
+
+
+def _describe_function(
+    name: str,
+    func: Function,
+    obj_type: ObjectType,
+) -> FunctionDescription:
+    what = f"function '{name}'" if name else "constructor"
+    returns = describe_type(func.return_type, f"return type for {what} in {obj_type}")
+    args = tuple(
+        ArgumentDescription(
+            name=param.name,
+            type=describe_type(
+                param.resolved_type,
+                f"parameter type for '{param.name}' in {what} and {obj_type}",
+            ),
+            nullable=param.is_nullable,
+            description=param.doc,
+            default_value=param.default_value,
+            default_path=param.default_path,
+            default_address=param.default_address,
+            ignore=tuple(param.ignore) if param.ignore is not None else None,
+            deprecated=param.deprecated,
+        )
+        for param in func.parameters.values()
+    )
+    return FunctionDescription(
+        name=name,
+        returns=returns,
+        description=func.doc,
+        cache=func.cache_policy,
+        deprecated=func.deprecated,
+        check=func.check,
+        generator=func.generate,
+        service=func.service,
+        agent=func.agent,
+        collection_get=getattr(func.wrapped, COLLECTION_GET_DEF_KEY, False),
+        args=args,
+    )
+
+
+def _describe_enum(name: str, cls: type[enum.Enum]) -> EnumDescription:
+    member_docs = extract_enum_member_doc(cls)
+    members = []
+    for member in cls:
+        description = getattr(member, "description", None)
+        meta = member_docs.get(member.name)
+        if description is None and meta and meta.description is not None:
+            description = meta.description
+        members.append(
+            EnumMemberDescription(
+                name=member.name,
+                value=str(member.value),
+                description=description,
+                deprecated=meta.deprecated if meta else None,
+            )
+        )
+    return EnumDescription(name, get_doc(cls), tuple(members))
+
+
+def _module_from(desc: ModuleDescription) -> _api.Module:
+    mod = _api.module()
+    for obj in desc.objects:
+        if obj.name == desc.main_object and desc.description:
+            mod = mod.with_description(desc.description)
+        type_def = _object_from(obj)
+        mod = (
+            mod.with_interface(type_def) if obj.interface else mod.with_object(type_def)
+        )
+    for enum_desc in desc.enums:
+        mod = mod.with_enum(_enum_from(enum_desc))
+    return mod
+
+
+def _object_from(obj: ObjectDescription) -> _api.TypeDef:
+    type_def = _api.type_def()
+    if obj.interface:
+        type_def = type_def.with_interface(obj.name, description=obj.description)
+    else:
+        type_def = type_def.with_object(
+            obj.name,
+            description=obj.description,
+            deprecated=obj.deprecated,
+        )
+    if obj.collection:
+        type_def = type_def.with_collection()
+    for field in obj.fields:
+        type_def = type_def.with_field(
+            field.name,
+            typedef_from(field.type),
+            description=field.description,
+            deprecated=field.deprecated,
+        )
+        if field.collection_role == "keys":
+            type_def = type_def.with_collection_keys(field.name)
+        elif field.collection_role == "delta":
+            type_def = type_def.with_collection_delta(field.name)
+    for func in obj.functions:
+        if func.collection_get:
+            type_def = type_def.with_collection_get(func.name)
+        type_def = type_def.with_function(_function_from(func))
+    if obj.constructor is not None:
+        type_def = type_def.with_constructor(_function_from(obj.constructor))
+    return type_def
+
+
+def _function_from(func: FunctionDescription) -> _api.Function:  # noqa: C901
+    func_def = _api.function(func.name, typedef_from(func.returns))
+    if func.description:
+        func_def = func_def.with_description(func.description)
+    if func.cache == "never":
+        func_def = func_def.with_cache_policy("Never")
+    elif func.cache == "session":
+        func_def = func_def.with_cache_policy("PerSession")
+    elif func.cache:
+        func_def = func_def.with_cache_policy("Default", time_to_live=func.cache)
+    if func.deprecated:
+        func_def = func_def.with_deprecated(reason=func.deprecated)
+    if func.check:
+        func_def = func_def.with_check()
+    if func.generator:
+        func_def = func_def.with_generator()
+    if func.service:
+        func_def = func_def.with_up()
+    if func.agent:
+        func_def = func_def.with_agent()
+    for arg in func.args:
+        arg_def = typedef_from(arg.type)
+        if arg.nullable:
+            arg_def = arg_def.with_optional(True)
+        func_def = func_def.with_arg(
+            arg.name,
+            arg_def,
+            description=arg.description,
+            default_value=arg.default_value,
+            default_path=arg.default_path,
+            default_address=arg.default_address,
+            ignore=list(arg.ignore) if arg.ignore is not None else None,
+            deprecated=arg.deprecated,
+        )
+    return func_def
+
+
+def _enum_from(enum_desc: EnumDescription) -> _api.TypeDef:
+    enum_def = _api.type_def().with_enum(
+        enum_desc.name, description=enum_desc.description
+    )
+    for member in enum_desc.members:
+        enum_def = enum_def.with_enum_member(
+            member.name,
+            value=member.value,
+            description=member.description,
+            deprecated=member.deprecated,
+        )
+    return enum_def

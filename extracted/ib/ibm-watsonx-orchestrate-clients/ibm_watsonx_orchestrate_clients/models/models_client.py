@@ -53,9 +53,33 @@ class ModelsClient(BaseWXOClient):
 
     # GET api/v1/models/list
     # returns both virtual models + ootb models
-    def list_all(self):
+    # include_model_ids=True adds a ``model_id`` (UUID) key to virtual models
+    def list_all(self, include_model_ids: bool = False):
         try:
-            return self._get("/models/list").get("resources", [])
+            path = "/models/list?include_model_ids=true" if include_model_ids else "/models/list"
+            return self._get(path).get("resources", [])
+        except ValidationError as e:
+            logger.error("Received unexpected response from server")
+            raise e
+        except ClientAPIException as e:
+            if e.response.status_code == 404:
+                return []
+            raise e
+
+    def list_all_decision_models(self):
+        try:
+            return self._get("/models/list/decision").get("resources", [])
+        except ValidationError as e:
+            logger.error("Received unexpected response from server")
+            raise e
+        except ClientAPIException as e:
+            if e.response.status_code == 404:
+                return []
+            raise e
+
+    def list_all_embedding_models(self):
+        try:
+            return self._get("/models/list/embeddings").get("resources", [])
         except ValidationError as e:
             logger.error("Received unexpected response from server")
             raise e

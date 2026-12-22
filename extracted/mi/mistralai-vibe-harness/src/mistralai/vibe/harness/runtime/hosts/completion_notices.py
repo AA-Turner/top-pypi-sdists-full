@@ -31,6 +31,7 @@ def _is_user_consequence(code: WarningCode) -> bool:
             WarningCode.IMAGES_REPLACED
             | WarningCode.REASONING_BUDGET_UNAVAILABLE
             | WarningCode.SAMPLING_LEFT_OFF
+            | WarningCode.COMPACTION_THRESHOLD_IGNORED
         ):
             return True
         case _:

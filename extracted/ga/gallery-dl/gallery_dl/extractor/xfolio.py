@@ -102,6 +102,7 @@ class XfolioWorkExtractor(XfolioExtractor):
         for img in text.extract_iter(
                 html, 'class="article__wrap_img', "</div>"):
             if image_id := text.extr(img, "/fullscale_image?image_id=", "&"):
+                image_hash = ""
                 ext = "jpg"
                 url = (f"{self.root}/user_asset.php?id={image_id}"
                        f"&work_id={work_id}&work_image_id={image_id}"
@@ -110,9 +111,9 @@ class XfolioWorkExtractor(XfolioExtractor):
                     f"{self.root}/fullscale_image"
                     f"?image_id={image_id}&work_id={work_id}")}
             elif url := text.extr(img, ' src="', '"'):
-                image_id = url.split("/", 5)[-2]
                 url = text.unescape(url)
-                ext = text.ext_from_url(url)
+                name, _, ext = text.filename_from_url(url).rpartition(".")
+                image_id, _, image_hash = name.partition("_")
                 headers = {
                     "Referer"       : self.root + "/",
                     "Sec-Fetch-Dest": "image",
@@ -125,9 +126,10 @@ class XfolioWorkExtractor(XfolioExtractor):
                 continue
 
             files.append({
-                "image_id" : image_id,
-                "url"      : url,
-                "extension": ext,
+                "image_id"  : image_id,
+                "image_hash": image_hash,
+                "url"       : url,
+                "extension" : ext,
                 "_http_headers": headers,
             })
         return files

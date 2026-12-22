@@ -1,8 +1,7 @@
-"""Provision the optional local model and pinned JavaScript runtime explicitly."""
+"""BashProvider installers for the locked Node project and ONNX weights."""
 
 from __future__ import annotations
 
-import fcntl
 import hashlib
 import json
 import os
@@ -16,14 +15,13 @@ from collections.abc import Mapping
 from pathlib import Path
 from urllib.request import urlopen
 
-from abx_plugins.plugins.base.utils import apply_exec_env
+from abx_plugins.plugins.base.utils import (
+    apply_exec_env,
+    load_required_binary_from_config,
+)
 from abx_plugins.plugins.search_backend_word2vec.search import (
     PLUGIN_DIR,
     RuntimeUnavailable,
-    enabled,
-    index_root,
-    model_selection,
-    runtime_dir,
 )
 
 MODEL_URL = (
@@ -63,7 +61,7 @@ def _model_files(preset: str, model: str) -> tuple[str, Mapping[str, str | None]
     }
 
 
-def _download_model(staging: Path, preset: str, model: str, deadline: float) -> str:
+def _download_model(staging: Path, preset: str, model: str, deadline: float) -> None:
     base, files = _model_files(preset, model)
     for name, expected in files.items():
         path = staging / "model" / name
@@ -92,89 +90,89 @@ def _download_model(staging: Path, preset: str, model: str, deadline: float) -> 
                 dest.write(chunk)
         if expected and checksum.hexdigest() != expected:
             raise RuntimeUnavailable(f"Model checksum mismatch: {name}")
-    return base.rstrip("/").rsplit("/", 1)[-1]
 
 
-def _install_packages(preset: str, deadline: float) -> Path:
-    profile = "browservec" if preset == "browservec" else "transformers"
-    target = index_root() / "packages" / profile
-    if target.is_dir():
-        return target / "node_modules"
-    target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(
-        prefix=".install-",
-        dir=target.parent,
-    ) as directory:
-        staging = Path(directory)
-        package = PLUGIN_DIR / "packages" / profile
-        for name in ("package.json", "pnpm-lock.yaml"):
-            shutil.copyfile(package / name, staging / name)
-        env = os.environ.copy()
-        if node := shutil.which(env.get("NODE_BINARY", "node")):
-            # pnpm's launcher resolves Node through PATH, not NODE_BINARY.
-            apply_exec_env({"PATH": f"{Path(node).parent}:"}, env)
-        subprocess.run(
-            [
-                env.get("PNPM_BINARY", "pnpm"),
-                "install",
-                "--frozen-lockfile",
-                "--ignore-scripts",
-                "--loglevel=error",
-            ],
-            cwd=staging,
-            env=env,
-            stdout=sys.stderr,
-            check=True,
-            timeout=max(1, deadline - time.monotonic()),
+def _install_packages(staging: Path, deadline: float) -> None:
+    # The package and weights can be installed independently by abxpkg.
+    # Resolve the project tools even when this is the first binary requested.
+    env = os.environ.copy()
+    for name in ("node", "pnpm"):
+        binary = load_required_binary_from_config(
+            name,
+            PLUGIN_DIR / "config.json",
+            install=True,
         )
-        staging.rename(target)
-    return target / "node_modules"
+        env[f"{name.upper()}_BINARY"] = str(binary.loaded_abspath)
+    runtime = staging / "runtime"
+    runtime.mkdir()
+    package = PLUGIN_DIR / "packages/transformers"
+    for name in ("package.json", "pnpm-lock.yaml"):
+        shutil.copyfile(package / name, runtime / name)
+    shutil.copyfile(PLUGIN_DIR / "runner.mjs", runtime / "runner.mjs")
+    # PNPM_HOME belongs to the global provider. The locked project needs
+    # only its own modules, with the download store in the temporary cache.
+    env.pop("PNPM_HOME", None)
+    cache = env.get("ABXPKG_TMP_CACHE_DIR")
+    apply_exec_env({"PATH": f"{Path(env['NODE_BINARY']).parent}:"}, env)
+    subprocess.run(
+        [
+            env["PNPM_BINARY"],
+            "install",
+            "--frozen-lockfile",
+            "--ignore-scripts",
+            *([f"--store-dir={cache}/pnpm"] if cache else []),
+            "--loglevel=error",
+        ],
+        cwd=runtime,
+        env=env,
+        stdout=sys.stderr,
+        check=True,
+        timeout=max(1, deadline - time.monotonic()),
+    )
+    modules = runtime / "node_modules/.pnpm"
+    target = subprocess.check_output(
+        [env["NODE_BINARY"], "-p", "process.platform + '/' + process.arch"],
+        text=True,
+    ).strip()
+    # ONNX ships all OS/CPU binaries together. Our Node CPU runner loads the
+    # native binding only. Its web WASM payloads and debug maps are unused.
+    for abi in modules.glob(
+        "onnxruntime-node@*/node_modules/onnxruntime-node/bin/napi-*",
+    ):
+        for platform in abi.glob("*/*"):
+            if platform.is_dir() and platform.relative_to(abi).as_posix() != target:
+                shutil.rmtree(platform)
+    for dist in modules.glob("onnxruntime-web@*/node_modules/onnxruntime-web/dist"):
+        for path in dist.iterdir():
+            if path.suffix in {".wasm", ".map"}:
+                path.unlink()
 
 
-def ensure_runtime() -> Path:
-    if not enabled():
-        raise RuntimeUnavailable("Enable Word2Vec Search before indexing")
-    target = runtime_dir()
-    if (target / "ready").is_file():
-        return target
-    preset, model = model_selection()
-    target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+def main() -> None:
+    root = Path(os.environ["INSTALL_ROOT"])
+    action, *args = sys.argv[1:]
     deadline = time.monotonic() + 300
-    with (index_root() / "install.lock").open("a+b") as lock:
-        while True:
-            try:
-                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                break
-            except BlockingIOError:
-                if time.monotonic() >= deadline:
-                    raise RuntimeUnavailable("Timed out waiting for Word2Vec runtime")
-                time.sleep(0.1)
-        if (target / "ready").is_file():
-            return target
-        with tempfile.TemporaryDirectory(
-            prefix=".install-",
-            dir=target.parent,
-        ) as directory:
-            staging = Path(directory)
-            try:
-                modules = _install_packages(preset, deadline)
-                (staging / "node_modules").symlink_to(
-                    os.path.relpath(modules, staging),
-                    target_is_directory=True,
-                )
-                revision = (
-                    ""
-                    if preset == "browservec"
-                    else _download_model(staging, preset, model, deadline)
-                )
-                (staging / "ready").write_text(
-                    json.dumps(
-                        {"preset": preset, "model": model, "revision": revision},
-                    ),
-                )
-                staging.rename(target)
-            except (OSError, subprocess.SubprocessError, ValueError, KeyError) as exc:
-                raise RuntimeUnavailable(
-                    f"Cannot set up Word2Vec Search: {exc}",
-                ) from exc
-    return target
+    # Publish the declared artifact only after the entire package or model
+    # has passed integrity checks. abxpkg holds the per-binary install lock.
+    with tempfile.TemporaryDirectory(dir=root) as directory:
+        staging = Path(directory)
+        if action == "packages":
+            _install_packages(staging, deadline)
+            name = "runtime"
+        elif action == "weights":
+            _download_model(
+                staging,
+                "huggingface" if args else "minilm",
+                args[0] if args else "",
+                deadline,
+            )
+            name = "model"
+        else:
+            raise SystemExit("Specify packages or weights")
+        if (root / name).exists():
+            (root / name).rename(staging / "previous")
+        (staging / name).rename(root / name)
+
+
+if __name__ == "__main__":
+    main()

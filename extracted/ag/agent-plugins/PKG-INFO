@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: agent-plugins
-Version: 0.2.4
+Version: 0.2.5
 Summary: Ship Agent Plugins with Python packages and inspect their installed files
 Author: Péter Ferenc Gyarmati
 Author-email: Péter Ferenc Gyarmati <dev.petergy@gmail.com>
@@ -11,9 +11,10 @@ Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
 Classifier: Programming Language :: Python :: 3.14
+Classifier: Programming Language :: Python :: 3.15
 Classifier: Typing :: Typed
 Requires-Dist: tomli>=1.0.3 ; python_full_version < '3.11'
-Requires-Python: >=3.10, <3.15
+Requires-Python: >=3.10, <3.16
 Project-URL: Documentation, https://peter-gy.github.io/agent-plugins/
 Project-URL: Documentation Index, https://peter-gy.github.io/agent-plugins/llms.txt
 Project-URL: Issues, https://github.com/peter-gy/agent-plugins/issues

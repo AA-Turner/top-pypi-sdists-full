@@ -1,5 +1,7 @@
 import asyncio
+import collections
 import ctypes
+import logging
 import multiprocessing
 import pathlib
 import time
@@ -32,6 +34,30 @@ def key_data():
         "BQIDAQAB",
         "-----END PUBLIC KEY-----",
     ]
+
+
+@pytest.mark.parametrize("verified", [True, False])
+@pytest.mark.parametrize("deltaproxy", [True, False, None])
+async def test_presence_identifies_authenticated_deltaproxy(verified, deltaproxy):
+    """Only a verified subscriber may request DeltaProxy publication routing."""
+    channel = MagicMock(spec=server.PubServerChannel)
+    channel.opts = {}
+    channel.aes_funcs = MagicMock()
+    channel.aes_funcs.verify_minion.return_value = verified
+    subscriber = MagicMock(id_=None, deltaproxy=False)
+    load = {"id": "controller", "tok": b"token"}
+    if deltaproxy is not None:
+        load["deltaproxy"] = deltaproxy
+    with patch("salt.channel.server._get_crypticle") as crypticle:
+        crypticle.return_value.loads.return_value = load
+        await server.PubServerChannel.presence_callback(
+            channel, subscriber, {"enc": "aes", "load": b"encrypted"}
+        )
+    assert subscriber.deltaproxy is (verified and deltaproxy is True)
+    if verified:
+        channel._add_client_present.assert_called_once_with(subscriber)
+    else:
+        channel._add_client_present.assert_not_called()
 
 
 @pytest.mark.parametrize("linesep", ["\r\n", "\r", "\n"])
@@ -773,6 +799,11 @@ async def test_handle_pool_publish_clustered_master_id_68462(
     fake_master_key.decrypt.return_value = aes_bytes
     fake_peer_key = MagicMock()
     fake_peer_key.decrypt.return_value = digest
+    # Sender-dispatch mirror: the receiver checks ``key.key_type`` to
+    # decide between RSA-decrypt-of-digest and non-RSA verify-of-aes.
+    # These legacy tests are the RSA path; pin the attribute so the
+    # MagicMock does not accidentally fall into the non-RSA branch.
+    fake_peer_key.key_type = salt.crypt.KEY_TYPE_RSA
     # 3008.x's handle_pool_publish reads the peer pubkey via
     # ``self.master_key.fetch("peers/<bare>.pub")`` (the refactored
     # MasterKeys API) rather than the 3006.x/3007.x ``salt.crypt.PublicKey``
@@ -1034,6 +1065,66 @@ async def test_publish_payload_cluster_runner_shed_unowned_all_decodes(master_op
 
     channel._run_shed_unowned_all.assert_called_once_with(body)
     channel.transport.publish_payload.assert_not_called()
+
+
+async def test_run_shed_unowned_all_fans_out_cluster_peer_shed_request(master_opts):
+    """
+    The published ring documentation says ``cluster.shed_unowned_all``
+    fans out to every peer via a ``cluster/peer/shed-request`` event
+    carrying the runner's parameters, cluster_aes-encrypted.  Pin:
+
+    1. Every pusher receives a ``publish`` call.
+    2. Each event's outer tag is exactly
+       ``cluster/peer/shed-request``.
+    3. The envelope round-trips through the ``cluster_aes`` crypticle
+       and restores the original request payload — a regression that
+       dropped the encryption (or truncated the payload) trips here.
+    """
+    from tests.support.mock import AsyncMock, MagicMock
+    from tests.support.mock import patch as _patch
+
+    channel = _pub_channel(
+        master_opts,
+        pushers=[MagicMock(pull_host="peer-a"), MagicMock(pull_host="peer-b")],
+    )
+    for pusher in channel.pushers:
+        pusher.publish = AsyncMock(return_value=None)
+
+    # Secrets stub for the Crypticle.  SMaster.secrets["cluster_aes"]
+    # is the shared cluster AES key; a 32-byte token is enough to
+    # satisfy ``Crypticle.generate_key_string`` consumers.
+    secrets = {
+        "cluster_aes": {
+            "secret": MagicMock(value=salt.crypt.Crypticle.generate_key_string())
+        }
+    }
+    payload = {
+        "ring_id": "jobs",
+        "banks": ["jobs/loads", "jobs/minions"],
+        "subbank_template": "jobs/returns/{key}",
+        "driver": None,
+        "dry_run": False,
+    }
+
+    with _patch.object(server.salt.master.SMaster, "secrets", secrets):
+        await channel._run_shed_unowned_all(payload)
+
+    for pusher in channel.pushers:
+        pusher.publish.assert_called_once()
+    # Inspect the envelope on one of the publishes.
+    envelope = channel.pushers[0].publish.call_args.args[0]
+    tag, body = salt.utils.event.SaltEvent.unpack(envelope)
+    assert tag == "cluster/peer/shed-request", (
+        "fan-out envelope tag drifted from the documented "
+        f"'cluster/peer/shed-request': got {tag!r}"
+    )
+    # Round-trip the encrypted body through a fresh Crypticle sharing
+    # the same cluster_aes secret — proves the envelope stayed
+    # encrypted and the full payload survived.
+    crypticle = salt.crypt.Crypticle(
+        master_opts, secrets["cluster_aes"]["secret"].value
+    )
+    assert crypticle.loads(body) == payload
 
 
 async def test_publish_payload_cluster_runner_delegate_write_decodes(master_opts):
@@ -1435,3 +1526,497 @@ async def test_join_reply_refreshes_master_keys_cache_70090(tmp_path, key_data):
         "cluster_key (mirrors the ``self.key = self.cluster_key`` line "
         "at the end of MasterKeys._setup_keys)."
     )
+
+
+@pytest.mark.parametrize(
+    "our_entry",
+    [
+        # ``send_aes_key_event`` records an empty entry if there is no public key.
+        {},
+        # The host is not yet in the ``peers`` dict at all.
+        None,
+    ],
+)
+async def test_handle_pool_publish_peer_without_our_key_yet(
+    cluster_master_opts, caplog, our_entry
+):
+    """
+    Regression test for issue #70565.
+
+    A peer that has not learned our public key yet must not raise out of the
+    event-polling loop.
+    """
+    from tests.support.mock import AsyncMock, MagicMock
+
+    bare_id = cluster_master_opts["id"].removesuffix("_master")
+    peers = {} if our_entry is None else {bare_id: our_entry}
+    sibling_data = {"peer_id": "salt-master-2", "peers": peers}
+    tag = salt.utils.event.tagify("salt-master-2", "peer", "cluster")
+    payload = salt.utils.event.SaltEvent.pack(tag, sibling_data)
+
+    channel = server.MasterPubServerChannel.__new__(server.MasterPubServerChannel)
+    channel.opts = cluster_master_opts
+    channel.peer_keys = {}
+    channel.auth_errors = {"salt-master-2": [], "salt-master-3": []}
+    channel.transport = MagicMock()
+    channel.transport.publish_payload = AsyncMock()
+    # Never reached once the empty entry is recognised; a bare mock is enough
+    # to prove the handler returns before any crypto is attempted.
+    channel.master_key = MagicMock()
+
+    with caplog.at_level(logging.INFO):
+        await channel.handle_pool_publish(payload)
+
+    assert (
+        "salt-master-2" not in channel.peer_keys
+    ), "nothing should be cached from an announce that carries no key for us"
+    assert not [
+        record for record in caplog.records if record.levelno >= logging.ERROR
+    ], "a peer that has not learned our key yet is a transient, not an error"
+    assert any(
+        "no AES key for us yet" in record.getMessage() for record in caplog.records
+    ), "the skipped round must say why it was skipped"
+
+
+async def test_send_state_sync_chunks_closes_its_pusher(cluster_master_opts):
+    """
+    Regression test for issue #70561.
+
+    The state-sync sender must close the pusher it created.
+    """
+    from tests.support.mock import MagicMock, patch
+
+    channel = server.MasterPubServerChannel.__new__(server.MasterPubServerChannel)
+    channel.opts = cluster_master_opts
+    channel.transport = MagicMock()
+
+    fake_pusher = MagicMock()
+    channel.pusher = MagicMock(return_value=fake_pusher)
+
+    secrets = {"cluster_aes": {"secret": MagicMock()}}
+    with patch.object(SMaster, "secrets", secrets), patch.object(
+        salt.crypt, "Crypticle", MagicMock()
+    ), patch(
+        "salt.cluster.state_sync.iter_keys_chunks",
+        side_effect=RuntimeError("state-sync unavailable"),
+    ), patch(
+        "salt.cluster.state_sync.iter_root_chunks",
+        side_effect=RuntimeError("state-sync unavailable"),
+    ):
+        # Must not raise -- the handler logs the abort and cleans up.
+        await channel._send_state_sync_chunks("session-1", "salt-master-2")
+
+    channel.pusher.assert_called_once_with("salt-master-2")
+    fake_pusher.close.assert_called_once_with()
+
+
+@pytest.mark.parametrize(
+    "interface,expected_bind",
+    [
+        ("[::]", "::"),
+        ("[2001:db8::1]", "2001:db8::1"),
+        ("0.0.0.0", "0.0.0.0"),
+        ("2001:db8::1", "2001:db8::1"),
+    ],
+)
+def test_publish_daemon_binds_pool_puller_without_brackets(interface, expected_bind):
+    """
+    Regression test for issue #70559.
+
+    The cluster pool puller must bind a bare address even if given a bracketed IPv6 one.
+    """
+    from tests.support.mock import MagicMock, patch
+
+    channel = server.MasterPubServerChannel.__new__(server.MasterPubServerChannel)
+    channel.opts = {
+        "event_publisher_niceness": 0,
+        "cluster_id": "testcluster",
+        "cluster_pool_port": 4520,
+        "cluster_peers": [],
+        "interface": interface,
+    }
+    channel.transport = MagicMock()
+    # Skip the ``if hasattr(self.transport, "publisher"):`` branch in
+    # ``_publish_daemon`` -- it calls ``salt.utils.asynchronous.aioloop``
+    # on ``self.io_loop``, which rejects a bare MagicMock.  This test only
+    # exercises the cluster pool-puller bind path, not the local IPC
+    # publisher setup.
+    del channel.transport.publisher
+
+    # A MagicMock io_loop makes ``start()`` return immediately, so the daemon
+    # runs to its ``finally: self.close()`` without driving tornado.
+    with patch("tornado.ioloop.IOLoop.current", return_value=MagicMock()), patch(
+        "salt.transport.tcp.TCPPuller"
+    ) as fake_puller:
+        channel._publish_daemon()
+
+    assert fake_puller.call_args.kwargs["host"] == expected_bind
+
+
+async def test_cluster_join_handler_skips_joiner_in_notify_broadcast(tmp_path):
+    """
+    Regression: ``cluster/peer/join`` handler must not fan out
+    ``cluster/peer/join-notify`` to the newly-joining peer.
+
+    On cluster bootstrap the join-handler appends the joiner to
+    ``self.pushers`` so later broadcasts reach it, then loops over
+    ``self.pushers`` to publish a ``join-notify`` encrypted with the
+    receiver's current ``cluster_aes``.  The joiner's local
+    ``cluster_aes`` at the moment the notify arrives is still its
+    pre-join placeholder (``K_b``), NOT the authoritative ``K_a`` the
+    receiver uses.  The joiner's handler decrypts with ``K_b`` and
+    emits a cosmetic-but-noisy ``AuthenticationError`` traceback
+    ~80ms before the ``join-reply`` arrives and installs the
+    authoritative ``cluster_aes``.
+
+    The fix filters the joiner out of the fan-out loop by
+    ``pusher.pull_host == payload["peer_id"]``.  The joiner learns
+    everything it needs from the ``join-reply`` sent later in the
+    same handler.
+
+    Invariants verified:
+
+    #. The pre-existing peer still receives ``join-notify`` (membership
+       announcement is preserved).
+    #. The newly-joining peer does NOT receive ``join-notify``.
+    """
+    # ---- Opts & on-disk layout ---------------------------------------
+    pki = tmp_path / "pki"
+    (pki / "peers").mkdir(parents=True)
+    opts = {
+        "id": "master-a_master",
+        "cluster_id": "test_cluster",
+        "cluster_peers": ["127.0.0.3"],
+        "cluster_pki_dir": str(pki),
+        "cluster_encryption_algorithm": "OAEP-SHA1",
+        "publish_signing_algorithm": "PKCS1v15-SHA224",
+        "cluster_secret": "",
+        "cluster_isolated_filesystem": False,
+        "sock_dir": str(tmp_path / "sock"),
+    }
+    (tmp_path / "sock").mkdir()
+
+    # ---- Channel -----------------------------------------------------
+    channel = server.MasterPubServerChannel.__new__(server.MasterPubServerChannel)
+    channel.opts = opts
+    channel.cluster_peers = ["127.0.0.3"]
+    channel._raft_dispatcher = None
+    channel._raft_service = None
+    channel.send_aes_key_event = MagicMock()
+    channel.cluster_key = MagicMock(return_value="")
+    channel.cluster_public_key = MagicMock(return_value="")
+    channel.private_key = MagicMock(return_value=b"-----FAKE-PRIV-----")
+
+    # ``gen_token`` returns a str, and ``_discover_candidates`` stores
+    # the str token.  The joiner echoes it back as ``return_token``
+    # (str, round-tripped through ``salt.payload``).  Both ``secret``
+    # and ``key`` are RSA-decrypted to bytes ``token.encode() + ...``
+    # and sliced by ``len(token)`` which matches the str length.
+    token = "test-token-0000000000000000000000"
+    joiner_id = "127.0.0.4"
+    joiner_pub_pem = (
+        "-----BEGIN PUBLIC KEY-----\nJOINER-PUB\n-----END PUBLIC KEY-----\n"
+    )
+    channel._discover_candidates = {joiner_id: (joiner_pub_pem, token)}
+
+    # ---- Master key ---------------------------------------------------
+    # ``_cluster_decrypt`` reuses the already-loaded identity key via
+    # ``self.master_key.master_key.decrypt(...)``; mock it to return
+    # ``token.encode() + ""`` so the ``secret``/``key`` payloads decode
+    # to the expected value (secret == opts["cluster_secret"] == "").
+    token_bytes = token.encode() + b""
+    fake_master_key = MagicMock()
+    fake_master_key.master_rsa_path = str(tmp_path / "master.pem")
+    fake_master_key.master_key.decrypt.return_value = token_bytes
+    channel.master_key = fake_master_key
+
+    # ---- Pushers -----------------------------------------------------
+    # One pre-existing (127.0.0.3), one added by the handler for the
+    # joiner (127.0.0.4).  Build the pre-existing one up-front; the
+    # handler adds the joiner's via ``_add_pusher`` which we intercept
+    # so we can observe it the same way.
+    pre_existing_pusher = MagicMock()
+    pre_existing_pusher.pull_host = "127.0.0.3"
+    pre_existing_pusher.pull_port = 4520
+    pre_existing_pusher.publish = AsyncMock()
+    channel.pushers = [pre_existing_pusher]
+
+    joiner_pusher = MagicMock()
+    joiner_pusher.pull_host = joiner_id
+    joiner_pusher.pull_port = 4520
+    joiner_pusher.publish = AsyncMock()
+
+    # ``self.pusher(peer)`` is called twice in the handler: once to
+    # build the pusher appended via ``_add_pusher``, and once for
+    # the reply pusher at the end.  Return the shared ``joiner_pusher``
+    # both times -- the reply pusher gets ``.close()`` called on it.
+    channel.pusher = MagicMock(return_value=joiner_pusher)
+    channel._add_pusher = MagicMock(side_effect=channel.pushers.append)
+
+    # ---- Crypto stubs ------------------------------------------------
+    # ``PublicKeyString(joiner_pub).verify(...)`` returns True so the
+    # sig check passes.  Also used to encrypt the join-reply payload;
+    # returning fixed bytes is fine because we don't decrypt the reply.
+    fake_joiner_pub = MagicMock()
+    fake_joiner_pub.verify.return_value = True
+    fake_joiner_pub.encrypt.return_value = b"wrapped-ciphertext"
+
+    # ``PrivateKey.from_file(...).decrypt(...)`` returns ``token.encode() +
+    # cluster_secret`` for the ``secret`` payload (secret == "")
+    # and ``token.encode() + aes_key`` for the ``key`` payload.  We
+    # return the same salted-bytes for both because the handler decodes
+    # each with ``[len(token):]`` and only compares the ``secret``
+    # against ``opts["cluster_secret"]`` ("" == "").
+    fake_private_key = MagicMock()
+    fake_private_key.decrypt.return_value = token.encode() + b""
+
+    # ``PrivateKeyString(...).sign(...)`` for the join-reply.
+    fake_private_key_string = MagicMock()
+    fake_private_key_string.sign.return_value = b"sig"
+
+    # ``Crypticle(...).dumps(...)`` is used inside the fan-out loop to
+    # encrypt each join-notify; a MagicMock is fine, we only assert on
+    # which pushers publish was invoked on.
+    fake_crypticle = MagicMock()
+    fake_crypticle.encrypt.return_value = b"crypt"
+    fake_crypticle.dumps.return_value = b"notify-ciphertext"
+
+    # ---- Build the inbound join payload ------------------------------
+    # Mirror exactly what the joiner emits (see the ``discover-reply``
+    # handler): ``return_token`` is the token echoed back, ``secret``
+    # and ``key`` are RSA-wrapped ciphertext, ``token`` is the joiner's
+    # own freshly-generated token (used at the end of the handler to
+    # wrap the join-reply, not for verification here).
+    inner_payload = {
+        "peer_id": joiner_id,
+        "pub": joiner_pub_pem,
+        "return_token": token,
+        "secret": b"encrypted-secret",
+        "key": b"encrypted-aes",
+        "token": token,
+    }
+    data = {
+        "payload": salt.payload.dumps(inner_payload),
+        "sig": b"sig",
+    }
+    tag = salt.utils.event.tagify("join", "peer", "cluster")
+    payload = salt.utils.event.SaltEvent.pack(tag, data)
+
+    secrets = {
+        "aes": {"secret": MagicMock(value=b"aes-secret-bytes")},
+        "cluster_aes": {"secret": MagicMock(value=b"cluster-aes-bytes")},
+    }
+
+    with patch.object(SMaster, "secrets", secrets), patch(
+        "salt.crypt.PublicKeyString", return_value=fake_joiner_pub
+    ), patch("salt.crypt.PrivateKey.from_file", return_value=fake_private_key), patch(
+        "salt.crypt.PrivateKeyString", return_value=fake_private_key_string
+    ), patch(
+        "salt.crypt.Crypticle", return_value=fake_crypticle
+    ):
+        await channel.handle_pool_publish(payload)
+
+    # ---- Assertions --------------------------------------------------
+    # Pre-existing peer MUST still receive join-notify.
+    assert pre_existing_pusher.publish.await_count == 1, (
+        "join-notify must still be broadcast to pre-existing peers; "
+        f"pre-existing pusher saw {pre_existing_pusher.publish.await_count} "
+        "publishes"
+    )
+
+    # The joiner's pusher MUST NOT receive a join-notify.  It is used
+    # only for the final join-reply (at the end of the handler); we
+    # filter by tag to distinguish.
+    joiner_publish_tags = []
+    for call in joiner_pusher.publish.await_args_list:
+        event_bytes = call.args[0]
+        try:
+            notify_tag, _ = salt.utils.event.SaltEvent.unpack(event_bytes)
+        except Exception:  # pylint: disable=broad-except
+            notify_tag = ""
+        joiner_publish_tags.append(notify_tag)
+
+    assert not any("join-notify" in t for t in joiner_publish_tags), (
+        "Regression: join-notify must not be sent to the joiner itself; "
+        f"joiner pusher received publishes tagged {joiner_publish_tags!r}. "
+        "The joiner cannot decrypt a notify encrypted with the receiver's "
+        "cluster_aes until the subsequent join-reply installs it; sending "
+        "it here produces a cosmetic AuthenticationError in the joiner's "
+        "log on every cluster bootstrap."
+    )
+
+
+async def test_auth_errors_replayed_under_their_own_tag(cluster_master_opts):
+    """
+    Regression test for issue #70569.
+
+    A parked event must be replayed under the tag it arrived with.
+    """
+    import hashlib
+
+    from tests.support.mock import AsyncMock, MagicMock
+
+    bare_id = cluster_master_opts["id"].removesuffix("_master")
+    aes_bytes = b"shared-aes-secret"
+    digest = salt.utils.stringutils.to_bytes(hashlib.sha256(aes_bytes).hexdigest())
+
+    announce_tag = salt.utils.event.tagify("salt-master-2", "peer", "cluster")
+    payload = salt.utils.event.SaltEvent.pack(
+        announce_tag,
+        {
+            "peer_id": "salt-master-2",
+            "peers": {bare_id: {"aes": b"encrypted-aes", "sig": b"signature"}},
+        },
+    )
+
+    channel = server.MasterPubServerChannel.__new__(server.MasterPubServerChannel)
+    channel.opts = cluster_master_opts
+    channel.peer_keys = {}
+    channel.transport = MagicMock()
+    channel.transport.publish_payload = AsyncMock()
+    channel.master_key = MagicMock()
+    channel.master_key.master_key.decrypt.return_value = aes_bytes
+    channel.send_aes_key_event = lambda: None
+    # On 3008.x the first-time AES-key path also schedules a drain of the
+    # sender-side pending-replication queue via ``_schedule_pending_flush``,
+    # which snapshots ``self.pushers``.  Give it an empty list so the method
+    # takes its ``depth == 0`` early return instead of ``AttributeError``.
+    channel.pushers = []
+
+    # One event forwarded by salt-master-2 while we still had no key for it.
+    parked_tag = "cluster/event/salt-master-2/salt/job/20260101/ret"
+    channel.auth_errors = {
+        "salt-master-2": collections.deque([(parked_tag, b"parked-payload")]),
+        "salt-master-3": collections.deque(),
+    }
+
+    # Record what the replay asks to decrypt instead of driving a Crypticle,
+    # so the peer-id the replay derived is directly observable.
+    extracted = []
+
+    def fake_extract(peer_id, data):
+        extracted.append((peer_id, data))
+        return {"event_payload_marker": True}
+
+    channel.extract_cluster_event = fake_extract
+
+    fake_peer_key = MagicMock()
+    fake_peer_key.decrypt.return_value = digest
+    # Sender-dispatch mirror: the receiver checks ``key.key_type`` to
+    # decide between RSA-decrypt-of-digest and non-RSA verify-of-aes.
+    # These legacy tests are the RSA path; pin the attribute so the
+    # MagicMock does not accidentally fall into the non-RSA branch.
+    fake_peer_key.key_type = salt.crypt.KEY_TYPE_RSA
+
+    # 3008.x fetches peer public keys through ``MasterKeys`` (cache-backed),
+    # not via ``salt.crypt.PublicKey(path)`` as earlier branches did.  Stub
+    # ``master_key.fetch`` so the signature check uses our fake peer key.
+    channel.master_key.fetch.return_value = fake_peer_key
+    (
+        pathlib.Path(cluster_master_opts["cluster_pki_dir"])
+        / "peers"
+        / "salt-master-2.pub"
+    ).write_text("dummy")
+    await channel.handle_pool_publish(payload)
+
+    assert extracted == [
+        ("salt-master-2", b"parked-payload")
+    ], "the replay must derive the peer-id from the parked event's own tag"
+
+    channel.transport.publish_payload.assert_called_once()
+    republished_tag, _ = salt.utils.event.SaltEvent.unpack(
+        channel.transport.publish_payload.call_args.args[0]
+    )
+    assert republished_tag == "salt/job/20260101/ret", (
+        "the parked event must go back on the bus under its own stripped tag, "
+        f"not something derived from the announce tag {announce_tag!r}"
+    )
+
+
+def test_request_peer_key_is_throttled(cluster_master_opts):
+    """
+    Regression test for issue #70569.
+
+    Re-announcing on an undecryptable event must be rate limited.
+    """
+    from tests.support.mock import patch
+
+    channel = server.MasterPubServerChannel.__new__(server.MasterPubServerChannel)
+    channel.opts = cluster_master_opts
+    channel._peer_key_requests = {}
+    calls = []
+    channel.send_aes_key_event = lambda: calls.append(True)
+
+    with patch("salt.channel.server.time.monotonic", return_value=1000.0):
+        channel._request_peer_key("salt-master-2")
+        channel._request_peer_key("salt-master-2")
+        channel._request_peer_key("salt-master-2")
+        # A different peer is throttled independently.
+        channel._request_peer_key("salt-master-3")
+    assert len(calls) == 2
+
+    # Still inside the interval for salt-master-2.
+    with patch(
+        "salt.channel.server.time.monotonic",
+        return_value=1000.0 + channel.PEER_KEY_REQUEST_INTERVAL - 0.1,
+    ):
+        channel._request_peer_key("salt-master-2")
+    assert len(calls) == 2
+
+    # Past it: the peer is asked again, so a key that never arrives keeps
+    # being chased rather than being given up on after one try.
+    with patch(
+        "salt.channel.server.time.monotonic",
+        return_value=1000.0 + channel.PEER_KEY_REQUEST_INTERVAL,
+    ):
+        channel._request_peer_key("salt-master-2")
+    assert len(calls) == 3
+
+
+@pytest.mark.parametrize(
+    "with_session_key,expected_pool", [(True, "peer"), (False, "default")]
+)
+async def test_pool_routing_channel_routes_v3_request_with_session_key(
+    tmp_path, with_session_key, expected_pool
+):
+    """
+    ``PoolRoutingChannel`` decrypts version 3 minion requests with the
+    minion's session key to find their pool, and falls back to the
+    catchall pool when there is no session key.
+    """
+    (tmp_path / "pki").mkdir()
+    opts = {
+        "cachedir": str(tmp_path),
+        "pki_dir": str(tmp_path / "pki"),
+        "cluster_id": None,
+        "sock_dir": str(tmp_path),
+        "keys.cache_driver": "localfs_key",
+        "con_cache": False,
+    }
+    worker_pools = {
+        "default": {"worker_count": 1, "commands": ["*"]},
+        "peer": {"worker_count": 1, "commands": ["minion_pub"]},
+    }
+    ch = server.PoolRoutingChannel(opts, MagicMock(), worker_pools)
+    ch.pool_clients = {
+        name: [MagicMock(send=AsyncMock(return_value=name))] for name in worker_pools
+    }
+    ch.pool_client_next = dict.fromkeys(worker_pools, 0)
+
+    if with_session_key:
+        path = tmp_path / "sessions" / "minion-1"
+        salt.crypt.Crypticle.write_key(path)
+        key = salt.crypt.Crypticle.read_key(path)
+    else:
+        key = salt.crypt.Crypticle.generate_key_string()
+    payload = {
+        "enc": "aes",
+        "version": 3,
+        "id": "minion-1",
+        "load": salt.crypt.Crypticle(opts, key).dumps(
+            {"cmd": "minion_pub", "id": "minion-1"}
+        ),
+    }
+    master_aes = MagicMock(value=salt.crypt.Crypticle.generate_key_string())
+    with patch.object(SMaster, "secrets", {"aes": {"secret": master_aes}}):
+        assert await ch.handle_and_route_message(payload) == expected_pool

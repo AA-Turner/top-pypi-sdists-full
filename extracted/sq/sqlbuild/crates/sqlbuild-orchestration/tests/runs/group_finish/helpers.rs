@@ -2,6 +2,7 @@
 
 use std::cell::Cell;
 use std::collections::BTreeMap;
+use std::time::Duration;
 
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -14,10 +15,7 @@ use crate::runs::main::execution::change_run::change_run;
 use crate::runs::main::execution::claim_next_run::claim_next_run;
 use crate::runs::main::listings::list_runs::list_runs;
 use crate::runs::main::requests::request_job_run::request_job_run;
-use crate::runs::models::{
-    JobRunRequest, NodeOutcome, RunAuthority, RunChange, RunChangeRequest, RunClaim, RunOutcome,
-    RunStatus,
-};
+use crate::runs::models::{JobRunRequest, NodeOutcome, RunChange, RunChangeRequest, RunClaim};
 use crate::runs::tests::claim_helpers::finish;
 use crate::runs::tests::helpers::{json_column, rows, snapshot};
 use crate::runs::tests::test_types::{GroupFinishSummary, WideGroupEnd};
@@ -26,11 +24,14 @@ use crate::snapshots::main::publication::publish_snapshot::publish_snapshot;
 use crate::snapshots::models::SnapshotInput;
 use dagnet_auth::credentials::models::AuditContext;
 use dagnet_control::scheduler::models::SchedulerLease;
+use dagnet_server::groups::models::RunStatus;
+use dagnet_server::runs::models::RunAuthority;
+use dagnet_server::runs::models::RunOutcome;
 use dagnet_store::store::main::begin::begin;
 use dagnet_store::store::main::commit::commit;
 use dagnet_store::store::main::query::query;
 use dagnet_store::store::models::{ControlStore, Parameter, TransactionMode};
-use dagnet_store::store::testing::STATEMENTS;
+use dagnet_store::store::testing::{HOLD_CPU, LONGEST_HOLD, STATEMENTS};
 
 /// The group's job key.
 const WIDE_GROUP: &str = "wide_job_group";
@@ -231,13 +232,25 @@ pub(crate) async fn end_wide_group(
         commit(transaction).await.expect("commit");
         report(store, &wide, member_finished(RunOutcome::Success)).await;
     }
-    let (issued, writer_turn) = costliest_writer_turn(STATEMENTS.scope(Cell::new(0), async {
-        for _ in 0..2 {
-            advance(store, &lease, location).await;
-        }
-        STATEMENTS.with(Cell::get)
-    }))
-    .await;
+    let ((issued, writer_turn), writer_held, writer_cpu) = LONGEST_HOLD
+        .scope(
+            Cell::new(Duration::ZERO),
+            HOLD_CPU.scope(Cell::new((None, None)), async {
+                let ended = costliest_writer_turn(STATEMENTS.scope(Cell::new(0), async {
+                    for _ in 0..2 {
+                        advance(store, &lease, location).await;
+                    }
+                    STATEMENTS.with(Cell::get)
+                }))
+                .await;
+                (
+                    ended,
+                    LONGEST_HOLD.with(Cell::get),
+                    HOLD_CPU.with(Cell::get).1,
+                )
+            }),
+        )
+        .await;
     let runs = list_runs(store, (location, "development"), 10)
         .await
         .expect("runs")
@@ -266,6 +279,8 @@ pub(crate) async fn end_wide_group(
         status,
         statements: issued,
         writer_turn,
+        writer_held,
+        writer_cpu,
         wide_counts: serde_json::from_value(json_column(&wide[0]["node_counts_json"]))
             .expect("wide counts"),
         recorded_skips: recorded.len(),

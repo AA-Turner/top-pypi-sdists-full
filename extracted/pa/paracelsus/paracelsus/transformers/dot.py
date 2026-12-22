@@ -1,6 +1,7 @@
 import logging
-from typing import ClassVar, Optional
+from typing import ClassVar
 
+from sqlalchemy.exc import NoReferencedColumnError, NoReferencedTableError
 from sqlalchemy.sql.schema import MetaData, Table
 
 from paracelsus.compat.pydot_compat import Dot as PydotDot
@@ -12,6 +13,12 @@ from .utils import is_unique, sort_columns
 logger = logging.getLogger(__name__)
 
 
+def _dot_arrow(*, nullable: bool, many: bool) -> str:
+    if many:
+        return "crowodot" if nullable else "crowtee"
+    return "teeodot" if nullable else "teetee"
+
+
 class Dot:
     comment_format: ClassVar[str] = "dot"
 
@@ -20,13 +27,13 @@ class Dot:
         metaclass: MetaData,
         column_sort: str,
         omit_comments: bool = False,
-        layout: Optional[Layouts] = None,
+        layout: Layouts | None = None,
     ) -> None:
         self.metadata: MetaData = metaclass
         self.graph: PydotDot = PydotDot("database", graph_type="graph")
         self.column_sort: str = column_sort
         self.omit_comments: bool = omit_comments
-        self.layout: Optional[Layouts] = layout
+        self.layout: Layouts | None = layout
 
         for table in self.metadata.tables.values():
             node = Node(name=table.name)
@@ -36,31 +43,38 @@ class Dot:
             self.graph.add_node(node)
             for column in table.columns:
                 for foreign_key in column.foreign_keys:
-                    key_parts = foreign_key.target_fullname.split(".")
-                    left_table = ".".join(key_parts[:-1])
-                    left_column = key_parts[-1]
-
-                    # We don't add the connection to the fk table if the latter
-                    # is not included in our graph.
-                    if left_table not in self.metadata.tables:
+                    try:
+                        l_column = foreign_key.column
+                    except (NoReferencedColumnError, NoReferencedTableError):
+                        target_table = foreign_key.target_fullname.rsplit(".", 1)[0]
                         logger.warning(
-                            f"Table '{table}.{column.name}' is a foreign key to '{left_table}' "
+                            f"Table '{table.fullname}.{column.name}' is a foreign key to '{target_table}' "
                             "which is not included in the graph, skipping the connection."
                         )
                         continue
 
-                    edge = Edge(left_table.split(".")[-1], table.name)
+                    left_table = l_column.table
+
+                    # We don't add the connection to the fk table if the latter
+                    # is not included in our graph.
+                    if left_table.key not in self.metadata.tables:
+                        logger.warning(
+                            f"Table '{table.fullname}.{column.name}' is a foreign key to '{left_table.fullname}' "
+                            "which is not included in the graph, skipping the connection."
+                        )
+                        continue
+
+                    edge = Edge(left_table.name, table.name)
                     edge.set("label", column.name)
                     edge.set("dir", "both")
-
-                    edge.set("arrowhead", "none")
-                    if not is_unique(column):
-                        edge.set("arrowhead", "crow")
-
-                    l_column = self.metadata.tables[left_table].columns[left_column]
-                    edge.set("arrowtail", "none")
-                    if not is_unique(l_column) and not l_column.primary_key:
-                        edge.set("arrowtail", "crow")
+                    edge.set(
+                        "arrowhead",
+                        _dot_arrow(nullable=bool(column.nullable), many=not is_unique(column)),
+                    )
+                    edge.set(
+                        "arrowtail",
+                        _dot_arrow(nullable=bool(column.nullable), many=not is_unique(l_column)),
+                    )
 
                     self.graph.add_edge(edge)
 
@@ -68,7 +82,7 @@ class Dot:
         column_output = ""
         columns = sort_columns(table_columns=table.columns, column_sort=self.column_sort)
         for column in columns:
-            attributes = set([])
+            attributes = set()
             if column.primary_key:
                 attributes.add("Primary Key")
 

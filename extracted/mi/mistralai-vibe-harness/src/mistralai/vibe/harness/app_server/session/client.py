@@ -720,8 +720,9 @@ class SessionClient:
         `compaction_completion`. To add `compaction_completion`, copy `completion` from
         `read_config()` and change only those keys; a write cannot remove it. Between Turns, a
         write can also move the Session to another model provider: a new value for any of
-        `type`, `base_url` or `api_key_env_var` in `completion`, with `compaction_completion`,
-        when set, naming the same three; during a Turn the move raises
+        `type`, `base_url`, `api_key_env_var`, `access_token_env_var`, `project_id` or `region` in
+        `completion`, with
+        `compaction_completion`, when set, naming the same ones; during a Turn the move raises
         `SessionTurnActiveError`. Any other change raises `SessionConfigRejectedError` with
         `code="immutable_field"`, naming a refused key as a dotted field such as
         `completion.api_timeout`.

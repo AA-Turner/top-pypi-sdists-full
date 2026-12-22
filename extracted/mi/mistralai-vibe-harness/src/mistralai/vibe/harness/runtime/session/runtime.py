@@ -30,6 +30,7 @@ from uuid import UUID, uuid4, uuid5
 from pydantic import JsonValue
 
 from ...app_server.session.models.events import HistoryRewoundEvent
+from ...app_server.session.models.history import HistoryEntry, HistoryImportEntry
 from ...app_server.session.models.state import BackgroundProcess
 from ...core import protocol as core_protocol
 from ...core import provided_tool_hook_arguments_rejection, provided_tool_permission_decision
@@ -252,6 +253,7 @@ from .events.state import (
 )
 from .held_backlog import HeldBacklog
 from .hook_runs import HookRun
+from .imported_history import build_imported_history
 from .intake import (
     DEFAULT_SESSION_INTAKE_LIMITS,
     PendingCommandIndex,
@@ -277,6 +279,7 @@ from .model_wait import (
     is_model_wait,
 )
 from .notices import capability_context_to_deliver
+from .preview import first_prompt_preview
 from .processes import (
     DEFAULT_BACKGROUND_NOTIFICATION_POLICY,
     DEFAULT_PROCESS_WATCHER_POLICY,
@@ -788,6 +791,7 @@ class SessionRuntime(SessionCommandHandler):
         initial_history_entry_count: int = 0,
         initial_preview: str = "",
         conversation: core_protocol.ConversationSeed | None = None,
+        imported_history: Sequence[HistoryImportEntry] = (),
         journal: SessionJournal,
         executor: ActionExecutor,
         event_publisher: SessionEventPublisher,
@@ -857,7 +861,23 @@ class SessionRuntime(SessionCommandHandler):
         A new Session takes ``known_connector_listing`` (see ``list_mistral_connectors``) as its
         connector listing instead of listing them, so a Host can list them while it prepares
         something else. A restored Session ignores it.
+
+        ``imported_history`` seeds a new Session from entries its caller gave: the model sees
+        them, and the Session publishes them as its first history entries, ``history:import:0``
+        to ``history:import:<n-1>``, in the commit that first saves it. A restored Session
+        already holds them, so it ignores them. Only a Session's first open passes them: they
+        are refused with another starting history or a ``continuation``, whose earlier chain
+        already published its entries (``ValueError``). Raises ``HistoryImportError`` for
+        content a Session cannot replay.
         """
+
+        if imported_history and (
+            initial_history
+            or initial_history_entry_count
+            or conversation is not None
+            or continuation is not None
+        ):
+            raise ValueError("imported history cannot be combined with another starting history")
 
         config = _with_background_process_mode(
             config,
@@ -882,6 +902,13 @@ class SessionRuntime(SessionCommandHandler):
         )
         created_at = determinism.next().time_unix_ms
         restored_state = await journal.load()
+        imported_entries: list[HistoryEntry] = []
+        if restored_state is None and imported_history:
+            imported = build_imported_history(imported_history, created_at=created_at)
+            initial_history = imported.messages
+            initial_history_entry_count = len(imported.entries)
+            initial_preview = initial_preview or first_prompt_preview(imported.entries)
+            imported_entries = imported.entries
         interrupted_calls = (
             interrupted_on_restore(restored_state.pending_actions)
             if interrupt_restored_tool_calls and restored_state is not None
@@ -916,6 +943,11 @@ class SessionRuntime(SessionCommandHandler):
                 # A restored Session keeps the prompts and the id epoch it was created with.
                 config = _with_prompts(config, restored_state.base_config.settings.prompts)
                 config = _with_action_id_namespace(config, restored_state.event_producer.id_epoch)
+                # And its session tools, which Core fixes for the Session's lifetime: a Host that
+                # turned them on or off since serves only the Sessions it starts so.
+                config = _with_session_tools(
+                    config, restored_state.base_config.settings.tools.sessions
+                )
                 if agents is not None:
                     # It also keeps its agent tools: a lowered depth limit refuses new spawns
                     # without removing tools from a saved conversation. Whether a message
@@ -1108,6 +1140,7 @@ class SessionRuntime(SessionCommandHandler):
                 effective_config=effective_config,
                 initial_history=initial_history,
                 initial_history_entry_count=initial_history_entry_count,
+                initial_history_entries=imported_entries,
                 initial_preview=initial_preview,
                 conversation=conversation,
                 journal=journal,
@@ -4049,8 +4082,9 @@ class SessionRuntime(SessionCommandHandler):
         replaced.
 
         A `completion_config` that names another provider than the committed one (its type,
-        endpoint or credential variable) is refused with `RefreshTurnActiveError` when a Turn
-        runs as the install would commit, and nothing is installed: the Turn's next steps
+        endpoint, credential variable, or cloud project or region) is refused with
+        `RefreshTurnActiveError` when a Turn runs as the install would commit, and nothing is
+        installed: the Turn's next steps
         would call the new provider with the credential its Host bound for the old one.
 
         The caller stops their processes with `_stop_stdio_mcp_sources` once its own
@@ -4101,6 +4135,9 @@ class SessionRuntime(SessionCommandHandler):
         )
         base_config = _with_action_id_namespace(
             base_config, self._transaction.committed_state.event_producer.id_epoch
+        )
+        base_config = _with_session_tools(
+            base_config, self._transaction.committed_state.base_config.settings.tools.sessions
         )
         keeps_definition = agent_definition is None
         changes_only_catalog = (
@@ -4158,6 +4195,15 @@ class SessionRuntime(SessionCommandHandler):
                     or configuration.sandbox_access != previous.configuration.sandbox_access
                 ):
                     raise ValueError("refresh cannot change AgentConfig builtins or sandbox_access")
+                if (
+                    reuse_listings == "active"
+                    and previous is not None
+                    and configuration.mcps == previous.configuration.mcps
+                    and configuration.connectors == previous.configuration.connectors
+                ):
+                    # As the retry install: the install lists no source again.
+                    known_mcp_listings = _known_mcp_listings(previous, {})
+                    known_connector_listing = _known_connector_listing(previous, None)
                 candidate = await capability_manager.prepare(
                     configuration=configuration,
                     base_config=prepared_base_config,
@@ -4287,6 +4333,11 @@ class SessionRuntime(SessionCommandHandler):
             pending_requests=self._pending_child_holds,
             settle=self._settle_child_hold,
         )
+
+    def _set_root_customization(self, root_customization: dict[str, JsonValue] | None) -> None:
+        """The Host changed its customization of the root during the Session: the children
+        spawned from now on start from it. A Session with no agent binding has no children."""
+        self._agent_executor.set_root_customization(root_customization)
 
     def _model_call_follows(self, pending: PendingCoreCommand) -> bool:
         """Whether the running Turn calls its model after Core takes this result, so a sandbox
@@ -5316,16 +5367,7 @@ class SessionRuntime(SessionCommandHandler):
             only_from_revision=active.revision,
             skip_unchanged=True,
             # The install lists nothing again: a source that hangs would stall it.
-            known_mcp_listings=known_mcp_listings(
-                [
-                    snapshot
-                    for snapshot in active.source_snapshots
-                    if isinstance(snapshot, McpSourceSnapshot | FailedMcpSourceSnapshot)
-                ],
-                listed.mcp,
-                # A source not heard back from keeps the notice saying why it failed.
-                active.source_notices,
-            ),
+            known_mcp_listings=_known_mcp_listings(active, listed.mcp),
             known_connector_listing=_known_connector_listing(active, listed.connectors),
         )
         await self._stop_stdio_mcp_sources(refresh.replaced_stdio_sources)
@@ -6721,7 +6763,9 @@ def _with_model_facts_of(
             "compaction_model_max_images": wanted.compaction_model_max_images,
         }
     )
-    settings = config.settings.model_copy(update={"context": context})
+    settings = config.settings.model_copy(
+        update={"context": context, "route_instruction": requested.settings.route_instruction}
+    )
     return config.model_copy(update={"settings": settings})
 
 
@@ -6983,6 +7027,15 @@ def _with_subagent_tools(
     )
 
 
+def _with_session_tools(
+    config: core_protocol.HarnessConfig, sessions: core_protocol.RuntimeToolFeature
+) -> core_protocol.HarnessConfig:
+    tools = config.settings.tools.model_copy(update={"sessions": sessions})
+    return config.model_copy(
+        update={"settings": config.settings.model_copy(update={"tools": tools})}
+    )
+
+
 def _with_background_process_mode(
     config: core_protocol.HarnessConfig,
     *,
@@ -7236,6 +7289,25 @@ def _build_public_user_message(
         entry_id=command.message_entry_id,
         content=command.content,
         context_messages=command.model_context_messages,
+    )
+
+
+def _known_mcp_listings(
+    materialization: SessionMaterialization,
+    recovered: Mapping[str, McpSourceListing],
+) -> dict[str, McpSourceListing]:
+    """The MCP listings an install that lists nothing again takes: the recovered ones, else
+    those of `materialization`. A source not heard back from keeps the notice saying why it
+    failed."""
+
+    return known_mcp_listings(
+        [
+            snapshot
+            for snapshot in materialization.source_snapshots
+            if isinstance(snapshot, McpSourceSnapshot | FailedMcpSourceSnapshot)
+        ],
+        recovered,
+        materialization.source_notices,
     )
 
 

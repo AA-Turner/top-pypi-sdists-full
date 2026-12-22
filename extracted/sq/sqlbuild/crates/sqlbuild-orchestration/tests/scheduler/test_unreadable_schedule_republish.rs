@@ -1,5 +1,6 @@
 //! A republish over a schedule whose stored definition an earlier release left unreadable keeps its timing, operator status and cursor; a calendar's pending times are dropped and reported until its next tick. A skipped schedule's problem is not withdrawn by a tick.
 
+use crate::scheduler::models::ProjectScheduler;
 use chrono::{SecondsFormat, Utc};
 use serde_json::json;
 use uuid::Uuid;
@@ -8,12 +9,12 @@ use crate::authorization::tests::role_helpers::{credentials, role_fixture};
 use crate::control_store::tests::store_helpers::{close_test_store, open_test_store, run};
 use crate::control_store::tests::store_test_types::Backend;
 use crate::declarations::main::triggers::change_trigger::change_trigger;
-use crate::declarations::models::{TriggerChange, TriggerChangeRequest};
+use dagnet_server::scheduler::models::{TriggerChange, TriggerChangeRequest};
+
 use crate::runs::tests::helpers::rows;
-use crate::scheduler::models::SchedulerState;
 use crate::scheduler::tests::contracts::helpers::{
     dropped_calendar_times, dropped_days_problem, execute, nightly_calendar, nightly_cron,
-    operator, scheduler_cycle, skipped_triggers, upgrade_snapshot,
+    operator, skipped_triggers, upgrade_snapshot,
 };
 use crate::scheduler::tests::contracts::test_types::{
     CalendarBatchTestCase, CoveredTickTestCase, UnreadableScheduleRepublishTestCase,
@@ -21,6 +22,7 @@ use crate::scheduler::tests::contracts::test_types::{
 use crate::scheduler::tests::contracts::ticks::helpers::calendar_text;
 use crate::snapshots::main::publication::publish_snapshot::publish_snapshot;
 use crate::store_migrations::main::migrate_store::migrate_store;
+use dagnet_server::scheduler::models::SchedulerState;
 
 /// The calendar's problem once its job can't be read.
 const SKIPPED_JOB: &str = "nightly_orders: this trigger's job was published by an earlier SQLBuild release and can't be read; it runs again after its location publishes again";
@@ -157,9 +159,12 @@ fn given_a_schedule_an_earlier_release_stored_unreadable_when_its_location_publi
 
             let after = rows(store, state, vec![]).await;
             let problems = dropped_calendar_times(store, credentials(&roles.administrator)).await;
-            scheduler_cycle(store, SchedulerState::new(Uuid::now_v7()))
-                .await
-                .expect("a scheduler cycle");
+            SchedulerState::scheduler_cycle::<ProjectScheduler>(
+                store,
+                SchedulerState::new(Uuid::now_v7()),
+            )
+            .await
+            .expect("a scheduler cycle");
             let cleared = dropped_calendar_times(store, credentials(&roles.administrator)).await;
             assert_eq!(
                 (
@@ -271,9 +276,12 @@ fn given_a_schedule_skipped_for_an_unreadable_job_when_a_tick_is_covered_then_it
                 "UPDATE sqb_jobs SET definition_json='{\"retired\": true}' WHERE job_key='orders'",
             )
             .await;
-            scheduler_cycle(store, SchedulerState::new(Uuid::now_v7()))
-                .await
-                .expect("a cycle that skips the schedule");
+            SchedulerState::scheduler_cycle::<ProjectScheduler>(
+                store,
+                SchedulerState::new(Uuid::now_v7()),
+            )
+            .await
+            .expect("a cycle that skips the schedule");
             let skipped = skipped_triggers(store, credentials(&roles.administrator)).await;
 
             execute(

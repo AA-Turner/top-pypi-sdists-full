@@ -7,6 +7,9 @@ from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
 if TYPE_CHECKING:
+    from ..models.container_code_report import ContainerCodeReport
+    from ..models.container_malware_report import ContainerMalwareReport
+    from ..models.container_runtime_report import ContainerRuntimeReport
     from ..models.container_security_report import ContainerSecurityReport
 
 
@@ -18,19 +21,36 @@ class ContainerHealth:
     """
     Attributes:
         security (ContainerSecurityReport):
+        code (ContainerCodeReport):
+        runtime (ContainerRuntimeReport):
+        malware (ContainerMalwareReport): A ClamAV scan of the live release's image, run off the app's pod with
+            signatures updated in the same run. Fails closed: `clean` only when a scan with signatures under 24 hours old
+            finished and found nothing; anything else is `error`.
     """
 
     security: ContainerSecurityReport
+    code: ContainerCodeReport
+    runtime: ContainerRuntimeReport
+    malware: ContainerMalwareReport
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         security = self.security.to_dict()
+
+        code = self.code.to_dict()
+
+        runtime = self.runtime.to_dict()
+
+        malware = self.malware.to_dict()
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
             {
                 "security": security,
+                "code": code,
+                "runtime": runtime,
+                "malware": malware,
             }
         )
 
@@ -38,13 +58,25 @@ class ContainerHealth:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.container_code_report import ContainerCodeReport  # noqa: PLC0415
+        from ..models.container_malware_report import ContainerMalwareReport  # noqa: PLC0415
+        from ..models.container_runtime_report import ContainerRuntimeReport  # noqa: PLC0415
         from ..models.container_security_report import ContainerSecurityReport  # noqa: PLC0415
 
         d = dict(src_dict)
         security = ContainerSecurityReport.from_dict(d.pop("security"))
 
+        code = ContainerCodeReport.from_dict(d.pop("code"))
+
+        runtime = ContainerRuntimeReport.from_dict(d.pop("runtime"))
+
+        malware = ContainerMalwareReport.from_dict(d.pop("malware"))
+
         container_health = cls(
             security=security,
+            code=code,
+            runtime=runtime,
+            malware=malware,
         )
 
         container_health.additional_properties = d

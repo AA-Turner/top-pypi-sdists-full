@@ -11,6 +11,7 @@ from ...credentials.types.credential_expires_at import CredentialExpiresAt
 from ...credentials.types.credential_id import CredentialId
 from ...credentials.types.credential_key import CredentialKey
 from ...credentials.types.credential_name import CredentialName
+from ...credentials.types.credential_origin import CredentialOrigin
 from ...credentials.types.list_credentials_response import ListCredentialsResponse
 from ...credentials.types.proxy_credential_response import ProxyCredentialResponse
 from ...credentials.types.proxy_method import ProxyMethod
@@ -110,6 +111,50 @@ class CredentialsClient:
         )
         return _response.data
 
+    def search(
+        self,
+        inbox_id: InboxId,
+        *,
+        q: str,
+        limit: typing.Optional[Limit] = None,
+        page_token: typing.Optional[PageToken] = None,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> ListCredentialsResponse:
+        """
+        Parameters
+        ----------
+        inbox_id : InboxId
+
+        q : str
+
+        limit : typing.Optional[Limit]
+
+        page_token : typing.Optional[PageToken]
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        ListCredentialsResponse
+
+        Examples
+        --------
+        from agentmail import AgentMail
+
+        client = AgentMail(
+            api_key="YOUR_API_KEY",
+        )
+        client.inboxes.credentials.search(
+            inbox_id="inbox_id",
+            q="q",
+        )
+        """
+        _response = self._raw_client.search(
+            inbox_id, q=q, limit=limit, page_token=page_token, request_options=request_options
+        )
+        return _response.data
+
     def create(
         self,
         inbox_id: InboxId,
@@ -142,7 +187,7 @@ class CredentialsClient:
         client.inboxes.credentials.create(
             inbox_id="inbox_id",
             request=CreateCredentialRequest_Password(
-                origin="origin",
+                origins=["origins", "origins"],
                 user=PasswordUser(
                     name="name",
                 ),
@@ -296,6 +341,9 @@ class CredentialsClient:
         inbox_id: InboxId,
         credential_id: CredentialId,
         *,
+        origins: typing.Optional[typing.Sequence[CredentialOrigin]] = OMIT,
+        add_origins: typing.Optional[typing.Sequence[CredentialOrigin]] = OMIT,
+        remove_origins: typing.Optional[typing.Sequence[CredentialOrigin]] = OMIT,
         name: typing.Optional[CredentialName] = OMIT,
         user: typing.Optional[UpdateCredentialUser] = OMIT,
         rp: typing.Optional[UpdateCredentialRp] = OMIT,
@@ -309,6 +357,12 @@ class CredentialsClient:
         inbox_id : InboxId
 
         credential_id : CredentialId
+
+        origins : typing.Optional[typing.Sequence[CredentialOrigin]]
+
+        add_origins : typing.Optional[typing.Sequence[CredentialOrigin]]
+
+        remove_origins : typing.Optional[typing.Sequence[CredentialOrigin]]
 
         name : typing.Optional[CredentialName]
 
@@ -342,6 +396,9 @@ class CredentialsClient:
         _response = self._raw_client.update(
             inbox_id,
             credential_id,
+            origins=origins,
+            add_origins=add_origins,
+            remove_origins=remove_origins,
             name=name,
             user=user,
             rp=rp,
@@ -645,6 +702,58 @@ class AsyncCredentialsClient:
         )
         return _response.data
 
+    async def search(
+        self,
+        inbox_id: InboxId,
+        *,
+        q: str,
+        limit: typing.Optional[Limit] = None,
+        page_token: typing.Optional[PageToken] = None,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> ListCredentialsResponse:
+        """
+        Parameters
+        ----------
+        inbox_id : InboxId
+
+        q : str
+
+        limit : typing.Optional[Limit]
+
+        page_token : typing.Optional[PageToken]
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        ListCredentialsResponse
+
+        Examples
+        --------
+        import asyncio
+
+        from agentmail import AsyncAgentMail
+
+        client = AsyncAgentMail(
+            api_key="YOUR_API_KEY",
+        )
+
+
+        async def main() -> None:
+            await client.inboxes.credentials.search(
+                inbox_id="inbox_id",
+                q="q",
+            )
+
+
+        asyncio.run(main())
+        """
+        _response = await self._raw_client.search(
+            inbox_id, q=q, limit=limit, page_token=page_token, request_options=request_options
+        )
+        return _response.data
+
     async def create(
         self,
         inbox_id: InboxId,
@@ -682,7 +791,7 @@ class AsyncCredentialsClient:
             await client.inboxes.credentials.create(
                 inbox_id="inbox_id",
                 request=CreateCredentialRequest_Password(
-                    origin="origin",
+                    origins=["origins", "origins"],
                     user=PasswordUser(
                         name="name",
                     ),
@@ -863,6 +972,9 @@ class AsyncCredentialsClient:
         inbox_id: InboxId,
         credential_id: CredentialId,
         *,
+        origins: typing.Optional[typing.Sequence[CredentialOrigin]] = OMIT,
+        add_origins: typing.Optional[typing.Sequence[CredentialOrigin]] = OMIT,
+        remove_origins: typing.Optional[typing.Sequence[CredentialOrigin]] = OMIT,
         name: typing.Optional[CredentialName] = OMIT,
         user: typing.Optional[UpdateCredentialUser] = OMIT,
         rp: typing.Optional[UpdateCredentialRp] = OMIT,
@@ -876,6 +988,12 @@ class AsyncCredentialsClient:
         inbox_id : InboxId
 
         credential_id : CredentialId
+
+        origins : typing.Optional[typing.Sequence[CredentialOrigin]]
+
+        add_origins : typing.Optional[typing.Sequence[CredentialOrigin]]
+
+        remove_origins : typing.Optional[typing.Sequence[CredentialOrigin]]
 
         name : typing.Optional[CredentialName]
 
@@ -917,6 +1035,9 @@ class AsyncCredentialsClient:
         _response = await self._raw_client.update(
             inbox_id,
             credential_id,
+            origins=origins,
+            add_origins=add_origins,
+            remove_origins=remove_origins,
             name=name,
             user=user,
             rp=rp,

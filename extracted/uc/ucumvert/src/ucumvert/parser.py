@@ -13,6 +13,7 @@ from ucumvert.xml_util import (
     get_metric_units,
     get_non_metric_units,
     get_prefixes,
+    get_ucum_version,
 )
 
 logger = logging.getLogger(__name__)
@@ -84,16 +85,18 @@ logger = logging.getLogger(__name__)
 #   grammar (e.g. "100{pc}", "(/m){ann}", "{ann1}{ann2}").
 # - Distinguish short prefixes (1 char) form long ones to handle parsing of "dar" as deci-are
 #   instead of deca-r which does not exist.
+# - Bind a leading DIVIDE to the first component instead of the whole term: UCUM says
+#   "a leading solidus will invert the unit that directly follows it" (/s.m = m/s).
 
 UCUM_GRAMMAR = """
-    # Based on UCUM specification (Version 2.2, 2024-06-28)
+    # Based on UCUM specification (Version {ucum_version}, {revision_date})
     # Includes ucumvert-specific fixes to handle all common UCUM units
     # and some edge cases not present in the official examples.
     # This file is auto-created by parser.update_lark_ucum_grammar_file
 
-    main_term: DIVIDE term
-            | term
+    main_term: term
     ?term: term OPERATOR component
+            | DIVIDE component
             | component
     ?component: annotatable ANNOTATION
             | annotatable
@@ -150,7 +153,10 @@ def update_lark_ucum_grammar_file(
     metric_atoms = " |".join(f'"{i}"' for i in (get_base_units() + get_metric_units()))
     non_metric_atoms = " |".join(f'"{i}"' for i in get_non_metric_units())
 
+    ucum_version, revision_date = get_ucum_version()
     ucum_grammar = ucum_grammar_template.format(
+        ucum_version=ucum_version,
+        revision_date=revision_date,
         short_prefix_atoms=short_prefix_atoms,
         long_prefix_atoms=long_prefix_atoms,
         metric_atoms=metric_atoms,

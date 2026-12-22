@@ -10,7 +10,11 @@ from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from bitfab.constants import _replay_context, _seed_context
+from bitfab.constants import (
+    _replay_context,
+    _seed_context,
+    running_replay_sandboxes,
+)
 from bitfab.mock_override import MockOverrideCtx, SpanNodeMeta
 from bitfab.subtree import unrecorded
 
@@ -206,6 +210,20 @@ class SandboxSession:
     _save_pending: bool = False
     _saving: bool = False
     _saved: threading.Condition | None = None
+    _at_item_end: list[Callable[[], Awaitable[None]]] = field(default_factory=list)
+
+    def when_item_ends(self, run: Callable[[], Awaitable[None]]) -> None:
+        with self._lock:
+            self._at_item_end.append(run)
+
+    async def end_item(self) -> None:
+        with self._lock:
+            ending, self._at_item_end = self._at_item_end, []
+        for run in ending:
+            try:
+                await run()
+            except Exception as error:
+                self.fail(error)
 
     def fail(self, error: BaseException) -> None:
         with self._lock:
@@ -507,6 +525,39 @@ def seeding_session() -> SandboxSession | None:
 
 def current_session() -> SandboxSession | None:
     return _session_in(_replay_context.get()) or seeding_session()
+
+
+_lost_context_lock = threading.Lock()
+_lost_context_sessions: dict[int, SandboxSession] = {}
+
+
+def lost_context_session() -> SandboxSession | None:
+    running = running_replay_sandboxes()
+    if running is None:
+        return None
+    replay, sandboxes, client = running
+    with _lost_context_lock:
+        session = _lost_context_sessions.get(replay)
+        if session is None:
+            started_at = _iso(datetime.datetime.now(datetime.timezone.utc))
+            session = SandboxSession(
+                sandboxes=[
+                    sandbox for sandbox in sandboxes if not is_live_sandbox(sandbox)
+                ],
+                client=client,
+                make_start_ctx=lambda sandbox: SandboxStartCtx(
+                    name=sandbox.name,
+                    original_trace_id=None,
+                    trace_started_at=started_at,
+                    attempt=0,
+                    recorded_state=None,
+                    load_recorded_spans=lambda _filter: [],
+                ),
+                trace_started_at=started_at,
+            )
+            _lost_context_sessions.clear()
+            _lost_context_sessions[replay] = session
+        return session
 
 
 def seeding_with(integration: str) -> bool:

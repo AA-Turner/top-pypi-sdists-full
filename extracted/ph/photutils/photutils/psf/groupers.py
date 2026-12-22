@@ -11,8 +11,11 @@ from scipy.spatial import cKDTree
 
 from photutils.aperture import CircularAperture
 from photutils.utils import make_random_cmap
-from photutils.utils._deprecation import deprecated_positional_kwargs
-from photutils.utils._repr import make_repr
+from photutils.utils._deprecation import (deprecated_positional_kwargs,
+                                          deprecated_renamed_argument)
+from photutils.utils._misc import deepcopy_instance
+from photutils.utils._repr import make_repr, make_str
+from photutils.utils._validation import validate_array, validate_number
 
 __all__ = ['SourceGrouper', 'SourceGroups']
 
@@ -87,9 +90,10 @@ class SourceGroups:
         self.y = np.asarray(y)
         self.groups = np.asarray(groups)
 
-        if self.x.shape != self.y.shape or self.x.shape != self.groups.shape:
-            msg = 'x, y, and groups must have the same shape'
-            raise ValueError(msg)
+        validate_array(self.y, 'y', ndim=None, shape=self.x.shape,
+                       ref_name='x')
+        validate_array(self.groups, 'groups', ndim=None, shape=self.x.shape,
+                       ref_name='x')
 
         if not np.isfinite(self.x).all():
             msg = 'x coordinates must be finite (no NaN or inf values)'
@@ -104,6 +108,10 @@ class SourceGroups:
         self._unique_groups = unique_groups
         self._group_counts = counts
         self.n_groups = len(unique_groups)
+
+    def __deepcopy__(self, memo):
+        # Other threads may add cached properties while the copy runs
+        return deepcopy_instance(self, memo)
 
     def __repr__(self):
         params = ['n_sources', 'n_groups']
@@ -191,7 +199,8 @@ class SourceGroups:
         mask = self.groups == group_id
         return self.x[mask], self.y[mask]
 
-    def plot(self, radius, *, ax=None, cmap=None, seed=0, label_groups=False,
+    @deprecated_renamed_argument('seed', 'rng', '3.2', until='4.0')
+    def plot(self, radius, *, ax=None, cmap=None, rng=0, label_groups=False,
              label_kwargs=None, label_offset=(0, 0), **kwargs):
         """
         Plot circular apertures around sources, color-coded by group.
@@ -210,8 +219,22 @@ class SourceGroups:
             The colormap to use for group colors. If None, a random
             colormap is generated.
 
-        seed : int, optional
-            Random seed for generating the colormap if ``cmap`` is None.
+        rng : `None`, int, or `numpy.random.Generator`, optional
+            The random number generator, or the seed used to
+            create one. An int (e.g., ``rng=0``) seeds a new
+            `numpy.random.Generator`, so the same int always gives the
+            same results. If `None`, the generator is seeded with fresh
+            entropy from the operating system, so the results differ
+            every time. A `numpy.random.Generator` is used as is, so
+            repeated calls continue its random stream. Any other input
+            accepted by `numpy.random.default_rng` (e.g., a sequence of
+            ints or a `numpy.random.SeedSequence`) is also allowed. The
+            generator is used only if ``cmap`` is `None`. The default is
+            0, so the group colors are the same in every call.
+
+            .. deprecated:: 3.2
+                The ``seed`` keyword is deprecated. Use ``rng``
+                instead.
 
         label_groups : bool, optional
             Whether to label each group with its group ID at the group
@@ -235,14 +258,16 @@ class SourceGroups:
         ax : `~matplotlib.axes.Axes`
             The matplotlib axes object.
         """
-        import matplotlib.pyplot as plt
+        # matplotlib is an optional dependency
         from matplotlib import colormaps
 
         if ax is None:
+            import matplotlib.pyplot as plt
+
             ax = plt.gca()
 
         if cmap is None:
-            cmap = make_random_cmap(n_colors=self.n_groups, seed=seed)
+            cmap = make_random_cmap(n_colors=self.n_groups, rng=rng)
         elif isinstance(cmap, str):
             cmap = colormaps[cmap]
 
@@ -341,13 +366,14 @@ class SourceGrouper:
     """
 
     def __init__(self, min_separation):
-        if not np.isfinite(min_separation) or min_separation <= 0:
-            msg = 'min_separation must be a positive finite value'
-            raise ValueError(msg)
+        validate_number(min_separation, 'min_separation')
         self.min_separation = min_separation
 
     def __repr__(self):
         return make_repr(self, 'min_separation')
+
+    def __str__(self):
+        return make_str(self, 'min_separation')
 
     def _compute_groups(self, x, y):
         """
@@ -371,10 +397,7 @@ class SourceGrouper:
         if x.ndim != 1 or y.ndim != 1:
             msg = 'x and y must be 1D arrays'
             raise ValueError(msg)
-        if x.shape != y.shape:
-            msg = (f'x and y must have the same shape, got x.shape={x.shape} '
-                   f'and y.shape={y.shape}')
-            raise ValueError(msg)
+        validate_array(y, 'y', ndim=None, shape=x.shape, ref_name='x')
         if x.shape == (0,):
             msg = 'x and y must not be empty'
             raise ValueError(msg)
@@ -450,12 +473,18 @@ class SourceGrouper:
             object containing the grouping results. The object provides:
 
             - ``groups`` : array of group IDs for each source
+
             - ``n_sources`` : total number of sources
+
             - ``n_groups`` : total number of groups
+
             - ``sizes`` : group size for each source
+
             - ``group_centers`` : centroid coordinates for each group
+
             - ``get_group_sources(group_id)`` : retrieve sources in a
               specific group
+
             - ``plot()`` : visualize the grouping with color-coded
               apertures
 

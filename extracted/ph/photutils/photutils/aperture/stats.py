@@ -3,7 +3,6 @@
 Tools for calculating properties of sources defined by an Aperture.
 """
 
-import inspect
 import warnings
 from concurrent.futures import ThreadPoolExecutor
 from copy import copy, deepcopy
@@ -37,8 +36,8 @@ from photutils.aperture._batch_stats import (batch_aperture_gather,
                                              batch_sort_values)
 from photutils.aperture._common import (SCALAR_COLLAPSE_TYPES,
                                         batch_driver_inputs,
-                                        collapse_scalar_value, unpack_nddata,
-                                        validate_array, validate_mask_method)
+                                        collapse_scalar_value, is_sky_aperture,
+                                        unpack_nddata, validate_mask_method)
 from photutils.aperture._segmentation import (make_segmentation_exclusion,
                                               process_segmentation_inputs)
 from photutils.aperture.core import (PixelAperture, _aperture_metadata,
@@ -46,10 +45,13 @@ from photutils.aperture.core import (PixelAperture, _aperture_metadata,
 from photutils.aperture.flags import (APERTURE_FLAGS, _counts_to_flag_bits,
                                       decode_aperture_flags)
 from photutils.morphology import gini as gini_func
-from photutils.utils._deprecation import (create_empty_deprecated_qtable,
+from photutils.utils._deprecation import (DeprecatedDimensionlessArray,
+                                          create_empty_deprecated_qtable,
                                           deprecated, deprecated_getattr,
                                           deprecated_positional_kwargs)
-from photutils.utils._misc import _get_meta
+from photutils.utils._misc import (_get_meta, deepcopy_instance,
+                                   get_cached_property_names,
+                                   split_masked_array)
 from photutils.utils._moments import (centroid_from_moments,
                                       covariance_determinant,
                                       covariance_from_moments,
@@ -61,8 +63,12 @@ from photutils.utils._moments import (centroid_from_moments,
                                       pixel_to_sky_covariance,
                                       regularize_covariance,
                                       sky_orientation_from_covariance)
-from photutils.utils._parameters import validate_table_columns
 from photutils.utils._quantity_helpers import process_quantities
+from photutils.utils._repr import make_repr, make_str
+from photutils.utils._validation import (validate_array, validate_int,
+                                         validate_mask, validate_sigma_clip,
+                                         validate_table_columns)
+from photutils.utils._wcs_helpers import ignore_invalid_wcs
 from photutils.utils.exceptions import PhotutilsDeprecationWarning
 
 __all__ = ['ApertureStats']
@@ -229,14 +235,19 @@ class ApertureStats:
         The 2D array from which to calculate the source properties.
         For accurate source properties, ``data`` should be
         background-subtracted. Nonfinite ``data`` values (NaN and inf)
-        are automatically masked. If ``data`` is an
-        `~astropy.nddata.NDData` object, its ``mask``, ``wcs``, unit,
-        and uncertainty are used. The ``error``, ``mask``, and ``wcs``
-        keywords are then ignored, and an
+        are automatically masked. If ``data`` is a
+        `~numpy.ma.MaskedArray` or an `~astropy.utils.masked.Masked`
+        array, its mask is combined with the input ``mask``. If ``data``
+        is an `~astropy.nddata.NDData` object, its ``mask``, ``wcs``,
+        unit, and uncertainty are used. The ``error``, ``mask``, and
+        ``wcs`` keywords are then ignored, and an
         `~astropy.utils.exceptions.AstropyUserWarning` is issued for
         each one that is input. The uncertainty is used as ``error``
         only if it is a `~astropy.nddata.StdDevUncertainty`. Any other
-        uncertainty type is ignored.
+        uncertainty type is ignored. Like the ``wcs`` keyword, a ``wcs``
+        attribute must be a two-dimensional celestial WCS. An invalid
+        ``wcs`` attribute is deprecated and is ignored for a pixel
+        aperture.
 
     aperture : `~photutils.aperture.Aperture` or supported `~regions.Region`
         The aperture or region to apply to the data. The aperture
@@ -270,9 +281,11 @@ class ApertureStats:
         A world coordinate system (WCS) transformation that
         supports the `astropy shared interface for WCS
         <https://docs.astropy.org/en/stable/wcs/wcsapi.html>`_ (e.g.,
-        `astropy.wcs.WCS`, `gwcs.wcs.WCS`). ``wcs`` is required if
-        the input ``aperture`` is a `~photutils.aperture.SkyAperture`
-        or `~regions.SkyRegion` object. If `None`, then all sky-based
+        `astropy.wcs.WCS`, `gwcs.wcs.WCS`). The WCS must be a
+        two-dimensional celestial WCS. An invalid WCS is deprecated and
+        is ignored for a pixel aperture. ``wcs`` is required if the
+        input ``aperture`` is a `~photutils.aperture.SkyAperture` or
+        `~regions.SkyRegion` object. If `None`, then all sky-based
         properties will be set to `None`.
 
     sigma_clip : `None` or `astropy.stats.SigmaClip` instance, optional
@@ -334,6 +347,14 @@ class ApertureStats:
         can significantly speed up the statistics for many aperture
         positions. Multithreading is used only on the fast batch code
         path. Otherwise, the computation is serial.
+
+    See Also
+    --------
+    photutils.aperture.AperturePhotometry : Aperture fluxes,
+        uncertainties, unmasked overlap areas, and quality flags.
+    photutils.segmentation.SourceCatalog : Photometry and
+        morphological properties of sources defined by a
+        segmentation image.
 
     Notes
     -----
@@ -417,27 +438,36 @@ class ApertureStats:
 
     Examples
     --------
-    >>> from photutils.datasets import make_4gaussians_image
+    >>> from astropy.table import QTable
+    >>> from photutils.psf import GaussianPRF
+    >>> from photutils.simulation import make_gaussian_noise, make_image
     >>> from photutils.aperture import CircularAperture, ApertureStats
 
-    >>> data = make_4gaussians_image()
+    >>> sources = QTable({'x': [25, 90, 150, 160],
+    ...                   'y': [40, 60, 25, 70],
+    ...                   'flux': [5600, 50000, 8500, 12000],
+    ...                   'x_fwhm': [12, 19, 7, 36],
+    ...                   'y_fwhm': [6, 11, 7, 6],
+    ...                   'theta': [20, 60, 0, 145]})
+    >>> data = make_image((100, 200), GaussianPRF(), sources)
+    >>> data += make_gaussian_noise(data.shape, sigma=5.0, rng=0)
     >>> aper = CircularAperture((150, 25), 8)
     >>> aperstats = ApertureStats(data, aper)
     >>> print(aperstats.x_centroid)
-    149.99080259251238
+    149.98975895584113
     >>> print(aperstats.y_centroid)
-    24.97484633000507
+    24.971992124354305
     >>> print(aperstats.centroid)
-    [149.99080259  24.97484633]
+    [149.98975896  24.97199212]
 
     >>> print(aperstats.mean, aperstats.median)
-    47.76300955780609 31.913789514433084
+    42.89561249056738 26.789736756640565
 
     >>> print(aperstats.std)
-    39.193655383492974
+    39.60634506173324
 
     >>> print(aperstats.sum)
-    9286.709206410273
+    8306.35752045137
 
     >>> print(aperstats.sum_aper_area)
     201.0619298297468 pix2
@@ -446,9 +476,9 @@ class ApertureStats:
     >>> aper2 = CircularAperture(((150, 25), (90, 60)), 10)
     >>> aperstats2 = ApertureStats(data, aper2)
     >>> print(aperstats2.x_centroid)
-    [149.98470724  89.97893946]
+    [149.98204553  89.97798648]
     >>> print(aperstats2.sum)
-    [10177.62548482 36653.97704059]
+    [ 8626.12477818 35039.2287265 ]
     """
 
     # Properties computed using the ``sum_method`` aperture-mask
@@ -474,9 +504,18 @@ class ApertureStats:
                  local_bkg=None, segmentation_image=None, labels=None,
                  mask_method='none', n_threads=1):
 
+        # Remove in 4.0, and validate the wcs instead. An invalid wcs
+        # is ignored unless it is needed to convert a sky aperture.
+        wcs_required = is_sky_aperture(aperture)
         if isinstance(data, NDData):
-            data, error, mask, wcs = unpack_nddata(data, error, mask, wcs)
+            # The wcs keyword is ignored for NDData input.
+            ignore_invalid_wcs(wcs)
+            data, error, mask, wcs = unpack_nddata(
+                data, error, mask, wcs, wcs_required=wcs_required)
+        else:
+            wcs = ignore_invalid_wcs(wcs, required=wcs_required)
 
+        data, mask = split_masked_array(data, mask)
         inputs = (data, error, local_bkg)
         names = ('data', 'error', 'local_bkg')
         inputs, unit = process_quantities(inputs, names)
@@ -497,16 +536,11 @@ class ApertureStats:
 
         data_shape = self._data.shape
         self._error = validate_array(error, 'error', shape=data_shape)
-        self._mask = validate_array(mask, 'mask', shape=data_shape)
-        if self._mask is not None and self._mask.dtype != bool:
-            msg = 'mask must be a boolean array'
-            raise TypeError(msg)
+        self._mask = validate_array(validate_mask(mask), 'mask',
+                                    shape=data_shape)
         self._wcs = wcs
 
-        if sigma_clip is not None and not isinstance(sigma_clip, SigmaClip):
-            msg = 'sigma_clip must be a SigmaClip instance'
-            raise TypeError(msg)
-        self.sigma_clip = sigma_clip
+        self.sigma_clip = validate_sigma_clip(sigma_clip)
 
         # Validate the mask-method keywords here so that an invalid
         # value is reported at construction rather than at the first
@@ -516,18 +550,8 @@ class ApertureStats:
         self.sum_method = sum_method
         self.subpixels = subpixels
 
-        if (isinstance(ddof, bool)
-                or not isinstance(ddof, (int, np.integer)) or ddof < 0):
-            msg = 'ddof must be a nonnegative integer'
-            raise ValueError(msg)
-        self.ddof = ddof
-
-        if (isinstance(n_threads, bool)
-                or not isinstance(n_threads, (int, np.integer))
-                or n_threads < 1):
-            msg = 'n_threads must be a positive integer'
-            raise ValueError(msg)
-        self.n_threads = int(n_threads)
+        self.ddof = validate_int(ddof, 'ddof', minimum=0)
+        self.n_threads = validate_int(n_threads, 'n_threads')
         self._block_max_pixels = _BLOCK_MAX_PIXELS
         # The per-source results calculated by `_block_reduce`, keyed by
         # reduction name. The dict is created here, not lazily, so that
@@ -538,10 +562,8 @@ class ApertureStats:
 
         self._local_bkg = np.zeros(self.n_positions)  # no local bkg
         if local_bkg is not None:
-            local_bkg = np.atleast_1d(local_bkg)
-            if local_bkg.ndim != 1:
-                msg = 'local_bkg must be a 1D array'
-                raise ValueError(msg)
+            local_bkg = validate_array(np.atleast_1d(local_bkg), 'local_bkg',
+                                       ndim=1)
 
             n_local_bkg = len(local_bkg)
             if n_local_bkg not in (1, self.n_positions):
@@ -576,6 +598,7 @@ class ApertureStats:
     @staticmethod
     def _validate_aperture(aperture):
         try:
+            # regions is an optional dependency
             from regions import Region
             aper_types = (Aperture, Region)
         except ImportError:
@@ -586,25 +609,12 @@ class ApertureStats:
             raise TypeError(msg)
         return aperture
 
-    @property
-    def _cached_properties(self):
-        """
-        A list of all class cached properties (even in superclasses).
-
-        The result is cached on the class to avoid repeated
-        introspection via `inspect.getmembers`.
-        """
-        cls = self.__class__
-        attr = '_cached_properties_cache'
-        # Subclasses get their own cached-property list
-        if attr not in cls.__dict__:
-            def is_cached_property(obj):
-                return isinstance(obj, cached_property)
-
-            setattr(cls, attr,
-                    [i[0] for i in inspect.getmembers(
-                        cls, predicate=is_cached_property)])
-        return getattr(cls, attr)
+    def __init_subclass__(cls, **kwargs):
+        super().__init_subclass__(**kwargs)
+        # The cached-property names are found once, when the class is
+        # created, so the class is never modified while other threads
+        # may read it
+        cls._cached_properties = get_cached_property_names(cls)
 
     @property
     def properties(self):
@@ -704,12 +714,11 @@ class ApertureStats:
             newcls.__dict__[key] = val
         return newcls
 
-    def __str__(self):
-        cls_name = f'<{self.__class__.__module__}.{self.__class__.__name__}>'
-        return f'{cls_name}\nLength: {self.n_positions}'
-
     def __repr__(self):
-        return self.__str__()
+        return make_repr(self, 'n_positions', brackets=True)
+
+    def __str__(self):
+        return make_str(self, 'n_positions')
 
     def __len__(self):
         if self.isscalar:
@@ -792,6 +801,11 @@ class ApertureStats:
         """
         return deepcopy(self)
 
+    def __deepcopy__(self, memo):
+        # Other threads may add cached properties and block-reduction
+        # results while the copy runs
+        return deepcopy_instance(self, memo, cache_names=('_block_cache',))
+
     @cached_property
     def _null_object(self):
         """
@@ -816,7 +830,8 @@ class ApertureStats:
         return self._ids
 
     @property
-    @deprecated('3.1', alternative="the 'id' attribute", until='4.0')
+    @deprecated('3.1', alternative="the 'id' attribute", until='4.0',
+                obj_type='attribute')
     def ids(self):
         """
         The aperture identification number(s).
@@ -960,6 +975,11 @@ class ApertureStats:
         for column in table_columns:
             values = getattr(self, column)
 
+            # The dimensionless shape ratios are Quantity columns
+            # until 4.0
+            if isinstance(values, DeprecatedDimensionlessArray):
+                values = u.Quantity(values)
+
             # Column assignment requires an object with a length
             if self.isscalar:
                 values = (values,)
@@ -983,7 +1003,7 @@ class ApertureStats:
 
     @property
     @deprecated('3.1', alternative="the 'n_positions' attribute",
-                until='4.0')
+                until='4.0', obj_type='attribute')
     def n_apertures(self):
         """
         The number of positions for the input aperture.
@@ -1090,8 +1110,9 @@ class ApertureStats:
              flag_counts) = batch_aperture_gather(
                 inputs.data, inputs.mask, pos, inputs.shape_code,
                 inputs.params, inputs.ext_x, inputs.ext_y, inputs.off_x,
-                inputs.off_y, bkg, inputs.segmentation, labels,
-                inputs.seg_method, mask_nonfinite=1)
+                inputs.off_y, local_bkg=bkg,
+                segmentation=inputs.segmentation, labels=labels,
+                seg_method=inputs.seg_method, mask_nonfinite=1)
             gather = _BatchGather(values=values, local_x=lx, local_y=ly,
                                   starts=starts, counts=counts,
                                   overlap=overlap, flag_counts=flag_counts)
@@ -1166,8 +1187,9 @@ class ApertureStats:
                 inputs.data, inputs.error, inputs.mask, pos,
                 inputs.shape_code, inputs.params, inputs.ext_x,
                 inputs.ext_y, inputs.off_x, inputs.off_y, inputs.use_exact,
-                inputs.subpixels, inputs.segmentation, labels,
-                inputs.seg_method, bkg, emit_sum, mask_nonfinite=1)
+                inputs.subpixels, segmentation=inputs.segmentation,
+                labels=labels, seg_method=inputs.seg_method, local_bkg=bkg,
+                emit_sum=emit_sum, mask_nonfinite=1)
             (sums, sum_var, area, overlap, starts, sum_values, sum_fracs,
              sum_errsq, scounts, flag_counts) = (
                 result.sums, result.sum_vars, result.areas, result.overlap,
@@ -1481,7 +1503,7 @@ class ApertureStats:
             overlap=np.concatenate([g.overlap for g in gathers]),
             flag_counts=np.concatenate([g.flag_counts for g in gathers]))
 
-    def _threaded_reduction(self, func, buffers, starts, counts,
+    def _threaded_reduction(self, func, buffers, starts, counts, *,
                             per_source=()):
         """
         Run a per-source packed-buffer reduction, dividing the sources
@@ -1848,12 +1870,14 @@ class ApertureStats:
             read by the quality flags are filled, and those columns
             have the same meaning as in the batch drivers.
         """
-        # Use a local copy of the SigmaClip instance because SigmaClip
-        # stores internal state on the instance during calls. This
-        # method is reachable from two different cached properties (the
-        # center- and sum-footprint cutouts), which do not share a lock,
-        # so calling a shared instance from multiple threads could
-        # silently corrupt the results.
+        # Use a local copy of the SigmaClip instance because, in astropy
+        # versions before 8.1, SigmaClip stores internal state on the
+        # instance during calls. This method is reachable from two
+        # different cached properties (the center- and sum-footprint
+        # cutouts), which do not share a lock, so calling a shared
+        # instance from multiple threads could silently corrupt the
+        # results. The copy can be removed when astropy >= 8.1 is
+        # required.
         sigma_clip = copy(self.sigma_clip)
 
         data_cutouts = []
@@ -2291,11 +2315,11 @@ class ApertureStats:
         for each position is returned. If the aperture does not overlap
         the data, the cutout is a one-element array containing NaN.
 
-        `None` if ``error`` is not input (an array of `None` values for
+        `None` if ``error`` is not input (a list of `None` values for
         more than one aperture position).
         """
         if self._error is None:
-            return self._null_object
+            return [None] * self.n_positions
         return [np.sqrt(var) for var in self._variance_cutout]
 
     @cached_property
@@ -2476,8 +2500,8 @@ class ApertureStats:
         can still have second-order moments that are not positive
         semidefinite (e.g., from negative pixel values), which
         do not describe a shape. Its covariance-derived shape
-        properties are NaN. A fully masked source has a zero net
-        flux, so it is also flagged, which matches the equivalent
+        properties are NaN. A fully masked source is also flagged,
+        which matches the equivalent
         `~photutils.segmentation.SourceCatalog` flag. Sources with no
         overlap and fully sigma-clipped sources are not flagged here.
         They are already reported by the overlap and clipping bits.
@@ -2675,20 +2699,20 @@ class ApertureStats:
         where element ``[i, j]`` is the sum of ``y**i * x**j`` times
         the pixel values. The coordinates are relative to the origin
         of the cutout (see `cutout_centroid`). The moments are NaN if
-        the aperture does not overlap the data.
+        no unmasked pixels remain in the aperture (e.g., if the
+        aperture does not overlap the data or if all of its pixels are
+        masked).
         """
-        meta = self._center_gather_meta
-        if meta is not None:
-            overlap = meta[1]
+        if self._center_gather_meta is not None:
             mom = self._block_result('moments').copy()
-            # No-overlap sources have NaN moments (the mask-based path
-            # uses an all-NaN cutout). All-masked overlapping sources
-            # have zero moments (an all-zero cutout).
-            mom[~overlap] = np.nan
-            return mom
+        else:
+            mom = np.array([image_moments(arr, order=3)
+                            for arr in self._moment_data_cutout])
 
-        return np.array([image_moments(arr, order=3)
-                         for arr in self._moment_data_cutout])
+        # A source with no unmasked pixels has no measurement, so its
+        # moments are NaN and not the zero sums over no pixels
+        mom[np.isnan(self._center_n_pixels)] = np.nan
+        return mom
 
     @cached_property
     def moments_central(self):
@@ -2700,29 +2724,25 @@ class ApertureStats:
         where element ``[i, j]`` is the sum of
         ``(y - yc)**i * (x - xc)**j`` times the pixel values and
         ``(xc, yc)`` is the centroid (see `cutout_centroid`). The
-        moments are NaN if the aperture does not overlap the data. If
-        no unmasked pixels remain, the moments are NaN except for the
-        ``[0, 0]`` element, which is zero.
+        moments are NaN if no unmasked pixels remain in the aperture
+        (e.g., if the aperture does not overlap the data or if all of
+        its pixels are masked). If the unmasked pixels have a zero
+        net flux, the centroid is undefined, so the zeroth moment is
+        zero and the other moments are NaN.
         """
-        meta = self._center_gather_meta
-        if meta is not None:
+        if self._center_gather_meta is not None:
             mom = self._block_result('moments_central').copy()
-            # Empty sources (no overlap or fully masked) have a NaN
-            # centroid, so their central moments are NaN (matching the
-            # mask-based path). The zeroth central moment does not
-            # depend on the centroid, so it equals the zeroth raw
-            # moment (zero for a fully masked source).
-            empty = meta[0] == 0
-            mom[empty] = np.nan
-            mom[empty, 0, 0] = self._array('moments')[empty, 0, 0]
-            return mom
+        else:
+            cutout_centroid = self._array('cutout_centroid')
+            mom = np.array([image_moments(arr, center=(xcen_, ycen_),
+                                          order=3)
+                            for arr, xcen_, ycen_ in
+                            zip(self._moment_data_cutout,
+                                cutout_centroid[:, 0],
+                                cutout_centroid[:, 1], strict=True)])
 
-        cutout_centroid = self._array('cutout_centroid')
-
-        return np.array([image_moments(arr, center=(xcen_, ycen_), order=3)
-                         for arr, xcen_, ycen_ in
-                         zip(self._moment_data_cutout, cutout_centroid[:, 0],
-                             cutout_centroid[:, 1], strict=True)])
+        mom[np.isnan(self._center_n_pixels)] = np.nan
+        return mom
 
     @cached_property
     def cutout_centroid(self):
@@ -3087,6 +3107,17 @@ class ApertureStats:
         ``N - 1`` in the denominator) and :math:`N` is the number of
         unmasked pixels within the aperture (`center_aper_area`).
 
+        Because :math:`s` is the spread of the pixel values within the
+        aperture, ``mean_err`` is the noise uncertainty of the `mean`
+        only when the pixel values differ by noise alone (e.g., on
+        a flat background). A source or other structure within the
+        aperture also adds to :math:`s`, which makes ``mean_err``
+        larger than the noise uncertainty of the `mean`. When
+        ``sum_method='center'`` and ``sigma_clip`` is not input, the
+        noise uncertainty of the `mean` propagated from the ``error``
+        array is `sum_err` divided by the number of unmasked pixels
+        (`center_aper_area`).
+
         Apertures with fewer than two unmasked pixels have an undefined
         standard error and are set to NaN.
         """
@@ -3119,6 +3150,13 @@ class ApertureStats:
         where :math:`s` is the sample standard deviation (computed with
         ``N - 1`` in the denominator) and :math:`N` is the number of
         unmasked pixels within the aperture (`center_aper_area`).
+
+        As with `mean_err`, :math:`s` is the spread of the pixel values
+        within the aperture, so ``median_err`` is the noise uncertainty
+        of the `median` only when the pixel values differ by noise alone
+        (e.g., on a flat background). A source or other structure within
+        the aperture adds to :math:`s`, which makes ``median_err``
+        larger than the noise uncertainty of the `median`.
 
         This approximation assumes that the pixel values are
         approximately normally distributed. Apertures with fewer than
@@ -3232,13 +3270,19 @@ class ApertureStats:
 
         The tuning constant is fixed at ``c=9``, the default value
         used by `astropy.stats.biweight_midvariance`.
+
+        The biweight midvariance is not an unbiased estimate of the
+        variance of normally distributed data. For a large number of
+        pixels that are not sigma clipped, it is 1.8% larger than the
+        variance. With sigma clipping at 3 standard deviations, it is
+        within 0.3% of the variance for a few hundred pixels or more.
         """
         fast = None if self._biweight is None else self._biweight[1]
         return self._finalize_value_stat(fast, biweight_midvariance,
                                          square_unit=True)
 
     @property
-    @deprecated('3.1', until='4.0')
+    @deprecated('3.1', until='4.0', obj_type='attribute')
     def inertia_tensor(self):
         """
         The inertia tensor of the source for the rotation around its
@@ -3353,7 +3397,26 @@ class ApertureStats:
 
         where :math:`a` and :math:`b` are the 1-sigma lengths of the
         semimajor (`semimajor_axis`) and semiminor (`semiminor_axis`)
-        axes, respectively.
+        axes, respectively. The FWHM is circularized with the quadratic
+        mean of the two axes, not with their geometric mean, ``sqrt(a *
+        b)``, which gives the circle with the same area as the ellipse.
+        For an elongated source, it is therefore larger than the
+        equal-area FWHM.
+
+        This is the width of the source at half its peak value only for
+        a Gaussian source in an aperture that contains nearly all of its
+        light. The moments are computed from the pixels in the aperture,
+        so the value depends on the aperture size. The extended wings of
+        a star-like profile and any residual background increase it, and
+        truncation at the aperture edge decreases it. For example, for a
+        Moffat profile with a beta of 3, it is larger than the true FWHM
+        by a factor of about 1.35 in a circular aperture with a radius
+        of twice the FWHM. For a Gaussian source, it is smaller by about
+        11% in a circular aperture with a radius equal to the FWHM, and
+        larger by about 20% on a residual background of 1% of its peak
+        value in a circular aperture with a radius of twice the FWHM. To
+        measure the FWHM of star-like sources, fit a PSF model to their
+        cores instead, for example with `~photutils.psf.fit_fwhm`.
         """
         return 2.0 * np.sqrt(np.log(2.0) * (self.semimajor_axis**2
                                             + self.semiminor_axis**2))
@@ -3388,7 +3451,8 @@ class ApertureStats:
         `~photutils.aperture.SkyEllipticalAperture`).
 
         `None` if ``wcs`` is not input (an array of `None` values for
-        more than one aperture position).
+        more than one aperture position). NaN where the `centroid` is
+        outside the bounding box of a ``gwcs`` WCS.
         """
         if self._wcs is None:
             return self._null_object
@@ -3411,9 +3475,18 @@ class ApertureStats:
 
         where :math:`a` and :math:`b` are the lengths of the semimajor
         and semiminor axes, respectively.
+
+        .. versionchanged:: 3.2
+           The eccentricity is a plain `~numpy.ndarray`. It was a
+           dimensionless `~astropy.units.Quantity`. The ``value`` and
+           ``unit`` attributes and the ``to`` and ``to_value`` methods
+           of the array are deprecated and will be removed in version
+           4.0.
         """
         semimajor_var, semiminor_var = np.transpose(self.covariance_eigvals)
-        return np.sqrt(1.0 - (semiminor_var / semimajor_var))
+        ratio = np.sqrt(1.0 - (semiminor_var / semimajor_var))
+        return DeprecatedDimensionlessArray(ratio, name='eccentricity',
+                                            since='3.2', until='4.0')
 
     @cached_property
     def elongation(self):
@@ -3426,8 +3499,17 @@ class ApertureStats:
 
         where :math:`a` and :math:`b` are the lengths of the semimajor
         and semiminor axes, respectively.
+
+        .. versionchanged:: 3.2
+           The elongation is a plain `~numpy.ndarray`. It was a
+           dimensionless `~astropy.units.Quantity`. The ``value`` and
+           ``unit`` attributes and the ``to`` and ``to_value`` methods
+           of the array are deprecated and will be removed in version
+           4.0.
         """
-        return self.semimajor_axis / self.semiminor_axis
+        ratio = self.semimajor_axis / self.semiminor_axis
+        return DeprecatedDimensionlessArray(ratio, name='elongation',
+                                            since='3.2', until='4.0')
 
     @cached_property
     def ellipticity(self):
@@ -3443,8 +3525,17 @@ class ApertureStats:
 
         where :math:`a` and :math:`b` are the lengths of the semimajor
         and semiminor axes, respectively.
+
+        .. versionchanged:: 3.2
+           The ellipticity is a plain `~numpy.ndarray`. It was a
+           dimensionless `~astropy.units.Quantity`. The ``value`` and
+           ``unit`` attributes and the ``to`` and ``to_value`` methods
+           of the array are deprecated and will be removed in version
+           4.0.
         """
-        return 1.0 - (self.semiminor_axis / self.semimajor_axis)
+        ratio = 1.0 - (self.semiminor_axis / self.semimajor_axis)
+        return DeprecatedDimensionlessArray(ratio, name='ellipticity',
+                                            since='3.2', until='4.0')
 
     @cached_property
     def covariance_xx(self):
@@ -3566,17 +3657,24 @@ class ApertureStats:
         after filtering, the Gini coefficient is 0.0. If no unmasked
         pixels remain, the Gini coefficient is NaN.
         """
-        return self._finalize_value_stat(self._gini, gini_func,
-                                         apply_unit=False)
+        # Mask the nonfinite values (e.g., the NaN of a completely
+        # masked source) so that gini does not warn about them
+        return self._finalize_value_stat(
+            self._gini, lambda arr: gini_func(arr, mask=~np.isfinite(arr)),
+            apply_unit=False)
+
+
+# Subclasses get their names from __init_subclass__
+ApertureStats._cached_properties = get_cached_property_names(ApertureStats)
 
 
 def __getattr__(name):
     # DEFAULT_COLUMNS is a deprecated public name for the 3.0 default
     # to_table() columns, which did not include the flags column.
     if name == 'DEFAULT_COLUMNS':
-        msg = ('DEFAULT_COLUMNS is deprecated and will be removed in '
-               'version 4.0. Use the ApertureStats.default_columns attribute '
-               'instead.')
+        msg = ('DEFAULT_COLUMNS was deprecated in version 3.1 and will be '
+               'removed in version 4.0. Use the '
+               'ApertureStats.default_columns attribute instead.')
         warnings.warn(msg, PhotutilsDeprecationWarning, stacklevel=2)
         return ['id', 'x_centroid', 'y_centroid', 'sky_centroid', 'sum',
                 'sum_err', 'sum_aper_area', 'center_aper_area', 'min', 'max',

@@ -28,6 +28,17 @@ class TestShepardIDWInterpolator:
         self.y = np.sin(self.x)
         self.f = IDWInterp(self.x, self.y)
 
+    def test_repr(self):
+        """
+        Test the repr.
+        """
+        coords = np.zeros((20, 2))
+        f = IDWInterp(coords, np.arange(20.0), leafsize=5)
+        expected = ('ShepardIDWInterpolator(coordinates=<array; '
+                    'shape=(20, 2)>, values=<array; shape=(20,)>, '
+                    'weights=None, leafsize=5)')
+        assert repr(f) == expected
+
     @pytest.mark.parametrize('positions', [0.4, np.arange(2, 5) * 0.1])
     def test_idw_1d(self, positions):
         """
@@ -49,7 +60,7 @@ class TestShepardIDWInterpolator:
         """
         Test 2D IDW interpolation.
         """
-        pos = self.rng.random((1000, 2))
+        pos = np.random.default_rng(0).random((1000, 2))
         val = np.sin(pos[:, 0] + pos[:, 1])
         f = IDWInterp(pos, val)
         x = 0.5
@@ -152,6 +163,28 @@ class TestShepardIDWInterpolator:
         match = 'n_neighbors must be a positive integer'
         with pytest.raises(ValueError, match=match):
             self.f(0.5, n_neighbors=-1)
+
+    @pytest.mark.parametrize('n_neighbors', [2.0, 2.5, True])
+    def test_n_neighbors_type(self, n_neighbors):
+        """
+        Test that a non-integer n_neighbors raises TypeError.
+        """
+        match = 'n_neighbors must be an integer'
+        with pytest.raises(TypeError, match=match):
+            self.f(0.5, n_neighbors=n_neighbors)
+
+    @pytest.mark.parametrize(('leafsize', 'error', 'match'), [
+        (0, ValueError, 'leafsize must be a positive integer'),
+        (2.5, TypeError, 'leafsize must be an integer'),
+        (True, TypeError, 'leafsize must be an integer'),
+    ])
+    def test_invalid_leafsize(self, leafsize, error, match):
+        """
+        Test that an invalid leafsize raises an error.
+        """
+        with pytest.raises(error, match=match):
+            IDWInterp(np.arange(5.0), np.arange(5.0),
+                      leafsize=leafsize)
 
     def test_conf_dist_negative(self):
         """
@@ -259,3 +292,54 @@ class TestShepardIDWInterpolator:
         f = IDWInterp(coords, values, weights=weights)
         result = f(0.5, n_neighbors=3)
         assert np.isnan(result)
+
+    @pytest.mark.parametrize('n_neighbors', [2, 3, 4])
+    def test_tied_neighbors(self, n_neighbors):
+        """
+        Test that all of the data points at the same distance as the
+        last nearest neighbor are used.
+        """
+        coords = np.array([[0, 1], [1, 0], [0, -1], [-1, 0], [5, 5]])
+        values = np.array([1.0, 2.0, 3.0, 6.0, 100.0])
+        f = IDWInterp(coords, values)
+        assert_allclose(f([0, 0], n_neighbors=n_neighbors), 3.0)
+
+    def test_tied_neighbors_many(self):
+        """
+        Test that all of the equidistant data points are used when
+        there are many more of them than ``n_neighbors``.
+        """
+        ring = np.array([[1, 2], [2, 1], [2, -1], [1, -2],
+                         [-1, -2], [-2, -1], [-2, 1], [-1, 2]])
+        far = np.array([[10, 10], [11, 10], [10, 11], [11, 11],
+                        [12, 10], [10, 12], [12, 12], [12, 11]])
+        coords = np.vstack([ring, far])
+        values = np.concatenate([np.arange(8.0), np.full(8, 100.0)])
+        f = IDWInterp(coords, values)
+        assert_allclose(f([0, 0], n_neighbors=2), 3.5)
+
+    def test_tied_neighbors_order(self):
+        """
+        Test that the result does not depend on the order of the data
+        points when neighbors are at equal distances.
+        """
+        rng = np.random.default_rng(0)
+        coords = np.mgrid[:12, :15].reshape(2, -1).T
+        known = rng.random(len(coords)) > 0.3
+        values = rng.random(known.sum())
+        positions = coords[~known]
+        result = IDWInterp(coords[known], values)(positions)
+
+        perm = rng.permutation(known.sum())
+        f = IDWInterp(coords[known][perm], values[perm])
+        assert_allclose(f(positions), result, rtol=1e-12)
+
+    def test_no_positions(self):
+        """
+        Test that an empty array is returned for an empty array of
+        positions.
+        """
+        pos = np.random.default_rng(0).random((10, 2))
+        f = IDWInterp(pos, np.arange(10.0))
+        result = f(np.empty((0, 2)))
+        assert result.shape == (0,)

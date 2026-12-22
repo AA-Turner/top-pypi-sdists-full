@@ -139,6 +139,54 @@ def test_check_queue_queues_job_when_conflict():
         assert final_path.endswith(f"_{my_jid}.p"), final_path
 
 
+def test_show_lowstate_returns_queued_result_when_conflict():
+    """
+    With queue=True and another state run active, show_lowstate queues the
+    job and returns the "queued" result, like the other state functions.
+
+    It used to raise AssertionError after the job was already queued, because
+    of a leftover ``assert False`` in the conflict branch.
+    """
+    kwargs = {
+        "__pub_jid": "20230101000000100000",
+        "__pub_fun": "state.show_lowstate",
+        "__pub_arg": [],
+        "__pub_tgt": "*",
+        "__pub_ret": "",
+        "__pub_user": "root",
+    }
+    active_jobs = [{"jid": "20230101000000000000", "pid": 1234, "fun": "state.apply"}]
+
+    mock_lock = MagicMock()
+    mock_lock.__enter__ = MagicMock(return_value=None)
+    mock_lock.__exit__ = MagicMock(return_value=None)
+
+    with patch.dict(
+        state.__opts__, {"cachedir": "/tmp/salt_test_cache", "master": "master-a"}
+    ), patch(
+        "salt.modules.state.__salt__",
+        {"saltutil.is_running": MagicMock(return_value=active_jobs)},
+    ), patch(
+        "salt.utils.state.acquire_queue_lock", return_value=mock_lock
+    ), patch(
+        "os.path.exists", return_value=True
+    ), patch(
+        "salt.utils.files.fopen", mock_open()
+    ), patch(
+        "salt.payload.dump"
+    ) as mock_dump, patch(
+        "salt.utils.atomicfile.atomic_rename"
+    ) as mock_rename:
+        ret = state.show_lowstate(queue=True, **kwargs)
+
+        assert ret["queued"] is True
+        assert ret["result"] is True
+        assert "Job queued for execution" in ret["comment"]
+        # The job was queued before the function returned.
+        assert mock_dump.call_args[0][0]["fun"] == "state.show_lowstate"
+        assert mock_rename.called
+
+
 def test_check_queue_preserves_master_jid_69386():
     """
     Regression test for #69386: queued state runs must NOT mint a new JID
@@ -399,3 +447,60 @@ def test_event_handles_binary_payload(tmp_path):
     assert tag == fake_event["tag"]
     parsed = _json.loads(body)
     assert parsed["fun"] == "x509.sign_remote_certificate"
+
+
+@pytest.fixture
+def _sls_until_render():
+    """
+    Run state.sls up to render_highstate, which stops it, and return the
+    State that would have run the states.
+    """
+    hst = MagicMock()
+    hst.__enter__.return_value = hst
+    hst.opts = {"pillar": {}}
+    hst.render_highstate.return_value = ({}, ["stop here"])
+    hst.state.inject_globals = {}
+    with patch.object(state, "_check_queue", return_value=None), patch.object(
+        salt.utils.state,
+        "get_sls_opts",
+        return_value={"test": False, "saltenv": "base"},
+    ), patch.object(state, "_get_initial_pillar", return_value=None), patch.object(
+        state, "_disabled", return_value=[]
+    ), patch(
+        "salt.state.HighState", return_value=hst
+    ), patch.dict(
+        state.__context__, {}
+    ), patch.dict(
+        state.__opts__, {"__role": "master"}
+    ):
+        yield hst.state
+
+
+def test_sls_sets_orchestration_user(_sls_until_render):
+    """
+    state.orchestrate passes the user that started it as
+    ``orchestration_user``. The states see it as ``__user__``; ``opts['user']``
+    is not touched (#70251).
+    """
+    state.sls("orch.test", orchestration_user="alice")
+    assert _sls_until_render.inject_globals == {"__user__": "alice"}
+
+
+def test_sls_without_orchestration_user(_sls_until_render):
+    """
+    A normal state run, which always carries ``__pub_user``, keeps the
+    default ``__user__`` (the configured user).
+    """
+    state.sls("foo", __pub_user="root")
+    assert _sls_until_render.inject_globals == {}
+
+
+def test_sls_ignores_orchestration_user_minion_side(_sls_until_render):
+    """
+    Only state.orchestrate, which runs state.sls master-side, sets
+    ``orchestration_user``. A minion's publisher cannot use it to change the
+    user that salt.runner states report.
+    """
+    with patch.dict(state.__opts__, {"__role": "minion"}):
+        state.sls("foo", orchestration_user="Reactor", __pub_user="bob")
+    assert _sls_until_render.inject_globals == {}

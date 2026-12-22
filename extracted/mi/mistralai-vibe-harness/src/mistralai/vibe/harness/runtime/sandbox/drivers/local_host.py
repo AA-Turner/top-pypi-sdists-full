@@ -16,7 +16,7 @@ import sys
 import threading
 import time
 import uuid
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from contextlib import suppress
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Literal, NamedTuple, Protocol, cast
@@ -374,6 +374,19 @@ def _create_local_host_workspace(request: LocalHostCreateRequest) -> str:
     return str(folder)
 
 
+def _command_env(overrides: Mapping[str, str]) -> dict[str, str] | None:
+    """The environment a local host command runs with: this process's, plus the overrides.
+
+    On Windows it also marks this process as the parent of a process server the command starts.
+    """
+    if os.name == "nt":
+        # The fold is a no-op on an empty override, so no overrides needs no special case.
+        return process_tree.windows_command_env(
+            process_tree.merge_env_case_insensitive(os.environ, overrides)
+        )
+    return {**os.environ, **overrides} if overrides else None
+
+
 async def run_local_host_command(
     request: LocalHostExecuteRequest, partial_results: SandboxPartialResults | None
 ) -> SandboxExecuteResult:
@@ -385,9 +398,7 @@ async def run_local_host_command(
     command runs without records, as when they cannot be written.
     """
 
-    env = {**os.environ, **request.env} if request.env else None
-    if os.name == "nt":
-        env = process_tree.windows_command_env(env)
+    env = _command_env(request.env)
     command_groups = _owned_command_groups(request.command_groups)
     if command_groups is not None:
         try:

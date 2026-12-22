@@ -70,38 +70,6 @@ fn program_call_summary(entries: &[&str]) -> String {
     lines.join("\n")
 }
 
-fn tool_call(id: &str, name: &str, arguments: Value) -> Value {
-    json!({
-        "type": "tool_call",
-        "id": id,
-        "name": name,
-        "arguments_json": arguments.to_string(),
-    })
-}
-
-fn tool_call_completion(action_id: &str, calls: Vec<Value>) -> Value {
-    json!({
-        "type": "completion_succeeded",
-        "action_id": action_id,
-        "result": {
-            "parts": calls,
-            "finish_reason": "tool_call",
-            "usage": {"input_tokens": 0, "output_tokens": 20, "total_tokens": 20, "cached_input_tokens": 0, "cache_write_tokens": 0, "reasoning_tokens": 0},
-        },
-    })
-}
-
-fn run_typescript_completion(action_id: &str, call_id: &str, source: &str) -> Value {
-    tool_call_completion(
-        action_id,
-        vec![tool_call(
-            call_id,
-            "run_typescript",
-            json!({"code": source}),
-        )],
-    )
-}
-
 fn text_completion(action: &Value, text: &str) -> Value {
     completion(action_id(action), json!([{"type": "text", "text": text}]))
 }

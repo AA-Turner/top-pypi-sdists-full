@@ -22,6 +22,7 @@ QUERIES = {
     "PolarisProfileTaggedTabContentQuery_connection": "28474042942277898",
     "PolarisProfileRepostsTabContentRefetchQuery"   : "39686700687609779",
     "PolarisProfileStoryHighlightsTrayContentQuery" : "26970053832668570",
+    "PolarisPostActionLoadPostQueryShortcodeQuery"  : "29484480264496033",
     "PolarisStoriesV3ReelPageGalleryQuery"          : "29306733562261201",
     "PolarisStoriesV3TrayContainerQuery"            : "38657722893875056",
     "PolarisProfilePageContentQuery"                : "28717443601247930",
@@ -83,7 +84,8 @@ class InstagramExtractor(Extractor):
         else:
             self.videos_dash = False
 
-        if audio := self.config("audio", False):
+        self.audio = audio = self.config("audio", False)
+        if audio:
             audio_dash = (audio != "merged")
         else:
             audio_dash = False
@@ -97,6 +99,7 @@ class InstagramExtractor(Extractor):
             previews_audio = ("audio" in previews)
         else:
             previews_video = previews_audio = False
+        self.previews_audio = previews_audio
         del previews
 
         pinned = self.config("pinned", True)
@@ -309,7 +312,7 @@ class InstagramExtractor(Extractor):
             else:
                 items = (post,)
 
-        data["owner_id"] = owner.get("pk")
+        data["owner_id"] = owner.get("id") or owner.get("pk")
         data["username"] = owner.get("username")
         data["fullname"] = owner.get("full_name")
         data["post_date"] = data["date"] = self.parse_timestamp(
@@ -382,6 +385,10 @@ class InstagramExtractor(Extractor):
                 "width_original" : width_orig,
                 "height"         : height,
                 "height_original": height_orig,
+                "likes"      : item.get("like_count"),
+                "comments"   : item.get("comment_count"),
+                "shares"     : (item.get("reshare_count") or
+                                item.get("media_repost_count")),
             }
 
             if manifest is not None:
@@ -390,6 +397,10 @@ class InstagramExtractor(Extractor):
                 media["owner"] = item["owner"]
             if "reshared_story_media_author" in item:
                 media["author"] = item["reshared_story_media_author"]
+            if "play_count" in item:
+                media["views"] = item["play_count"]
+            if "video_duration" in item:
+                media["duration"] = item["video_duration"]
             if "expiring_at" in item:
                 media["expires"] = self.parse_timestamp(item["expiring_at"])
             if "subscription_media_visibility" in item:
@@ -432,7 +443,7 @@ class InstagramExtractor(Extractor):
         if "subscription_media_visibility" in post:
             data["subscription"] = post["subscription_media_visibility"]
         if "type" not in data:
-            if len(files) == 1 and files[0]["video_url"]:
+            if len(items) == 1 and files and files[0].get("video_url"):
                 data["type"] = "reel"
                 data["post_url"] = f"{self.root}/reel/{post['code']}/"
             else:
@@ -513,6 +524,10 @@ class InstagramExtractor(Extractor):
 
         if not (url := audio.get("progressive_download_url")):
             return None
+        if not self.audio and not (
+                self.previews_audio and audio.get("cover_artwork_uri")):
+            return None
+
         audio_id = audio.get("id") or audio.get("audio_asset_id") or 0
 
         file = {
@@ -570,32 +585,38 @@ class InstagramExtractor(Extractor):
         return user
 
 
+class InstagramShareExtractor(InstagramExtractor):
+    subcategory = "share"
+    pattern = BASE_PATTERN + r"/share/(?:(?:p|tv|reels?())/)?[^/?#]+"
+    example = "https://www.instagram.com/share/abcdefg/"
+
+    def items(self):
+        url = text.ensure_http_scheme(self.url)
+        headers = {
+            "Sec-Fetch-Dest": "empty",
+            "Sec-Fetch-Mode": "navigate",
+            "Sec-Fetch-Site": "same-origin",
+        }
+        location = self.request_location(url, headers=headers)
+        cls = (InstagramStoriesExtractor if "/stories/" in location else
+               InstagramPostExtractor)
+        yield Message.Queue, location, {"_extractor": cls}
+
+
 class InstagramPostExtractor(InstagramExtractor):
     """Extractor for an Instagram post"""
     subcategory = "post"
-    pattern = (r"(?:https?://)?(?:www\.)?instagram\.com"
-               r"/(?:share()(?:/(?:p|tv|reels?()))?"
-               r"|(?:[^/?#]+/)?(?:p|tv|reels?()))"
-               r"/([^/?#]+)")
+    pattern = BASE_PATTERN + r"/(?:[^/?#]+/)?(?:p|tv|reels?())/([^/?#]+)"
     example = "https://www.instagram.com/p/abcdefg/"
 
     def __init__(self, match):
-        if match[2] is not None or match[3] is not None:
+        if match[1] is not None:
             self.subcategory = "reel"
         InstagramExtractor.__init__(self, match)
 
     def posts(self):
-        share, _, _, shortcode = self.groups
-        if share is not None:
-            url = text.ensure_http_scheme(self.url)
-            headers = {
-                "Sec-Fetch-Dest": "empty",
-                "Sec-Fetch-Mode": "navigate",
-                "Sec-Fetch-Site": "same-origin",
-            }
-            location = self.request_location(url, headers=headers)
-            shortcode = location.split("/")[-2]
-        return self.api.media(shortcode)
+        media = self.api.media if self._logged_in else self.api.media_legacy
+        return media(self.groups[1])
 
 
 class InstagramUserExtractor(Dispatch, InstagramExtractor):
@@ -961,6 +982,14 @@ class InstagramAPI():
         )["xdt_api__v1__feed__reels_tray"]["tray"]
 
     def media(self, shortcode):
+        if len(shortcode) > 28:
+            shortcode = shortcode[:-28]
+        variables = {"shortcode": shortcode}
+        return self._call_graphql(
+            "PolarisPostActionLoadPostQueryShortcodeQuery", variables,
+        )["xdt_api__v1__media__shortcode__web_info"]["items"]
+
+    def media_legacy(self, shortcode):
         if len(shortcode) > 28:
             shortcode = shortcode[:-28]
         endpoint = f"/v1/media/{id_from_shortcode(shortcode)}/info/"

@@ -100,3 +100,52 @@ def test_initial_data_missing():
 def test_initial_data(stream_dict):
     initial_data = extract.initial_data(stream_dict)
     assert 'contents' in initial_data
+
+
+@pytest.mark.parametrize(
+    "url,expected",
+    [
+        ("https://www.youtube.com/c/ProgrammingKnowledge/videos",
+         "/c/ProgrammingKnowledge"),
+        ("https://www.youtube.com/channel/UCs6nmQViDpUw0nuIx9c_WvA",
+         "/channel/UCs6nmQViDpUw0nuIx9c_WvA"),
+        ("https://www.youtube.com/@ProgrammingKnowledge", "/@ProgrammingKnowledge"),
+        ("https://www.youtube.com/@ProgrammingKnowledge/videos",
+         "/@ProgrammingKnowledge"),
+        ("https://youtube.com/@some.handle-name_1/streams", "/@some.handle-name_1"),
+    ],
+)
+def test_channel_name(url, expected):
+    assert extract.channel_name(url) == expected
+
+
+def test_channel_name_no_match_should_error():
+    with pytest.raises(RegexMatchError):
+        extract.channel_name("https://www.youtube.com/watch?v=dQw4w9WgXcQ")
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://kiwico.com/veritasium50",
+        "https://notyoutube.com/watch?v=dQw4w9WgXcQ",
+        "https://evil-youtube.com/watch?v=dQw4w9WgXcQ",
+    ],
+)
+def test_extract_video_id_rejects_non_youtube_host(url):
+    with pytest.raises(RegexMatchError):
+        extract.video_id(url)
+
+
+@pytest.mark.parametrize(
+    "url,expected",
+    [
+        ("https://www.youtube.com/watch?v=2lAe1cqCOXo", "2lAe1cqCOXo"),
+        ("https://youtu.be/2lAe1cqCOXo", "2lAe1cqCOXo"),
+        ("https://m.youtube.com/watch?v=2lAe1cqCOXo", "2lAe1cqCOXo"),
+        ("https://www.youtube-nocookie.com/embed/2lAe1cqCOXo", "2lAe1cqCOXo"),
+        ("/watch?v=2lAe1cqCOXo", "2lAe1cqCOXo"),
+    ],
+)
+def test_extract_video_id_valid_urls(url, expected):
+    assert extract.video_id(url) == expected

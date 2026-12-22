@@ -816,6 +816,7 @@ class SearchKnowledgeTool(Tool):
             tuple(ref.entry_id for ref in refs),
             revisions=tuple(ref.revision for ref in refs),
             shown=_shown(refs, notes, "preview"),
+            store=store,
         )
         filtered_count = len(result.hits) - len(filtered_hits)
         min_score_applied = _min_score_applied(
@@ -3317,7 +3318,9 @@ class ListKnowledgeTool(Tool):
             _attach_check_payload(payload, notes, ref)
         # A listing returns no search result, so it adds to no lookup count. Its rows carry
         # a preview of each entry's text, as a search's hits do.
-        await record_knowledge_lookup(query.namespace, shown=_shown(refs, notes, "preview"))
+        await record_knowledge_lookup(
+            query.namespace, shown=_shown(refs, notes, "preview"), store=store
+        )
         facets = [_knowledge_facet_payload(facet) for facet in all_facets]
         search_modes = _knowledge_search_modes_payload(store)
         content = _format_knowledge_list(
@@ -3554,7 +3557,9 @@ class ReadKnowledgeTool(Tool):
                 )
         if read_ref is not None:
             # A read returns no search result, so it adds to no lookup count.
-            await record_knowledge_lookup(None, shown=_shown([read_ref], notes, "text"))
+            await record_knowledge_lookup(
+                None, shown=_shown([read_ref], notes, "text"), store=store
+            )
         structured: dict[str, Any] = {
             "entry_id": entry_id,
             "revision": chunks[0].entry_revision if chunks else revision,
@@ -3586,12 +3591,12 @@ def _require_knowledge_store(
     methods: tuple[str, ...],
     tool_name: str,
 ) -> Any:
-    if ctx.knowledge_store is None:
+    # Through the reported accessor: these tools record every kept revision they show.
+    store = ctx.reported_knowledge_store()
+    if store is None:
         return None
     missing = [
-        method_name
-        for method_name in methods
-        if not callable(getattr(ctx.knowledge_store, method_name, None))
+        method_name for method_name in methods if not callable(getattr(store, method_name, None))
     ]
     if missing:
         raise TypeError(
@@ -3600,7 +3605,7 @@ def _require_knowledge_store(
         )
     access_scope = ctx.knowledge_access_scope
     if access_scope is None:
-        bound_scope = getattr(ctx.knowledge_store, "bound_access_scope", None)
+        bound_scope = getattr(store, "bound_access_scope", None)
         if callable(bound_scope):
             access_scope = bound_scope()
     if access_scope is None:
@@ -3608,7 +3613,7 @@ def _require_knowledge_store(
             f"Tool context knowledge_store for {tool_name} is missing an access scope."
         )
     return _ScopedKnowledgeStoreHandle(
-        ctx.knowledge_store,
+        store,
         copy_knowledge_access_scope(access_scope),
     )
 
@@ -3624,6 +3629,12 @@ class _ScopedKnowledgeStoreHandle:
 
     def bound_access_scope(self) -> KnowledgeAccessScope:
         return copy_knowledge_access_scope(self._access_scope)
+
+    async def read_store_identity(self) -> str:
+        read = getattr(self._store, "read_store_identity", None)
+        if not callable(read):
+            raise NotImplementedError("This knowledge store has no store identity.")
+        return await read()
 
     def knowledge_check_identity(self) -> tuple[Any, KnowledgeAccessScope]:
         """The store and scope a knowledge check run reads and records through."""

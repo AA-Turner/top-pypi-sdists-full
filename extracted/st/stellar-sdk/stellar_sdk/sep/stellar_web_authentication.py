@@ -111,7 +111,7 @@ def build_challenge_transaction(
     :param memo: The ID memo to attach to the transaction. Not permitted if `client_account_id` is a muxed account
     :return: A base64 encoded string of the raw TransactionEnvelope xdr struct for the transaction.
     """
-    if client_account_id.startswith(MUXED_ACCOUNT_STARTING_LETTER) and memo:
+    if client_account_id.startswith(MUXED_ACCOUNT_STARTING_LETTER) and memo is not None:
         raise ValueError(
             "memos are not valid for challenge transactions with a muxed client account"
         )
@@ -142,7 +142,7 @@ def build_challenge_transaction(
             data_value=client_domain,
             source=client_signing_key,
         )
-    if memo:
+    if memo is not None:
         transaction_builder.add_id_memo(memo)
     transaction = transaction_builder.build()
     transaction.sign(server_keypair)
@@ -185,15 +185,20 @@ def read_challenge_transaction(
             "Invalid server_account_id, multiplexed account are not supported."
         )
 
-    xdr_object = stellar_xdr.TransactionEnvelope.from_xdr(challenge_transaction)
+    try:
+        xdr_object = stellar_xdr.TransactionEnvelope.from_xdr(challenge_transaction)
+    except Exception as e:
+        raise InvalidSep10ChallengeError(
+            "Importing XDR failed, please check if XDR is correct."
+        ) from e
     if xdr_object.type == stellar_xdr.EnvelopeType.ENVELOPE_TYPE_TX_FEE_BUMP:
         raise ValueError(
             "Invalid challenge, expected a TransactionEnvelope but received a FeeBumpTransactionEnvelope."
         )
 
     try:
-        transaction_envelope = TransactionEnvelope.from_xdr(
-            challenge_transaction, network_passphrase=network_passphrase
+        transaction_envelope = TransactionEnvelope.from_xdr_object(
+            xdr_object, network_passphrase=network_passphrase
         )
     except Exception as e:
         raise InvalidSep10ChallengeError(
@@ -275,7 +280,12 @@ def read_challenge_transaction(
             "Operation value encoded as base64 should be 64 bytes long."
         )
 
-    nonce = base64.b64decode(manage_data_op.data_value)
+    try:
+        nonce = base64.b64decode(manage_data_op.data_value, validate=True)
+    except ValueError as e:
+        raise InvalidSep10ChallengeError(
+            "Operation value should be encoded as base64."
+        ) from e
     if len(nonce) != 48:
         raise InvalidSep10ChallengeError(
             "Operation value before encoding as base64 should be 48 bytes long."
@@ -283,7 +293,7 @@ def read_challenge_transaction(
 
     if not transaction.memo or isinstance(transaction.memo, NoneMemo):
         memo = None
-    elif client_account.account_muxed_id:
+    elif client_account.account_muxed_id is not None:
         raise InvalidSep10ChallengeError(
             "Invalid challenge, memos are not permitted if the client account is muxed"
         )
@@ -380,18 +390,19 @@ def verify_challenge_transaction_signers(
             client_signing_key = operation.source
             break
 
-    # Ensure the server is not included
+    # Deduplicate the client signers and ensure the server is not included
     # anywhere we check or output the list of signers.
-    client_signers = []
+    client_signers: list[Ed25519PublicKeySigner] = []
     for signer in signers:
         # Ignore the server signer if it is in the signers list. It's
         # important when verifying signers of a challenge transaction that we
         # only verify and return client signers. If an account has the server
         # as a signer the server should not play a part in the authentication
         # of the client.
-        if signer == server_keypair.public_key:
+        if signer.account_id == server_keypair.public_key:
             continue
-        client_signers.append(signer)
+        if not _signer_in_signers(signer, client_signers):
+            client_signers.append(signer)
 
     # Verify all the transaction's signers (server and client) in one
     # hit. We do this in one hit here even though the server signature was
@@ -399,7 +410,9 @@ def verify_challenge_transaction_signers(
     # are consumed only once on the transaction.
     additional_signers = [Ed25519PublicKeySigner(server_keypair.public_key)]
     if client_signing_key:
-        additional_signers.append(Ed25519PublicKeySigner(client_signing_key.account_id))
+        client_domain_signer = Ed25519PublicKeySigner(client_signing_key.account_id)
+        if not _signer_in_signers(client_domain_signer, client_signers):
+            additional_signers.append(client_domain_signer)
     all_signers = client_signers + additional_signers
     all_signers_found = _verify_transaction_signatures(te, all_signers)
 
@@ -412,9 +425,6 @@ def verify_challenge_transaction_signers(
             continue
         if client_signing_key and signer.account_id == client_signing_key.account_id:
             client_signing_key_found = True
-            continue
-        # Deduplicate the client signers
-        if _signer_in_signers(signer, signers_found):
             continue
         signers_found.append(signer)
 

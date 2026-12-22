@@ -8,9 +8,8 @@ use uuid::Uuid;
 
 use crate::adhoc_groups::main::named_jobs_run::named_jobs_run;
 use crate::adhoc_groups::models::FrozenGroup;
-use crate::authorization::main::decisions::authorize_listing::authorize_listing;
 use crate::authorization::main::decisions::decide_person_scopes::decide_person_scopes;
-use crate::authorization::models::{Action, DefaultRole};
+use crate::authorization::models::Action;
 use crate::authorization::types::PermissionScope;
 use crate::runs::_helpers::lifecycle::pinned_jobs::build_settings;
 use crate::runs::_helpers::lifecycle::publications::{cached_publication, current_publication};
@@ -22,15 +21,12 @@ use crate::runs::_helpers::requests::past_runs::read_past_runs;
 use crate::runs::_helpers::requests::permissions::{
     authorize_execution, beyond_rerun_denial, execution_scopes, job_denial,
 };
-use crate::runs::_helpers::requests::publication::{
-    publish_request, record_authored, request_retry,
-};
+use crate::runs::_helpers::requests::publication::publish_request;
 use crate::runs::_helpers::requests::rerun_bounds::{rerun_fit, rerun_source};
-use crate::runs::_helpers::requests::run_id::refuse_derived_run_id;
 use crate::runs::constants::{ADHOC_AUDIT_TAG, ADHOC_GROUP_CODE, LOAD_VERB};
 use crate::runs::models::{
     AdhocCheckRequest, AdhocPermission, AdhocRunRequest, CommandPlan, RerunFit, RunCommand,
-    RunKind, RunOrigin, RunRequest, RunSoFar, RunStatus,
+    RunKind, RunOrigin, RunRequest, RunSoFar,
 };
 use crate::runs::types::{CommandPlanner, FrozenCommand, PastRuns};
 use crate::snapshots::main::write_sets::held_write_set::held_write_set;
@@ -38,6 +34,12 @@ use crate::snapshots::main::write_sets::holds_on_nodes::holds_on_nodes;
 use crate::snapshots::models::CachedPublication;
 use dagnet_auth::credentials::main::audit::append_audit::append_audit;
 use dagnet_auth::credentials::models::AuditContext;
+use dagnet_server::access::main::authorize_listing::authorize_listing;
+use dagnet_server::api::models::DefaultRole;
+use dagnet_server::groups::models::RunStatus;
+use dagnet_server::runs::main::history::record_authored::record_authored;
+use dagnet_server::runs::main::history::refuse_derived_run_id::refuse_derived_run_id;
+use dagnet_server::runs::main::history::request_retry::request_retry;
 use dagnet_store::store::errors::ControlError;
 use dagnet_store::store::main::query::query;
 use dagnet_store::store::models::{ControlTransaction, Parameter};
@@ -418,7 +420,7 @@ pub(in crate::runs) async fn request_adhoc_run_in(
     (planner, request): (&dyn CommandPlanner, &AdhocRunRequest),
 ) -> Result<(ControlTransaction, bool), ControlError> {
     refuse_derived_run_id(request.run_id)?;
-    let (transaction, context) = authorize_listing(
+    let (transaction, context) = authorize_listing::<crate::authorization::models::Action>(
         transaction,
         (context, principal_id),
         (request.location_id, &request.target),

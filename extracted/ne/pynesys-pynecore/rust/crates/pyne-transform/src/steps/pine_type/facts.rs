@@ -2,28 +2,29 @@
 //! their positions, the branch structure of the module body, and the small pure
 //! rules of `pine_type_infer.py`'s module level.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::VecDeque;
 use std::rc::Rc;
 
 use indexmap::IndexMap;
-use pyne_ast::walk::{children, walk};
+use pyne_ast::walk::{push_children, walk};
 use pyne_ast::{Ast, Constant, ExprContext, Kind, NodeId, Operator, Unsupported};
 
+use super::maps::{HashMap, HashSet};
 use crate::data;
 use crate::node_ids::node_id;
 use crate::pine_type_rules::{
-    BOOL, FLOAT, INT, NUMERIC, OBJECT, SCALARS, STR, TYPELESS, UNKNOWN, VOID, WIDEN_ARRAY_NA,
-    WIDEN_BOOL_NA, WIDEN_FLOAT, WIDEN_ITEMS, WIDEN_MAP_NA, WIDEN_MATRIX, WIDEN_MATRIX_NA,
-    WIDEN_NUMBER_NA, WIDEN_STRING_NA, binop_type, builtin_class_id, class_of, dotted, element_of,
-    elements_of, forward_reference, get_pins, get_widen_site, get_widens, is_array, is_map,
-    is_matrix, join, object_ty, shape_conflict,
+    BOOL, COLOR, FLOAT, INT, NUMERIC, OBJECT, SCALARS, STR, TYPELESS, UNCHECKED, UNKNOWN, VOID,
+    WIDEN_ARRAY_NA, WIDEN_BOOL_NA, WIDEN_FLOAT, WIDEN_ITEMS, WIDEN_MAP_NA, WIDEN_MATRIX,
+    WIDEN_MATRIX_NA, WIDEN_NUMBER_NA, WIDEN_STRING_NA, binop_type, builtin_class_id, class_of,
+    dotted, element_of, elements_of, forward_reference, get_pins, get_widen_site, get_widens,
+    is_array, is_map, is_matrix, join, key_of, object_ty, shape_conflict, value_of,
 };
 
-/// Values no fit check has a say about (`_UNCHECKED`).
-pub const UNCHECKED: &[&str] = &[UNKNOWN, TYPELESS, OBJECT, VOID];
+/// Values no fit check has a say about (`_NO_FIT_CHECK`).
+pub const NO_FIT_CHECK: &[&str] = &[UNKNOWN, UNCHECKED, TYPELESS, OBJECT, VOID];
 
-pub fn unchecked(ty: &str) -> bool {
-    UNCHECKED.contains(&ty)
+pub fn no_fit_check(ty: &str) -> bool {
+    NO_FIT_CHECK.contains(&ty)
 }
 
 /// A conversion verdict that never reaches a stamp (`_WIDEN_HARMLESS`).
@@ -32,8 +33,12 @@ pub const WIDEN_HARMLESS: &str = "=";
 /// The type of an `hline` object (`_HLINE`).
 pub const HLINE: &str = "o:lib#HLine";
 
-/// The receivers a method call never asks for a Python attribute (`_SCALAR_RECEIVERS`).
-pub const SCALAR_RECEIVERS: &[&str] = &[INT, FLOAT, BOOL, STR];
+/// The receivers a method call never asks for a Python attribute: the Pine scalars and
+/// an na of no type (`_SCALAR_RECEIVERS`).
+pub const SCALAR_RECEIVERS: &[&str] = &[INT, FLOAT, BOOL, STR, TYPELESS];
+
+/// The public attributes of `types.color.Color`, the object a color is (`_COLOR_ATTRS`).
+const COLOR_ATTRS: &[&str] = &["a", "b", "g", "r", "rgb", "t", "value"];
 
 /// `dir(list)` of the interpreter the reference runs on (`_LIST_ATTRS`).
 const LIST_ATTRS: &[&str] = &[
@@ -394,12 +399,26 @@ pub fn spells_series(ast: &Ast, annotation: Option<NodeId>) -> bool {
 }
 
 fn spells(ast: &Ast, annotation: Option<NodeId>, heads: &[&str]) -> bool {
-    let Some(annotation) = annotation else { return false };
-    walk(ast, annotation).into_iter().any(|sub| match ast.kind(sub) {
-        Kind::Name { id, .. } => heads.contains(&id.as_str()),
-        Kind::Attribute { attr, .. } => heads.contains(&attr.as_str()),
-        _ => false,
-    })
+    let mut next = annotation;
+    let mut stack = Vec::new();
+    while let Some(sub) = next {
+        let kind = ast.kind(sub);
+        if let Kind::Name { id: name, .. } | Kind::Attribute { attr: name, .. } = kind
+            && heads.contains(&name.as_str())
+        {
+            return true;
+        }
+        push_children(kind, &mut stack);
+        next = stack.pop();
+    }
+    false
+}
+
+/// Add a name to a set that mostly holds it already.
+fn note(names: &mut HashSet<String>, name: &str) {
+    if !names.contains(name) {
+        names.insert(name.to_string());
+    }
 }
 
 fn decorated(ast: &Ast, node: NodeId, name: &str) -> bool {
@@ -424,7 +443,7 @@ pub fn is_exported(ast: &Ast, node: NodeId) -> bool {
 /// The names a module's own statements bind an `Exported()` proxy to, with how
 /// many times each (`_export_proxies`).
 pub fn export_proxies(ast: &Ast, body: &[NodeId]) -> HashMap<String, usize> {
-    let mut stores: HashMap<String, usize> = HashMap::new();
+    let mut stores: HashMap<String, usize> = HashMap::default();
     for &stmt in body {
         let targets: Vec<NodeId> = match ast.kind(stmt) {
             Kind::Assign { targets, value, .. } if is_export_proxy(ast, Some(*value)) => {
@@ -541,6 +560,9 @@ pub fn reaches_library_methods(receiver: &str, name: &str) -> bool {
     if is_map(receiver) {
         return !DICT_ATTRS.contains(&name);
     }
+    if receiver == COLOR {
+        return !COLOR_ATTRS.contains(&name);
+    }
     is_matrix(receiver)
 }
 
@@ -650,7 +672,24 @@ pub fn fits(declared: &str, passed: &str) -> bool {
     if SCALARS.contains(&declared) && passed.starts_with("o:") {
         passed = scalar_class(passed).unwrap_or(passed);
     }
+    if holds_ints_for_floats(declared, passed) {
+        return true;
+    }
     shape_conflict(declared, passed).is_none() && join(declared, passed) == declared
+}
+
+/// Whether a container of ints stands where the same container of floats is
+/// declared (`_holds_ints_for_floats`).
+fn holds_ints_for_floats(declared: &str, passed: &str) -> bool {
+    if (is_array(declared) && is_array(passed)) || (is_matrix(declared) && is_matrix(passed)) {
+        return element_of(declared) == FLOAT && element_of(passed) == INT;
+    }
+    if is_map(declared) && is_map(passed) {
+        return key_of(declared) == key_of(passed)
+            && value_of(declared) == FLOAT
+            && value_of(passed) == INT;
+    }
+    false
 }
 
 /// Whether a call site's answer differs between the contexts reaching it (`_per_context`).
@@ -675,7 +714,7 @@ pub fn own_calls(ast: &Ast, node: NodeId) -> Vec<NodeId> {
             }
             _ => {}
         }
-        stack.extend(children(ast, current));
+        push_children(ast.kind(current), &mut stack);
     }
     calls.sort_by_key(|&call| site_order(ast, call));
     calls
@@ -734,9 +773,9 @@ pub fn scope_facts(ast: &Ast, node: NodeId) -> ScopeFacts {
         match ast.kind(current) {
             Kind::Name { id, ctx } => {
                 if *ctx == ExprContext::Load {
-                    facts.loaded.insert(id.clone());
+                    note(&mut facts.loaded, id);
                 } else {
-                    facts.bound.insert(id.clone());
+                    note(&mut facts.bound, id);
                 }
                 continue;
             }
@@ -767,13 +806,13 @@ pub fn scope_facts(ast: &Ast, node: NodeId) -> ScopeFacts {
             }
             _ => {}
         }
-        stack.extend(children(ast, current));
+        push_children(ast.kind(current), &mut stack);
     }
     while let Some(current) = headers.pop() {
         match ast.kind(current) {
             Kind::Name { id, ctx } => {
                 if *ctx == ExprContext::Load {
-                    facts.loaded.insert(id.clone());
+                    note(&mut facts.loaded, id);
                 }
                 continue;
             }
@@ -787,7 +826,7 @@ pub fn scope_facts(ast: &Ast, node: NodeId) -> ScopeFacts {
             }
             _ => {}
         }
-        headers.extend(children(ast, current));
+        push_children(ast.kind(current), &mut headers);
     }
     facts
 }
@@ -891,7 +930,7 @@ pub fn bound_positions(ast: &Ast, body: &[NodeId]) -> IndexMap<String, Vec<Pos>>
             Kind::MatchMapping { rest: Some(rest), .. } => record(rest, current),
             _ => {}
         }
-        stack.extend(children(ast, current));
+        push_children(ast.kind(current), &mut stack);
     }
     for positions in out.values_mut() {
         positions.sort();
@@ -1102,7 +1141,7 @@ pub struct Scan {
 }
 
 pub fn scan_tree(ast: &Ast, tree: NodeId) -> Result<Scan, Unsupported> {
-    let mut scan = Scan { annotations: IndexMap::new(), writes: HashMap::new() };
+    let mut scan = Scan { annotations: IndexMap::new(), writes: HashMap::default() };
     let mut todo: VecDeque<NodeId> = VecDeque::from([tree]);
     while let Some(node) = todo.pop_front() {
         match ast.kind(node) {
@@ -1123,11 +1162,7 @@ pub fn scan_tree(ast: &Ast, tree: NodeId) -> Result<Scan, Unsupported> {
             }
             _ => {}
         }
-        for child in children(ast, node) {
-            if !matches!(ast.kind(child), Kind::Name { .. } | Kind::Constant { .. }) {
-                todo.push_back(child);
-            }
-        }
+        push_children(ast.kind(node), &mut todo);
     }
     Ok(scan)
 }
@@ -1155,4 +1190,85 @@ fn take(
         }
     }
     Ok(())
+}
+
+/// Where a dotted module name is written in the source (`_dotted_span`): `(line,
+/// column, end line, end column)`, columns in UTF-8 bytes like the parser's, or
+/// `None` when the source does not spell the name there.
+///
+/// The name is read the way the tokenizer reads it: names joined by dots, with blanks
+/// and backslash continuations allowed around each dot. `keyword` is the keyword the
+/// name follows (`b"from"`), empty when the name itself starts at the position.
+pub fn dotted_span(
+    source: &str,
+    line: i64,
+    col: i64,
+    dotted: &str,
+    keyword: &[u8],
+) -> Option<(i64, i64, i64, i64)> {
+    let data = source.as_bytes();
+    let mut starts = vec![0usize];
+    let mut index = 0;
+    while index < data.len() {
+        let byte = data[index];
+        index += 1;
+        if byte == b'\r' && data.get(index) == Some(&b'\n') {
+            index += 1;
+        }
+        if byte == b'\n' || byte == b'\r' {
+            starts.push(index);
+        }
+    }
+    let line_index = usize::try_from(line).ok().filter(|&line| 0 < line && line <= starts.len())?;
+    let mut at = starts[line_index - 1] + usize::try_from(col).ok()?;
+    if !keyword.is_empty() {
+        if data.get(at..at + keyword.len()) != Some(keyword) {
+            return None;
+        }
+        at = skip_blank(data, at + keyword.len());
+    }
+    let begin = at;
+    let mut parts: Vec<&[u8]> = Vec::new();
+    let stop = loop {
+        let mut stop = at;
+        while stop < data.len()
+            && (data[stop] >= 0x80 || data[stop] == b'_' || data[stop].is_ascii_alphanumeric())
+        {
+            stop += 1;
+        }
+        if stop == at {
+            return None;
+        }
+        parts.push(&data[at..stop]);
+        let after = skip_blank(data, stop);
+        if data.get(after) != Some(&b'.') {
+            break stop;
+        }
+        at = skip_blank(data, after + 1);
+    };
+    if parts.join(&b'.') != dotted.as_bytes() {
+        return None;
+    }
+    let first = starts.partition_point(|&start| start <= begin);
+    let last = starts.partition_point(|&start| start <= stop);
+    Some((
+        first as i64,
+        (begin - starts[first - 1]) as i64,
+        last as i64,
+        (stop - starts[last - 1]) as i64,
+    ))
+}
+
+/// The first position at or after `at` that is no blank between two tokens
+/// (`_skip_blank`).
+fn skip_blank(data: &[u8], mut at: usize) -> usize {
+    while at < data.len() {
+        match data[at] {
+            b' ' | b'\t' | b'\x0c' => at += 1,
+            b'\\' if data.get(at + 1..at + 3) == Some(b"\r\n") => at += 3,
+            b'\\' if matches!(data.get(at + 1), Some(b'\n' | b'\r')) => at += 2,
+            _ => break,
+        }
+    }
+    at
 }

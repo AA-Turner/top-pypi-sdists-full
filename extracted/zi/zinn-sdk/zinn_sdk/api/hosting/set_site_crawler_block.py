@@ -89,13 +89,13 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     body: CrawlerBlockUpdate,
 ) -> Response[CrawlerBlock | Error]:
-    """Replace a site's blocked-crawler selection.
+    """Deprecated: replace a site's blocked-crawler selection (use setCrawlerPolicy).
 
-     Replaces the blocked set. Only keys from `available_bots` are accepted; an unknown key is rejected
-    rather than ignored. Settings this surface does not expose (`robots_txt`, `ip_deny`) are preserved,
-    never reset. Answers at once with `enforcement.reason: pending` on a platform that can carry the
-    rules; a background workflow writes the server and records the outcome, which the GET then returns.
-    Requires `sites.crawler.manage`.
+     Deprecated: use `setCrawlerPolicy`. Replaces the blocked set. Only keys from `available_bots` are
+    accepted; an unknown key is rejected rather than ignored. Settings this surface does not expose
+    (`robots_txt`, `ip_deny`) are preserved, never reset. Answers at once with `enforcement.reason:
+    pending` on a platform that can carry the rules; a background workflow writes the server and records
+    the outcome, which the GET then returns. Requires `sites.crawler.manage`.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -128,13 +128,13 @@ def sync(
     client: AuthenticatedClient | Client,
     body: CrawlerBlockUpdate,
 ) -> CrawlerBlock | Error | None:
-    """Replace a site's blocked-crawler selection.
+    """Deprecated: replace a site's blocked-crawler selection (use setCrawlerPolicy).
 
-     Replaces the blocked set. Only keys from `available_bots` are accepted; an unknown key is rejected
-    rather than ignored. Settings this surface does not expose (`robots_txt`, `ip_deny`) are preserved,
-    never reset. Answers at once with `enforcement.reason: pending` on a platform that can carry the
-    rules; a background workflow writes the server and records the outcome, which the GET then returns.
-    Requires `sites.crawler.manage`.
+     Deprecated: use `setCrawlerPolicy`. Replaces the blocked set. Only keys from `available_bots` are
+    accepted; an unknown key is rejected rather than ignored. Settings this surface does not expose
+    (`robots_txt`, `ip_deny`) are preserved, never reset. Answers at once with `enforcement.reason:
+    pending` on a platform that can carry the rules; a background workflow writes the server and records
+    the outcome, which the GET then returns. Requires `sites.crawler.manage`.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -162,13 +162,13 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     body: CrawlerBlockUpdate,
 ) -> Response[CrawlerBlock | Error]:
-    """Replace a site's blocked-crawler selection.
+    """Deprecated: replace a site's blocked-crawler selection (use setCrawlerPolicy).
 
-     Replaces the blocked set. Only keys from `available_bots` are accepted; an unknown key is rejected
-    rather than ignored. Settings this surface does not expose (`robots_txt`, `ip_deny`) are preserved,
-    never reset. Answers at once with `enforcement.reason: pending` on a platform that can carry the
-    rules; a background workflow writes the server and records the outcome, which the GET then returns.
-    Requires `sites.crawler.manage`.
+     Deprecated: use `setCrawlerPolicy`. Replaces the blocked set. Only keys from `available_bots` are
+    accepted; an unknown key is rejected rather than ignored. Settings this surface does not expose
+    (`robots_txt`, `ip_deny`) are preserved, never reset. Answers at once with `enforcement.reason:
+    pending` on a platform that can carry the rules; a background workflow writes the server and records
+    the outcome, which the GET then returns. Requires `sites.crawler.manage`.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -199,13 +199,13 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     body: CrawlerBlockUpdate,
 ) -> CrawlerBlock | Error | None:
-    """Replace a site's blocked-crawler selection.
+    """Deprecated: replace a site's blocked-crawler selection (use setCrawlerPolicy).
 
-     Replaces the blocked set. Only keys from `available_bots` are accepted; an unknown key is rejected
-    rather than ignored. Settings this surface does not expose (`robots_txt`, `ip_deny`) are preserved,
-    never reset. Answers at once with `enforcement.reason: pending` on a platform that can carry the
-    rules; a background workflow writes the server and records the outcome, which the GET then returns.
-    Requires `sites.crawler.manage`.
+     Deprecated: use `setCrawlerPolicy`. Replaces the blocked set. Only keys from `available_bots` are
+    accepted; an unknown key is rejected rather than ignored. Settings this surface does not expose
+    (`robots_txt`, `ip_deny`) are preserved, never reset. Answers at once with `enforcement.reason:
+    pending` on a platform that can carry the rules; a background workflow writes the server and records
+    the outcome, which the GET then returns. Requires `sites.crawler.manage`.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:

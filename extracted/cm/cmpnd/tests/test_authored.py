@@ -19,9 +19,11 @@ def _manifest(bundle: bytes) -> dict[str, object]:
 def test_asset_requires_an_explicit_exact_member(tmp_path):
     source = tmp_path / "program.py"
     source.write_text("""import cmpnd, dspy
+def ask(q: str) -> str:
+    return q
 program = cmpnd.Program("report", module=dspy.Predict("q -> answer"), lm=dspy.LM("openai/stub"),
-                        routes=[cmpnd.preview.Route.asset("/", "index.html"),
-                                cmpnd.preview.Route.post("/ask", inputs=["q"], output="answer")])
+                        routes=[cmpnd.preview.Route.get("/", cmpnd.preview.asset("index.html")),
+                                cmpnd.preview.Route.post("/ask", ask)])
 """)
     page = tmp_path / "index.html"
     page.write_text("<p>one</p>")
@@ -32,7 +34,7 @@ program = cmpnd.Program("report", module=dspy.Predict("q -> answer"), lm=dspy.LM
     prepared = authored.prepare_file(source, includes=[page])
     assert _manifest(prepared.bundle)["routes"] == [
         {"method": "GET", "path": "/", "asset": "index.html"},
-        {"method": "POST", "path": "/ask", "output": "answer", "inputs": ["q"]},
+        {"method": "POST", "path": "/ask", "callable": True, "inputs": ["q"], "required": ["q"], "durable": []},
     ]
     with zipfile.ZipFile(BytesIO(prepared.bundle)) as archive:
         assert archive.read("index.html") == page.read_bytes()

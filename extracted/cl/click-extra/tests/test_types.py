@@ -16,6 +16,7 @@
 
 from __future__ import annotations
 
+import importlib.metadata
 import inspect
 import sys
 from collections.abc import Callable
@@ -428,8 +429,8 @@ def test_enum_choice_show_aliases(
     # Augment the Enum with both key/name and value aliases.
     # The two methods are the public API of Enum for aliases, dunder-looking or not.
     first, second = list(enum_definition)[:2]
-    first._add_alias_("aliased_pending")  # type: ignore[attr-defined]  # noqa: PLC2801
-    second._add_value_alias_(  # type: ignore[attr-defined]  # noqa: PLC2801
+    first._add_alias_("aliased_pending")  # ty: ignore[missing-attribute]  # noqa: PLC2801
+    second._add_value_alias_(  # ty: ignore[missing-attribute]  # noqa: PLC2801
         "aliased_approved"
     )
 
@@ -551,7 +552,7 @@ def test_enum_choice_transform_collision(show_aliases: bool) -> None:
 def test_enum_choice_transform_non_string() -> None:
     """A `transform` returning a non-string blames itself, not the choice source."""
     with pytest.raises(TypeError) as exc_info:
-        EnumChoice(TransformedFormat, transform=len)  # type: ignore[arg-type]
+        EnumChoice(TransformedFormat, transform=len)  # ty: ignore[invalid-argument-type]
     assert "produced non-string choice" in exc_info.value.args[0]
     assert repr(len) in exc_info.value.args[0]
 
@@ -762,6 +763,22 @@ def test_enum_choice_duplicate_string() -> None:
     )
 
 
+PARSER_REWRITE_CLICK_VERSION = (9, 0)
+"""Click release whose parser calls the missing input of an option a value.
+
+From that release on, Click reports `Option '--my-enum' requires a value.` where
+it reported `Option '--my-enum' requires an argument.` before.
+"""
+
+MISSING_ENUM_VALUE_ERROR = (
+    "Error: Option '--my-enum' requires a value."
+    if tuple(int(p) for p in importlib.metadata.version("click").split(".")[:2])
+    >= PARSER_REWRITE_CLICK_VERSION
+    else "Error: Option '--my-enum' requires an argument."
+)
+"""The error the installed Click prints for a `--my-enum` given no value."""
+
+
 @pytest.mark.parametrize(
     "cmd_decorator",
     command_decorators(no_groups=True),
@@ -874,8 +891,7 @@ def test_enum_choice_command(
                 f"'{args[1]}' is not one of 'my-first-value', 'my-second-value'."
             )
         else:
-            # Missing value.
-            msg = "Error: Option '--my-enum' requires an argument."
+            msg = MISSING_ENUM_VALUE_ERROR
         assert msg in result.stderr
         assert result.exit_code == 2
 

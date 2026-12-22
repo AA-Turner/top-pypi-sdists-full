@@ -1259,7 +1259,7 @@ class MigrationOperationsRemoveItem(BaseModel):
         return m
 
 
-MigrationOperationsFilterBillingMethod = Literal[
+MigrationOperationsUpdateItemBillingMethod = Literal[
     "prepaid",
     "usage_based",
 ]
@@ -1312,7 +1312,7 @@ class MigrationOperationsFilterPlanItemFilterTypedDict(TypedDict):
 
     feature_id: NotRequired[str]
     r"""Match items linked to this feature."""
-    billing_method: NotRequired[MigrationOperationsFilterBillingMethod]
+    billing_method: NotRequired[MigrationOperationsUpdateItemBillingMethod]
     r"""Match items with this billing method (prepaid or usage_based)."""
     interval: NotRequired[MigrationOperationsFilterIntervalUnionTypedDict]
     r"""Match items with this interval. Accepts either a BillingInterval (price-side) or a ResetInterval (reset-side, includes day/hour/minute) so price-less items keyed by reset.interval can be disambiguated."""
@@ -1328,7 +1328,7 @@ class MigrationOperationsFilterPlanItemFilter(BaseModel):
     feature_id: Optional[str] = None
     r"""Match items linked to this feature."""
 
-    billing_method: Optional[MigrationOperationsFilterBillingMethod] = None
+    billing_method: Optional[MigrationOperationsUpdateItemBillingMethod] = None
     r"""Match items with this billing method (prepaid or usage_based)."""
 
     interval: Optional[MigrationOperationsFilterIntervalUnion] = None

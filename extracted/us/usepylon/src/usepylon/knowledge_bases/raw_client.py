@@ -32,7 +32,7 @@ class RawKnowledgeBasesClient:
         """
         Returns all knowledge bases for the organization.
 
-        **Rate limit:** 300 requests per minute
+        **Rate limit:** 600 requests per minute
 
         Parameters
         ----------
@@ -140,7 +140,7 @@ class RawKnowledgeBasesClient:
         """
         Returns a single knowledge base by ID.
 
-        **Rate limit:** 300 requests per minute
+        **Rate limit:** 600 requests per minute
 
         Parameters
         ----------
@@ -256,7 +256,7 @@ class AsyncRawKnowledgeBasesClient:
         """
         Returns all knowledge bases for the organization.
 
-        **Rate limit:** 300 requests per minute
+        **Rate limit:** 600 requests per minute
 
         Parameters
         ----------
@@ -364,7 +364,7 @@ class AsyncRawKnowledgeBasesClient:
         """
         Returns a single knowledge base by ID.
 
-        **Rate limit:** 300 requests per minute
+        **Rate limit:** 600 requests per minute
 
         Parameters
         ----------

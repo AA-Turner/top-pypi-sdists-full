@@ -5,6 +5,7 @@ import collections.abc
 import dataclasses
 import inspect
 import logging
+import math
 import pickle
 import shelve
 from concurrent.futures import ThreadPoolExecutor
@@ -14,29 +15,13 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Collection, Generator
+    from collections.abc import Callable, Collection, Generator, Iterator
 
-    from asyncua.ua.uaprotocol_auto import (
-        DataTypeAttributes,
-        ObjectAttributes,
-        ObjectTypeAttributes,
-        ReferenceTypeAttributes,
-        VariableAttributes,
-        VariableTypeAttributes,
-    )
-
-    __TYPE_ATTRIBUTES = (
-        DataTypeAttributes
-        | ReferenceTypeAttributes
-        | VariableTypeAttributes
-        | VariableAttributes
-        | ObjectTypeAttributes
-        | ObjectAttributes
-    )  # FIXME Check, if there are missing attribute types.
 
 from asyncua import ua
 from asyncua.crypto.permission_rules import User, UserRole
 from asyncua.server.index_range import IndexRangeError, read_index_range, write_index_range
+from asyncua.ua.ua_binary import test_bit
 
 _logger = logging.getLogger(__name__)
 
@@ -53,6 +38,19 @@ _UNSIGNED_VARIANT_TYPES = frozenset(
     {ua.VariantType.Byte, ua.VariantType.UInt16, ua.VariantType.UInt32, ua.VariantType.UInt64}
 )
 _NUMERIC_VARIANT_TYPES = _SIGNED_VARIANT_TYPES | _UNSIGNED_VARIANT_TYPES | {ua.VariantType.Float, ua.VariantType.Double}
+_FLOAT_VARIANT_TYPES = frozenset({ua.VariantType.Float, ua.VariantType.Double})
+_FLOAT32_MAX = 3.4028234663852886e38
+_GUESSED_VARIANT_TYPES = frozenset({ua.VariantType.Int64, ua.VariantType.Double})
+_INTEGER_BITS = {
+    ua.VariantType.SByte: 8,
+    ua.VariantType.Byte: 8,
+    ua.VariantType.Int16: 16,
+    ua.VariantType.UInt16: 16,
+    ua.VariantType.Int32: 32,
+    ua.VariantType.UInt32: 32,
+    ua.VariantType.Int64: 64,
+    ua.VariantType.UInt64: 64,
+}
 _ABSTRACT_DATA_TYPE_VARIANT_TYPES: dict[ua.NodeId, frozenset[ua.VariantType]] = {
     ua.NodeId(ua.ObjectIds.BaseDataType): frozenset(ua.VariantType),
     ua.NodeId(ua.ObjectIds.Number): _NUMERIC_VARIANT_TYPES,
@@ -85,7 +83,7 @@ _NODE_ATTRIBUTE_TABLE = tuple(
         ("WriteMask", ua.VariantType.UInt32, False),
         ("UserWriteMask", ua.VariantType.UInt32, False),
         ("DataTypeDefinition", ua.VariantType.ExtensionObject, False),
-        ("Value", None, False),
+        ("Value", ua.VariantType.Variant, False),
     )
 )
 
@@ -161,7 +159,7 @@ class NodeData:
 
     def __init__(self, nodeid: ua.NodeId) -> None:
         self.nodeid: "ua.NodeId" = nodeid
-        self.attributes: "dict[ua.AttributeIds, AttributeValue]" = {}
+        self.attributes: "dict[int, AttributeValue]" = {}
         self.references: "list[ua.ReferenceDescription]" = []
         self.call: "Callable[..., Any] | None" = None
 
@@ -259,10 +257,20 @@ class AttributeService:
                 except IndexRangeError as error:
                     res.append(ua.StatusCode(error.code))
                     continue
+            if self._is_value_rank_mismatch(writevalue, dv):
+                res.append(ua.StatusCode(ua.StatusCodes.BadTypeMismatch))
+                continue
             if writevalue.AttributeId == ua.AttributeIds.Value and self._aspace.force_server_timestamp:
                 dv = dataclasses.replace(dv, ServerTimestamp=datetime.now(UTC), ServerPicoseconds=None)
             res.append(await self._aspace.write_attribute_value(writevalue.NodeId, writevalue.AttributeId, dv))
         return res
+
+    def _is_value_rank_mismatch(self, writevalue: ua.WriteValue, dv: ua.DataValue) -> bool:
+        if writevalue.AttributeId != ua.AttributeIds.Value or not self._aspace.enforce_value_rank:
+            return False
+        if dv.StatusCode is not None and dv.StatusCode.is_bad():
+            return False
+        return not self._aspace.has_expected_value_rank(writevalue.NodeId, dv)
 
     def read_denial(self, readvalue: ua.ReadValueId, user: User) -> int | None:
         if user.role == UserRole.Admin:
@@ -297,7 +305,7 @@ class AttributeService:
         level = self._aspace.read_attribute_value(nodeid, access_level_attribute)
         if level.Value is None or level.StatusCode is None or not level.StatusCode.is_good():
             return False
-        return bool(ua.ua_binary.test_bit(level.Value.Value, access))
+        return bool(test_bit(level.Value.Value, access))
 
 
 class ViewService:
@@ -372,6 +380,10 @@ class ViewService:
     def _translate_browsepath_to_nodeid(self, path: ua.BrowsePath) -> ua.BrowsePathResult:
         # self.logger.debug("looking at path: %s", path)
         res = ua.BrowsePathResult()
+        if not path.RelativePath.Elements:
+            # OPC UA Part 4, 5.8.4: BadNothingToDo when relativePath is empty
+            res.StatusCode = ua.StatusCode(ua.StatusCodes.BadNothingToDo)
+            return res
         if not path.RelativePath.Elements[-1].TargetName:
             # OPC UA Part 4: Services, 5.8.4 TranslateBrowsePathsToNodeIds
             # it's unclear if this the check should also handle empty strings
@@ -498,15 +510,20 @@ class NodeManagementService:
             result.StatusCode = ua.StatusCode(ua.StatusCodes.BadTypeDefinitionInvalid)
             return result
 
+        attributes = item.NodeAttributes
+        if not isinstance(attributes, ua.NodeAttributes):
+            result.StatusCode = ua.StatusCode(ua.StatusCodes.BadNodeAttributesInvalid)
+            return result
+
         nodedata = NodeData(item.RequestedNewNodeId)
 
-        self._add_node_attributes(nodedata, item, add_timestamps=check)
+        self._add_node_attributes(nodedata, item, attributes, add_timestamps=check)
 
         # now add our node to db
         self._aspace[nodedata.nodeid] = nodedata
 
         if parentdata is not None:
-            self._add_ref_from_parent(nodedata, item, parentdata)
+            self._add_ref_from_parent(nodedata, item, attributes.DisplayName, parentdata)
             self._add_ref_to_parent(nodedata, item, parentdata)
 
         # add type definition
@@ -518,7 +535,9 @@ class NodeManagementService:
 
         return result
 
-    def _add_node_attributes(self, nodedata: NodeData, item: ua.AddNodesItem, add_timestamps: bool) -> None:
+    def _add_node_attributes(
+        self, nodedata: NodeData, item: ua.AddNodesItem, attributes: ua.NodeAttributes, add_timestamps: bool
+    ) -> None:
         # add common attrs
         nodedata.attributes[ua.AttributeIds.NodeId] = AttributeValue(
             ua.DataValue(ua.Variant(nodedata.nodeid, ua.VariantType.NodeId))
@@ -530,7 +549,7 @@ class NodeManagementService:
             ua.DataValue(ua.Variant(item.NodeClass, ua.VariantType.Int32))
         )
         # add requested attrs
-        self._add_nodeattributes(item.NodeAttributes, nodedata, add_timestamps)
+        self._add_nodeattributes(attributes, nodedata, add_timestamps)
 
     def _add_unique_reference(self, nodedata: NodeData, desc: ua.ReferenceDescription) -> ua.StatusCode:
         existing = nodedata._find_reference(desc.ReferenceTypeId, desc.NodeId)
@@ -543,13 +562,15 @@ class NodeManagementService:
             return ua.StatusCode(ua.StatusCodes.BadReferenceNotAllowed)
         return ua.StatusCode()
 
-    def _add_ref_from_parent(self, nodedata: NodeData, item: ua.AddNodesItem, parentdata: NodeData) -> None:
+    def _add_ref_from_parent(
+        self, nodedata: NodeData, item: ua.AddNodesItem, display_name: ua.LocalizedText, parentdata: NodeData
+    ) -> None:
         desc = ua.ReferenceDescription(
             ReferenceTypeId=item.ReferenceTypeId,
             IsForward=True,
             NodeId=nodedata.nodeid,
             BrowseName=item.BrowseName,
-            DisplayName=item.NodeAttributes.DisplayName,
+            DisplayName=display_name,
             NodeClass=item.NodeClass,
             TypeDefinition=item.TypeDefinition,
         )
@@ -714,9 +735,7 @@ class NodeManagementService:
             self._delete_unique_reference(item, True)
         return self._delete_unique_reference(item)
 
-    def _add_nodeattributes(
-        self, node_attributes: "__TYPE_ATTRIBUTES", nodedata: NodeData, add_timestamps: bool
-    ) -> None:
+    def _add_nodeattributes(self, node_attributes: ua.NodeAttributes, nodedata: NodeData, add_timestamps: bool) -> None:
         specified = node_attributes.SpecifiedAttributes
         for name, mask, attribute_id, vtype, is_array in _NODE_ATTRIBUTE_TABLE:
             if not specified & mask:
@@ -724,6 +743,8 @@ class NodeManagementService:
             value = getattr(node_attributes, name)
             if name == "DataTypeDefinition" and not isinstance(value, ua.DataTypeDefinition):
                 variant = ua.Variant(None, ua.VariantType.Null)
+            elif name == "Value":
+                variant = dataclasses.replace(value)
             else:
                 variant = ua.Variant(value, vtype, is_array=is_array)
             if name == "Value" and add_timestamps:
@@ -790,12 +811,16 @@ class MethodService:
                         res.StatusCode = result
                     else:
                         res.OutputArguments = result
+                    self._apply_declared_output_types(node, res.OutputArguments)
                     while len(res.InputArgumentResults) < len(method.InputArguments):
                         res.InputArgumentResults.append(ua.StatusCode())
         return res
 
     def _declared_input_arguments(self, method: NodeData) -> list[ua.Argument] | None:
-        input_arguments = ua.QualifiedName("InputArguments", 0)
+        return self._declared_arguments(method, "InputArguments")
+
+    def _declared_arguments(self, method: NodeData, name: str) -> list[ua.Argument] | None:
+        input_arguments = ua.QualifiedName(name, 0)
         for ref in method.references:
             if ref.IsForward and ref.BrowseName == input_arguments:
                 arguments = self._aspace.read_attribute_value(ref.NodeId, ua.AttributeIds.Value)
@@ -812,15 +837,20 @@ class MethodService:
         return ua.StatusCodes.BadTooManyArguments
 
     @staticmethod
+    def _builtin_variant_type(data_type: ua.NodeId) -> ua.VariantType | None:
+        if data_type.NamespaceIndex != 0 or not isinstance(data_type.Identifier, int):
+            return None
+        if not 0 < data_type.Identifier <= 25 or data_type.Identifier == ua.ObjectIds.BaseDataType:
+            return None
+        return ua.VariantType(data_type.Identifier)
+
+    @staticmethod
     def _is_argument_type_mismatch(declared: ua.Argument, given: Any) -> bool:
-        data_type = declared.DataType
         if not isinstance(given, ua.Variant) or given.VariantType == ua.VariantType.Null:
             return False
-        if data_type.NamespaceIndex != 0 or not isinstance(data_type.Identifier, int):
+        declared_type = MethodService._builtin_variant_type(declared.DataType)
+        if declared_type is None:
             return False
-        if not 0 < data_type.Identifier <= 25 or data_type.Identifier == ua.ObjectIds.BaseDataType:
-            return False
-        declared_type = ua.VariantType(data_type.Identifier)
         if declared_type in _NUMERIC_VARIANT_TYPES and given.VariantType in _NUMERIC_VARIANT_TYPES:
             return False
         return given.VariantType != declared_type
@@ -843,6 +873,40 @@ class MethodService:
             ],
         )
 
+    def _apply_declared_output_types(self, method: NodeData, outputs: Any) -> None:
+        """
+        A method returning Python numbers gets Int64 and Double variants. Give them the declared
+        built-in numeric type when the scalar value fits it exactly, else leave them as they are.
+        """
+        if not isinstance(outputs, list) or not any(
+            isinstance(v, ua.Variant) and not v.is_array and v.VariantType in _GUESSED_VARIANT_TYPES for v in outputs
+        ):
+            return
+        declared = self._declared_arguments(method, "OutputArguments")
+        if declared is None:
+            return
+        for i, (arg, var) in enumerate(zip(declared, outputs, strict=False)):
+            if not isinstance(var, ua.Variant) or var.is_array or var.VariantType not in _GUESSED_VARIANT_TYPES:
+                continue
+            target = self._builtin_variant_type(arg.DataType)
+            if target is None or target == var.VariantType or target not in _NUMERIC_VARIANT_TYPES:
+                continue
+            if self._fits(var.Value, target):
+                outputs[i] = ua.Variant(float(var.Value) if target in _FLOAT_VARIANT_TYPES else int(var.Value), target)
+
+    @staticmethod
+    def _fits(value: Any, target: ua.VariantType) -> bool:
+        if target in _FLOAT_VARIANT_TYPES:
+            limit = _FLOAT32_MAX if target == ua.VariantType.Float else math.inf
+            return isinstance(value, float | int) and math.isfinite(value) and abs(value) <= limit
+        if isinstance(value, float) and not value.is_integer():
+            return False
+        bits = _INTEGER_BITS[target]
+        low, high = (
+            (-(1 << (bits - 1)), (1 << (bits - 1)) - 1) if target in _SIGNED_VARIANT_TYPES else (0, (1 << bits) - 1)
+        )
+        return low <= value <= high
+
     async def _run_method(self, func: "Callable[..., Any]", parent: ua.NodeId, *args: Any) -> Any:
         if inspect.iscoroutinefunction(func):
             return await func(parent, *args)
@@ -862,9 +926,10 @@ class AddressSpace:
     def __init__(self) -> None:
         self.logger = logging.getLogger(__name__)
         self.force_server_timestamp: bool = True
-        self._nodes: dict[ua.NodeId, NodeData] = {}
+        self.enforce_value_rank: bool = True
+        self._nodes: collections.abc.MutableMapping[ua.NodeId, NodeData] = {}
         self._datachange_callback_counter = 200
-        self._handle_to_attribute_map: dict[int, tuple[ua.NodeId, ua.AttributeIds]] = {}
+        self._handle_to_attribute_map: dict[int, tuple[ua.NodeId, int]] = {}
         self._default_idx = 2
         self._nodeid_counter = {0: 20000, 1: 2000}
         self._reference_subtypes: dict[tuple[int, Any], frozenset[ua.NodeId]] = {}
@@ -923,12 +988,13 @@ class AddressSpace:
             self._nodeid_counter[idx] += 1
         else:
             # get the biggest identifier number from the existed nodes in address space
-            identifier_list = sorted(  # type: ignore
+            identifier_list = sorted(
                 [
                     nodeid.Identifier
                     for nodeid in self._nodes.keys()
                     if nodeid.NamespaceIndex == idx
                     and nodeid.NodeIdType in (ua.NodeIdType.Numeric, ua.NodeIdType.TwoByte, ua.NodeIdType.FourByte)
+                    and isinstance(nodeid.Identifier, int)
                 ]
             )
             if identifier_list:
@@ -942,7 +1008,7 @@ class AddressSpace:
             else:
                 return nodeid
 
-    def keys(self) -> Any:
+    def keys(self) -> collections.abc.KeysView[ua.NodeId]:
         return self._nodes.keys()
 
     def clear(self) -> None:
@@ -999,15 +1065,15 @@ class AddressSpace:
         Note: Intended for slow devices, such as Raspberry Pi, to greatly improve start up time
         """
 
-        class LazyLoadingDict(collections.abc.MutableMapping):
+        class LazyLoadingDict(collections.abc.MutableMapping[ua.NodeId, NodeData]):
             """
             Special dict that only loads nodes as they are accessed. If a node is accessed it gets copied from the
             shelf to the cache dict. All user nodes are saved in the cache ONLY. Saving data back to the shelf
             is currently NOT supported
             """
 
-            def __init__(self, source: shelve.Shelf) -> None:
-                self.source: shelve.Shelf = source
+            def __init__(self, source: shelve.Shelf[NodeData]) -> None:
+                self.source: shelve.Shelf[NodeData] = source
                 self.cache: dict[ua.NodeId, NodeData] = {}
 
             def __getitem__(self, key: ua.NodeId) -> NodeData:
@@ -1020,13 +1086,13 @@ class AddressSpace:
             def __setitem__(self, key: ua.NodeId, value: NodeData) -> None:
                 self.cache[key] = value
 
-            def __contains__(self, key: object) -> bool:  # type: ignore[override]
+            def __contains__(self, key: object) -> bool:
                 return key in self.cache or (isinstance(key, ua.NodeId) and key.to_string() in self.source)
 
             def __delitem__(self, key: ua.NodeId) -> None:
                 del self.cache[key]
 
-            def __iter__(self) -> "Generator[ua.NodeId, None, None]":
+            def __iter__(self) -> Iterator[ua.NodeId]:
                 return iter(self.cache.keys())
 
             def __len__(self) -> int:
@@ -1035,7 +1101,7 @@ class AddressSpace:
         self._nodes = LazyLoadingDict(shelve.open(str(path), "r"))
         self._forget_reference_subtypes()
 
-    def read_attribute_value(self, nodeid: ua.NodeId, attr: ua.AttributeIds) -> ua.DataValue:
+    def read_attribute_value(self, nodeid: ua.NodeId, attr: int) -> ua.DataValue:
         node = self._nodes.get(nodeid)
         if node is None:
             dv = ua.DataValue(StatusCode=ua.StatusCode(ua.StatusCodes.BadNodeIdUnknown))
@@ -1046,14 +1112,12 @@ class AddressSpace:
         attval = node.attributes[attr]
         # TODO: async support by using inspect.iscoroutinefunction()
         if attval.value_callback:
-            return attval.value_callback(nodeid, attr)
+            return attval.value_callback(nodeid, ua.AttributeIds(attr))
         if attval.value is None:
             return ua.DataValue(StatusCode=ua.StatusCode(ua.StatusCodes.BadAttributeIdInvalid))
         return attval.value
 
-    async def write_attribute_value(
-        self, nodeid: ua.NodeId, attr: ua.AttributeIds, value: ua.DataValue
-    ) -> ua.StatusCode:
+    async def write_attribute_value(self, nodeid: ua.NodeId, attr: int, value: ua.DataValue) -> ua.StatusCode:
         # self.logger.debug("set attr val: %s %s %s", nodeid, attr, value)
         node = self._nodes.get(nodeid, None)
         if node is None:
@@ -1070,7 +1134,7 @@ class AddressSpace:
             return ua.StatusCode(ua.StatusCodes.BadTypeMismatch)
 
         if attval.value_setter is not None:
-            attval.value_setter(node, attr, value)
+            attval.value_setter(node, ua.AttributeIds(attr), value)
         else:
             attval.value = value
             attval.value_callback = None
@@ -1087,9 +1151,7 @@ class AddressSpace:
 
         return ua.StatusCode()
 
-    def _sync_reference_names(
-        self, nodeid: ua.NodeId, node: NodeData, attr: ua.AttributeIds, value: ua.DataValue
-    ) -> None:
+    def _sync_reference_names(self, nodeid: ua.NodeId, node: NodeData, attr: int, value: ua.DataValue) -> None:
         # ReferenceDescriptions hold a name snapshot taken at creation time; keep the
         # copies stored on referencing nodes in sync so Browse returns the new name
         if value.Value is None or value.Value.Value is None:
@@ -1105,9 +1167,7 @@ class AddressSpace:
                     setattr(back_ref, field, new_name)
                     neighbor._forget_reference_index()
 
-    def _is_expected_variant_type(
-        self, attr: ua.AttributeIds, value: ua.DataValue, attval: AttributeValue, node: NodeData
-    ) -> bool:
+    def _is_expected_variant_type(self, attr: int, value: ua.DataValue, attval: AttributeValue, node: NodeData) -> bool:
         if attval.value is None or attval.value.Value is None:
             return True  # None data value can be overwritten anytime.
         if value.Value is None:
@@ -1124,13 +1184,42 @@ class AddressSpace:
             # we should check what the real type is
             if declared is None:
                 return True
-            if self._is_builtin_data_type(declared):
-                vtype = ua.VariantType(declared.Identifier)
-            else:
+            builtin_vtype = self._builtin_variant_type(declared)
+            if builtin_vtype is None:
                 # FIXME: should find the correct variant type given data type but
                 # this is a bit complicated so trusting the first write
                 return True
+            vtype = builtin_vtype
         return self._accept_variant_type(value, {vtype})
+
+    def has_expected_value_rank(self, nodeid: ua.NodeId, value: ua.DataValue) -> bool:
+        node = self._nodes.get(nodeid)
+        return node is None or self._is_expected_value_rank(value, node)
+
+    @staticmethod
+    def _is_expected_value_rank(value: ua.DataValue, node: NodeData) -> bool:
+        variant = value.Value
+        if variant is None or variant.Value is None or variant.VariantType == ua.VariantType.Null:
+            return True
+        rank_av = node.attributes.get(ua.AttributeIds.ValueRank)
+        if rank_av is None or rank_av.value is None or rank_av.value.Value is None:
+            return True
+        value_rank = rank_av.value.Value.Value
+        if not isinstance(value_rank, int):
+            return True
+        if not variant.is_array:
+            dimensions = 0
+        else:
+            dimensions = len(variant.Dimensions) if variant.Dimensions else 1
+        if value_rank == ua.ValueRank.Scalar:
+            return dimensions == 0
+        if value_rank == ua.ValueRank.ScalarOrOneDimension:
+            return dimensions <= 1
+        if value_rank == ua.ValueRank.OneOrMoreDimensions:
+            return dimensions >= 1
+        if value_rank > 0:
+            return dimensions == value_rank
+        return True
 
     @staticmethod
     def _declared_data_type(node: NodeData) -> ua.NodeId | None:
@@ -1141,13 +1230,16 @@ class AddressSpace:
         return dtype if isinstance(dtype, ua.NodeId) else None
 
     @staticmethod
-    def _is_builtin_data_type(dtype: ua.NodeId) -> bool:
-        return (
+    def _builtin_variant_type(dtype: ua.NodeId) -> ua.VariantType | None:
+        identifier = dtype.Identifier
+        if (
             dtype.NamespaceIndex == 0
-            and isinstance(dtype.Identifier, int)
-            and dtype.Identifier <= 25
-            and dtype.Identifier != ua.ObjectIds.BaseDataType
-        )
+            and isinstance(identifier, int)
+            and identifier <= 25
+            and identifier != ua.ObjectIds.BaseDataType
+        ):
+            return ua.VariantType(identifier)
+        return None
 
     @staticmethod
     def _accept_variant_type(value: ua.DataValue, accepted: Collection[ua.VariantType]) -> bool:
@@ -1186,7 +1278,7 @@ class AddressSpace:
         self,
         nodeid: ua.NodeId,
         attr: ua.AttributeIds,
-        setter: Callable[[NodeData, ua.AttributeIds], ua.DataValue],
+        setter: Callable[[NodeData, ua.AttributeIds, ua.DataValue], None],
     ) -> ua.StatusCode:
         node = self._nodes.get(nodeid, None)
         if node is None:
@@ -1198,7 +1290,7 @@ class AddressSpace:
         return ua.StatusCode()
 
     def add_datachange_callback(
-        self, nodeid: ua.NodeId, attr: ua.AttributeIds, callback: Callable
+        self, nodeid: ua.NodeId, attr: int, callback: Callable[..., Any]
     ) -> tuple[ua.StatusCode, int]:
         # self.logger.debug("set attr callback: %s %s %s", nodeid, attr, callback)
         if nodeid not in self._nodes:

@@ -13,6 +13,10 @@ audit's model was rate-limited (10 Dec). Now the audit's answer falls in a band:
               risk_review_hours (24); no decision is a rejection
     halt      risk at or above the halt threshold: the mission ends, as before
 
+An audit that could not reach its model is first asked again (audit_retry_minutes), for up to 12 hours: an outage is
+not a question for a person (22 Dec: 33 missions were held while the model server was down). The plan never runs
+unaudited meanwhile, and a mission still without an answer after that is held as above.
+
 The thresholds, the approver and the review time come from the mission's runtime policy (agents/governance.py: its
 gateway profile, tightened by its DNA, else the legacy metadata keys risk_threshold / risk_halt_at /
 risk_review_hours, else these defaults); risk.on_halt="halt" (or risk_review_mode="halt") keeps the old behaviour
@@ -51,6 +55,48 @@ def thresholds(metadata: Optional[Dict[str, Any]]) -> Dict[str, Any]:
 
 def audit_failed(error_message: Any) -> bool:
     return str(error_message or "").startswith("LLM_AUDIT_FAILURE")
+
+
+# Waits between audits while the model is unreachable, in minutes; the last one repeats. Each is spread by
+# RETRY_SPREAD, so missions stopped by one outage do not all ask again at the same moment.
+RETRY_MINUTES = (5.0, 10.0, 20.0, 30.0)
+RETRY_SPREAD = 0.3
+MAX_RETRY_HOURS = 12.0
+
+
+def audit_unavailable(report: Any) -> bool:
+    """The audit could not reach its model (specialist_base sets telemetry.model_unavailable). A bad answer or a
+    refused request is not that, and neither is a report from an agent on an older SDK."""
+    get = report.get if isinstance(report, dict) else lambda k: getattr(report, k, None)
+    telemetry = get("telemetry")
+    return (audit_failed(get("error_message")) and isinstance(telemetry, dict)
+            and telemetry.get("model_unavailable") is True)
+
+
+def audit_retry_minutes(retries: int, waited_minutes: float, metadata: Optional[Dict[str, Any]],
+                        spread: float = 0.5) -> Optional[float]:
+    """Minutes to wait before audit retry number `retries` + 1; None when the time is up (MAX_RETRY_HOURS, or the
+    policy's review time when that is shorter). `spread` is a random number from 0 to 1."""
+    limit = min(MAX_RETRY_HOURS, thresholds(metadata)["review_hours"]) * 60
+    if waited_minutes >= limit:
+        return None
+    base = RETRY_MINUTES[min(retries, len(RETRY_MINUTES) - 1)]
+    return min(base * (1 + RETRY_SPREAD * (2 * spread - 1)), limit - waited_minutes)
+
+
+def audit_wait_event(retries: int, waited_minutes: float, state: str) -> Dict[str, Any]:
+    """The timeline card for that wait: `waiting` when it starts, then `answered` or `gave_up`."""
+    waited = f"{waited_minutes / 60:.1f} h" if waited_minutes >= 60 else f"{waited_minutes:.0f} min"
+    title, detail, status = {
+        "waiting": ("Risk check waiting for the model",
+                    "The model that checks the plan is not answering. The check is tried again by itself; the plan "
+                    "does not run until it has passed.", "info"),
+        "answered": ("Risk check ran", f"The model answered after {waited}.", "done"),
+        "gave_up": ("Risk check could not run", f"The model did not answer for {waited}.", "failed"),
+    }[state]
+    return {"kind": "card", "status": status, "source": "gate", "title": title, "detail": detail,
+            "data": {"type": "risk_check_wait", "state": state, "retries": retries,
+                     "waited_minutes": round(waited_minutes, 1)}}
 
 
 def audit_band(decision: Any, risk_score: Any, error_message: Any, metadata: Optional[Dict[str, Any]]) -> str:

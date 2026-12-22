@@ -21,12 +21,16 @@
 #ifndef XRDCLHTTP_FACTORY_HH
 #define XRDCLHTTP_FACTORY_HH
 
+#include "XrdCl/XrdClEnv.hh"
 #include "XrdCl/XrdClPlugInInterface.hh"
 
+#include <atomic>
 #include <condition_variable>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <string>
+#include <sys/types.h>
 #include <time.h>
 #include <thread>
 #include <vector>
@@ -51,6 +55,12 @@ public:
     // Get the header timeout value, taking into consideration the provided command timeout, and XrdCl's default values
     static struct timespec GetHeaderTimeoutWithDefault(time_t oper_timeout);
 
+    // Add the settings of a plug-in file in client.plugins.d. When several
+    // files load the library, the first file which gives a setting decides
+    // it. The settings are read once, when the first file or filesystem is
+    // made.
+    static void SetPluginConfig(const std::map<std::string, std::string> &config);
+
     // Hand off a given curl operation to the factory's worker pool.
     void Produce(std::unique_ptr<XrdClHttp::CurlOperation> operation);
 
@@ -70,6 +80,8 @@ private:
     static void Shutdown();
 
     static bool m_initialized;
+    static XrdCl::Env::PluginConfigs m_plugin_configs;
+    static std::mutex m_plugin_config_mutex;
     static std::shared_ptr<XrdClHttp::HandlerQueue> m_queue;
     static XrdCl::Log *m_log;
     const static unsigned m_poll_threads{8};
@@ -84,6 +96,8 @@ private:
     static std::mutex m_shutdown_lock;
     // The background thread
     static std::thread m_monitor_tid;
+    // The process which started the background thread
+    static inline std::atomic<pid_t> m_monitor_pid{0};
     // Condition variable managing the requested shutdown of the background thread.
     static std::condition_variable m_shutdown_requested_cv;
     // Flag indicating that a shutdown was requested.

@@ -12,6 +12,7 @@ from pydantic import ConfigDict, Field, JsonValue, model_validator
 from ...core import protocol as core_protocol
 from ...session_values import EXPERIMENTAL
 from ..model import RuntimeModel
+from .image_refusal import ImageRefusal
 from .profile import RequestReasoning
 
 type CompletionPurpose = Literal["agent", "compaction"]
@@ -397,6 +398,10 @@ class CompletionFailure(RuntimeModel):
     details: JsonValue = None
     status_code: int | None = None
     """The HTTP status the model provider answered with, when it answered with one."""
+    # In-process only: never serialized, so no activity result or Workflow history carries it.
+    image_refusal: ImageRefusal | None = Field(default=None, exclude=True)
+    """What the provider's 400, 413 or 422 says about the request's images, for the logs
+    (`image_refusal_telemetry`). Nothing else reads it."""
 
     @model_validator(mode="after")
     def validate_status_code(self) -> Self:

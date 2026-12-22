@@ -15,6 +15,7 @@ import asyncio
 import concurrent.futures
 import contextlib
 import inspect
+import itertools
 import os
 import re
 import secrets
@@ -25,7 +26,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from hashlib import sha256
 from types import MappingProxyType
-from typing import Any, BinaryIO, Literal, TypeVar
+from typing import TYPE_CHECKING, Any, BinaryIO, Literal, TypeVar
 
 from cayu._exception_groups import (
     add_exception_note_safely,
@@ -65,6 +66,7 @@ from cayu.egress import (
     EgressBindingLimitError,
     EgressCapabilityEvidence,
     EgressDecision,
+    EgressError,
     EgressPolicy,
     EgressUpstream,
     InvalidEgressReconnectMetadataError,
@@ -219,6 +221,9 @@ from cayu.workspaces.revisions import (
     WorkspaceWriterIsolationEvidence,
     copy_bounded_workspace_revision_observation,
 )
+
+if TYPE_CHECKING:
+    from cayu.sandbox_broker.client import SandboxRecord
 
 EventEmitter = Callable[[Event], Awaitable[Event]]
 VirtualEgressWorkspaceFactory = Callable[[Runner], Workspace | Awaitable[Workspace]]
@@ -2528,6 +2533,39 @@ class _EgressManagedRunner(Runner):
             raise AttributeError(f"{type(self._runner).__name__} runners have no sandbox name.")
         return name
 
+    @property
+    def sandbox_id(self) -> str:
+        """The backend's id for the sandbox, for a backend that gives it one."""
+
+        sandbox_id = getattr(self._runner, "sandbox_id", None)
+        if type(sandbox_id) is not str:
+            raise AttributeError(f"{type(self._runner).__name__} runners have no sandbox id.")
+        return sandbox_id
+
+    @property
+    def sandbox(self) -> SandboxRecord:
+        """The broker's record of a brokered sandbox, as the runner last read it."""
+
+        from cayu.sandbox_broker.client import SandboxRecord
+
+        # Other backends keep their live provider handle under this name, which
+        # must not leave the managed runner.
+        record = getattr(self._runner, "sandbox", None)
+        if type(record) is not SandboxRecord:
+            raise AttributeError(f"{type(self._runner).__name__} runners have no sandbox record.")
+        return record
+
+    def observe_egress_requests(self) -> contextlib.AbstractContextManager[list[Event]] | None:
+        """Collect the events of the egress requests that complete meanwhile."""
+
+        return None if self._audit is None else self._audit.observe()
+
+    async def egress_events_settled(self) -> None:
+        """Wait until the events of the egress requests completed so far are emitted."""
+
+        if self._audit is not None:
+            await self._audit.settled()
+
     def execution_admission_candidate(self) -> ExecutionAdmissionCandidate:
         """Return the adapter's evidence for the exact managed runner."""
 
@@ -4768,6 +4806,10 @@ class _EgressInteractiveProcessCapability(RunnerInteractiveProcessCapability):
             )
         )
 
+    @property
+    def environment_in_arguments(self) -> bool:
+        return self._inner.environment_in_arguments
+
     async def open_interactive_process(
         self,
         command: ExecCommand,
@@ -4989,6 +5031,10 @@ def unclaimed_egress_handoff_retired(
     )
 
 
+def _emission_failed(future: concurrent.futures.Future[Event]) -> bool:
+    return future.cancelled() or future.exception() is not None
+
+
 class _EgressAuditBridge:
     """Turns secret-free ``EgressDecision`` records into runtime events.
 
@@ -5014,10 +5060,25 @@ class _EgressAuditBridge:
         self._agent_name = agent_name
         self._environment_name = environment_name
         self._execution_profile_fingerprint = execution_profile_fingerprint
-        self._pending: set[concurrent.futures.Future[Event]] = set()
+        # Each event on its way, by its number in the order requests completed.
+        self._pending: dict[concurrent.futures.Future[Event], int] = {}
+        self._scheduled = itertools.count()
+        # The numbers of events that could not be emitted, until ``settled`` reports them.
+        self._lost: set[int] = set()
+        # Open observations, by identity: lists of requests compare equal.
+        self._observers: dict[int, list[Event]] = {}
+
+    @contextlib.contextmanager
+    def observe(self) -> Iterator[list[Event]]:
+        observed: list[Event] = []
+        self._observers[id(observed)] = observed
+        try:
+            yield observed
+        finally:
+            del self._observers[id(observed)]
 
     def __call__(self, decision: EgressDecision) -> None:
-        if self._emitter is None:
+        if self._emitter is None and not self._observers:
             return
         event = event_with_execution_profile_fingerprint_authority(
             Event(
@@ -5048,7 +5109,11 @@ class _EgressAuditBridge:
             ),
             self._execution_profile_fingerprint,
         )
+        for observed in tuple(self._observers.values()):
+            observed.append(event)
         emitter = self._emitter
+        if emitter is None:
+            return
 
         async def _emit() -> Event:
             return await emitter(event)
@@ -5061,8 +5126,41 @@ class _EgressAuditBridge:
             # coroutine so it isn't left un-awaited.
             coro.close()
             return
-        self._pending.add(future)
-        future.add_done_callback(self._pending.discard)
+        self._pending[future] = next(self._scheduled)
+        future.add_done_callback(self._emitted)
+
+    def _emitted(self, future: concurrent.futures.Future[Event]) -> None:
+        if _emission_failed(future):
+            self._lost.add(self._pending[future])
+        del self._pending[future]
+
+    async def settled(self) -> None:
+        """Wait for the events scheduled so far, and say so if any was lost.
+
+        Later requests' events are neither waited for nor reported, so a sandbox
+        process that keeps sending requests can't hold this up, and a later loss is
+        left for the wait that covers it. Waits that overlap each report a loss they
+        both cover.
+        """
+
+        # In this order: an event that fails in between is in one or the other.
+        scheduled = tuple(self._pending.items())
+        lost = set(self._lost)
+        if scheduled:
+            # Unlike ``gather``, a cancelled ``wait`` leaves the emissions running.
+            emitted, _ = await asyncio.wait(
+                [asyncio.wrap_future(future) for future, _ in scheduled]
+            )
+            for wrapped in emitted:
+                if not wrapped.cancelled():
+                    wrapped.exception()  # Retrieved, so it isn't logged; read below.
+            lost.update(number for future, number in scheduled if _emission_failed(future))
+        self._lost -= lost
+        if lost:
+            raise EgressError(
+                f"{len(lost)} egress request event(s) could not be emitted, so the session's "
+                "events don't list every request."
+            )
 
     async def drain(self) -> None:
         while self._pending:

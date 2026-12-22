@@ -447,7 +447,6 @@ class TumblrAPI(oauth.OAuth1API):
     def posts(self, blog, params):
         """Retrieve published posts"""
         params["offset"] = self.extractor.config("offset")
-        params["limit"] = 50
         params["reblog_info"] = "true"
         params["type"] = self.posts_type
         params["before"] = self.before
@@ -461,7 +460,7 @@ class TumblrAPI(oauth.OAuth1API):
     def likes(self, blog):
         """Retrieve liked posts"""
         endpoint = f"/v2/blog/{blog}/likes"
-        params = {"limit": "50", "before": self.before}
+        params = {"before": self.before}
         if self.api_key:
             params["api_key"] = self.api_key
 
@@ -484,7 +483,6 @@ class TumblrAPI(oauth.OAuth1API):
         """Retrieve search results"""
         endpoint = "/v2/timeline/search"
 
-        params["limit"] = "50"
         params["days"] = params.pop("t", None)
         params["query"] = query
         params["mode"] = mode
@@ -627,7 +625,7 @@ class TumblrAPI(oauth.OAuth1API):
 
             else:  # offset
                 params["offset"] = \
-                    text.parse_int(params["offset"]) + params["limit"]
+                    text.parse_int(params["offset"]) + len(posts)
                 params["before"] = None
                 if params["offset"] >= data["total_posts"]:
                     return
@@ -637,7 +635,6 @@ class TumblrAPI(oauth.OAuth1API):
             params = {}
         if self.api_key:
             params["api_key"] = self.api_key
-        params["limit"] = 20
         params["offset"] = text.parse_int(params.get("offset"), 0)
 
         while True:
@@ -646,6 +643,6 @@ class TumblrAPI(oauth.OAuth1API):
             blogs = data["blogs"]
             yield from blogs
 
-            params["offset"] = params["offset"] + params["limit"]
+            params["offset"] += len(blogs)
             if params["offset"] >= data["total_blogs"]:
                 return

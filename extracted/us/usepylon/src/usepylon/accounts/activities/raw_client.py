@@ -50,7 +50,7 @@ class RawActivitiesClient:
         - Internal account ID (UUID format)
         - External ID (any string format)
 
-        **Rate limit:** 300 requests per minute
+        **Rate limit:** 600 requests per minute
 
         Parameters
         ----------
@@ -210,7 +210,7 @@ class RawActivitiesClient:
         - Internal account ID (UUID format)
         - External ID (any string format)
 
-        **Rate limit:** 120 requests per minute
+        **Rate limit:** 180 requests per minute
 
         Parameters
         ----------
@@ -374,7 +374,7 @@ class AsyncRawActivitiesClient:
         - Internal account ID (UUID format)
         - External ID (any string format)
 
-        **Rate limit:** 300 requests per minute
+        **Rate limit:** 600 requests per minute
 
         Parameters
         ----------
@@ -537,7 +537,7 @@ class AsyncRawActivitiesClient:
         - Internal account ID (UUID format)
         - External ID (any string format)
 
-        **Rate limit:** 120 requests per minute
+        **Rate limit:** 180 requests per minute
 
         Parameters
         ----------

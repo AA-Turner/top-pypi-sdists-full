@@ -25,7 +25,7 @@ from typing import Any, Dict, Optional, Tuple
 DEFAULTS: Dict[str, Any] = {
     "mode": "shadow",
     "risk": {"hold_at": 0.7, "halt_at": 0.9, "on_halt": "review"},
-    "budget": {"usd": 0.25, "tokens": 1_000_000.0, "on_over": "warn"},
+    "budget": {"usd": 0.25, "tokens": 3_000_000.0, "on_over": "warn"},
     "plan": {"min_confidence": 0.0},
     "steps": {"hold": []},
     "purpose": {"required": False},

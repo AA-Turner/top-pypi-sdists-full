@@ -2533,24 +2533,63 @@ UpdateCatalogParamsPlansItemBillingControlsUsageLimitsItemFilterPropertiesValue 
 )
 
 
+UpdateCatalogParamsPlansItemBillingControlsUsageLimitsItemFilterBillingMethod = Literal[
+    "included",
+    "prepaid",
+    "usage_based",
+]
+r"""Count only usage billed this way. 'prepaid': balances bought up front, such as credit packs. 'usage_based': only paid overage on pay-per-use items, beyond their free allowance. 'included': usage that costs nothing extra, such as a plan's free allowance, the free allowance on a pay-per-use item, or credits granted outside a plan. Other balances can still be spent once the cap is reached."""
+
+
 class UpdateCatalogParamsPlansItemBillingControlsUsageLimitsItemFilterTypedDict(
     TypedDict
 ):
     r"""When set, only usage from events whose properties match counts toward this cap. Omit to count all usage of the feature."""
 
-    properties: Dict[
-        str,
-        UpdateCatalogParamsPlansItemBillingControlsUsageLimitsItemFilterPropertiesValueTypedDict,
+    properties: NotRequired[
+        Dict[
+            str,
+            UpdateCatalogParamsPlansItemBillingControlsUsageLimitsItemFilterPropertiesValueTypedDict,
+        ]
     ]
+    r"""Event property equality conditions. A usage event counts toward this cap only when every listed property matches (AND)."""
+    billing_method: NotRequired[
+        UpdateCatalogParamsPlansItemBillingControlsUsageLimitsItemFilterBillingMethod
+    ]
+    r"""Count only usage billed this way. 'prepaid': balances bought up front, such as credit packs. 'usage_based': only paid overage on pay-per-use items, beyond their free allowance. 'included': usage that costs nothing extra, such as a plan's free allowance, the free allowance on a pay-per-use item, or credits granted outside a plan. Other balances can still be spent once the cap is reached."""
 
 
 class UpdateCatalogParamsPlansItemBillingControlsUsageLimitsItemFilter(BaseModel):
     r"""When set, only usage from events whose properties match counts toward this cap. Omit to count all usage of the feature."""
 
-    properties: Dict[
-        str,
-        UpdateCatalogParamsPlansItemBillingControlsUsageLimitsItemFilterPropertiesValue,
-    ]
+    properties: Optional[
+        Dict[
+            str,
+            UpdateCatalogParamsPlansItemBillingControlsUsageLimitsItemFilterPropertiesValue,
+        ]
+    ] = None
+    r"""Event property equality conditions. A usage event counts toward this cap only when every listed property matches (AND)."""
+
+    billing_method: Optional[
+        UpdateCatalogParamsPlansItemBillingControlsUsageLimitsItemFilterBillingMethod
+    ] = None
+    r"""Count only usage billed this way. 'prepaid': balances bought up front, such as credit packs. 'usage_based': only paid overage on pay-per-use items, beyond their free allowance. 'included': usage that costs nothing extra, such as a plan's free allowance, the free allowance on a pay-per-use item, or credits granted outside a plan. Other balances can still be spent once the cap is reached."""
+
+    @model_serializer(mode="wrap")
+    def serialize_model(self, handler):
+        optional_fields = set(["properties", "billing_method"])
+        serialized = handler(self)
+        m = {}
+
+        for n, f in type(self).model_fields.items():
+            k = f.alias or n
+            val = serialized.get(k, serialized.get(n))
+
+            if val != UNSET_SENTINEL:
+                if val is not None or k not in optional_fields:
+                    m[k] = val
+
+        return m
 
 
 class UpdateCatalogParamsPlansItemBillingControlsUsageLimitsItemTypedDict(TypedDict):
@@ -2643,24 +2682,63 @@ UpdateCatalogParamsPlansItemBillingControlsUsageAlertsItemFilterPropertiesValue 
 )
 
 
+UpdateCatalogParamsPlansItemBillingControlsUsageAlertsItemFilterBillingMethod = Literal[
+    "included",
+    "prepaid",
+    "usage_based",
+]
+r"""Count only usage billed this way. 'prepaid': balances bought up front, such as credit packs. 'usage_based': only paid overage on pay-per-use items, beyond their free allowance. 'included': usage that costs nothing extra, such as a plan's free allowance, the free allowance on a pay-per-use item, or credits granted outside a plan. Other balances can still be spent once the cap is reached."""
+
+
 class UpdateCatalogParamsPlansItemBillingControlsUsageAlertsItemFilterTypedDict(
     TypedDict
 ):
     r"""Only valid with basis usage_limit. Points the alert at the usage limit carrying the same filter."""
 
-    properties: Dict[
-        str,
-        UpdateCatalogParamsPlansItemBillingControlsUsageAlertsItemFilterPropertiesValueTypedDict,
+    properties: NotRequired[
+        Dict[
+            str,
+            UpdateCatalogParamsPlansItemBillingControlsUsageAlertsItemFilterPropertiesValueTypedDict,
+        ]
     ]
+    r"""Event property equality conditions. A usage event counts toward this cap only when every listed property matches (AND)."""
+    billing_method: NotRequired[
+        UpdateCatalogParamsPlansItemBillingControlsUsageAlertsItemFilterBillingMethod
+    ]
+    r"""Count only usage billed this way. 'prepaid': balances bought up front, such as credit packs. 'usage_based': only paid overage on pay-per-use items, beyond their free allowance. 'included': usage that costs nothing extra, such as a plan's free allowance, the free allowance on a pay-per-use item, or credits granted outside a plan. Other balances can still be spent once the cap is reached."""
 
 
 class UpdateCatalogParamsPlansItemBillingControlsUsageAlertsItemFilter(BaseModel):
     r"""Only valid with basis usage_limit. Points the alert at the usage limit carrying the same filter."""
 
-    properties: Dict[
-        str,
-        UpdateCatalogParamsPlansItemBillingControlsUsageAlertsItemFilterPropertiesValue,
-    ]
+    properties: Optional[
+        Dict[
+            str,
+            UpdateCatalogParamsPlansItemBillingControlsUsageAlertsItemFilterPropertiesValue,
+        ]
+    ] = None
+    r"""Event property equality conditions. A usage event counts toward this cap only when every listed property matches (AND)."""
+
+    billing_method: Optional[
+        UpdateCatalogParamsPlansItemBillingControlsUsageAlertsItemFilterBillingMethod
+    ] = None
+    r"""Count only usage billed this way. 'prepaid': balances bought up front, such as credit packs. 'usage_based': only paid overage on pay-per-use items, beyond their free allowance. 'included': usage that costs nothing extra, such as a plan's free allowance, the free allowance on a pay-per-use item, or credits granted outside a plan. Other balances can still be spent once the cap is reached."""
+
+    @model_serializer(mode="wrap")
+    def serialize_model(self, handler):
+        optional_fields = set(["properties", "billing_method"])
+        serialized = handler(self)
+        m = {}
+
+        for n, f in type(self).model_fields.items():
+            k = f.alias or n
+            val = serialized.get(k, serialized.get(n))
+
+            if val != UNSET_SENTINEL:
+                if val is not None or k not in optional_fields:
+                    m[k] = val
+
+        return m
 
 
 class UpdateCatalogParamsPlansItemBillingControlsUsageAlertsItemTypedDict(TypedDict):

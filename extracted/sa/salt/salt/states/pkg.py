@@ -224,7 +224,18 @@ def _fulfills_version_spec(versions, oper, desired_version, ignore_epoch=None):
     if salt.utils.platform.is_freebsd():
         if isinstance(versions, dict) and "version" in versions:
             versions = versions["version"]
+
+    # If desired version is missing a release, but not the installed
+    # The versions would be equal, ignore the release.
+    # This can happen on checking if a package version 3.2 is satisfied by
+    # 3.2-1.0 or 3.2-2.1
+    ignore_release = "-" not in desired_version
+
     for ver in versions:
+        if ignore_release and "-" in ver:
+            # Strip release part from the installed package version
+            # if release was not specified as desired
+            ver = ver[: ver.find("-")]
         if (
             oper == "==" and fnmatch.fnmatch(ver, desired_version)
         ) or salt.utils.versions.compare(
@@ -297,9 +308,7 @@ def _find_download_targets(
                     "changes": {},
                     "result": True,
                     "comment": (
-                        "Version {} of package '{}' is already downloaded".format(
-                            version, name
-                        )
+                        f"Version {version} of package '{name}' is already downloaded"
                     ),
                 }
 
@@ -647,9 +656,7 @@ def _find_install_targets(
                     "name": name,
                     "changes": {},
                     "result": True,
-                    "comment": "Version {} of package '{}' is already installed".format(
-                        version, name
-                    ),
+                    "comment": f"Version {version} of package '{name}' is already installed",
                 }
 
             # if cver is not an empty string, the package is already installed
@@ -830,7 +837,7 @@ def _find_install_targets(
                         altered_files[package_name] = verify_result
                 continue
         version_fulfilled = False
-        allow_updates = bool(not sources and kwargs.get("allow_updates"))
+        allow_updates = bool(kwargs.get("allow_updates"))
         try:
             version_fulfilled = _fulfills_version_string(
                 cver, verstr, ignore_epoch=ignore_epoch, allow_updates=allow_updates
@@ -1080,6 +1087,54 @@ def _get_installable_versions(targets, current=None):
     return changes
 
 
+def _mark_manual(name, pkgs, ret):
+    """
+    Mark the requested packages as manually installed and merge the outcome
+    into the state return ``ret``.
+
+    The execution module only reads (``pkg.get_mark``) and writes
+    (``pkg.set_mark``) the mark; deciding what needs to change and honouring
+    ``test=True`` happens here.
+    """
+    if "pkg.get_mark" not in __salt__ or "pkg.set_mark" not in __salt__:
+        ret[
+            "comment"
+        ] += "\nMarking packages as manual is not supported on this platform"
+        ret["result"] = False
+        return ret
+    if pkgs:
+        targets = [next(iter(x)) if isinstance(x, dict) else x for x in pkgs]
+    else:
+        targets = [name]
+    try:
+        auto = set(__salt__["pkg.get_mark"]("auto"))
+        to_mark = [x for x in targets if x in auto]
+        if not to_mark:
+            ret["comment"] += "\nNo requested packages are marked as automatic."
+            return ret
+        changes = {x: {"old": "auto", "new": "manual"} for x in to_mark}
+        if __opts__["test"]:
+            ret["changes"]["mark_manual"] = changes
+            ret[
+                "comment"
+            ] += "\nThe following packages would be marked as manual: " + ", ".join(
+                to_mark
+            )
+            if ret["result"] is True:
+                ret["result"] = None
+            return ret
+        __salt__["pkg.set_mark"](to_mark, "manual")
+    except (CommandExecutionError, SaltInvocationError) as exc:
+        ret["comment"] += f"\nUnable to mark packages as manual: {exc}"
+        ret["result"] = False
+        return ret
+    ret["changes"]["mark_manual"] = changes
+    ret["comment"] += "\nThe following packages were marked as manual: " + ", ".join(
+        to_mark
+    )
+    return ret
+
+
 def installed(
     name,
     version=None,
@@ -1095,6 +1150,7 @@ def installed(
     ignore_epoch=None,
     reinstall=False,
     update_holds=False,
+    mark_manual=False,
     **kwargs,
 ):
     """
@@ -1356,7 +1412,9 @@ def installed(
         Allow the package to be updated outside Salt's control (e.g. auto
         updates on Windows). This means a package on the Minion can have a
         newer version than the latest available in the repository without
-        enforcing a re-installation of the package.
+        enforcing a re-installation of the package. This also applies to
+        packages installed via ``sources``, where a newer installed version
+        will not be downgraded to the version reported by the source package.
 
         .. versionadded:: 2014.7.0
 
@@ -1589,6 +1647,24 @@ def installed(
         Supported on Zypper-based systems.
 
         .. versionadded:: 3003
+
+    :param bool mark_manual:
+        If ``True``, the requested packages are marked as manually installed
+        even when they were already present as automatically installed
+        dependencies of another package. Without this, removing the package
+        that pulled the dependency in (followed by ``autoremove``) also removes
+        the dependency. By default, this parameter is set to ``False``.
+
+        Supported on APT (``apt-mark manual``) and DNF/DNF5
+        (``dnf mark install`` / ``dnf5 mark user``) based systems.
+
+        .. code-block:: yaml
+
+            jq:
+              pkg.installed:
+                - mark_manual: True
+
+        .. versionadded:: 3008.0
 
     :param list names:
         A list of packages to install from a software repository. Each package
@@ -1880,6 +1956,8 @@ def installed(
                 for i in failed_hold:
                     result["comment"] += ".\n{}".format(i["comment"])
                     result["result"] = i["result"]
+        if mark_manual and not sources and result.get("result") is not False:
+            _mark_manual(name, pkgs, result)
         return result
 
     if to_unpurge and "lowpkg.unpurge" not in __salt__:
@@ -1961,6 +2039,8 @@ def installed(
             "result": None,
             "comment": "\n".join(comment),
         }
+        if mark_manual and not sources:
+            _mark_manual(name, pkgs, ret)
         if warnings:
             ret.setdefault("warnings", []).extend(warnings)
         return ret
@@ -1994,9 +2074,7 @@ def installed(
             else:
                 ret["changes"] = {}
                 ret["comment"] = (
-                    "An error was encountered while installing package(s): {}".format(
-                        exc
-                    )
+                    f"An error was encountered while installing package(s): {exc}"
                 )
             if warnings:
                 ret.setdefault("warnings", []).extend(warnings)
@@ -2252,6 +2330,8 @@ def installed(
         "result": result,
         "comment": "\n".join(comment),
     }
+    if mark_manual and not sources and result is not False:
+        _mark_manual(name, pkgs, ret)
     if warnings:
         ret.setdefault("warnings", []).extend(warnings)
     return ret
@@ -2376,16 +2456,12 @@ def downloaded(
         return targets
     elif not isinstance(targets, dict):
         ret["result"] = False
-        ret["comment"] = "An error was encountered while checking targets: {}".format(
-            targets
-        )
+        ret["comment"] = f"An error was encountered while checking targets: {targets}"
         return ret
 
     if __opts__["test"]:
         summary = ", ".join(targets)
-        ret["comment"] = "The following packages would be downloaded: {}".format(
-            summary
-        )
+        ret["comment"] = f"The following packages would be downloaded: {summary}"
         return ret
 
     try:
@@ -2481,9 +2557,7 @@ def patch_installed(name, advisory_ids=None, downloadonly=None, **kwargs):
         return targets
     elif not isinstance(targets, list):
         ret["result"] = False
-        ret["comment"] = "An error was encountered while checking targets: {}".format(
-            targets
-        )
+        ret["comment"] = f"An error was encountered while checking targets: {targets}"
         return ret
 
     if __opts__["test"]:
@@ -2516,9 +2590,7 @@ def patch_installed(name, advisory_ids=None, downloadonly=None, **kwargs):
         status = "downloaded" if downloadonly else "installed"
         ret["result"] = True
         ret["comment"] = (
-            "Advisory patch is not needed or related packages are already {}".format(
-                status
-            )
+            f"Advisory patch is not needed or related packages are already {status}"
         )
 
     return ret
@@ -2777,8 +2849,7 @@ def latest(
             "changes": {},
             "result": False,
             "comment": (
-                "An error was encountered while checking the "
-                "newest available version of package(s): {}".format(exc)
+                f"An error was encountered while checking the newest available version of package(s): {exc}"
             ),
         }
 
@@ -2887,9 +2958,7 @@ def latest(
                 "changes": {},
                 "result": False,
                 "comment": (
-                    "An error was encountered while installing package(s): {}".format(
-                        exc
-                    )
+                    f"An error was encountered while installing package(s): {exc}"
                 ),
             }
 
@@ -2912,10 +2981,8 @@ def latest(
                 )
                 comments.append(msg)
             if successful:
-                msg = (
-                    "The following packages were successfully "
-                    "installed/upgraded: "
-                    "{}".format(", ".join(sorted(successful)))
+                msg = "The following packages were successfully installed/upgraded: {}".format(
+                    ", ".join(sorted(successful))
                 )
                 comments.append(msg)
             if up_to_date:
@@ -2935,20 +3002,14 @@ def latest(
             }
         else:
             if len(targets) > 10:
-                comment = (
-                    "{} targeted packages failed to update. "
-                    "See debug log for details.".format(len(targets))
-                )
+                comment = f"{len(targets)} targeted packages failed to update. See debug log for details."
             elif len(targets) > 1:
-                comment = (
-                    "The following targeted packages failed to update. "
-                    "See debug log for details: ({}).".format(
-                        ", ".join(sorted(targets))
-                    )
+                comment = "The following targeted packages failed to update. See debug log for details: ({}).".format(
+                    ", ".join(sorted(targets))
                 )
             else:
-                comment = "Package {} failed to update.".format(
-                    next(iter(list(targets.keys())))
+                comment = (
+                    f"Package {next(iter(list(targets.keys())))} failed to update."
                 )
             if up_to_date:
                 if len(up_to_date) <= 10:
@@ -2958,9 +3019,7 @@ def latest(
                         )
                     )
                 else:
-                    comment += "{} packages were already up-to-date".format(
-                        len(up_to_date)
-                    )
+                    comment += f"{len(up_to_date)} packages were already up-to-date"
 
             return {
                 "name": name,
@@ -3030,9 +3089,7 @@ def _uninstall(
                 "name": name,
                 "changes": {},
                 "result": False,
-                "comment": "An error was encountered while checking targets: {}".format(
-                    targets
-                ),
+                "comment": f"An error was encountered while checking targets: {targets}",
             }
     if action == "purge":
         old_removed = __salt__["pkg.list_pkgs"](
@@ -3593,8 +3650,7 @@ def group_installed(name, skip=None, include=None, **kwargs):
         else:
             ret["changes"] = {}
             ret["comment"] = (
-                "An error was encountered while "
-                "installing/updating group '{}': {}".format(name, exc)
+                f"An error was encountered while installing/updating group '{name}': {exc}"
             )
         return ret
 
@@ -3666,7 +3722,7 @@ def mod_aggregate(low, chunks, running):
         return low
     is_sources = "sources" in low
     # use a dict instead of a set to maintain insertion order
-    pkgs = {}
+    pkgs: dict[str, set[str | None]] = {}
     for chunk in chunks:
         tag = __utils__["state.gen_tag"](chunk)
         if tag in running:
@@ -3703,10 +3759,10 @@ def mod_aggregate(low, chunks, running):
                     chunk["__agg__"] = True
     if pkgs:
         pkg_type = "sources" if is_sources else "pkgs"
-        low_pkgs = {}
+        low_pkgs: dict[str, set[str | None]] = {}
         _combine_pkgs(low_pkgs, low.get(pkg_type, []))
         for pkg, values in pkgs.items():
-            low_pkgs.setdefault(pkg, {None}).update(values)
+            low_pkgs.setdefault(pkg, set()).update(values)
         # the value is the version for pkgs and
         # the URI for sources
         low_pkgs_list = [
@@ -3718,13 +3774,13 @@ def mod_aggregate(low, chunks, running):
     return low
 
 
-def _combine_pkgs(pkgs_dict, additional_pkgs_list):
+def _combine_pkgs(pkgs_dict: dict[str, set[str | None]], additional_pkgs_list):
     for item in additional_pkgs_list:
         if isinstance(item, str):
             pkgs_dict.setdefault(item, {None})
         else:
-            for pkg, version in item:
-                pkgs_dict.setdefault(pkg, {None}).add(version)
+            for pkg, version in item.items():
+                pkgs_dict.setdefault(pkg, set()).add(version)
 
 
 def mod_watch(name, **kwargs):
@@ -3796,9 +3852,7 @@ def mod_beacon(name, **kwargs):
         return {
             "name": name,
             "changes": {},
-            "comment": "pkg.{} does not work with the mod_beacon state function".format(
-                sfun
-            ),
+            "comment": f"pkg.{sfun} does not work with the mod_beacon state function",
             "result": False,
         }
 
@@ -3975,6 +4029,120 @@ def held(name, version=None, pkgs=None, replace=False, **kwargs):
     if not (ret["changes"] or ret["comment"]):
         ret["comment"] = "No changes made"
 
+    return ret
+
+
+def trusted(name, **kwargs):
+    """
+    Ensure a package source or component is marked as trusted by the package
+    manager. Only available for package managers that implement a trust model
+    (e.g. Homebrew on macOS).
+
+    .. versionadded:: 3008.6
+
+    name
+        The identifier of the package source or component to trust. The exact
+        format depends on the package manager (e.g. a tap name, a formula, a
+        URL).
+
+    kwargs
+        Additional keyword arguments are passed through to the underlying
+        ``pkg.trust`` and ``pkg.is_trusted`` module functions, allowing
+        package-manager-specific options to be supplied. For example, on macOS
+        with Homebrew, ``type`` can be set to ``tap``, ``formula``, ``cask``
+        or ``command`` to disambiguate the target.
+
+    Examples:
+
+    .. code-block:: yaml
+
+        # Homebrew: trust a third-party tap
+        cdalvaro/tap:
+          pkg.trusted:
+            - type: tap
+
+        # Homebrew: trust a specific formula from a third-party tap
+        cdalvaro/tap/salt:
+          pkg.trusted:
+            - type: formula
+    """
+    ret = {"name": name, "changes": {}, "result": True, "comment": ""}
+
+    if "pkg.trust" not in __salt__:
+        ret["result"] = False
+        ret["comment"] = "`trust` is not available for this package manager."
+        return ret
+
+    if __salt__["pkg.is_trusted"](name, **kwargs):
+        ret["comment"] = f"{name} is already trusted."
+        return ret
+
+    if __opts__["test"]:
+        ret["result"] = None
+        ret["comment"] = f"{name} would be trusted."
+        return ret
+
+    if not __salt__["pkg.trust"](name, **kwargs):
+        ret["result"] = False
+        ret["comment"] = f"Failed to trust {name}."
+        return ret
+
+    ret["changes"] = {name: {"old": "untrusted", "new": "trusted"}}
+    ret["comment"] = f"{name} is now trusted."
+    return ret
+
+
+def untrusted(name, **kwargs):
+    """
+    Ensure a package source or component is not marked as trusted by the
+    package manager. Only available for package managers that implement a
+    trust model (e.g. Homebrew on macOS).
+
+    .. versionadded:: 3008.6
+
+    name
+        The identifier of the package source or component to untrust. The
+        exact format depends on the package manager.
+
+    kwargs
+        Additional keyword arguments are passed through to the underlying
+        ``pkg.untrust`` and ``pkg.is_trusted`` module functions, allowing
+        package-manager-specific options to be supplied. For example, on macOS
+        with Homebrew, ``type`` can be set to ``tap``, ``formula``, ``cask``
+        or ``command`` to disambiguate the target.
+
+    Example:
+
+    .. code-block:: yaml
+
+        # Homebrew: remove trust from a third-party tap
+        cdalvaro/tap:
+          pkg.untrusted:
+            - type: tap
+    """
+    ret = {"name": name, "changes": {}, "result": True, "comment": ""}
+
+    if "pkg.untrust" not in __salt__:
+        ret["result"] = False
+        ret["comment"] = "`untrust` is not available for this package manager."
+        return ret
+
+    if not __salt__["pkg.is_trusted"](name, **kwargs):
+        ret["comment"] = f"{name} is already not trusted."
+        return ret
+
+    if __opts__["test"]:
+        ret["result"] = None
+        ret["comment"] = f"{name} would be untrusted."
+        return ret
+
+    if not __salt__["pkg.untrust"](name, **kwargs):
+        ret["result"] = False
+        ret["comment"] = f"Failed to untrust {name}."
+        return ret
+
+    ret["changes"] = {name: {"old": "trusted", "new": "untrusted"}}
+    ret["comment"] = f"{name} is no longer trusted."
     return ret
 
 

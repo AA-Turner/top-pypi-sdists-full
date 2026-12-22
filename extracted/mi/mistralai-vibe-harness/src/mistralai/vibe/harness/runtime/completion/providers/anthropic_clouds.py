@@ -337,7 +337,7 @@ class VertexAnthropicCompletionProvider(_CloudAnthropicProvider):
         # Vertex AI reads the API version from the body.
         return {"Content-Type": "application/json"}
 
-    def _messages_path(self) -> str:
+    def _stream_path(self) -> str:
         return (
             f"/v1/projects/{self._project_id}/locations/{self._region}"
             # Encoded so a model ID cannot leave its path segment or start a query.

@@ -6,6 +6,7 @@ import gzip
 import io
 import os
 import shutil
+import struct
 import tarfile
 import time
 from pathlib import Path, PurePath
@@ -17,8 +18,11 @@ import pytest
 
 import securetar
 from securetar import (
+    SECURETAR_FILE_ID_FORMAT,
+    SECURETAR_FILE_METADATA_FORMAT,
     SECURETAR_MAGIC,
     SECURETAR_V2_HEADER_SIZE,
+    SECURETAR_V3_CIPHER_INIT_FORMAT,
     SECURETAR_V3_HEADER_SIZE,
     V3_SECRETSTREAM_ABYTES,
     V3_SECRETSTREAM_CHUNK_SIZE,
@@ -239,6 +243,103 @@ def test_create_with_error(
                 file_filter=lambda _: False,
                 arcname=".",
             )
+
+
+@pytest.mark.parametrize(
+    ("removed", "expected_tar_items"),
+    [
+        (
+            "README.md",
+            {".", "large_file", "test_symlink", "test1", "test1/script.sh"},
+        ),
+        ("test1", {".", "README.md", "large_file", "test_symlink"}),
+    ],
+)
+def test_create_with_item_removed_after_listing(
+    tmp_path: Path, removed: str, expected_tar_items: set[str]
+) -> None:
+    """Test an item removed after its directory was listed is skipped."""
+    # Prepare test folder
+    temp_orig = tmp_path.joinpath("orig")
+    fixture_data = Path(__file__).parent.joinpath("fixtures/tar_data")
+    shutil.copytree(fixture_data, temp_orig, symlinks=True)
+
+    def remove_when_reached(path: PurePath) -> bool:
+        """Remove the item between the directory listing and adding it."""
+        if path.as_posix() == removed:
+            item = temp_orig / removed
+            if item.is_dir():
+                shutil.rmtree(item)
+            else:
+                item.unlink()
+        return False
+
+    # Create Tarfile
+    temp_tar = tmp_path.joinpath("backup.tar")
+    with SecureTarArchive(temp_tar, "w") as archive:
+        with archive.create_tar("core.tar") as inner_tar_file:
+            atomic_contents_add(
+                inner_tar_file,
+                temp_orig,
+                file_filter=remove_when_reached,
+                arcname=".",
+            )
+
+    with SecureTarArchive(temp_tar, "r") as archive:
+        with archive.tar.extractfile("core.tar") as inner_tar_file_obj:
+            with tarfile.open(fileobj=inner_tar_file_obj, mode="r") as inner_tar_file:
+                members = {tar_info.name for tar_info in inner_tar_file}
+    assert members == expected_tar_items
+
+
+@pytest.mark.parametrize(
+    ("remove_after_add", "expected_tar_items"),
+    [
+        (False, {".", "README.md", "large_file", "test_symlink"}),
+        (True, {".", "README.md", "large_file", "test_symlink", "test1"}),
+    ],
+    ids=["before_add", "before_iterdir"],
+)
+def test_create_with_directory_removed_while_added(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    remove_after_add: bool,
+    expected_tar_items: set[str],
+) -> None:
+    """Test a directory removed after it was classified as a directory is skipped."""
+    # Prepare test folder
+    temp_orig = tmp_path.joinpath("orig")
+    fixture_data = Path(__file__).parent.joinpath("fixtures/tar_data")
+    shutil.copytree(fixture_data, temp_orig, symlinks=True)
+    removed = temp_orig / "test1"
+
+    # Create Tarfile
+    temp_tar = tmp_path.joinpath("backup.tar")
+    with SecureTarArchive(temp_tar, "w") as archive:
+        with archive.create_tar("core.tar") as inner_tar_file:
+            add = inner_tar_file.add
+
+            def add_and_remove(name: str, *args: Any, **kwargs: Any) -> None:
+                """Remove the directory just before or just after adding it."""
+                if name == removed.as_posix() and not remove_after_add:
+                    shutil.rmtree(removed)
+                add(name, *args, **kwargs)
+                if name == removed.as_posix() and remove_after_add:
+                    shutil.rmtree(removed)
+
+            monkeypatch.setattr(inner_tar_file, "add", add_and_remove)
+            atomic_contents_add(
+                inner_tar_file,
+                temp_orig,
+                file_filter=lambda _: False,
+                arcname=".",
+            )
+
+    with SecureTarArchive(temp_tar, "r") as archive:
+        with archive.tar.extractfile("core.tar") as inner_tar_file_obj:
+            with tarfile.open(fileobj=inner_tar_file_obj, mode="r") as inner_tar_file:
+                members = {tar_info.name for tar_info in inner_tar_file}
+    assert members == expected_tar_items
 
 
 @pytest.mark.parametrize("bufsize", [333, 10240, 4 * 2**20])
@@ -1242,7 +1343,6 @@ def test_encrypted_gzipped_tar_inside_tar_legacy_format(
                     while data := decrypted.read(bufsize):
                         file.write(data)
 
-            shutil.copy(inner_tar_path, f"./{inner_tar_path.name}.orig")
             # Rewrite the gzip footer
             # Version 1 of SecureTarFile split the gzip footer in two 16-byte parts,
             # combine them back into a single footer.
@@ -1265,7 +1365,6 @@ def test_encrypted_gzipped_tar_inside_tar_legacy_format(
                 file.write(crc)
                 file.write(size_bytes)
                 file.truncate()
-            shutil.copy(inner_tar_path, f"./{inner_tar_path.name}.fixed")
 
             # Check decrypted file is valid gzip, this fails if the padding is not
             # discarded correctly
@@ -1532,12 +1631,12 @@ def test_securetararchive_create_inner_tar_before_open() -> None:
         secure_tar_archive.create_tar("any.tgz")
 
 
-def test_securetararchive_create_inner_tar_read_mode() -> None:
+def test_securetararchive_create_inner_tar_read_mode(tmp_path: Path) -> None:
     """Test SecureTarArchive.create_tar in read mode."""
-    secure_tar_archive = SecureTarArchive(name=Path("test.tar"), mode="w")
+    secure_tar_archive = SecureTarArchive(name=tmp_path.joinpath("test.tar"), mode="w")
     with secure_tar_archive:
         pass
-    secure_tar_archive = SecureTarArchive(name=Path("test.tar"), mode="r")
+    secure_tar_archive = SecureTarArchive(name=tmp_path.joinpath("test.tar"), mode="r")
     with secure_tar_archive:
         with pytest.raises(SecureTarError, match="Archive not open for writing"):
             secure_tar_archive.create_tar("any.tgz")
@@ -1575,9 +1674,9 @@ def test_securetararchive_extract_inner_tar_before_open() -> None:
         secure_tar_archive.extract_tar(tarfile.TarInfo("blah"))
 
 
-def test_securetararchive_extract_inner_tar_write_mode() -> None:
+def test_securetararchive_extract_inner_tar_write_mode(tmp_path: Path) -> None:
     """Test SecureTarArchive.extract_tar in write mode."""
-    secure_tar_archive = SecureTarArchive(name=Path("test.tar"), mode="w")
+    secure_tar_archive = SecureTarArchive(name=tmp_path.joinpath("test.tar"), mode="w")
     with secure_tar_archive:
         with pytest.raises(SecureTarError, match="Archive not open for reading"):
             secure_tar_archive.extract_tar(tarfile.TarInfo("blah"))
@@ -1667,14 +1766,14 @@ def test_securetararchive_import_tar_before_open() -> None:
         secure_tar_archive.import_tar(Mock(), tarinfo)
 
 
-def test_securetararchive_import_tar_read_mode() -> None:
+def test_securetararchive_import_tar_read_mode(tmp_path: Path) -> None:
     """Test SecureTarArchive.import_tar in read mode."""
     tarinfo = tarfile.TarInfo("any.tgz")
     tarinfo.size = 1234
-    secure_tar_archive = SecureTarArchive(name=Path("test.tar"), mode="w")
+    secure_tar_archive = SecureTarArchive(name=tmp_path.joinpath("test.tar"), mode="w")
     with secure_tar_archive:
         pass
-    secure_tar_archive = SecureTarArchive(name=Path("test.tar"), mode="r")
+    secure_tar_archive = SecureTarArchive(name=tmp_path.joinpath("test.tar"), mode="r")
     with secure_tar_archive:
         with pytest.raises(SecureTarError, match="Archive not open for writing"):
             secure_tar_archive.import_tar(Mock(), tarinfo)
@@ -1700,11 +1799,11 @@ def test_securetararchive_validate_password_before_open() -> None:
         secure_tar_archive.validate_password(tarinfo)
 
 
-def test_securetararchive_validate_password_write_mode() -> None:
+def test_securetararchive_validate_password_write_mode(tmp_path: Path) -> None:
     """Test SecureTarArchive.validate_password in write mode."""
     tarinfo = tarfile.TarInfo("any.tgz")
     tarinfo.size = 1234
-    secure_tar_archive = SecureTarArchive(name=Path("test.tar"), mode="w")
+    secure_tar_archive = SecureTarArchive(name=tmp_path.joinpath("test.tar"), mode="w")
     with secure_tar_archive:
         with pytest.raises(SecureTarError, match="Archive not open for reading"):
             secure_tar_archive.validate_password(tarinfo)
@@ -1733,11 +1832,11 @@ def test_securetararchive_validate_before_open() -> None:
         secure_tar_archive.validate(tarinfo)
 
 
-def test_securetararchive_validate_write_mode() -> None:
+def test_securetararchive_validate_write_mode(tmp_path: Path) -> None:
     """Test SecureTarArchive.validate in write mode."""
     tarinfo = tarfile.TarInfo("any.tgz")
     tarinfo.size = 1234
-    secure_tar_archive = SecureTarArchive(name=Path("test.tar"), mode="w")
+    secure_tar_archive = SecureTarArchive(name=tmp_path.joinpath("test.tar"), mode="w")
     with secure_tar_archive:
         with pytest.raises(SecureTarError, match="Archive not open for reading"):
             secure_tar_archive.validate(tarinfo)
@@ -1960,9 +2059,13 @@ def test_securetarfile_size_fileobj() -> None:
     assert secure_tar_file.size == 0
 
 
-def test_securetarfile_size_name() -> None:
+def test_securetarfile_size_name(tmp_path: Path) -> None:
     """Test SecureTarFile.size property when name is used."""
-    secure_tar_file = SecureTarFile(name=Path("test.tar"))
+    tar_path = tmp_path.joinpath("test.tar")
+    secure_tar_file = SecureTarFile(name=tar_path)
+    assert secure_tar_file.size == 0
+
+    tar_path.write_bytes(bytes(10240))
     assert secure_tar_file.size == 0.01
 
 
@@ -2000,3 +2103,60 @@ def test_securetarfile_invalid_magic(
     """Test SecureTarFile with invalid magic."""
     with pytest.raises(expected_exception, match=expected_message):
         SecureTarHeader.from_bytes(io.BytesIO(header))
+
+
+def _v3_inner_tar_with_reused_validation_salt(password: str) -> bytes:
+    """Return a v3 inner tar whose derivation salt equals its validation salt."""
+    outer = io.BytesIO()
+    with SecureTarArchive(fileobj=outer, mode="w", password=password) as archive:
+        with archive.create_tar("./test.tar.gz", gzip=True) as inner_tar:
+            tar_info = tarfile.TarInfo("test.txt")
+            tar_info.size = 4
+            inner_tar.addfile(tar_info, io.BytesIO(b"test"))
+    outer.seek(0)
+    with tarfile.open(fileobj=outer) as outer_tar:
+        member_file = outer_tar.extractfile(outer_tar.getmembers()[0])
+        assert member_file is not None
+        data = member_file.read()
+
+    cipher_init_offset = struct.calcsize(SECURETAR_FILE_ID_FORMAT) + struct.calcsize(
+        SECURETAR_FILE_METADATA_FORMAT
+    )
+    root_salt, validation_salt, validation_key, _, secretstream_header = struct.unpack(
+        SECURETAR_V3_CIPHER_INIT_FORMAT,
+        data[cipher_init_offset:SECURETAR_V3_HEADER_SIZE],
+    )
+    cipher_init = struct.pack(
+        SECURETAR_V3_CIPHER_INIT_FORMAT,
+        root_salt,
+        validation_salt,
+        validation_key,
+        validation_salt,
+        secretstream_header,
+    )
+    return data[:cipher_init_offset] + cipher_init + data[SECURETAR_V3_HEADER_SIZE:]
+
+
+def test_v3_derivation_salt_equal_to_validation_salt_rejected() -> None:
+    """Test a v3 header reusing the validation salt as derivation salt is rejected."""
+    password = "hunter2"
+    data = _v3_inner_tar_with_reused_validation_salt(password)
+
+    with pytest.raises(SecureTarReadError, match="derivation salt must differ"):
+        SecureTarFile(fileobj=io.BytesIO(data), password=password).open()
+
+
+def test_v3_derivation_salt_never_equals_validation_salt() -> None:
+    """Test a new derivation salt is drawn again if it equals the validation salt."""
+    strategy = securetar.KeyDerivationV3.create("hunter2")
+    validation_salt = strategy._validation_salt
+    other_salt = bytes(len(validation_salt))
+    assert other_salt != validation_salt
+
+    with patch(
+        "securetar.nacl_random", side_effect=[validation_salt, other_salt]
+    ) as random_mock:
+        key_material = strategy.get_key_material()
+
+    assert random_mock.call_count == 2
+    assert key_material._derivation_salt == other_salt

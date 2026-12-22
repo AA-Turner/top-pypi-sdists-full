@@ -39,7 +39,7 @@ REASON_MARK, REASON_MATCH = '/api/hooks/claude/reason', 'mcp__reason-network__.*
 # ...and its file tools: a read outside the task's own folders asks first (readgate.py)
 # ...and every MCP tool not Taskuary's own (the owner, 2026-11-30: "yes always cards"): one that sends is his outside_tool card (gate._mcp),
 # never a tool taken out of the session at launch, where the agent could not even try and no card ever came
-BROWSER_MARK, BROWSER_MATCH = '/api/hooks/claude/browser', 'Bash|PowerShell|Read|Glob|Grep|LS|NotebookRead|mcp__.*'
+BROWSER_MARK, BROWSER_MATCH = '/api/hooks/claude/browser', 'Bash|PowerShell|Read|Glob|Grep|LS|NotebookRead|Write|Edit|MultiEdit|NotebookEdit|mcp__.*'
 # Claude's events. The last five arrived 2026-09-20 and are the ones the screen could never tell apart:
 # a turn that died on a wall (StopFailure: rate_limit, max_output_tokens, overloaded, billing_error...),
 # the notices Claude sends (a permission's sentence, a quota's resume - never an ask of its own: _events), the permission
@@ -313,6 +313,32 @@ def install_user(cli: str, base: str = None, token: str = None, home: str = None
     else: logger.warning(f'{cli} hooks -> {p} for {cli} {v or "unknown version"} - the events were validated for '
                          f'>= {".".join(map(str, MIN_VERSION))}; worker status from this session may be incomplete')
     return True
+
+
+def remove_user(home: str = None) -> list:
+    """Every hook entry install_user wrote, taken back out of each CLI's own file, everything else in it kept - the uninstall's step
+    (taskuary/uninstall.py). Left behind, Claude's browser gate - onFailure block, its fallback a file in Taskuary's home - blocked his own
+    Claude's Bash, Read and Write once Taskuary was gone. -> the files changed."""
+    home = Path(home or os.path.expanduser('~'))
+    roam = Path(os.environ['APPDATA']) if os.name == 'nt' and os.environ.get('APPDATA') and home == Path(os.path.expanduser('~')) else None
+    ours = lambda g, mark: isinstance(g, dict) and any(mark in str(h.get('command') or '') for h in (g.get('hooks') or []) if isinstance(h, dict))
+    done = []
+    for p, mark in ((home / '.claude' / 'settings.json', MARK), (home / '.codex' / 'hooks.json', CODEX_MARK),
+                    ((roam or home / '.config') / 'devin' / 'config.json', '/api/hooks/devin')):
+        cur = _read_json(p)
+        if not isinstance(hooks := cur.get('hooks'), dict): continue
+        kept = {ev: [g for g in lst if not ours(g, mark)] for ev, lst in hooks.items() if isinstance(lst, list)}
+        kept = {ev: lst for ev, lst in kept.items() if lst}
+        if kept == hooks: continue
+        if kept: cur['hooks'] = kept
+        else: cur.pop('hooks')
+        try: _write_json(p, cur); done.append(str(p))
+        except OSError as e: logger.warning(f'our hooks were not taken out of {p}: {e}')
+    root = Path(os.environ['COPILOT_HOME']) if os.environ.get('COPILOT_HOME') and home == Path(os.path.expanduser('~')) else home / '.copilot'
+    if (p := root / 'hooks' / 'taskuary.json').exists():
+        try: p.unlink(); done.append(str(p))
+        except OSError as e: logger.warning(f'{p} was not removed: {e}')
+    return done
 
 
 def _install_copilot(home: Path, base: str, token: str, th: str = None) -> bool:
@@ -775,7 +801,7 @@ def behind(payload: dict, sid: str = '', task: str = '', own: bool = False, was=
     from . import gate
     from .agenttools import in_line
     t = _gated(payload, sid, task)
-    if t is None or not getattr(t, 'store', None): return {}
+    if t is None or not getattr(t, 'store', None): return gate.deny(gate.unjudged('the queued session ended'))
     cmd = str((payload.get('tool_input') or {}).get('command') or '')
     with in_line(t.store, t.task_id, _gone(t), f"`{cmd[:200]}`" if cmd else str(payload.get('tool_name') or 'That step'), own=_own(payload, t), behind=was) as no:
         if no: return gate.deny(no.words)
@@ -793,7 +819,9 @@ def _browser(payload: dict, sid: str = '', task: str = '', own: bool = False) ->
     t = _gated(payload, sid, task)
     if not t or not getattr(t, 'store', None):
         # ...an outside tool from a session whose own settings carry the gate, which cannot be told: it waits (fail closed), never runs unjudged
-        return gate.deny(gate.unjudged('its session was not found')) if _outside(str(payload.get('tool_name') or '')) and (sid or task or own) else {}
+        name = str(payload.get('tool_name') or '')
+        guarded = _outside(name) or name in ('Write', 'Edit', 'MultiEdit', 'NotebookEdit')
+        return gate.deny(gate.unjudged('its session was not found')) if guarded and (sid or task or own) else {}
     tc, ctx = _call(payload, t)
     answer, why, raised = gate.decided(tc, ctx, gate.rules)
     # ...A CALL THAT RAISED HIS CARD WAITS AT IT (the owner, 2026-12-01: "for action cards or approval cards it can hold up writing until that's
@@ -831,11 +859,11 @@ def _gated(payload: dict, sid: str = '', task: str = ''):
     return _pane(payload, 'claude') or _general(payload, sid, task)
 
 
-def unjudged(payload: dict, sid: str = '', task: str = '', why: str = '') -> dict:
+def unjudged(payload: dict, sid: str = '', task: str = '', why: str = '', own: bool = False) -> dict:
     """The gate's answer where it has none (GATE_WAIT): a step of one of our sessions is refused and said so - it never runs unjudged; any
     other call is Claude's as ever. A session that cannot be looked up either is taken for ours."""
     from . import gate
-    try: ours = _gated(payload, sid, task) is not None
+    try: ours = bool(sid or task or own) or _gated(payload, sid, task) is not None
     except Exception: ours = True
     return gate.deny(gate.unjudged(why)) if ours else {}
 

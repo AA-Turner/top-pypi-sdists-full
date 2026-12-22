@@ -33,7 +33,7 @@ class RawUserRolesClient:
         a filter the API can't represent is omitted and marked filter_unsupported. A "current_user"
         value in a filter means the user the permission is checked for.
 
-        **Rate limit:** 300 requests per minute
+        **Rate limit:** 600 requests per minute
 
         Parameters
         ----------
@@ -149,7 +149,7 @@ class AsyncRawUserRolesClient:
         a filter the API can't represent is omitted and marked filter_unsupported. A "current_user"
         value in a filter means the user the permission is checked for.
 
-        **Rate limit:** 300 requests per minute
+        **Rate limit:** 600 requests per minute
 
         Parameters
         ----------

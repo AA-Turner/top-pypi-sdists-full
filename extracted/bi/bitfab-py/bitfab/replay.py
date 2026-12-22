@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING, Any, Callable, Literal, Protocol, TypedDict, c
 
 from typing_extensions import NotRequired
 
+from bitfab import thread_propagation
 from bitfab.agent_session_experiments import record_agent_session_experiment
 from bitfab.constants import (
     INTEGRATION_FIXTURES_KEY,
@@ -3739,7 +3740,8 @@ async def _execute_item_async(
         )
     token = _replay_context.set(replay_ctx)
     running = contextlib.ExitStack()
-    running.enter_context(replay_item_running())
+    thread_propagation.carry_replay_context()
+    running.enter_context(replay_item_running(sandboxes, client))
     try:
         # Reshape recorded inputs onto the current signature when an adapter is
         # supplied. Inside the try so a raising adapter surfaces on this item's
@@ -3789,6 +3791,7 @@ async def _execute_item_async(
                 replay_error = error
         session = replay_ctx.get(SANDBOX_SESSION_KEY)
         if session is not None:
+            await session.end_item()
             try:
                 session.save_to_store()
             except Exception as error:

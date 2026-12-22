@@ -4,7 +4,6 @@ Tools for centroiding sources.
 """
 
 import inspect
-import numbers
 import warnings
 
 import numpy as np
@@ -17,10 +16,11 @@ from photutils.centroids._utils import _process_data_mask
 from photutils.utils._deprecation import (deprecated_positional_kwargs,
                                           deprecated_renamed_argument)
 from photutils.utils._overlap import overlap_slices
-from photutils.utils._parameters import as_pair
 from photutils.utils._quantity_helpers import process_quantities
-from photutils.utils._repr import make_repr
+from photutils.utils._repr import make_repr, make_str
 from photutils.utils._round import round_half_away
+from photutils.utils._validation import (as_pair, validate_array,
+                                         validate_mask, validate_number)
 
 __all__ = ['CentroidQuadratic', 'centroid_com', 'centroid_quadratic',
            'centroid_sources', 'centroid_symmetry']
@@ -39,26 +39,28 @@ def centroid_com(data, mask=None):
     of them is not already masked. The final mask is a logical OR
     combination of the input ``mask``, the automatically generated mask
     for nonfinite values, and the mask of the input ``data`` if it is a
-    `~numpy.ma.MaskedArray`. The centroid is calculated using only the
-    unmasked data values.
+    `~numpy.ma.MaskedArray` or an `~astropy.utils.masked.Masked` array.
+    The centroid is calculated using only the unmasked data values.
 
     Parameters
     ----------
     data : array_like
         The input n-dimensional array. ``data`` can be a
-        `~numpy.ma.MaskedArray` or a `~astropy.units.Quantity`. The
-        image should be a background-subtracted cutout image containing
-        a single source. The source should be significantly stronger
-        than the background noise. If the data contains nearly equal
-        positive and negative values (i.e., the sum is close to zero),
-        the centroid calculation will be numerically unstable and may
-        produce undefined results that fall outside the array bounds.
+        `~numpy.ma.MaskedArray`, an `~astropy.utils.masked.Masked`
+        array, or a `~astropy.units.Quantity`. The image should be a
+        background-subtracted cutout image containing a single source.
+        The source should be significantly stronger than the background
+        noise. If the data contains nearly equal positive and negative
+        values (i.e., the sum is close to zero), the centroid
+        calculation will be numerically unstable and may produce
+        undefined results that fall outside the array bounds.
 
     mask : bool `~numpy.ndarray`, optional
         A boolean mask, with the same shape as ``data``, where a `True`
         value indicates the corresponding element of ``data`` is masked.
-        If ``data`` is a `~numpy.ma.MaskedArray`, its mask will be
-        combined (using bitwise OR) with the input ``mask``.
+        If ``data`` is a `~numpy.ma.MaskedArray` or an
+        `~astropy.utils.masked.Masked` array, its mask will be combined
+        (using bitwise OR) with the input ``mask``.
 
     Returns
     -------
@@ -83,25 +85,31 @@ def centroid_com(data, mask=None):
     Examples
     --------
     >>> import numpy as np
-    >>> from photutils.datasets import make_4gaussians_image
+    >>> from photutils.psf import GaussianPRF
+    >>> from photutils.simulation import make_gaussian_noise
     >>> from photutils.centroids import centroid_com
-    >>> data = make_4gaussians_image()
-    >>> data -= np.median(data[0:30, 0:125])
-    >>> data = data[40:80, 70:110]
+    >>> yy, xx = np.mgrid[:40, :40]
+    >>> model = GaussianPRF(flux=50000, x_0=20, y_0=20, x_fwhm=19,
+    ...                     y_fwhm=11, theta=60)
+    >>> data = model(xx, yy)
+    >>> data += make_gaussian_noise(data.shape, sigma=5.0, rng=0)
     >>> x1, y1 = centroid_com(data)
     >>> print(np.array((x1, y1)))
-    [19.9796724  20.00992593]
+    [19.90696    20.02647734]
 
     .. plot::
 
         import matplotlib.pyplot as plt
         import numpy as np
         from photutils.centroids import centroid_com
-        from photutils.datasets import make_4gaussians_image
+        from photutils.psf import GaussianPRF
+        from photutils.simulation import make_gaussian_noise
 
-        data = make_4gaussians_image()
-        data -= np.median(data[0:30, 0:125])
-        data = data[40:80, 70:110]
+        yy, xx = np.mgrid[:40, :40]
+        model = GaussianPRF(flux=50000, x_0=20, y_0=20, x_fwhm=19,
+                            y_fwhm=11, theta=60)
+        data = model(xx, yy)
+        data += make_gaussian_noise(data.shape, sigma=5.0, rng=0)
         xycen = centroid_com(data)
         fig, ax = plt.subplots(figsize=(8, 8))
         ax.imshow(data, origin='lower')
@@ -144,10 +152,10 @@ def centroid_symmetry(data, *, mask=None, radius=None):
     `~astropy.utils.exceptions.AstropyUserWarning` is emitted if any
     of them is not already masked. The final mask is a logical OR
     combination of the input ``mask``, the automatically generated mask
-    for nonfinite values, and the mask of the input ``data`` if it is
-    a `~numpy.ma.MaskedArray`. The pairs of opposite offsets with a
-    position near a masked value are given a lower weight or are not
-    used.
+    for nonfinite values, and the mask of the input ``data`` if it is a
+    `~numpy.ma.MaskedArray` or an `~astropy.utils.masked.Masked` array.
+    The pairs of opposite offsets with a position near a masked value
+    are given a lower weight or are not used.
 
     .. warning::
 
@@ -173,8 +181,9 @@ def centroid_symmetry(data, *, mask=None, radius=None):
     Parameters
     ----------
     data : 2D array_like
-        The 2D image data. ``data`` can be a `~numpy.ma.MaskedArray`
-        or a `~astropy.units.Quantity`. The image should be a
+        The 2D image data. ``data`` can be a `~numpy.ma.MaskedArray`, an
+        `~astropy.utils.masked.Masked` array, or a
+        `~astropy.units.Quantity`. The image should be a
         background-subtracted cutout image containing a single positive
         source near its center. It must have at least 4 pixels along
         each axis.
@@ -182,8 +191,9 @@ def centroid_symmetry(data, *, mask=None, radius=None):
     mask : 2D bool `~numpy.ndarray`, optional
         A boolean mask, with the same shape as ``data``, where a `True`
         value indicates the corresponding element of ``data`` is masked.
-        If ``data`` is a `~numpy.ma.MaskedArray`, its mask will be
-        combined (using bitwise OR) with the input ``mask``.
+        If ``data`` is a `~numpy.ma.MaskedArray` or an
+        `~astropy.utils.masked.Masked` array, its mask will be combined
+        (using bitwise OR) with the input ``mask``.
 
     radius : float or `None`, optional
         The radius (in pixels) of the circular region around the center
@@ -265,24 +275,30 @@ def centroid_symmetry(data, *, mask=None, radius=None):
     --------
     >>> import numpy as np
     >>> from photutils.centroids import centroid_symmetry
-    >>> from photutils.datasets import make_4gaussians_image
-    >>> data = make_4gaussians_image()
-    >>> data -= np.median(data[0:30, 0:125])
-    >>> data = data[40:80, 70:110]
+    >>> from photutils.psf import GaussianPRF
+    >>> from photutils.simulation import make_gaussian_noise
+    >>> yy, xx = np.mgrid[:40, :40]
+    >>> model = GaussianPRF(flux=50000, x_0=20, y_0=20, x_fwhm=19,
+    ...                     y_fwhm=11, theta=60)
+    >>> data = model(xx, yy)
+    >>> data += make_gaussian_noise(data.shape, sigma=5.0, rng=0)
     >>> x1, y1 = centroid_symmetry(data)
     >>> print(np.array((x1, y1)))
-    [19.98462513 20.0077986 ]
+    [19.9644567  19.95547312]
 
     .. plot::
 
         import matplotlib.pyplot as plt
         import numpy as np
         from photutils.centroids import centroid_symmetry
-        from photutils.datasets import make_4gaussians_image
+        from photutils.psf import GaussianPRF
+        from photutils.simulation import make_gaussian_noise
 
-        data = make_4gaussians_image()
-        data -= np.median(data[0:30, 0:125])
-        data = data[40:80, 70:110]
+        yy, xx = np.mgrid[:40, :40]
+        model = GaussianPRF(flux=50000, x_0=20, y_0=20, x_fwhm=19,
+                            y_fwhm=11, theta=60)
+        data = model(xx, yy)
+        data += make_gaussian_noise(data.shape, sigma=5.0, rng=0)
         xycen = centroid_symmetry(data)
         fig, ax = plt.subplots(figsize=(8, 8))
         ax.imshow(data, origin='lower')
@@ -299,9 +315,7 @@ def centroid_symmetry(data, *, mask=None, radius=None):
 
     if radius is None:
         radius = 0.3 * min(ny, nx)
-    if not isinstance(radius, numbers.Real):
-        msg = 'radius must be a real number or None'
-        raise TypeError(msg)
+    validate_number(radius, 'radius')
     if not 1 <= radius < half_size:
         msg = ('radius must be at least 1 and less than half of the '
                'smaller dimension of data minus one half')
@@ -589,8 +603,8 @@ def centroid_quadratic(data, mask=None, fit_boxsize=5, xpeak=None,
     of them is not already masked. The final mask is a logical OR
     combination of the input ``mask``, the automatically generated mask
     for nonfinite values, and the mask of the input ``data`` if it is a
-    `~numpy.ma.MaskedArray`. The centroid is calculated using only the
-    unmasked data values.
+    `~numpy.ma.MaskedArray` or an `~astropy.utils.masked.Masked` array.
+    The centroid is calculated using only the unmasked data values.
 
     A second degree 2D polynomial is fit within a small region of the
     data defined by ``fit_boxsize`` to calculate the centroid position.
@@ -605,23 +619,27 @@ def centroid_quadratic(data, mask=None, fit_boxsize=5, xpeak=None,
     within a box of size ``search_boxsize``.
 
     Vakili & Hogg (2016) [1]_ demonstrate that 2D quadratic centroiding
-    comes very close to saturating the `Cramér-Rao lower bound
+    of a smoothed image comes very close to saturating the `Cramér-Rao
+    lower bound
     <https://en.wikipedia.org/wiki/Cram%C3%A9r%E2%80%93Rao_bound>`_ in a
-    wide range of conditions.
+    wide range of conditions. This function does not smooth the data
+    (see the Notes section).
 
     Parameters
     ----------
     data : 2D array_like
-        The 2D image data. ``data`` can be a `~numpy.ma.MaskedArray`
-        or a `~astropy.units.Quantity`. The image should be a
+        The 2D image data. ``data`` can be a `~numpy.ma.MaskedArray`, an
+        `~astropy.utils.masked.Masked` array, or a
+        `~astropy.units.Quantity`. The image should be a
         background-subtracted cutout image containing a single source.
 
     mask : 2D bool `~numpy.ndarray`, optional
         A boolean mask, with the same shape as ``data``, where a `True`
         value indicates the corresponding element of ``data`` is masked.
-        Masked data are excluded from calculations. If ``data`` is
-        a `~numpy.ma.MaskedArray`, its mask will be combined (using
-        bitwise OR) with the input ``mask``.
+        Masked data are excluded from calculations. If ``data`` is a
+        `~numpy.ma.MaskedArray` or an `~astropy.utils.masked.Masked`
+        array, its mask will be combined (using bitwise OR) with the
+        input ``mask``.
 
     fit_boxsize : int or tuple of int, optional
         The size (in pixels) of the box used to define the fitting
@@ -668,8 +686,23 @@ def centroid_quadratic(data, mask=None, fit_boxsize=5, xpeak=None,
 
     Notes
     -----
-    Use ``fit_boxsize = (3, 3)`` to match the work of Vakili & Hogg
-    (2016) [1]_ for their 2D second-order polynomial centroiding method.
+    Vakili & Hogg (2016) [1]_ fit the polynomial to the 3x3 pixels
+    around the brightest pixel of the image after smoothing it, either
+    with the PSF or with a Gaussian kernel with a FWHM of 2.8 pixels.
+    To match their method, smooth the image first (e.g., by convolving
+    it with a kernel with a width similar to that of the PSF) and use
+    ``fit_boxsize=3``. Without the smoothing, the fit is sensitive to
+    the noise of the few pixels in the fitting box, and the centroid
+    errors can be several times larger than the Cramér-Rao lower bound.
+
+    The fit assumes that the source profile is a quadratic polynomial
+    over the fitting box. Typical source profiles, such as Gaussian or
+    Moffat profiles, flatten into wings and are not quadratic, so the
+    centroid of a source that is not centered on a pixel is biased,
+    whatever its signal-to-noise ratio. The centroid is pulled toward
+    the center of the brightest pixel. The bias is largest for a source
+    that is barely resolved and decreases as the source becomes wider.
+    It also increases with ``fit_boxsize``.
 
     Because this centroid is based on fitting data, it can fail for
     several reasons. In each of these cases, an
@@ -697,25 +730,31 @@ def centroid_quadratic(data, mask=None, fit_boxsize=5, xpeak=None,
     Examples
     --------
     >>> import numpy as np
-    >>> from photutils.datasets import make_4gaussians_image
+    >>> from photutils.psf import GaussianPRF
+    >>> from photutils.simulation import make_gaussian_noise
     >>> from photutils.centroids import centroid_quadratic
-    >>> data = make_4gaussians_image()
-    >>> data -= np.median(data[0:30, 0:125])
-    >>> data = data[40:80, 70:110]
+    >>> yy, xx = np.mgrid[:40, :40]
+    >>> model = GaussianPRF(flux=50000, x_0=20, y_0=20, x_fwhm=19,
+    ...                     y_fwhm=11, theta=60)
+    >>> data = model(xx, yy)
+    >>> data += make_gaussian_noise(data.shape, sigma=5.0, rng=0)
     >>> x1, y1 = centroid_quadratic(data)
     >>> print(np.array((x1, y1)))
-    [19.94009505 20.06884997]
+    [19.69283527 19.96164939]
 
     .. plot::
 
         import matplotlib.pyplot as plt
         import numpy as np
         from photutils.centroids import centroid_quadratic
-        from photutils.datasets import make_4gaussians_image
+        from photutils.psf import GaussianPRF
+        from photutils.simulation import make_gaussian_noise
 
-        data = make_4gaussians_image()
-        data -= np.median(data[0:30, 0:125])
-        data = data[40:80, 70:110]
+        yy, xx = np.mgrid[:40, :40]
+        model = GaussianPRF(flux=50000, x_0=20, y_0=20, x_fwhm=19,
+                            y_fwhm=11, theta=60)
+        data = model(xx, yy)
+        data += make_gaussian_noise(data.shape, sigma=5.0, rng=0)
         xycen = centroid_quadratic(data)
         fig, ax = plt.subplots(figsize=(8, 8))
         ax.imshow(data, origin='lower')
@@ -736,7 +775,7 @@ def centroid_quadratic(data, mask=None, fit_boxsize=5, xpeak=None,
         msg = 'All data values are masked or nonfinite'
         raise ValueError(msg)
 
-    fit_boxsize = as_pair('fit_boxsize', fit_boxsize, lower_bound=(0, 0),
+    fit_boxsize = as_pair('fit_boxsize', fit_boxsize, minimum=1,
                           upper_bound=data.shape, check_odd=True)
 
     if np.prod(fit_boxsize) < 6:
@@ -759,7 +798,7 @@ def centroid_quadratic(data, mask=None, fit_boxsize=5, xpeak=None,
 
         if search_boxsize is not None:
             search_boxsize = as_pair('search_boxsize', search_boxsize,
-                                     lower_bound=(0, 0),
+                                     minimum=1,
                                      upper_bound=data.shape, check_odd=True)
 
             slc_data, _ = overlap_slices(data.shape, search_boxsize,
@@ -890,21 +929,32 @@ class CentroidQuadratic:
     Examples
     --------
     >>> import numpy as np
-    >>> from photutils.datasets import make_4gaussians_image
+    >>> from photutils.psf import GaussianPRF
+    >>> from photutils.simulation import make_gaussian_noise
     >>> from photutils.centroids import CentroidQuadratic
-    >>> data = make_4gaussians_image()
-    >>> data -= np.median(data[0:30, 0:125])
-    >>> data = data[40:80, 70:110]
+    >>> yy, xx = np.mgrid[:40, :40]
+    >>> model = GaussianPRF(flux=50000, x_0=20, y_0=20, x_fwhm=19,
+    ...                     y_fwhm=11, theta=60)
+    >>> data = model(xx, yy)
+    >>> data += make_gaussian_noise(data.shape, sigma=5.0, rng=0)
     >>> centroid_func = CentroidQuadratic(fit_boxsize=5)
     >>> x1, y1 = centroid_func(data)
     >>> print(np.array((x1, y1)))
-    [19.94009505 20.06884997]
+    [19.69283527 19.96164939]
 
     Using with `~photutils.centroids.centroid_sources`::
 
+        >>> from astropy.table import QTable
         >>> from photutils.centroids import centroid_sources
-        >>> data = make_4gaussians_image()
-        >>> data -= np.median(data[0:30, 0:125])
+        >>> from photutils.simulation import make_image
+        >>> sources = QTable({'x': [25, 90, 150, 160],
+        ...                   'y': [40, 60, 25, 70],
+        ...                   'flux': [5600, 50000, 8500, 12000],
+        ...                   'x_fwhm': [12, 19, 7, 36],
+        ...                   'y_fwhm': [6, 11, 7, 6],
+        ...                   'theta': [20, 60, 0, 145]})
+        >>> data = make_image((100, 200), GaussianPRF(), sources)
+        >>> data += make_gaussian_noise(data.shape, sigma=5.0, rng=0)
         >>> x_init = (25, 91, 151, 160)
         >>> y_init = (40, 61, 24, 71)
         >>> centroid_func = CentroidQuadratic(fit_boxsize=3)
@@ -919,7 +969,7 @@ class CentroidQuadratic:
         return make_repr(self, ['fit_boxsize'])
 
     def __str__(self):
-        return make_repr(self, ['fit_boxsize'], long=True)
+        return make_str(self, ['fit_boxsize'])
 
     def __call__(self, data, *, mask=None):
         """
@@ -930,23 +980,26 @@ class CentroidQuadratic:
         `~astropy.utils.exceptions.AstropyUserWarning` is emitted if
         any of them is not already masked. The automatically masked
         values are combined (using bitwise OR) with the input ``mask``.
-        If ``data`` is a `~numpy.ma.MaskedArray`, its mask will also be
+        If ``data`` is a `~numpy.ma.MaskedArray` or an
+        `~astropy.utils.masked.Masked` array, its mask will also be
         combined (using bitwise OR) with the input ``mask``.
 
         Parameters
         ----------
         data : 2D array_like
             The 2D image data. ``data`` can be a
-            `~numpy.ma.MaskedArray` or a `~astropy.units.Quantity`.
-            The image should be a background-subtracted cutout image
-            containing a single source.
+            `~numpy.ma.MaskedArray`, an `~astropy.utils.masked.Masked`
+            array, or a `~astropy.units.Quantity`. The image should be a
+            background-subtracted cutout image containing a single
+            source.
 
         mask : 2D bool `~numpy.ndarray`, optional
             A boolean mask, with the same shape as ``data``, where a
             `True` value indicates the corresponding element of ``data``
-            is masked. If ``data`` is a `~numpy.ma.MaskedArray`, its
-            mask will be combined (using bitwise OR) with the input
-            ``mask``. Masked data are excluded from calculations.
+            is masked. If ``data`` is a `~numpy.ma.MaskedArray` or an
+            `~astropy.utils.masked.Masked` array, its mask will be
+            combined (using bitwise OR) with the input ``mask``. Masked
+            data are excluded from calculations.
 
         Returns
         -------
@@ -989,14 +1042,16 @@ def centroid_sources(data, xpos, ypos, box_size=11, footprint=None,
     nonfinite ``error`` array values. The final mask is a logical OR
     combination of the input ``mask``, the automatically generated
     mask(s) for nonfinite values, and the mask of the input ``data`` if
-    it is a `~numpy.ma.MaskedArray`. The centroid is calculated using
-    only the unmasked data values.
+    it is a `~numpy.ma.MaskedArray` or an `~astropy.utils.masked.Masked`
+    array. The centroid is calculated using only the unmasked data
+    values.
 
     Parameters
     ----------
     data : 2D `~numpy.ndarray`
-        The 2D image data. ``data`` can be a `~numpy.ma.MaskedArray`.
-        The image should be background-subtracted.
+        The 2D image data. ``data`` can be a `~numpy.ma.MaskedArray` or
+        an `~astropy.utils.masked.Masked` array. The image should be
+        background-subtracted.
 
     xpos, ypos : float or array_like of float
         The initial ``x`` and ``y`` pixel position(s) of the sources. A
@@ -1024,8 +1079,9 @@ def centroid_sources(data, xpos, ypos, box_size=11, footprint=None,
     mask : 2D bool `~numpy.ndarray`, optional
         A 2D boolean array with the same shape as ``data``, where a
         `True` value indicates the corresponding element of ``data`` is
-        masked. If ``data`` is a `~numpy.ma.MaskedArray`, its mask will
-        be combined (using bitwise OR) with the input ``mask``.
+        masked. If ``data`` is a `~numpy.ma.MaskedArray` or an
+        `~astropy.utils.masked.Masked` array, its mask will be combined
+        (using bitwise OR) with the input ``mask``.
 
     centroid_func : callable, optional
         A callable object (e.g., function or class) that is used to
@@ -1062,28 +1118,44 @@ def centroid_sources(data, xpos, ypos, box_size=11, footprint=None,
     --------
     >>> import numpy as np
     >>> from photutils.centroids import centroid_2dg, centroid_sources
-    >>> from photutils.datasets import make_4gaussians_image
+    >>> from astropy.table import QTable
+    >>> from photutils.psf import GaussianPRF
+    >>> from photutils.simulation import make_gaussian_noise, make_image
 
-    >>> data = make_4gaussians_image()
-    >>> data -= np.median(data[0:30, 0:125])
+    >>> sources = QTable({'x': [25, 90, 150, 160],
+    ...                   'y': [40, 60, 25, 70],
+    ...                   'flux': [5600, 50000, 8500, 12000],
+    ...                   'x_fwhm': [12, 19, 7, 36],
+    ...                   'y_fwhm': [6, 11, 7, 6],
+    ...                   'theta': [20, 60, 0, 145]})
+    >>> data = make_image((100, 200), GaussianPRF(), sources)
+    >>> data += make_gaussian_noise(data.shape, sigma=5.0, rng=0)
     >>> x_init = (25, 91, 151, 160)
     >>> y_init = (40, 61, 24, 71)
     >>> x, y = centroid_sources(data, x_init, y_init, box_size=25,
     ...                         centroid_func=centroid_2dg)
     >>> print(x)
-    [ 24.96807828  89.98684636 149.96545721 160.18810915]
+    [ 24.96748574  89.98694906 149.96558918 160.19439897]
     >>> print(y)
-    [40.03657613 60.01836631 24.96777946 69.80208702]
+    [40.03676267 60.01800468 24.96803959 69.79460206]
 
     .. plot::
 
         import matplotlib.pyplot as plt
         import numpy as np
+        from astropy.table import QTable
         from photutils.centroids import centroid_2dg, centroid_sources
-        from photutils.datasets import make_4gaussians_image
+        from photutils.psf import GaussianPRF
+        from photutils.simulation import make_gaussian_noise, make_image
 
-        data = make_4gaussians_image()
-        data -= np.median(data[0:30, 0:125])
+        sources = QTable({'x': [25, 90, 150, 160],
+                          'y': [40, 60, 25, 70],
+                          'flux': [5600, 50000, 8500, 12000],
+                          'x_fwhm': [12, 19, 7, 36],
+                          'y_fwhm': [6, 11, 7, 6],
+                          'theta': [20, 60, 0, 145]})
+        data = make_image((100, 200), GaussianPRF(), sources)
+        data += make_gaussian_noise(data.shape, sigma=5.0, rng=0)
         x_init = (25, 91, 151, 160)
         y_init = (40, 61, 24, 71)
         x, y = centroid_sources(data, x_init, y_init, box_size=25,
@@ -1094,18 +1166,9 @@ def centroid_sources(data, xpos, ypos, box_size=11, footprint=None,
         ax.legend()
         fig.tight_layout()
     """
-    if np.ndim(data) != 2:
-        msg = 'data must be a 2D array'
-        raise ValueError(msg)
-
-    xpos = np.atleast_1d(xpos)
-    ypos = np.atleast_1d(ypos)
-    if xpos.ndim != 1:
-        msg = 'xpos must be a 1D array'
-        raise ValueError(msg)
-    if ypos.ndim != 1:
-        msg = 'ypos must be a 1D array'
-        raise ValueError(msg)
+    validate_array(data, 'data')
+    xpos = validate_array(np.atleast_1d(xpos), 'xpos', ndim=1)
+    ypos = validate_array(np.atleast_1d(ypos), 'ypos', ndim=1)
     if len(xpos) != len(ypos):
         msg = 'xpos and ypos must have the same length'
         raise ValueError(msg)
@@ -1124,21 +1187,17 @@ def centroid_sources(data, xpos, ypos, box_size=11, footprint=None,
         if box_size is None:
             msg = 'box_size or footprint must be defined'
             raise ValueError(msg)
-        box_size = as_pair('box_size', box_size, lower_bound=(0, 0),
+        box_size = as_pair('box_size', box_size, minimum=1,
                            check_odd=True)
         footprint = np.ones(box_size, dtype=bool)
     else:
-        footprint = np.asanyarray(footprint, dtype=bool)
-        if footprint.ndim != 2:
-            msg = 'footprint must be a 2D array'
-            raise ValueError(msg)
+        footprint = validate_array(np.asanyarray(footprint, dtype=bool),
+                                   'footprint')
         if not np.any(footprint):
             msg = 'footprint must contain at least one True value'
             raise ValueError(msg)
 
-    if mask is not None and mask.shape != data.shape:
-        msg = 'mask and data must have the same shape'
-        raise ValueError(msg)
+    mask = validate_array(validate_mask(mask), 'mask', shape=data.shape)
 
     # Setting error to None is equivalent to no error array, so allow it
     # even for centroid functions that do not accept an error keyword
@@ -1164,9 +1223,7 @@ def centroid_sources(data, xpos, ypos, box_size=11, footprint=None,
     # Save the original error array so that each source independently
     # slices the full-image array
     error_array = centroid_kwargs.pop('error', None)
-    if error_array is not None and np.shape(error_array) != data.shape:
-        msg = 'error and data must have the same shape'
-        raise ValueError(msg)
+    validate_array(error_array, 'error', shape=data.shape)
 
     # Extract xpeak/ypeak so the original absolute coordinates are
     # available for every source. The per-source function below adds

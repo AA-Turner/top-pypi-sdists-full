@@ -37,7 +37,7 @@ class RawCommentsClient:
         """
         Returns all comments for a task, ordered by creation time.
 
-        **Rate limit:** 300 requests per minute
+        **Rate limit:** 600 requests per minute
 
         Parameters
         ----------
@@ -153,7 +153,7 @@ class RawCommentsClient:
         """
         Creates a new comment on a task. The authenticated user is the author.
 
-        **Rate limit:** 120 requests per minute
+        **Rate limit:** 180 requests per minute
 
         Parameters
         ----------
@@ -395,7 +395,7 @@ class RawCommentsClient:
         """
         Updates an existing comment. Only the original author can update their comment.
 
-        **Rate limit:** 120 requests per minute
+        **Rate limit:** 180 requests per minute
 
         Parameters
         ----------
@@ -524,7 +524,7 @@ class AsyncRawCommentsClient:
         """
         Returns all comments for a task, ordered by creation time.
 
-        **Rate limit:** 300 requests per minute
+        **Rate limit:** 600 requests per minute
 
         Parameters
         ----------
@@ -640,7 +640,7 @@ class AsyncRawCommentsClient:
         """
         Creates a new comment on a task. The authenticated user is the author.
 
-        **Rate limit:** 120 requests per minute
+        **Rate limit:** 180 requests per minute
 
         Parameters
         ----------
@@ -882,7 +882,7 @@ class AsyncRawCommentsClient:
         """
         Updates an existing comment. Only the original author can update their comment.
 
-        **Rate limit:** 120 requests per minute
+        **Rate limit:** 180 requests per minute
 
         Parameters
         ----------

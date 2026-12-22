@@ -32,6 +32,9 @@ class ComputeServerSite:
         application_name (None | str | Unset): The application's product name (`Strapi`), shown instead of the stack
             key.
         runtime (None | str | Unset): The runtime the site is served with (`php`, `node`, `python`, `dotnet`, `static`).
+        server_removed (bool | Unset): True when this server was cancelled (a terminated server that is not a connected
+            server). The site is in its deletion grace and no longer serves; the dashboard shows "Server removed" instead of
+            its serving status. Same rule as `Site.server_removed`.
     """
 
     id: UUID
@@ -46,6 +49,7 @@ class ComputeServerSite:
     application: None | str | Unset = UNSET
     application_name: None | str | Unset = UNSET
     runtime: None | str | Unset = UNSET
+    server_removed: bool | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -90,6 +94,8 @@ class ComputeServerSite:
         else:
             runtime = self.runtime
 
+        server_removed = self.server_removed
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -111,6 +117,8 @@ class ComputeServerSite:
             field_dict["application_name"] = application_name
         if runtime is not UNSET:
             field_dict["runtime"] = runtime
+        if server_removed is not UNSET:
+            field_dict["server_removed"] = server_removed
 
         return field_dict
 
@@ -180,6 +188,8 @@ class ComputeServerSite:
 
         runtime = _parse_runtime(d.pop("runtime", UNSET))
 
+        server_removed = d.pop("server_removed", UNSET)
+
         compute_server_site = cls(
             id=id,
             primary_domain=primary_domain,
@@ -193,6 +203,7 @@ class ComputeServerSite:
             application=application,
             application_name=application_name,
             runtime=runtime,
+            server_removed=server_removed,
         )
 
         compute_server_site.additional_properties = d

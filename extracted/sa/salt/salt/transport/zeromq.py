@@ -171,6 +171,10 @@ class PublishClient(salt.transport.base.PublishClient):
         **extras,
     ):
         self.hexid = hashlib.sha1(salt.utils.stringutils.to_bytes(_id)).hexdigest()
+        self._subscriptions = {
+            "broadcast",
+            "syndic" if role == "syndic" else self.hexid,
+        }
         self._closing = False
         self.context = zmq.asyncio.Context()
         self._socket = self.context.socket(zmq.SUB)
@@ -231,6 +235,18 @@ class PublishClient(salt.transport.base.PublishClient):
         if HAS_ZMQ_MONITOR and zmq_monitor:
             self._monitor = ZeroMQSocketMonitor(self._socket)
             self._monitor.start_io_loop(self.io_loop)
+
+    def add_subscriptions(self, minion_ids):
+        """
+        Subscribe to publications for additional minion IDs on this connection.
+        """
+        for minion_id in minion_ids:
+            topic = hashlib.sha1(salt.utils.stringutils.to_bytes(minion_id)).hexdigest()
+            if topic not in self._subscriptions:
+                self._socket.setsockopt(
+                    zmq.SUBSCRIBE, salt.utils.stringutils.to_bytes(topic)
+                )
+                self._subscriptions.add(topic)
 
     def __init__(self, opts, io_loop, **kwargs):
         super().__init__(opts, io_loop, **kwargs)
@@ -366,13 +382,7 @@ class PublishClient(salt.transport.base.PublishClient):
             # 2 includes a header which says who should do it
             elif messages_len == 2:
                 message_target = salt.utils.stringutils.to_str(messages[0])
-                if (
-                    self.opts.get("__role") != "syndic"
-                    and message_target not in ("broadcast", self.hexid)
-                ) or (
-                    self.opts.get("__role") == "syndic"
-                    and message_target not in ("broadcast", "syndic")
-                ):
+                if message_target not in self._subscriptions:
                     log.debug(
                         "Publish received for not this minion: %s", message_target
                     )
@@ -393,8 +403,8 @@ class PublishClient(salt.transport.base.PublishClient):
     async def recv(self, timeout=None):
         if timeout == 0:
             events = self.poller.poll(timeout=timeout)
-            if events:
-                return await self._socket.recv()
+            if not events:
+                return None
         elif timeout:
             # Use poll + recv instead of asyncio.wait_for(recv(), timeout).
             # Python 3.12 rewrote wait_for to use asyncio.timeout() which
@@ -404,11 +414,13 @@ class PublishClient(salt.transport.base.PublishClient):
             # new messages.  poll() never consumes data, so a timeout here
             # is always safe.
             events = await self._socket.poll(timeout=int(timeout * 1000))
-            if events:
-                return await self._socket.recv()
-            log.trace("PublishClient recieve timedout: %s", timeout)
-        else:
-            return await self._socket.recv()
+            if not events:
+                log.trace("PublishClient recieve timedout: %s", timeout)
+                return None
+        # Filtering adds a topic frame. Keep it paired with its payload so the
+        # decoder can validate the topic before passing the publication on.
+        messages = await self._socket.recv_multipart()
+        return messages[0] if len(messages) == 1 else messages
 
     async def send(self, msg):
         return
@@ -463,7 +475,7 @@ class PublishClient(salt.transport.base.PublishClient):
                 while running.is_set():
                     try:
                         msg = await self.recv(timeout=0.3)
-                    except zmq.error.ZMQError as exc:
+                    except zmq.error.ZMQError:
                         # We've disconnected just die
                         break
                     except (asyncio.TimeoutError, asyncio.exceptions.TimeoutError):
@@ -584,14 +596,6 @@ class RequestServer(salt.transport.base.DaemonizedRequestServer):
             else:
                 ipc_path = os.path.join(self.opts["sock_dir"], "workers.ipc")
             os.chmod(ipc_path, 0o600)
-
-        # Initialize request router for command classification
-        # In non-pooled mode, this is primarily for statistics and consistency
-        import salt.master
-
-        router = salt.master.RequestRouter(
-            self.opts, secrets=secrets or getattr(self, "secrets", None)
-        )
 
         try:
             while True:
@@ -811,7 +815,9 @@ class RequestServer(salt.transport.base.DaemonizedRequestServer):
         """
         if self._closing:
             return
-        log.info("MWorkerQueue under PID %s is closing", os.getpid())
+        salt.utils.process.signal_safe_log(
+            log, logging.INFO, "MWorkerQueue under PID %s is closing", os.getpid()
+        )
         self._closing = True
         self._event.set()
         if getattr(self, "_monitor", None) is not None:
@@ -852,7 +858,11 @@ class RequestServer(salt.transport.base.DaemonizedRequestServer):
             try:
                 task.cancel()
             except RuntimeError:
-                log.error("IOLoop closed when trying to cancel task")
+                # The IOLoop is already closed -- expected during a clean
+                # shutdown sequence where the loop teardown runs before
+                # this close() path.  Nothing to do; the task has already
+                # been dropped with the loop.
+                log.debug("IOLoop closed when trying to cancel task")
 
     def pre_fork(self, process_manager, *args, **kwargs):
         """
@@ -1011,7 +1021,7 @@ class RequestServer(salt.transport.base.DaemonizedRequestServer):
         elif signum == signal.SIGTERM:
             msg += "SIGTERM"
         msg += ". Exiting"
-        log.debug(msg)
+        salt.utils.process.signal_safe_log(log, logging.DEBUG, msg)
         self.close()
         sys.exit(salt.defaults.exitcodes.EX_OK)
 
@@ -1596,10 +1606,16 @@ class AsyncReqMessageClient:
                         # Time is in milliseconds.
                         ready = yield socket.poll(300, zmq.POLLIN)
                     except zmq.eventloop.future.CancelledError as exc:
+                        # The event loop is being torn down (SIGTERM,
+                        # reconnect during shutdown, etc.); the matching
+                        # send path logs at TRACE for the same reason.
+                        # Previously this also emitted an ERROR ("Master
+                        # is unavailable (Connection Cancelled).") which
+                        # fired on every reconnect at shutdown and
+                        # obscured real connectivity errors.
                         log.trace(
                             "Loop closed while polling receive socket.", exc_info=True
                         )
-                        log.error("Master is unavailable (Connection Cancelled).")
                         send_recv_running = False
                         if not future.done():
                             future.set_result(None)
@@ -1674,20 +1690,40 @@ class ZeroMQSocketMonitor:
     def start_io_loop(self, io_loop):
         log.trace("Event monitor start!")
         self._running.set()
-        self._running_task = salt.utils.asynchronous.aioloop(io_loop).create_task(
-            self.consume()
-        )
+        # Hold a strong reference to the consume task.  Without it CPython
+        # can GC the pending Task, which on Windows manifests as a libzmq
+        # abort at ``zmq.cpp`` when the destructor races an in-flight
+        # ``poll()`` / ``recv_multipart()`` on the monitor socket.
+        # ``io_loop`` may be a tornado IOLoop wrapper or a raw asyncio loop
+        # (the transport clients now normalize to asyncio via ``aioloop``).
+        aio = salt.utils.asynchronous.aioloop(io_loop)
+        self._monitor_task = aio.create_task(self.consume())
 
     async def consume(self):
         while self._running.is_set():
+            sock = self._monitor_socket
+            if sock is None:
+                break
             try:
-                if await self._monitor_socket.poll():
-                    msg = await self._monitor_socket.recv_multipart()
+                if await sock.poll():
+                    sock = self._monitor_socket
+                    if sock is None:
+                        break
+                    msg = await sock.recv_multipart()
                     self.monitor_callback(msg)
                 else:
                     await asyncio.sleep(0.3)
+            except (asyncio.CancelledError, GeneratorExit):
+                break
             except zmq.error.ZMQError as exc:
-                log.error("ZmqMonitor, %s", exc)
+                # ENOTSOCK / ETERM / EINTR are the expected shutdown
+                # signatures: the socket or context has been torn down
+                # under us.  Anything else (EFAULT, EMTHREAD, ...) is a
+                # real zmq-level problem worth seeing at ERROR.
+                if exc.errno in (zmq.ENOTSOCK, zmq.ETERM, zmq.error.EINTR):
+                    log.debug("ZmqMonitor stopping on shutdown: %s", exc)
+                else:
+                    log.error("ZmqMonitor, %s", exc)
                 # We've disconnected just die
                 break
             except Exception as exc:  # pylint: disable=broad-except
@@ -1732,19 +1768,38 @@ class ZeroMQSocketMonitor:
     def stop(self):
         if self._socket is None:
             return
+        # Signal ``consume`` to exit and cancel the task before closing the
+        # monitor socket so libzmq isn't polling a socket we're tearing down.
+        # On Windows the race between ``recv_multipart`` and ``close`` would
+        # abort inside libzmq (``zmq.cpp`` errno_assert on EINVAL).
+        self._running.clear()
+        task = self._monitor_task
+        self._monitor_task = None
+        if task is not None and not task.done():
+            task.cancel()
+            # ``stop()`` is a sync call -- we can't ``await`` the cancellation
+            # here, so the task may still be in the "cancelling" state when
+            # the loop tears down on SIGTERM and asyncio prints
+            # ``Task was destroyed but it is pending!`` for ``consume()``.
+            # Suppress that GC warning: the task is cancelled, the underlying
+            # monitor socket is closed below, and the coroutine's next await
+            # will raise ``CancelledError`` and exit cleanly.
+            try:
+                task._log_destroy_pending = False
+            except AttributeError:
+                pass
         try:
             self._socket.disable_monitor()
-        except zmq.Error:
+        except zmq.ZMQError:
             pass
-        if self._monitor_socket is not None:
-            try:
-                self._monitor_socket.close(0)
-            except zmq.Error:
-                pass
         self._socket = None
-        self._running.clear()
-        self._monitor_socket.close()
+        monitor_socket = self._monitor_socket
         self._monitor_socket = None
+        if monitor_socket is not None:
+            try:
+                monitor_socket.close(0)
+            except (zmq.ZMQError, AttributeError):
+                pass
         log.trace("Event monitor done!")
 
 

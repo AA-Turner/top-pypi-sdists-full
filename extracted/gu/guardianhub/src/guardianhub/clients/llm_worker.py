@@ -70,10 +70,32 @@ def _without_null_defaults(model: Any, data: Any) -> Any:
 
 
 class NoAnswer(RuntimeError):
-    """The model gave no answer the caller's response model can hold; the message says why."""
+    """The model gave no answer the caller's response model can hold; the message says why. `unavailable`: it could
+    not be reached at all (model_unavailable), so the same question may be answered later."""
+
+    def __init__(self, message: str, unavailable: bool = False):
+        super().__init__(message)
+        self.unavailable = unavailable
 
 
-def _default_answer(model: Any, cause: str) -> Any:
+def model_unavailable(e: Optional[BaseException]) -> bool:
+    """The model could not be reached (no connection, a timeout, a server error or a rate limit), as opposed to an
+    answer that did not fit or a request it refused: only the first is worth asking again later. Reads the whole
+    cause chain, since clients wrap the error."""
+    seen = set()
+    while e is not None and id(e) not in seen:
+        seen.add(id(e))
+        if isinstance(e, NoAnswer):
+            return e.unavailable
+        if isinstance(e, httpx.HTTPStatusError):
+            return _falls_back(e) or e.response.status_code == 408
+        if isinstance(e, (httpx.TransportError, ConnectionError, asyncio.TimeoutError)):
+            return True
+        e = e.__cause__ or e.__context__
+    return False
+
+
+def _default_answer(model: Any, cause: str, unavailable: bool = False) -> Any:
     """The empty answer a caller gets when the model gave none, or, for a model with required fields (Sutram's
     DispatchManifest, the tactical RiskAnalysisReport), an error naming the real cause. Building that model empty
     raised 'N validation errors … input_value={}', which hid a 429 behind what read as a bad answer (10 Dec)."""
@@ -82,7 +104,7 @@ def _default_answer(model: Any, cause: str) -> Any:
             return model(plan=[])
         return model()
     except ValidationError:
-        raise NoAnswer(f"no {model.__name__} from the model: {cause}") from None
+        raise NoAnswer(f"no {model.__name__} from the model: {cause}", unavailable) from None
 
 
 def _describe_error(e: BaseException) -> str:
@@ -381,7 +403,8 @@ class LLMWorker(SovereignBaseClient):
             generation = None
             # The mission's running usage (cost, tokens, calls) for its budget check; best effort, ~1 s at most
             from guardianhub.agents import mission_usage
-            await mission_usage.count_call(obs.MISSION.get(), payload["model"], response_data, llm_meta.get("cost"))
+            await mission_usage.count_call(obs.MISSION.get() or mission_usage.COUNT_FOR.get(), payload["model"],
+                                           response_data, llm_meta.get("cost"))
 
             logger.debug(f"Received response data: {response_data}")
 
@@ -423,7 +446,8 @@ class LLMWorker(SovereignBaseClient):
 
             if resolved_model is not None:
                 logger.warning(f"Returning default {resolved_model.__name__} due to LLM error")
-                return _default_answer(resolved_model, f"the request failed ({_describe_error(e)})")
+                return _default_answer(resolved_model, f"the request failed ({_describe_error(e)})",
+                                       model_unavailable(e))
 
             raise RuntimeError(
                 f"LLM request failed for LLM URL - {settings.endpoints.LLM_URL} , error : {str(e)}") from e

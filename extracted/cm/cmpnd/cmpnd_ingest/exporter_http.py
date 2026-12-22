@@ -186,7 +186,7 @@ def _encode_next_spans(
     """
     limit = _REQUEST_BYTES
     parts: list[str] = []
-    size = 0
+    size = len('{"spans": []}') - 2  # The first span needs no separator.
     index = start
     part = first if first is not None else json.dumps(spans[start])
     while True:
@@ -203,19 +203,46 @@ def _encode_next_spans(
     return _body("POST", path, text, tuple(range(start, index))), index, part
 
 
-def _encode_next_traces(traces: list[dict[str, Any]], start: int, first: str | None) -> tuple[_Body, int, str | None]:
+@dataclass(frozen=True)
+class _SplitTrace:
+    index: int
+
+
+def _trace_part(trace: dict[str, Any], index: int) -> str | _SplitTrace:
+    """Stop at the first span past the budget instead of copying an unbounded trace."""
+    if not trace.get("spans"):
+        return json.dumps(trace)
+    # completed_trace_body puts spans last. json.dumps escapes non-ASCII, so the
+    # length of each piece is its inflated byte count, including punctuation.
+    prefix = json.dumps({k: v for k, v in trace.items() if k != "spans"})[:-1] + ', "spans": ['
+    size = len(prefix)
+    parts: list[str] = []
+    for span in trace["spans"]:
+        part = json.dumps(span)
+        size += len(part) + 2  # A separator, or the closing ]} for the last span.
+        if size > _REQUEST_BYTES:
+            return _SplitTrace(index)
+        parts.append(part)
+    return prefix + ", ".join(parts) + "]}"
+
+
+def _encode_next_traces(
+    traces: list[dict[str, Any]], start: int, first: str | _SplitTrace | None
+) -> tuple[_Body | _SplitTrace, int, str | _SplitTrace | None]:
     """The next full-trace body of at most ``_REQUEST_BYTES``, from ``traces[start]`` on:
     one trace alone, several as a list, both to ``/traces``, which takes either shape.
 
     Returns the body, where the next one starts, and that trace serialized, as
     ``_encode_next_spans`` does, so a backlog's encoded copy is the bodies being sent.
-    A trace larger than the limit goes alone.
+    A trace larger than the limit uses the streaming routes.
     """
     limit = _REQUEST_BYTES
     parts: list[str] = []
     size = 0
     index = start
-    part = first if first is not None else json.dumps(traces[start])
+    part = first if first is not None else _trace_part(traces[start], start)
+    if isinstance(part, _SplitTrace):
+        return part, start + 1, None
     while True:
         parts.append(part)
         size += len(part) + 2
@@ -223,13 +250,23 @@ def _encode_next_traces(traces: list[dict[str, Any]], start: int, first: str | N
         if index == len(traces):
             part = None
             break
-        part = json.dumps(traces[index])
-        if size + len(part) + 2 > limit:
+        part = _trace_part(traces[index], index)
+        if isinstance(part, _SplitTrace) or size + len(part) + 2 > limit:
             break
     records = tuple(range(start, index))
     if len(parts) == 1:
         return _body("POST", "/api/v1/traces", parts[0], records), index, part
     return _body("POST", "/api/v1/traces", "[" + ", ".join(parts) + "]", records), index, part
+
+
+@dataclass(frozen=True)
+class _TraceEntries:
+    starts: int
+    spans: collections.Counter[str]
+
+    @property
+    def total(self) -> int:
+        return 1 + self.starts + sum(self.spans.values())
 
 
 # What one batch accepted, dropped and errored, for its INFO line, and how many of its
@@ -2728,12 +2765,12 @@ class BatchExporter:
         # already carry its span_id.
         # The queue entries each full trace settles: its own, the span entries it carries,
         # and the starts it carries, once, with the first full trace of their id.
-        trace_entries: list[int] = []
+        trace_entries: list[_TraceEntries] = []
         for trace_dict in traces_to_send:
             trace_id = str(trace_dict.get("trace_id"))
             queued_spans = spans_by_trace.pop(trace_id, [])
-            trace_entries.append(1 + len(queued_spans) + folded_starts.pop(trace_id, 0))
-            queued_ids = {str(span.get("span_id")) for span in queued_spans}
+            queued_ids = collections.Counter(str(span.get("span_id")) for span in queued_spans)
+            trace_entries.append(_TraceEntries(folded_starts.pop(trace_id, 0), queued_ids))
             # The queued completion sealed the span before the final trace body.
             # Preserve that first snapshot even when a mutable builder appears in both.
             body_spans = [span for span in trace_dict.get("spans", []) if str(span.get("span_id")) not in queued_ids]
@@ -3096,7 +3133,9 @@ class BatchExporter:
     # Individual send methods (run on the sender's loop)
     # ------------------------------------------------------------------
 
-    async def _send_traces(self, route: _Route, traces_to_send: list[dict[str, Any]], entries: list[int]) -> None:
+    async def _send_traces(
+        self, route: _Route, traces_to_send: list[dict[str, Any]], entries: list[_TraceEntries]
+    ) -> None:
         """Full traces, packed into as few bodies as ``_REQUEST_BYTES`` allows, sent side by side.
 
         ``entries`` holds the queue entries each trace settles: its own and its folded spans'.
@@ -3106,11 +3145,27 @@ class BatchExporter:
         window = asyncio.Semaphore(max(1, int(self._config.max_export_workers)))
         sends: list[asyncio.Future[None]] = []
 
-        async def send(body: _Body) -> None:
+        async def send(body: _Body | _SplitTrace) -> None:
             try:
-                await self._send_trace_body(route, body, traces_to_send, entries)
+                if isinstance(body, _Body):
+                    await self._send_trace_body_once(route, body, traces_to_send)
+                    _settle(sum(entries[i].total for i in body.records))
+                    return
+                trace = traces_to_send[body.index]
+                folded = entries[body.index]
+                trace_id = trace["trace_id"]
+                opening = {k: v for k, v in trace.items() if k not in ("spans", "completion_fact", "metadata_facts")}
+                await self._send_trace_starts(route, [(trace_id, opening)])
+                _settle(folded.starts)
             finally:
+                # Return the start's slot before the chunks draw from the same
+                # window, even when the lane has only one worker.
                 window.release()
+            await self._send_spans_for_trace(route, trace_id, trace["spans"], folded=folded.spans, window=window)
+            async with window:
+                end = {k: v for k, v in trace.items() if k not in ("spans", "started_fact")}
+                await self._send_trace_finalizes(route, [(trace_id, end)])
+                _settle(1)
 
         start, carried = 0, None
         try:
@@ -3123,7 +3178,7 @@ class BatchExporter:
                 except Exception as e:  # noqa: BLE001 — a body that cannot be encoded fails its records alone
                     window.release()
                     self._traces_failed(traces_to_send[start:], e)
-                    _settle(sum(entries[start:]))
+                    _settle(sum(entry.total for entry in entries[start:]))
                     break
                 start = start_next
                 sends.append(asyncio.ensure_future(send(body)))
@@ -3132,12 +3187,6 @@ class BatchExporter:
         finally:
             for pending in sends:
                 pending.cancel()
-
-    async def _send_trace_body(
-        self, route: _Route, body: _Body, traces: list[dict[str, Any]], entries: list[int]
-    ) -> None:
-        await self._send_trace_body_once(route, body, traces)
-        _settle(sum(entries[i] for i in body.records))
 
     async def _send_trace_body_once(self, route: _Route, body: _Body, traces: list[dict[str, Any]]) -> None:
         sent = [traces[i] for i in body.records]
@@ -3207,7 +3256,15 @@ class BatchExporter:
         for trace_id, span_list in spans_by_trace.items():
             await self._send_spans_for_trace(route, trace_id, span_list)
 
-    async def _send_spans_for_trace(self, route: _Route, trace_id: str, span_list: list[dict[str, Any]]) -> None:
+    async def _send_spans_for_trace(
+        self,
+        route: _Route,
+        trace_id: str,
+        span_list: list[dict[str, Any]],
+        *,
+        folded: collections.Counter[str] | None = None,
+        window: asyncio.Semaphore | None = None,
+    ) -> None:
         """One trace's spans, in as few requests as ``_REQUEST_BYTES`` allows. The unit of span dispatch.
 
         Errors are counted per request rather than by the caller, so a request that
@@ -3219,13 +3276,18 @@ class BatchExporter:
         encoded copy beside the records.
         """
         path = f"/api/v1/traces/{trace_id}/spans"
-        window = asyncio.Semaphore(max(1, int(self._config.max_export_workers)))
+        window = window or asyncio.Semaphore(max(1, int(self._config.max_export_workers)))
         sends: list[asyncio.Future[None]] = []
+
+        def settle_spans(indices: tuple[int, ...] | range) -> None:
+            # A completed trace owns its embedded spans. Only independently queued
+            # spans folded into it have queue entries of their own.
+            _settle(len(indices) if folded is None else sum(folded[str(span_list[i].get("span_id"))] for i in indices))
 
         async def send(body: _Body) -> None:
             try:
                 await self._send_span_body(route, trace_id, body)
-                _settle(len(body.records))
+                settle_spans(body.records)
             finally:
                 window.release()
 
@@ -3240,7 +3302,7 @@ class BatchExporter:
                 except Exception as e:  # noqa: BLE001 — a body that cannot be encoded fails its spans alone
                     window.release()
                     self._spans_failed(trace_id, len(span_list) - start, e)
-                    _settle(len(span_list) - start)
+                    settle_spans(range(start, len(span_list)))
                     break
                 start = start_next
                 sends.append(asyncio.ensure_future(send(body)))

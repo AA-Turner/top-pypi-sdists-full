@@ -17,8 +17,10 @@ from photutils.detection.core import (_DEPR_DEFAULT, StarFinderBase,
 from photutils.utils._convolution import _filter_data
 from photutils.utils._deprecation import (deprecated_positional_kwargs,
                                           deprecated_renamed_argument)
+from photutils.utils._misc import split_masked_array
 from photutils.utils._quantity_helpers import check_units, isscalar
-from photutils.utils._repr import make_repr
+from photutils.utils._repr import make_repr, make_str
+from photutils.utils._validation import validate_number
 from photutils.utils.exceptions import NoDetectionsWarning
 
 __all__ = ['DAOStarFinder']
@@ -170,6 +172,13 @@ class DAOStarFinder(StarFinderBase):
         ``2.5 * fwhm``. Set to 0 to disable minimum separation. Note
         that large values may result in long run times.
 
+        A star is not detected if the convolved image has a brighter
+        pixel within ``min_separation`` of its peak, e.g., from a
+        brighter neighbor, even if the two stars are resolved. In
+        crowded fields, such as star clusters, the default can therefore
+        miss many resolved stars. Set ``min_separation=0`` to keep them,
+        at the cost of more detections of noise peaks.
+
         .. versionchanged:: 3.0
             The default ``min_separation`` changed from 0 to
             ``2.5 * fwhm``. To recover the previous behavior, set
@@ -217,6 +226,21 @@ class DAOStarFinder(StarFinderBase):
     of the image and the star is rejected. Set ``exclude_border=True``
     to exclude the sources near the image borders.
 
+    The ``mask`` is used only to find the peaks of the convolved data.
+    Masked pixels cannot be detected as stars, but their data values
+    are still used to convolve the data and to measure the properties
+    of nearby stars (e.g., the centroid, sharpness, and roundness). The
+    ``mask`` is not used if ``xycoords`` is input.
+
+    Nonfinite (NaN or inf) data values, even if they are masked,
+    propagate through the convolution and into the star properties. A
+    star near such a value can be missed or have nonfinite properties,
+    which removes it from the results. Replace the nonfinite values
+    before finding stars, e.g., with the background level of the data
+    (zero for background-subtracted data)::
+
+        data = np.where(np.isfinite(data), data, 0.0)
+
     As in DAOFIND, the centroid is computed using the major-axis
     standard deviation of the Gaussian kernel for the x-axis fit and
     the minor-axis standard deviation for the y-axis fit, whatever the
@@ -256,6 +280,11 @@ class DAOStarFinder(StarFinderBase):
     .. [1] Stetson, P. 1987, PASP 99, 191
            (https://ui.adsabs.harvard.edu/abs/1987PASP...99..191S/abstract)
     """
+
+    _repr_params = ('threshold', 'fwhm', 'ratio', 'theta', 'sigma_radius',
+                    'sharpness_range', 'roundness_range', 'exclude_border',
+                    'n_brightest', 'peak_max', 'xycoords', 'min_separation',
+                    'scale_threshold')
 
     @deprecated_positional_kwargs(since='3.0', until='4.0')
     @deprecated_renamed_argument('brightest', 'n_brightest', '3.0',
@@ -312,9 +341,8 @@ class DAOStarFinder(StarFinderBase):
         self.peak_max = peak_max
 
         if min_separation is not None:
-            if min_separation < 0:
-                msg = 'min_separation must be >= 0'
-                raise ValueError(msg)
+            validate_number(min_separation, 'min_separation',
+                            allow_zero=True)
             self.min_separation = min_separation
         else:
             self.min_separation = 2.5 * self.fwhm
@@ -336,27 +364,11 @@ class DAOStarFinder(StarFinderBase):
         else:
             self.threshold_eff = self.threshold
 
-    def _repr_str_params(self):
-        params = ('threshold', 'fwhm', 'ratio', 'theta', 'sigma_radius',
-                  'sharpness_range', 'roundness_range',
-                  'exclude_border', 'n_brightest', 'peak_max', 'xycoords',
-                  'min_separation', 'scale_threshold')
-        overrides = {}
-        if not isscalar(self.threshold):
-            overrides['threshold'] = (
-                f'<array; shape={np.shape(self.threshold)}>')
-        if self.xycoords is not None:
-            overrides['xycoords'] = (
-                f'<array; shape={self.xycoords.shape}>')
-        return params, overrides
-
     def __repr__(self):
-        params, overrides = self._repr_str_params()
-        return make_repr(self, params, overrides=overrides)
+        return make_repr(self, self._repr_params)
 
     def __str__(self):
-        params, overrides = self._repr_str_params()
-        return make_repr(self, params, overrides=overrides, long=True)
+        return make_str(self, self._repr_params)
 
     def _get_raw_catalog(self, data, *, mask=None):
         """
@@ -416,15 +428,19 @@ class DAOStarFinder(StarFinderBase):
 
         Parameters
         ----------
-        data : 2D `~numpy.ndarray` or `~astropy.units.Quantity`
+        data : 2D `~numpy.ndarray`, `~numpy.ma.MaskedArray`, \
+                `~astropy.utils.masked.Masked`, or `~astropy.units.Quantity`
             The 2D image array. The image should be
-            background-subtracted.
+            background-subtracted. If ``data`` is a
+            `~numpy.ma.MaskedArray` or an `~astropy.utils.masked.Masked`
+            array, its mask is combined with the input ``mask``.
 
         mask : 2D bool array, optional
             A boolean mask with the same shape as ``data``, where a
             `True` value indicates the corresponding element of ``data``
-            is masked. Masked pixels are ignored when searching for
-            stars.
+            is masked. Masked pixels cannot be detected as stars, but
+            their data values are still used to convolve the data and
+            to measure the star properties (see Notes).
 
         Returns
         -------
@@ -433,19 +449,28 @@ class DAOStarFinder(StarFinderBase):
             found. The table contains the following parameters:
 
             * ``id``: unique object identification number.
+
             * ``x_centroid, y_centroid``: object centroid.
+
             * ``sharpness``: object sharpness.
+
             * ``roundness1``: object roundness based on symmetry.
+
             * ``roundness2``: object roundness based on marginal Gaussian
               fits.
+
             * ``n_pixels``: the total number of pixels in the Gaussian
               kernel array.
+
             * ``peak``: the value of the input data at the central
               pixel of the object.
+
             * ``flux``: the object instrumental flux calculated as the
               sum of data values within the kernel footprint.
+
             * ``mag``: the object instrumental magnitude calculated as
               ``-2.5 * log10(flux)``.
+
             * ``daofind_mag``: the "mag" parameter returned by the DAOFIND
               algorithm. It is a measure of the intensity ratio of the
               amplitude of the best fitting Gaussian function at the
@@ -454,6 +479,8 @@ class DAOStarFinder(StarFinderBase):
               output. It should not be interpreted as a magnitude
               derived from an integrated flux.
         """
+        data, mask = split_masked_array(data, mask)
+
         # Validate the units, but do not strip them
         inputs = (data, self.threshold, self.peak_max)
         names = ('data', 'threshold', 'peak_max')
@@ -655,8 +682,7 @@ class _DAOStarFinderCatalog(StarFinderCatalogBase):
         sum4 = np.abs(cutout_conv).sum(axis=axis)
 
         # Ignore divide-by-zero RuntimeWarning
-        with warnings.catch_warnings():
-            warnings.simplefilter('ignore', RuntimeWarning)
+        with np.errstate(divide='ignore', invalid='ignore'):
             return 2.0 * sum2 / sum4
 
     @cached_property
@@ -673,8 +699,7 @@ class _DAOStarFinderCatalog(StarFinderCatalogBase):
         data_mean = ((np.sum(cutout_data_masked, axis=(1, 2)) - self.peak)
                      / (self.kernel.n_pixels - 1))
 
-        with warnings.catch_warnings():
-            warnings.simplefilter('ignore', RuntimeWarning)
+        with np.errstate(divide='ignore', invalid='ignore'):
             return (self.peak - data_mean) / self.convdata_peak
 
     def _marginal_weights(self, axis):
@@ -727,7 +752,7 @@ class _DAOStarFinderCatalog(StarFinderCatalogBase):
             center = ycen
             sigma = self.kernel.y_sigma
             dxx = np.arange(size) - center
-        elif axis == 1:  # marginal distributions along x-axis (columns)
+        else:  # axis == 1, marginal distributions along x-axis (columns)
             wt = xwt[0]  # 1D
             wts = ywt  # 2D
             size = self.cutout_shape[1]
@@ -768,22 +793,29 @@ class _DAOStarFinderCatalog(StarFinderCatalogBase):
             quantities:
 
             * ``wt_sum``: the sum of the 1D weighting function.
+
             * ``kern_sum``: the sum of the 1D kernel distribution
               weighted by the 1D weighting function.
+
             * ``kern2_sum``: the sum of the square of the 1D kernel
               distribution weighted by the 1D weighting function.
+
             * ``kern_sum_1d``: the 1D kernel distribution (the kernel
               weighted by the 2D weighting function and summed over
               the perpendicular axis).
+
             * ``dkern_dx``: the derivative of the 1D kernel
               distribution (the 1D kernel distribution multiplied by
               the pixel offsets from the center).
+
             * ``dkern_dx_sum``: the sum of the derivative of the 1D
               kernel distribution weighted by the 1D weighting
               function.
+
             * ``dkern_dx2_sum``: the sum of the square of the
               derivative of the 1D kernel distribution weighted by the
               1D weighting function.
+
             * ``kern_dkern_dx_sum``: the sum of the product of the 1D
               kernel distribution and its derivative, weighted by the
               1D weighting function.
@@ -846,12 +878,15 @@ class _DAOStarFinderCatalog(StarFinderCatalogBase):
 
             * ``data_sum``: the sum of the 1D data distribution
               weighted by the 1D weighting function.
+
             * ``data_kern_sum``: the sum of the 1D data distribution
               weighted by the 1D kernel distribution and the 1D
               weighting function.
+
             * ``data_dkern_dx_sum``: the sum of the 1D data
               distribution weighted by the derivative of the 1D kernel
               distribution and the 1D weighting function.
+
             * ``data_dx_sum``: the sum of the 1D data distribution
               weighted by the pixel offsets and the 1D weighting
               function.
@@ -926,8 +961,7 @@ class _DAOStarFinderCatalog(StarFinderCatalogBase):
         mask1 = (hx_numer <= 0.0) | (hx_denom <= 0.0)
 
         # Ignore divide-by-zero RuntimeWarning
-        with warnings.catch_warnings():
-            warnings.simplefilter('ignore', RuntimeWarning)
+        with np.errstate(divide='ignore', invalid='ignore'):
             # Compute fit amplitude
             hx = hx_numer / hx_denom
 
@@ -1096,8 +1130,7 @@ class _DAOStarFinderCatalog(StarFinderCatalogBase):
         detection threshold.
         """
         # Ignore RuntimeWarning if flux is <= 0
-        with warnings.catch_warnings():
-            warnings.simplefilter('ignore', category=RuntimeWarning)
+        with np.errstate(divide='ignore', invalid='ignore'):
             return -2.5 * np.log10(self.convdata_peak
                                    / self._threshold_eff_per_source)
 

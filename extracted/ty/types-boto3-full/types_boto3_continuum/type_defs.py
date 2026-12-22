@@ -23,6 +23,7 @@ from typing import Any, Union
 
 from .literals import (
     ArtifactHttpMethodType,
+    CodeSourceRepositoryProviderType,
     CollectorStatusType,
     DecisionReasonType,
     DeliveredChangeRequestStateType,
@@ -137,6 +138,7 @@ __all__ = (
     "CodeConfigurationDetailsTypeDef",
     "CodeScanDataTypeDef",
     "CodeScanSummaryTypeDef",
+    "CodeSourceRepositoryTypeDef",
     "CollectorDetailsTypeDef",
     "CollectorSummaryTypeDef",
     "ConditionOutputTypeDef",
@@ -581,6 +583,15 @@ class CodeScanDataTypeDef(TypedDict):
     failureStage: NotRequired[ScanFailureStageType]
 
 
+class CodeSourceRepositoryTypeDef(TypedDict):
+    integrationId: str
+    provider: CodeSourceRepositoryProviderType
+    repository: str
+    workspaceName: str
+    commitSha: NotRequired[str]
+    branch: NotRequired[str]
+
+
 CollectorSummaryTypeDef = TypedDict(
     "CollectorSummaryTypeDef",
     {
@@ -770,33 +781,6 @@ FindingResourceTypeDef = TypedDict(
         "region": NotRequired[str],
     },
 )
-FindingSummaryTypeDef = TypedDict(
-    "FindingSummaryTypeDef",
-    {
-        "findingId": str,
-        "findingArn": str,
-        "environmentId": str,
-        "source": str,
-        "sourceFindingId": str,
-        "reportedAt": datetime,
-        "status": FindingStatusType,
-        "statusUpdatedAt": datetime,
-        "createdAt": datetime,
-        "type": FindingTypeType,
-        "title": str,
-        "severity": FindingSeverityIdType,
-        "scanRunId": NotRequired[str],
-        "statusMessage": NotRequired[str],
-        "discardReason": NotRequired[FindingDiscardReasonType],
-        "discardReasoning": NotRequired[str],
-        "duplicateOfIssueId": NotRequired[str],
-        "createdIssueId": NotRequired[str],
-        "completedAt": NotRequired[datetime],
-        "category": NotRequired[str],
-        "filePath": NotRequired[str],
-        "notPursuedReason": NotRequired[NotPursuedReasonType],
-    },
-)
 
 
 class FlowVerdictTypeDef(TypedDict):
@@ -929,21 +913,6 @@ RemediationProposalBodyTypeDef = TypedDict(
         "patchSha256": NotRequired[str],
     },
 )
-
-
-class IssueSummaryTypeDef(TypedDict):
-    issueId: str
-    issueArn: str
-    name: str
-    status: IssueStatusType
-    statusUpdatedAt: datetime
-    createdAt: datetime
-    severity: NotRequired[IssueSeverityType]
-    confidence: NotRequired[int]
-    phase: NotRequired[IssuePhaseType]
-    statusReason: NotRequired[IssueStatusReasonType]
-    statusMessage: NotRequired[str]
-    updatedAt: NotRequired[datetime]
 
 
 class PaginatorConfigTypeDef(TypedDict):
@@ -1826,6 +1795,52 @@ class GetCodeScanOutputTypeDef(TypedDict):
     ResponseMetadata: ResponseMetadataTypeDef
 
 
+FindingSummaryTypeDef = TypedDict(
+    "FindingSummaryTypeDef",
+    {
+        "findingId": str,
+        "findingArn": str,
+        "environmentId": str,
+        "source": str,
+        "sourceFindingId": str,
+        "reportedAt": datetime,
+        "status": FindingStatusType,
+        "statusUpdatedAt": datetime,
+        "createdAt": datetime,
+        "type": FindingTypeType,
+        "title": str,
+        "severity": FindingSeverityIdType,
+        "scanRunId": NotRequired[str],
+        "statusMessage": NotRequired[str],
+        "discardReason": NotRequired[FindingDiscardReasonType],
+        "discardReasoning": NotRequired[str],
+        "duplicateOfIssueId": NotRequired[str],
+        "createdIssueId": NotRequired[str],
+        "completedAt": NotRequired[datetime],
+        "sourceRepository": NotRequired[CodeSourceRepositoryTypeDef],
+        "category": NotRequired[str],
+        "filePath": NotRequired[str],
+        "notPursuedReason": NotRequired[NotPursuedReasonType],
+    },
+)
+
+
+class IssueSummaryTypeDef(TypedDict):
+    issueId: str
+    issueArn: str
+    name: str
+    status: IssueStatusType
+    statusUpdatedAt: datetime
+    createdAt: datetime
+    sourceRepository: NotRequired[CodeSourceRepositoryTypeDef]
+    severity: NotRequired[IssueSeverityType]
+    confidence: NotRequired[int]
+    phase: NotRequired[IssuePhaseType]
+    statusReason: NotRequired[IssueStatusReasonType]
+    statusMessage: NotRequired[str]
+    updatedAt: NotRequired[datetime]
+
+
 class ListCollectorsOutputTypeDef(TypedDict):
     items: list[CollectorSummaryTypeDef]
     ResponseMetadata: ResponseMetadataTypeDef
@@ -1962,12 +1977,6 @@ class FindingVulnerabilityTypeDef(TypedDict):
     affectedPackages: NotRequired[list[AffectedPackageTypeDef]]
 
 
-class ListCodeFindingsOutputTypeDef(TypedDict):
-    items: list[FindingSummaryTypeDef]
-    ResponseMetadata: ResponseMetadataTypeDef
-    nextToken: NotRequired[str]
-
-
 class IssueArtifactItemTypeDef(TypedDict):
     artifactId: str
     artifactType: IssueArtifactTypeType
@@ -1978,6 +1987,7 @@ class IssueArtifactItemTypeDef(TypedDict):
 
 
 class GetCodeIssueOutputTypeDef(TypedDict):
+    sourceRepository: CodeSourceRepositoryTypeDef
     issueId: str
     issueArn: str
     name: str
@@ -2008,12 +2018,7 @@ class GetCodeScanInputWaitTypeDef(TypedDict):
 class GitHubConfigurationTypeDef(TypedDict):
     authorization: NotRequired[GitHubAuthorizationConfigurationTypeDef]
     organizationName: NotRequired[str]
-
-
-class ListCodeIssuesOutputTypeDef(TypedDict):
-    items: list[IssueSummaryTypeDef]
-    ResponseMetadata: ResponseMetadataTypeDef
-    nextToken: NotRequired[str]
+    accessToken: NotRequired[str]
 
 
 class ListAssociatedCollectorsInputPaginateTypeDef(TypedDict):
@@ -2393,6 +2398,18 @@ class ValidationSourceAnalysisTypeDef(TypedDict):
     references: NotRequired[list[ValidationSourceReferenceTypeDef]]
 
 
+class ListCodeFindingsOutputTypeDef(TypedDict):
+    items: list[FindingSummaryTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    nextToken: NotRequired[str]
+
+
+class ListCodeIssuesOutputTypeDef(TypedDict):
+    items: list[IssueSummaryTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    nextToken: NotRequired[str]
+
+
 ConditionOutputTypeDef = TypedDict(
     "ConditionOutputTypeDef",
     {
@@ -2555,6 +2572,7 @@ GetCodeFindingOutputTypeDef = TypedDict(
         "duplicateOfIssueId": str,
         "createdIssueId": str,
         "completedAt": datetime,
+        "sourceRepository": CodeSourceRepositoryTypeDef,
         "notPursuedReason": NotPursuedReasonType,
         "ResponseMetadata": ResponseMetadataTypeDef,
     },

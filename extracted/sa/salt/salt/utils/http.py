@@ -8,6 +8,7 @@ and the like, but also useful for basic HTTP testing.
 import email.message
 import gzip
 import http.cookiejar
+import inspect
 import io
 import logging
 import os
@@ -64,22 +65,24 @@ except ImportError:
             HAS_MATCHHOSTNAME = False
     # pylint: enable=no-name-in-module
 
-try:
-    import requests
+import importlib.util as _importlib_util
 
-    HAS_REQUESTS = True
-except ImportError:
-    HAS_REQUESTS = False
-
-try:
-    import certifi
-
-    HAS_CERTIFI = True
-except ImportError:
-    HAS_CERTIFI = False
+# Defer the actual ``import requests`` (~25 MB of transitive imports: urllib3,
+# charset_normalizer, idna, certifi) until a caller reaches a code path that
+# uses it (only ``backend == "requests"`` and the ``session()`` helper).  On a
+# minion that never fetches ``http://`` / ``https://`` URLs (the common case --
+# ``salt://`` file sources use the master transport instead) this saves the
+# entire ~25 MB from baseline RSS.  Same rationale for ``certifi``; only
+# ``get_ca_bundle`` uses ``certifi.where()``.  Presence flags use
+# ``find_spec`` so we can advertise availability without importing.
+HAS_REQUESTS = _importlib_util.find_spec("requests") is not None
+HAS_CERTIFI = _importlib_util.find_spec("certifi") is not None
 
 log = logging.getLogger(__name__)
 USERAGENT = f"Salt/{salt.version.__version__}"
+# Chunk size used when streaming a response body through the ``requests``
+# backend (see #69916).
+REQUESTS_CHUNK_SIZE = 1024 * 1024
 
 
 def __decompressContent(coding, pgctnt):
@@ -143,6 +146,28 @@ def _decode_result(result_text, result_headers, backend, decode_body=None, resul
     )
 
     return result_text, result_headers
+
+
+def _tornado_streaming_callback(callback):
+    """
+    Wrap a ``streaming_callback`` for tornado so that its return value is
+    discarded unless it is awaitable.
+
+    Tornado 6.6 awaits whatever a streaming_callback returns so that coroutines
+    can be used. Callers commonly pass something like ``file.write``, which
+    returns the number of bytes written, and awaiting that raises ``TypeError``
+    and aborts the download after the first chunk.
+    """
+    if callback is None:
+        return None
+
+    def wrapper(chunk):
+        ret = callback(chunk)
+        if inspect.isawaitable(ret):
+            return ret
+        return None
+
+    return wrapper
 
 
 @jinja_filter("http_query")
@@ -265,6 +290,11 @@ def query(
             log.error(ret["error"])
             return ret
         else:
+            # Deferred import: pulls in ~25 MB of transitive deps
+            # (urllib3, charset_normalizer, idna, certifi). Only executes
+            # when a caller opts into ``backend="requests"``.
+            import requests  # noqa: F401,PLC0415  pylint: disable=import-outside-toplevel
+
             requests_log = logging.getLogger("requests")
             requests_log.setLevel(logging.WARNING)
 
@@ -425,44 +455,65 @@ def query(
                     cert,
                 )
 
-        if formdata:
-            if not formdata_fieldname:
-                ret["error"] = "formdata_fieldname is required when formdata=True"
-                log.error(ret["error"])
-                return ret
-            result = sess.request(
-                method,
-                url,
-                params=params,
-                files={formdata_fieldname: (formdata_filename, io.StringIO(data))},
-                **req_kwargs,
+        if formdata and not formdata_fieldname:
+            ret["error"] = "formdata_fieldname is required when formdata=True"
+            log.error(ret["error"])
+            return ret
+
+        try:
+            if formdata:
+                result = sess.request(
+                    method,
+                    url,
+                    params=params,
+                    files={formdata_fieldname: (formdata_filename, io.StringIO(data))},
+                    **req_kwargs,
+                )
+            else:
+                result = sess.request(
+                    method, url, params=params, data=data, **req_kwargs
+                )
+            result.raise_for_status()
+            if stream is True:
+                # fake a HTTP response header
+                header_callback(f"HTTP/1.0 {result.status_code} MESSAGE")
+                # Stream the response in chunks instead of buffering the
+                # entire body in memory at once via result.content, so
+                # large downloads (e.g. winrepo installers) don't need to
+                # fit in RAM. See #69916.
+                for chunk in result.iter_content(chunk_size=REQUESTS_CHUNK_SIZE):
+                    if chunk:
+                        streaming_callback(chunk)
+                return {
+                    "handle": result,
+                }
+
+            if handle is True:
+                return {
+                    "handle": result,
+                    "body": result.content,
+                }
+
+            log.debug(
+                "Final URL location of Response: %s",
+                sanitize_url(result.url, hide_fields),
             )
-        else:
-            result = sess.request(method, url, params=params, data=data, **req_kwargs)
-        result.raise_for_status()
-        if stream is True:
-            # fake a HTTP response header
-            header_callback(f"HTTP/1.0 {result.status_code} MESSAGE")
-            # fake streaming the content
-            streaming_callback(result.content)
-            return {
-                "handle": result,
-            }
 
-        if handle is True:
-            return {
-                "handle": result,
-                "body": result.content,
-            }
-
-        log.debug(
-            "Final URL location of Response: %s", sanitize_url(result.url, hide_fields)
-        )
-
-        result_status_code = result.status_code
-        result_headers = result.headers
-        result_text = result.content
-        result_cookies = result.cookies
+            result_status_code = result.status_code
+            result_headers = result.headers
+            result_text = result.content
+            result_cookies = result.cookies
+        except requests.exceptions.RequestException as exc:
+            # Surface connection-level failures (e.g. a server closing the
+            # connection before delivering the full response, as can
+            # happen with large downloads) the same way the tornado
+            # backend surfaces HTTP errors, instead of letting the
+            # exception propagate unhandled out of http.query(). See
+            # #69916.
+            ret["status"] = getattr(getattr(exc, "response", None), "status_code", None)
+            ret["error"] = str(exc)
+            log.debug("Cannot perform 'http.query': %s - %s", url_full, ret["error"])
+            return ret
         result_text = _decode_result_text(
             result_text, backend, decode_body=decode_body, result=result
         )
@@ -600,7 +651,7 @@ def query(
                 "body": data,
                 "validate_cert": verify_ssl,
                 "allow_nonstandard_methods": True,
-                "streaming_callback": streaming_callback,
+                "streaming_callback": _tornado_streaming_callback(streaming_callback),
                 "header_callback": header_callback,
                 "connect_timeout": connect_timeout,
                 "request_timeout": timeout,
@@ -615,9 +666,19 @@ def query(
         req_kwargs = salt.utils.data.decode(req_kwargs, to_str=True)
 
         try:
-            download_client_kwargs = (
-                {"max_body_size": max_body} if supports_max_body_size else {}
-            )
+            # Tornado's IOStream defaults max_buffer_size to 100MiB
+            # independently of max_body_size; with a streaming_callback and
+            # no Content-Length response header, Tornado silently truncates
+            # the download at that limit instead of raising an error. Pass
+            # max_buffer_size alongside max_body_size so both track the
+            # http_max_body opt. See #69916.
+            if supports_max_body_size:
+                download_client_kwargs = {
+                    "max_body_size": max_body,
+                    "max_buffer_size": max_body,
+                }
+            else:
+                download_client_kwargs = {"max_buffer_size": max_body}
             with SyncWrapper(
                 AsyncHTTPClient,
                 kwargs=download_client_kwargs,
@@ -810,6 +871,10 @@ def get_ca_bundle(opts=None):
             return path
 
     if salt.utils.platform.is_windows() and HAS_CERTIFI:
+        # Deferred import: keep certifi out of baseline RSS.  Only the
+        # Windows path hits this branch; ~5-6 MB saved on Linux.
+        import certifi  # noqa: PLC0415  pylint: disable=import-outside-toplevel
+
         return certifi.where()
 
     return None
@@ -1064,6 +1129,11 @@ def session(user=None, password=None, verify_ssl=True, ca_bundle=None, headers=N
     """
     create a requests session
     """
+    # Deferred import: ~25 MB of transitive deps materialize here rather
+    # than at module import time.  Only callers that opt in to a requests
+    # Session pay the cost.
+    import requests  # noqa: PLC0415  pylint: disable=import-outside-toplevel
+
     session = requests.session()
     if user and password:
         session.auth = (user, password)

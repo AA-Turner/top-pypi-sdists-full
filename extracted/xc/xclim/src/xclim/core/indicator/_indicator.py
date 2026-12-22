@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from functools import reduce
 from inspect import _empty as _empty_default
 from itertools import zip_longest
-from typing import Any, Literal
+from typing import Any, Literal, cast
 
 import numpy as np
 import xarray as xr
@@ -43,6 +43,7 @@ from xclim.core.formatting import (
     get_percentile_metadata,
     update_history,
 )
+from xclim.core.indicator._pickle import _IndicatorMeta
 from xclim.core.options import (
     AS_DATASET,
     CHECK_MISSING,
@@ -392,7 +393,7 @@ class Output:  # numpydoc ignore=PR01
         return f"{name}xarray.DataArray{dim}\n  {sname}{self.attrs.get('long_name', '')}{add}"
 
 
-class IndexWrapper:  # numpydoc ignore=PR01
+class IndexWrapper(metaclass=_IndicatorMeta):  # numpydoc ignore=PR01
     """
     Template object wrapping an index-like compute function by parsing its signature, docstring and declared units.
 
@@ -477,10 +478,13 @@ class IndexWrapper:  # numpydoc ignore=PR01
             description = ""
             choices = _empty
             if name in doc_params:
-                description = doc_params[name].description.replace("\n", " ").replace('"', "'")
-
+                doc_param = doc_params[name]
+                if doc_param.description is not None:
+                    description = doc_param.description.replace("\n", " ").replace('"', "'")
                 choices_raw = None
-                docannot = doc_params[name].type_name.strip()
+                docannot = ""
+                if doc_param.type_name is not None:
+                    docannot = doc_param.type_name.strip()
                 # To string to cover both cases where it is a Literal type or a string already
                 sigannot = str(sigparam.annotation)
                 if "dim: indexer" not in docannot and (match := re.match(r"(\{.*\})", docannot)):
@@ -490,7 +494,7 @@ class IndexWrapper:  # numpydoc ignore=PR01
                 if choices_raw:
                     try:
                         choices = literal_eval(choices_raw)
-                        if doc_params[name].is_optional or default is None:
+                        if doc_param.is_optional or default is None:
                             choices.add(None)
                     except ValueError:
                         # If the literal_eval fails, we just ignore the choices.
@@ -516,7 +520,7 @@ class IndexWrapper:  # numpydoc ignore=PR01
         outputs = []
         for r in doc.many_returns:
             dimensionality = None
-            if ", " in r.type_name:
+            if r.type_name and ", " in r.type_name:
                 _, dimensionality = r.type_name.split(", ")
             outputs.append(Output(var_name=r.return_name, dimensionality=dimensionality, long_name=r.description or ""))
 
@@ -524,22 +528,27 @@ class IndexWrapper:  # numpydoc ignore=PR01
         references = ""
         for section in doc.meta:
             if section.args == ["notes"]:
-                notes = section.description.replace('"', "'")
+                if section.description is not None:
+                    notes = section.description.replace('"', "'")
             elif section.args == ["references"]:
-                references = section.description.replace('"', "'")
+                if section.description is not None:
+                    references = section.description.replace('"', "'")
 
-        new = type(
-            cls.__name__,
-            (cls,),
-            {
-                "title": title,
-                "abstract": abstract,
-                "_all_parameters": inputs,
-                "outputs": outputs,
-                "notes": notes,
-                "references": references,
-                "compute": staticmethod(compute),
-            },
+        new = cast(
+            type[IndexWrapper],
+            _IndicatorMeta(
+                cls.__name__,
+                (cls,),
+                {
+                    "title": title,
+                    "abstract": abstract,
+                    "_all_parameters": inputs,
+                    "outputs": outputs,
+                    "notes": notes,
+                    "references": references,
+                    "compute": staticmethod(compute),
+                },
+            ),
         )
         return super().__new__(new)
 
@@ -745,7 +754,7 @@ class IndicatorBase(IndexWrapper):
         kwds["keywords"] = tuple((*cls.keywords, *kwds.get("keywords", [])))
 
         # Create new class object
-        new = type((identifier or "UnnamedIndicator").upper(), (cls,), kwds)
+        new = _IndicatorMeta((identifier or "UnnamedIndicator").upper(), (cls,), kwds)
 
         # Module is normally set to the file in which the class is defined
         # We are creating classes dynamically, so we allow patching the module to get meaningful metadata
@@ -1076,7 +1085,7 @@ class IndicatorBase(IndexWrapper):
             return outs[0]
 
         # Return a NamedTuple for multiple outputs but not as dataset
-        name = (self.identifier or ".UnnamedIndicator").split(".")[-1]
+        name = (self.identifier or ".UnnamedIndicator").split(".", maxsplit=1)[-1]
         NamedOuts = namedtuple(  # type: ignore[misc]
             name,
             [str(o.name) for o in outs],
@@ -1098,7 +1107,7 @@ class IndicatorBase(IndexWrapper):
             if getattr(cl, "identifier", None) is not None:
                 parents.append(cl.identifier)
             if hasattr(cl, "get_parent_ids"):
-                parents.extend(cl.get_parent_ids())
+                parents.extend(cl.get_parent_ids())  # ty: ignore[not-callable]
         return parents
 
 
@@ -1211,7 +1220,7 @@ class _MetadataFormatter(_DataTreeIterator):
                 formatted["cell_methods"] = f"{parent_attrs['cell_methods']} {formatted['cell_methods']}"
             out.attrs.update(formatted)
 
-            if "{" in outmeta.var_name:
+            if "{" in str(outmeta.var_name):
                 out.name = default_formatter.format(outmeta.var_name, **fmtargs).replace(" ", "")
 
             # Add an history-like attribute summarizing computation

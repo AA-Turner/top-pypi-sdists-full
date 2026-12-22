@@ -27,10 +27,11 @@ class E621Extractor(danbooru.DanbooruExtractor):
             if includes.__class__ is str:
                 includes = includes.split(",")
             elif includes.__class__ is not list:
-                includes = {"notes", "pools", "verified"}
+                includes = {"notes", "pools", "comments", "verified"}
 
         notes = ("notes" in includes)
         pools = ("pools" in includes)
+        comments = ("comments" in includes)
         self.verified = ("verified" in includes)
 
         tags_categories = False
@@ -61,6 +62,9 @@ class E621Extractor(danbooru.DanbooruExtractor):
             if pools and post["pools"]:
                 post["pools"] = self.cache(
                     self._get_pools, ",".join(map(str, post["pools"])))
+
+            if comments and post["comment_count"]:
+                post["comments"] = self._get_comments(post["id"])
 
             post["filename"] = file["md5"]
             post["extension"] = file["ext"]
@@ -153,6 +157,11 @@ class E621Extractor(danbooru.DanbooruExtractor):
     def _get_notes(self, id):
         return self.request_json(
             f"{self.root}/notes.json?search[post_id]={id}")
+
+    def _get_comments(self, id):
+        # https://e621.net/forum_topics/38448
+        return self.request_json(
+            f"{self.root}/comments.json?group_by=comment&search[post_id]={id}")
 
     def _get_pools(self, ids):
         pools = self.request_json(

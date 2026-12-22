@@ -31,6 +31,7 @@
 #include <cerrno>
 #include <cstdlib>
 #include <cstring>
+#include <string>
 #include <strings.h>
 #include <sys/param.h>
 
@@ -207,10 +208,12 @@ const char *XrdPosixXrootPath::P2L(const char  *who,
       }
 
 // Allocate sufficient space for the pfn with possible extensions (e.g. "?src="
-// and the whole url prefix and possible cgi).
+// and the whole url prefix and possible cgi). It is on the heap, as a url may
+// be longer than the stack takes.
 //
    n = (XrdPosixGlobals::p2lSGI ? cgiLen : 0);
-   char *pfnBP = (char *)alloca(pfnLen + 5 + pfxLen + n + 1);
+   std::string pfnBuff(pfnLen + 5 + pfxLen + n + 1, '\0');
+   char *pfnBP = &pfnBuff[0];
 
 // Copy out the pfn. We know it will definitely fit.
 //
@@ -277,6 +280,11 @@ char *XrdPosixXrootPath::URL(const char *path, char *buff, int blen)
    char tmpbuff[2048];
    int plen, pathlen = 0;
 
+// An empty path names no file, thus no file of ours. The checks below read
+// the character after the first one, which it does not have.
+//
+   if (!*path) return 0;
+
 // Check if this is a protocol we support
 //
    for (int i = 0; i < ptEnts && XrdPosixGlobals::protoTab[i].name; i++)
@@ -296,9 +304,10 @@ char *XrdPosixXrootPath::URL(const char *path, char *buff, int blen)
           }  else return 0;
       }
 
-// Check if this path starts with one or our known paths
+// Check if this path starts with one or our known paths. Repeated leading
+// slashes count as one; a relative path, as "d/name", stays relative.
 //
-   while(*(path+1) == '/') path++;
+   while(*path == '/' && *(path+1) == '/') path++;
    while(xpnow)
         if (!strncmp(path, xpnow->path, xpnow->plen)) break;
            else xpnow = xpnow->next;
@@ -308,16 +317,19 @@ char *XrdPosixXrootPath::URL(const char *path, char *buff, int blen)
    if (!xpnow) return 0;
    if (!buff) return (char *)1;
 
-// Verify that we won't overflow the buffer
+// Verify that we won't overflow the buffer. The url has the protocol, the
+// server, a slash, the nath in place of the matched prefix, a slash only if
+// the rest of the path has none in front, the rest, and the NUL.
 //
-   if (!pathlen) pathlen = strlen(path);
-   plen = pathlen + xpnow->servln + 2;
-   if (xpnow->nath) plen =  plen - xpnow->plen + xpnow->nlen;
-   if (plen >= blen) return 0;
+   if (!XrdPosixGlobals::protoTab[0].name) return 0;
+   const char *rest = (xpnow->nath ? path + xpnow->plen : path);
+   plen = XrdPosixGlobals::protoTab[0].nlen + xpnow->servln + 1
+        + (xpnow->nath ? xpnow->nlen : 0) + (*rest != '/')
+        + (int)strlen(rest) + 1;
+   if (plen > blen) return 0;
 
 // Build the url
 //
-   if (!XrdPosixGlobals::protoTab[0].name) return 0;
    strcpy(buff, XrdPosixGlobals::protoTab[0].name);
    strcat(buff, xpnow->server);
    strcat(buff, "/");

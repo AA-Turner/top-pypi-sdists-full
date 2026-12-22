@@ -13,8 +13,13 @@ from google.protobuf.internal import builder as _builder
 _sym_db = _symbol_database.Default()
 
 
+from chalk._gen.chalk.graph.v1 import (
+    source_file_reference_pb2 as chalk_dot_graph_dot_v1_dot_source__file__reference__pb2,
+)
+
+
 DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(
-    b'\n"chalk/graph/v1/bloom_filters.proto\x12\x0e\x63halk.graph.v1"L\n\x11\x42loomFilterTarget\x12-\n\x11\x66\x65\x61ture_namespace\x18\x01 \x01(\tH\x00R\x10\x66\x65\x61tureNamespaceB\x08\n\x06target"\xc7\x02\n\x11\x42loomFilterConfig\x12\x12\n\x04name\x18\x01 \x01(\tR\x04name\x12+\n\x11\x66\x65\x61ture_namespace\x18\x02 \x01(\tR\x10\x66\x65\x61tureNamespace\x12\x39\n\x06target\x18\x03 \x01(\x0b\x32!.chalk.graph.v1.BloomFilterTargetR\x06target\x12\x1f\n\x0bnum_entries\x18\x04 \x01(\x04R\nnumEntries\x12.\n\x13\x66\x61lse_positive_rate\x18\x05 \x01(\x01R\x11\x66\x61lsePositiveRate\x12\x30\n\x14read_resource_groups\x18\x06 \x03(\tR\x12readResourceGroups\x12\x33\n\x04mode\x18\x07 \x01(\x0e\x32\x1f.chalk.graph.v1.BloomFilterModeR\x04mode*\x93\x01\n\x0f\x42loomFilterMode\x12!\n\x1d\x42LOOM_FILTER_MODE_UNSPECIFIED\x10\x00\x12\x1d\n\x19\x42LOOM_FILTER_MODE_SERVING\x10\x01\x12\x1c\n\x18\x42LOOM_FILTER_MODE_SHADOW\x10\x02\x12 \n\x1c\x42LOOM_FILTER_MODE_WRITE_ONLY\x10\x03\x42\x81\x01\n\x12\x63om.chalk.graph.v1B\x11\x42loomFiltersProtoP\x01\xa2\x02\x03\x43GX\xaa\x02\x0e\x43halk.Graph.V1\xca\x02\x0e\x43halk\\Graph\\V1\xe2\x02\x1a\x43halk\\Graph\\V1\\GPBMetadata\xea\x02\x10\x43halk::Graph::V1b\x06proto3'
+    b'\n"chalk/graph/v1/bloom_filters.proto\x12\x0e\x63halk.graph.v1\x1a*chalk/graph/v1/source_file_reference.proto"L\n\x11\x42loomFilterTarget\x12-\n\x11\x66\x65\x61ture_namespace\x18\x01 \x01(\tH\x00R\x10\x66\x65\x61tureNamespaceB\x08\n\x06target"\xbf\x03\n\x11\x42loomFilterConfig\x12\x12\n\x04name\x18\x01 \x01(\tR\x04name\x12+\n\x11\x66\x65\x61ture_namespace\x18\x02 \x01(\tR\x10\x66\x65\x61tureNamespace\x12\x39\n\x06target\x18\x03 \x01(\x0b\x32!.chalk.graph.v1.BloomFilterTargetR\x06target\x12\x1f\n\x0bnum_entries\x18\x04 \x01(\x04R\nnumEntries\x12.\n\x13\x66\x61lse_positive_rate\x18\x05 \x01(\x01R\x11\x66\x61lsePositiveRate\x12\x30\n\x14read_resource_groups\x18\x06 \x03(\tR\x12readResourceGroups\x12\x33\n\x04mode\x18\x07 \x01(\x0e\x32\x1f.chalk.graph.v1.BloomFilterModeR\x04mode\x12\\\n\x15source_file_reference\x18\x08 \x01(\x0b\x32#.chalk.graph.v1.SourceFileReferenceH\x00R\x13sourceFileReference\x88\x01\x01\x42\x18\n\x16_source_file_reference"\x80\x01\n\x16\x42loomFilterDerivedInfo\x12:\n\x19relevant_stream_resolvers\x18\x01 \x03(\tR\x17relevantStreamResolvers\x12*\n\x11\x66ilter_size_bytes\x18\x02 \x01(\x04R\x0f\x66ilterSizeBytes"\xcf\x01\n\x1c\x42loomFilterNameToDerivedInfo\x12M\n\x05infos\x18\x01 \x03(\x0b\x32\x37.chalk.graph.v1.BloomFilterNameToDerivedInfo.InfosEntryR\x05infos\x1a`\n\nInfosEntry\x12\x10\n\x03key\x18\x01 \x01(\tR\x03key\x12<\n\x05value\x18\x02 \x01(\x0b\x32&.chalk.graph.v1.BloomFilterDerivedInfoR\x05value:\x02\x38\x01*\x93\x01\n\x0f\x42loomFilterMode\x12!\n\x1d\x42LOOM_FILTER_MODE_UNSPECIFIED\x10\x00\x12\x1d\n\x19\x42LOOM_FILTER_MODE_SERVING\x10\x01\x12\x1c\n\x18\x42LOOM_FILTER_MODE_SHADOW\x10\x02\x12 \n\x1c\x42LOOM_FILTER_MODE_WRITE_ONLY\x10\x03\x42\x81\x01\n\x12\x63om.chalk.graph.v1B\x11\x42loomFiltersProtoP\x01\xa2\x02\x03\x43GX\xaa\x02\x0e\x43halk.Graph.V1\xca\x02\x0e\x43halk\\Graph\\V1\xe2\x02\x1a\x43halk\\Graph\\V1\\GPBMetadata\xea\x02\x10\x43halk::Graph::V1b\x06proto3'
 )
 
 _globals = globals()
@@ -25,10 +30,18 @@ if _descriptor._USE_C_DESCRIPTORS == False:
     _globals[
         "DESCRIPTOR"
     ]._serialized_options = b"\n\022com.chalk.graph.v1B\021BloomFiltersProtoP\001\242\002\003CGX\252\002\016Chalk.Graph.V1\312\002\016Chalk\\Graph\\V1\342\002\032Chalk\\Graph\\V1\\GPBMetadata\352\002\020Chalk::Graph::V1"
-    _globals["_BLOOMFILTERMODE"]._serialized_start = 463
-    _globals["_BLOOMFILTERMODE"]._serialized_end = 610
-    _globals["_BLOOMFILTERTARGET"]._serialized_start = 54
-    _globals["_BLOOMFILTERTARGET"]._serialized_end = 130
-    _globals["_BLOOMFILTERCONFIG"]._serialized_start = 133
-    _globals["_BLOOMFILTERCONFIG"]._serialized_end = 460
+    _globals["_BLOOMFILTERNAMETODERIVEDINFO_INFOSENTRY"]._options = None
+    _globals["_BLOOMFILTERNAMETODERIVEDINFO_INFOSENTRY"]._serialized_options = b"8\001"
+    _globals["_BLOOMFILTERMODE"]._serialized_start = 968
+    _globals["_BLOOMFILTERMODE"]._serialized_end = 1115
+    _globals["_BLOOMFILTERTARGET"]._serialized_start = 98
+    _globals["_BLOOMFILTERTARGET"]._serialized_end = 174
+    _globals["_BLOOMFILTERCONFIG"]._serialized_start = 177
+    _globals["_BLOOMFILTERCONFIG"]._serialized_end = 624
+    _globals["_BLOOMFILTERDERIVEDINFO"]._serialized_start = 627
+    _globals["_BLOOMFILTERDERIVEDINFO"]._serialized_end = 755
+    _globals["_BLOOMFILTERNAMETODERIVEDINFO"]._serialized_start = 758
+    _globals["_BLOOMFILTERNAMETODERIVEDINFO"]._serialized_end = 965
+    _globals["_BLOOMFILTERNAMETODERIVEDINFO_INFOSENTRY"]._serialized_start = 869
+    _globals["_BLOOMFILTERNAMETODERIVEDINFO_INFOSENTRY"]._serialized_end = 965
 # @@protoc_insertion_point(module_scope)

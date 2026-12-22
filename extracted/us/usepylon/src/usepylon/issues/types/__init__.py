@@ -6,6 +6,11 @@ import typing
 from importlib import import_module
 
 if typing.TYPE_CHECKING:
+    from .create_draft_issues_request_destination_metadata import CreateDraftIssuesRequestDestinationMetadata
+    from .create_draft_issues_request_destination_metadata_destination import (
+        CreateDraftIssuesRequestDestinationMetadataDestination,
+    )
+    from .create_draft_issues_request_priority import CreateDraftIssuesRequestPriority
     from .create_issue_request_priority import CreateIssueRequestPriority
     from .create_issue_request_type import CreateIssueRequestType
     from .link_external_incident_request_body_source import LinkExternalIncidentRequestBodySource
@@ -13,6 +18,9 @@ if typing.TYPE_CHECKING:
     from .update_issue_request_body_type import UpdateIssueRequestBodyType
     from .update_issues_request_tags_apply_mode import UpdateIssuesRequestTagsApplyMode
 _dynamic_imports: typing.Dict[str, str] = {
+    "CreateDraftIssuesRequestDestinationMetadata": ".create_draft_issues_request_destination_metadata",
+    "CreateDraftIssuesRequestDestinationMetadataDestination": ".create_draft_issues_request_destination_metadata_destination",
+    "CreateDraftIssuesRequestPriority": ".create_draft_issues_request_priority",
     "CreateIssueRequestPriority": ".create_issue_request_priority",
     "CreateIssueRequestType": ".create_issue_request_type",
     "LinkExternalIncidentRequestBodySource": ".link_external_incident_request_body_source",
@@ -44,6 +52,9 @@ def __dir__():
 
 
 __all__ = [
+    "CreateDraftIssuesRequestDestinationMetadata",
+    "CreateDraftIssuesRequestDestinationMetadataDestination",
+    "CreateDraftIssuesRequestPriority",
     "CreateIssueRequestPriority",
     "CreateIssueRequestType",
     "LinkExternalIncidentRequestBodySource",

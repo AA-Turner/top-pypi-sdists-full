@@ -19,53 +19,53 @@ from .oauth2_auth import OAuth2PKCEAuth
 from .oauth1_auth import OAuth1
 from .paginator import Cursor, cursor, PaginationError
 
-from .trends.client import TrendsClient
+from .stream.client import StreamClient
+
+from .community_notes.client import CommunityNotesClient
+
+from .posts.client import PostsClient
+
+from .usage.client import UsageClient
+
+from .lists.client import ListsClient
+
+from .connections.client import ConnectionsClient
 
 from .direct_messages.client import DirectMessagesClient
 
-from .webhooks.client import WebhooksClient
-
-from .spaces.client import SpacesClient
-
 from .activity.client import ActivityClient
+
+from .articles.client import ArticlesClient
 
 from .news.client import NewsClient
 
 from .compliance.client import ComplianceClient
 
-from .bots.client import BotsClient
+from .communities.client import CommunitiesClient
 
-from .connections.client import ConnectionsClient
+from .account_activity.client import AccountActivityClient
 
 from .broadcasts.client import BroadcastsClient
+
+from .spaces.client import SpacesClient
+
+from .trends.client import TrendsClient
+
+from .media.client import MediaClient
+
+from .calls.client import CallsClient
 
 from .general.client import GeneralClient
 
 from .users.client import UsersClient
 
-from .media.client import MediaClient
+from .webhooks.client import WebhooksClient
 
-from .lists.client import ListsClient
-
-from .calls.client import CallsClient
-
-from .communities.client import CommunitiesClient
-
-from .account.client import AccountClient
-
-from .community_notes.client import CommunityNotesClient
-
-from .account_activity.client import AccountActivityClient
-
-from .articles.client import ArticlesClient
-
-from .stream.client import StreamClient
-
-from .usage.client import UsageClient
+from .bots.client import BotsClient
 
 from .chat.client import ChatClient
 
-from .posts.client import PostsClient
+from .account.client import AccountClient
 
 
 def _ci_header(headers: Any, name: str) -> Optional[str]:
@@ -264,7 +264,7 @@ class Client:
             api_minor_version: Optional X API minor version to send via the ``x-api-minor-version`` header.
         """
         self.session = requests.Session()
-        self.session.headers.update({"User-Agent": "xdk-python/0.18.1"})
+        self.session.headers.update({"User-Agent": "xdk-python/0.18.3"})
         self.api_minor_version = (
             str(api_minor_version) if api_minor_version is not None else None
         )
@@ -302,30 +302,30 @@ class Client:
         # Set up OAuth1 authentication if provided
         self.auth = auth
         # Initialize clients for each tag
-        self.trends = TrendsClient(self)
+        self.stream = StreamClient(self)
+        self.community_notes = CommunityNotesClient(self)
+        self.posts = PostsClient(self)
+        self.usage = UsageClient(self)
+        self.lists = ListsClient(self)
+        self.connections = ConnectionsClient(self)
         self.direct_messages = DirectMessagesClient(self)
-        self.webhooks = WebhooksClient(self)
-        self.spaces = SpacesClient(self)
         self.activity = ActivityClient(self)
+        self.articles = ArticlesClient(self)
         self.news = NewsClient(self)
         self.compliance = ComplianceClient(self)
-        self.bots = BotsClient(self)
-        self.connections = ConnectionsClient(self)
+        self.communities = CommunitiesClient(self)
+        self.account_activity = AccountActivityClient(self)
         self.broadcasts = BroadcastsClient(self)
+        self.spaces = SpacesClient(self)
+        self.trends = TrendsClient(self)
+        self.media = MediaClient(self)
+        self.calls = CallsClient(self)
         self.general = GeneralClient(self)
         self.users = UsersClient(self)
-        self.media = MediaClient(self)
-        self.lists = ListsClient(self)
-        self.calls = CallsClient(self)
-        self.communities = CommunitiesClient(self)
-        self.account = AccountClient(self)
-        self.community_notes = CommunityNotesClient(self)
-        self.account_activity = AccountActivityClient(self)
-        self.articles = ArticlesClient(self)
-        self.stream = StreamClient(self)
-        self.usage = UsageClient(self)
+        self.webhooks = WebhooksClient(self)
+        self.bots = BotsClient(self)
         self.chat = ChatClient(self)
-        self.posts = PostsClient(self)
+        self.account = AccountClient(self)
 
 
     @property

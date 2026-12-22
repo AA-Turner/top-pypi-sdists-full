@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: boxd
-Version: 0.3.9
+Version: 0.3.10
 Summary: Python SDK for the boxd cloud VM platform
 Author: Azin
 License-Expression: MIT
@@ -1174,6 +1174,18 @@ boxd.integrations.get("claude")                  # signed_in, account
 boxd.integrations.disconnect("claude")
 ```
 
+With Claude Code's Remote Control on, every private machine of yours in the
+organization shows up in the Claude apps (claude.ai, the desktop app and the
+mobile app), so you can start Claude Code sessions on it from there, and it
+doesn't go to sleep on its own. It's off by default, and signing out turns it
+off. Turn it on with the sign-in
+(`complete("claude", code=..., remote_control=True)`) or at any time:
+
+```python
+boxd.integrations.set_remote_control("claude", True)
+boxd.integrations.set_remote_control("claude", False)
+```
+
 `org=` picks the organization (a name or id); without it, your default one, or
 the one your API key is for. An organization API key can't sign in: a sign-in
 belongs to a person. The machine-based `machines.agents.start_login()` and the
@@ -1506,7 +1518,8 @@ print(boxd.domains.dns_instructions(
 domain = boxd.domains.create("app.example.com", machine_id)   # starts "pending"
 domain.status           # "pending" | "active"
 domain.last_error       # empty once active
-boxd.domains.list()
+boxd.domains.list()                 # your machines' domains in your default org
+boxd.domains.list(org="acme")       # or a named org
 boxd.domains.delete("app.example.com")
 ```
 

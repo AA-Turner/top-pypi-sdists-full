@@ -101,9 +101,9 @@ from configparser import (
 )
 from decimal import Decimal, DecimalException
 from enum import Enum, Flag, _high_bit
-from inspect import Parameter, Signature, signature
+from inspect import Signature, formatannotation, signature
 from pathlib import Path
-from typing import Any, Generic, TypeVar, cast, get_type_hints
+from typing import Any, Generic, TypeVar, get_type_hints
 from uuid import UUID
 
 from .config_pb2 import ConfigProto
@@ -135,15 +135,38 @@ def unindent_verticals(value: str) -> str:
     indent = None
     for line in value.split('\n'):
         if line.startswith('|'):
+            content = line[1:]
+            spaces = len(content) - len(content.lstrip())
             if indent is None:
-                indent = (len(line[1:]) - len(line[1:].strip())) + 1
-            lines.append(line[indent:])
+                indent = spaces
+            lines.append(content[min(indent, spaces):])
         else:
             lines.append(line)
     return '\n'.join(lines)
 
-def _eq(a: Any, b: Any) -> bool:
-    return str(a) == str(b)
+def _format_verticals(value: str, *, code: bool=False) -> str:
+    """Anchor indentation on a marked line with no leading content whitespace."""
+    if '\n' not in value:
+        return '| ' + value if value.startswith('|') else value
+    first, *rest = value.split('\n')
+    if not code and not first.startswith('|') and all(
+        line and not line.startswith(('|', '#', ';')) and not line[0].isspace() for line in rest
+    ):
+        return '\n   '.join([first, *rest])
+    # Keep the traditional layout when the first continuation establishes
+    # the one-space margin. Otherwise mark the inline line as the anchor.
+    if first.startswith('|') or not rest[0] or rest[0][0].isspace():
+        if not first:
+            return '\n   |'.join(['|', *rest])
+        first = '| ' + first
+    return first + ''.join('\n   | ' + line if line else '\n   |' for line in rest)
+
+def _same_annotation(a: Any, b: Any) -> bool:
+    """Compare deferred and evaluated annotations without evaluating source text."""
+    if isinstance(a, str) != isinstance(b, str):
+        text, annotation = (a, b) if isinstance(a, str) else (b, a)
+        return text == str(annotation) or text == formatannotation(annotation)
+    return a == b
 
 # --- Internal helpers for FlagOption copied from stdlib enum (pre-Python 3.11) ---
 def _decompose(flag, value):
@@ -157,7 +180,7 @@ def _decompose(flag, value):
         member_value = member.value
         if member_value and member_value & value == member_value:
             members.append(member)
-            not_covered &= ~member_value
+            not_covered &= ~(int(member_value) if isinstance(member_value, bool) else member_value)
     if not negative:
         tmp = not_covered
         while tmp:
@@ -177,7 +200,8 @@ def _decompose(flag, value):
 class EnvExtendedInterpolation(ExtendedInterpolation):
     """Modified version of `configparser.ExtendedInterpolation` class that adds special
     handling for "env" section that returns value of specified environment variable,
-    or empty string if such variable is not defined.
+    or empty string if such variable is not defined. Environment values are inserted
+    literally, without further interpolation.
 
     Example:
        ```
@@ -219,9 +243,9 @@ class EnvExtendedInterpolation(ExtendedInterpolation):
                         sect = path[0]
                         opt = parser.optionxform(path[1])
                         if sect == 'env':
-                            v = os.getenv(opt.upper(), '')
-                        else:
-                            v = parser.get(sect, opt, raw=True)
+                            accum.append(os.getenv(opt.upper(), ''))
+                            continue
+                        v = parser.get(sect, opt, raw=True)
                     else:
                         raise InterpolationSyntaxError(
                             option, section,
@@ -513,7 +537,8 @@ class MacOSDirectoryScheme(DirectoryScheme):
                                  'srv': pd / app_dir / 'srv',
                                  })
         # Always set user-specific directories and TMP
-        self.dir_map.update({'tmp': Path(os.getenv('TMPDIR')) / app_dir,
+        # Select a directory path only, without creating temporary files.
+        self.dir_map.update({'tmp': Path(os.getenv('TMPDIR', '/tmp')) / app_dir,  # noqa: S108
                              'user_config': lad / app_dir / 'config',
                              'user_data': lad / app_dir / 'data',
                              'user_sync': lad / app_dir,
@@ -584,8 +609,8 @@ class Option(Generic[T], ABC):
         Text lines with configuration start with comment marker `;` and end with newline.
 
         Arguments:
-          plain: When True, it outputs only the option value. When False, it includes also
-                 option description and other helpful information.
+          plain: Omit explanatory comments. Values equal to the default are still
+                 included as commented assignments.
 
         Note:
            This function is intended for internal use. To get string describing current
@@ -639,8 +664,8 @@ class Option(Generic[T], ABC):
         processed with [configparser.ConfigParser][].
 
         Arguments:
-          plain: When True, it outputs only the option value. When False, it includes also
-                 option description and other helpful information.
+          plain: Omit explanatory comments. Values equal to the default are still
+                 included as commented assignments.
         """
         return ''.join(self._get_config_lines(plain=plain))
     def has_value(self) -> bool:
@@ -746,8 +771,9 @@ class Config:
             - required `ConfigOption` values have a non-empty section name.
             - required `ConfigListOption` values have a non-empty list.
             - all options are defined as instance attributes with the same name as `option.name`.
-            - calls `validate()` on all nested `Config` instances (direct attributes,
-              values of `ConfigOption`, and items in `ConfigListOption`).
+            - validates directly embedded sections, named `ConfigOption` values
+              and all `ConfigListOption` items. An unnamed optional section is inactive.
+              A named section can be optional in the file and still require values.
 
         Raises:
             Error: When any validation constraint is violated.
@@ -756,6 +782,9 @@ class Config:
             option.validate()
             if not hasattr(self, option.name):
                 raise Error(f"Option '{option.name}' is not defined as attribute with the same name")
+        for config in self.__direct_configs():
+            if config.name or not config.optional:
+                config.validate()
     def clear(self, *, to_default: bool=True) -> None:
         """Clears all owned options and options in owned sub-configs.
 
@@ -764,8 +793,11 @@ class Config:
         """
         for option in self.options:
             option.clear(to_default=to_default)
-        for config in self.configs:
+        for config in self.__direct_configs():
             config.clear(to_default=to_default)
+    def __direct_configs(self) -> list[Config]:
+        # ConfigOption and ConfigListOption handle their own validation and reset.
+        return [v for v in vars(self).values() if isinstance(v, Config)]
     def get_description(self) -> str:
         """Configuration description. Can span multiple lines.
 
@@ -777,24 +809,35 @@ class Config:
         processed with [configparser.ConfigParser][].
 
         Important:
-            When config is optional and the name is an empty string, it returns empty string.
+            Templates can be generated without validation. Unnamed optional sections and
+            unnamed targets of section references are omitted. The reference itself remains.
 
         Arguments:
-          plain: When True, it outputs only the option values. When False, it includes also
-                 option descriptions and other helpful information.
+          plain: Omit descriptions and type and requirement annotations. Assignments
+                 equal to their defaults remain commented out in both modes.
+
+        Raises:
+            ValueError: A required standalone or directly embedded section, or an item
+                in a section list, has no name.
         """
-        if self.optional and not self.name:
-            return ''
+        if not self.name:
+            if self.optional:
+                return ''
+            raise ValueError("Cannot write an unnamed required INI section")
         lines = [f"[{self.name}]\n"]
         if not plain:
             lines.append(';\n')
             for line in self.get_description().strip().splitlines():
                 lines.append(f"; {line}\n")
-        for option in self.options:
+        options = self.options
+        for option in options:
             if not plain:
                 lines.append('\n')
             lines.append(option.get_config(plain=plain))
         for config in self.configs:
+            if not config.name and any(isinstance(opt, ConfigOption) and opt.value is config
+                                       for opt in options):
+                continue
             if subcfg := config.get_config(plain=plain):
                 if not plain:
                     lines.append('\n')
@@ -820,8 +863,6 @@ class Config:
             Error: If `section` does not exist in `config` and `self.optional` is `False`
                    (unless `section` is `DEFAULTSECT`). Also wraps underlying [ValueError][]
                    or [KeyError][] from option parsing.
-            KeyError: Propagated if an invalid section name is used for a nested config.
-            ValueError: Propagated if an option string cannot be parsed correctly.
         """
         if section is None:
             section = self.name
@@ -867,7 +908,7 @@ class Config:
         return self._name
     @property
     def optional(self) -> bool:
-        """Whether config is optional (False) or mandatory (True) for configuration file
+        """Whether config is optional (True) or mandatory (False) for configuration file
         (see `load_config()` for details).
         """
         return self._optional
@@ -924,17 +965,7 @@ class StrOption(Option[str]):
         """
         if self._value is None:
             return '<UNDEFINED>'
-        result = self._value
-        if '\n' in result:
-            lines = []
-            indent = '   | ' if has_leading_spaces(result) else '   '
-            for line in result.splitlines(True):
-                if lines:
-                    lines.append(indent + line)
-                else:
-                    lines.append(line)
-            result = ''.join(lines)
-        return result
+        return _format_verticals(self._value)
     def set_as_str(self, value: str) -> None:
         """Set new option value from string.
 
@@ -1080,10 +1111,12 @@ class IntOption(Option[int]):
         """
         if self._value is not None:
             opt = proto.options[self.name]
+            # Protobuf integer fields reject bool, which IntOption accepts as an int.
+            value = int(self._value) if isinstance(self._value, bool) else self._value
             if self.__signed:
-                opt.as_sint64 = self._value
+                opt.as_sint64 = value
             else:
-                opt.as_uint64 = self._value
+                opt.as_uint64 = value
     value: int | None = property(get_value, set_value, doc="Current option value")
 
 class FloatOption(Option[float]):
@@ -1523,8 +1556,8 @@ class FlagOption(Option[F], Generic[F]):
         description: Option description. Can span multiple lines.
         required: True if option must have a value.
         default: Default option value.
-        allowed: List of allowed Flag members. When not defined, all members of flag type are
-                 allowed.
+        allowed: By default, individual flags and a named zero are allowed. An explicit
+                 list must include the zero member to allow it.
     """
     def __init__(self, name: str, flag_class: type[F], description: str, *, required: bool=False,
                  default: F | None=None, allowed: list | None=None):
@@ -1532,6 +1565,11 @@ class FlagOption(Option[F], Generic[F]):
         self.allowed: Sequence[F] = flag_class if allowed is None else allowed
         "List of allowed flag values."
         self._members: dict = {i.name.lower(): i for i in self.allowed}
+        # Iterating a Flag class skips its named zero member.
+        if allowed is None:
+            for member in flag_class.__members__.values():
+                if member.value == 0:
+                    self._members[member.name.lower()] = member
         super().__init__(name, flag_class, description, required=required, default=default)
     def _get_value_description(self) -> str:
         return f"flag [{', '.join(x.name.lower() for x in self.allowed)}]\n"
@@ -1617,7 +1655,8 @@ class FlagOption(Option[F], Generic[F]):
             proto: Protobuf message where option value should be stored.
         """
         if self._value is not None:
-            proto.options[self.name].as_uint64 = self._value.value
+            value = self._value.value
+            proto.options[self.name].as_uint64 = int(value) if isinstance(value, bool) else value
     value: F | None = property(get_value, set_value, doc="Current option value")
 
 class UUIDOption(Option[UUID]):
@@ -1805,7 +1844,7 @@ class ListOption(Option[list]):
         `ConfigParser`. Default separator is None. It's possible to use a line break as
         separator. If separator is `None` and the value contains line breaks, it uses
         the line break as separator, otherwise it uses comma as separator."""
-        self._convertor: Convertor = get_convertor(item_type) if not isinstance(item_type, Sequence) else None
+        self._convertor: Convertor = get_convertor(self.item_types[0]) if len(self.item_types) == 1 else None
         super().__init__(name, list, description, required=required, default=default)
         # Value fixup, store copy of default list instead direct assignment
         if default is not None:
@@ -1898,7 +1937,8 @@ class ListOption(Option[list]):
         self._check_value(value)
         self._value = None if value is None else list(value)
     def load_proto(self, proto: ConfigProto) -> None:
-        """Deserialize value from `ConfigProto` message.
+        """Load a list from `ConfigProto`. An absent option leaves the list unchanged.
+        An explicit empty string represents an empty list, unlike blank INI input.
 
         Arguments:
             proto: Protobuf message that may contains options value.
@@ -1909,10 +1949,12 @@ class ListOption(Option[list]):
         """
         if self.name in proto.options:
             opt = proto.options[self.name]
-            if opt.HasField('as_string'):
-                self.set_as_str(opt.as_string)
-            else:
+            if not opt.HasField('as_string'):
                 raise TypeError(f"Wrong value type: {opt.WhichOneof('kind')[3:]}")
+            if opt.as_string == '':
+                self.set_value([])
+            else:
+                self.set_as_str(opt.as_string)
     def save_proto(self, proto: ConfigProto) -> None:
         """Serialize value into `ConfigProto` message.
 
@@ -2050,16 +2092,7 @@ class PyCodeOption(Option[PyCode]):
         """
         if self._value is None:
             return '<UNDEFINED>'
-        result = self._value
-        if '\n' in result:
-            lines = []
-            for line in result.splitlines(True):
-                if lines:
-                    lines.append('   | ' + line)
-                else:
-                    lines.append(line)
-            result = ''.join(lines)
-        return result
+        return _format_verticals(self._value, code=True)
     def set_as_str(self, value: str) -> None:
         """Set new option value from string.
 
@@ -2124,6 +2157,8 @@ class PyCallableOption(Option[PyCallable]):
         name: Option name.
         description: Option description. Can span multiple lines.
         signature: Callable signature, callable or string with callable signature (function header).
+                   Parameters must match in order, name, kind, default and annotation.
+                   The return annotation must also match.
         required: True if option must have a value.
         default: Default option value.
 
@@ -2159,16 +2194,7 @@ class PyCallableOption(Option[PyCallable]):
         """
         if self._value is None:
             return '<UNDEFINED>'
-        result = self._value
-        if '\n' in result:
-            lines = []
-            for line in result.splitlines(True):
-                if lines:
-                    lines.append('   | ' + line)
-                else:
-                    lines.append(line)
-            result = ''.join(lines)
-        return result
+        return _format_verticals(self._value, code=True)
     def set_as_str(self, value: str) -> None:
         """Set new option value from string.
 
@@ -2201,17 +2227,18 @@ class PyCallableOption(Option[PyCallable]):
         self._check_value(value)
         if value is not None:
             val_sig = signature(value._callable_)
-            if not _eq(val_sig.return_annotation, self.signature.return_annotation):
+            if not _same_annotation(val_sig.return_annotation, self.signature.return_annotation):
                 raise ValueError("Wrong callable return type")
             if len(val_sig.parameters) != len(self.signature.parameters):
                 raise ValueError("Wrong number of parameters")
-            for par in self.signature.parameters.values():
-                val_par: Parameter = val_sig.parameters[cast(Signature, par).name]
-                if not _eq(val_par.annotation, cast(Signature, par).annotation):
+            for par, val_par in zip(self.signature.parameters.values(), val_sig.parameters.values(), strict=True):
+                if val_par.name != par.name:
+                    raise ValueError(f"Expected parameter '{par.name}', got '{val_par.name}'")
+                if not _same_annotation(val_par.annotation, par.annotation):
                     raise ValueError(f"Wrong type, parameter '{val_par.name}'")
-                if not _eq(val_par.default, cast(Signature, par).default):
+                if type(val_par.default) is not type(par.default) or val_par.default != par.default:
                     raise ValueError(f"Wrong default, parameter '{val_par.name}'")
-                if not _eq(val_par.kind, cast(Signature, par).kind):
+                if val_par.kind != par.kind:
                     raise ValueError(f"Wrong parameter kind, parameter '{val_par.name}'")
         self._value = value
     def load_proto(self, proto: ConfigProto) -> None:
@@ -2290,13 +2317,14 @@ class ConfigOption(Option[str]):
         """Clears the option value.
 
         Note:
-           This method calls `Config.clear(to_default)`.
+           This method clears the existing child with the same `to_default` setting.
 
         Arguments:
-            to_default: If True, sets the `Config.name` to default value, else to empty string.
+            to_default: Restore the default section name when True and a default
+                        exists. Otherwise reset the name to the empty string.
         """
         self._value.clear(to_default=to_default)
-        self._value._name = self.default if to_default else ''
+        self._value._name = self.default if to_default and self.default is not None else ''
     def get_formatted(self) -> str:
         """Return value formatted for use in config file.
 
@@ -2480,6 +2508,8 @@ class ConfigListOption(Option[list]):
         if not self._value:
             return '<UNDEFINED>'
         result = [i.name for i in self._value]
+        if not all(result):
+            raise ValueError(f"Unnamed INI section in option '{self.name}'")
         sep = self.separator
         if sep is None:
             sep = '\n' if sum(len(i) for i in result) > 80 else ',' # noqa: PLR2004
@@ -2529,7 +2559,8 @@ class ConfigListOption(Option[list]):
 
         Raises:
             TypeError: If `value` is not a list or contains items of the wrong type.
-            ValueError: If `value` is None or empty and the option is required.
+            ValueError: If `value` is None and the option is required. An empty list
+                is checked by `validate()`.
         """
         self._check_value(value)
         if value is None:
@@ -2537,13 +2568,17 @@ class ConfigListOption(Option[list]):
         else:
             self._value = list(value)
     def load_proto(self, proto: ConfigProto) -> None:
-        """Deserialize list of section names from `proto.options[self.name].as_string`."""
+        """Load section names from `ConfigProto`. An absent option preserves the current
+        children. An explicit empty string removes all children before traversal.
+        """
         if self.name in proto.options:
             opt = proto.options[self.name]
-            if opt.HasField('as_string'):
-                self.set_as_str(opt.as_string)
-            else:
+            if not opt.HasField('as_string'):
                 raise TypeError(f"Wrong value type: {opt.WhichOneof('kind')[3:]}")
+            if opt.as_string == '':
+                self.set_value([])
+            else:
+                self.set_as_str(opt.as_string)
     def save_proto(self, proto: ConfigProto) -> None:
         """Serialize list of section names into `proto.options[self.name].as_string`."""
         result = [i.name for i in self._value]

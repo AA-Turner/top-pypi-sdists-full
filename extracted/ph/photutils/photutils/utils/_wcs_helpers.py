@@ -1,19 +1,25 @@
 # Licensed under a 3-clause BSD style license - see LICENSE.rst
 """
-Private helpers for local WCS Jacobians, isotropic and principal-axis
-pixel scales, and ellipse conversions between the pixel and sky frames.
+Private helpers for the validation of WCS inputs, local WCS Jacobians,
+isotropic and principal-axis pixel scales, and ellipse conversions
+between the pixel and sky frames.
 """
 
+import os
 import sys
+import warnings
 
 import astropy.units as u
+import astropy.utils.decorators as astropy_decorators
 import numpy as np
 from astropy.coordinates import (Angle, BaseCoordinateFrame,
                                  frame_transform_graph)
 from astropy.wcs.wcsapi import high_level_objects_to_values
 
+from photutils.utils.exceptions import PhotutilsDeprecationWarning
 
-def _low_level_wcs(wcs):
+
+def get_low_level_wcs(wcs):
     """
     Return the low-level WCS behind a high-level WCS object.
 
@@ -21,11 +27,21 @@ def _low_level_wcs(wcs):
     expose their low-level counterpart as ``low_level_wcs`` (for
     `astropy.wcs.WCS` and `gwcs.wcs.WCS` that is the object itself). An
     object without the attribute is used as is.
+
+    Parameters
+    ----------
+    wcs : WCS object
+        A high-level or low-level WCS object.
+
+    Returns
+    -------
+    low_level_wcs : WCS object
+        The low-level WCS object.
     """
     return getattr(wcs, 'low_level_wcs', wcs)
 
 
-def _is_gwcs(wcs):
+def is_gwcs(wcs):
     """
     Return True if the low-level WCS is a `gwcs.wcs.WCS` object.
 
@@ -33,6 +49,16 @@ def _is_gwcs(wcs):
     exist only if its defining module has been imported, so a missing
     ``sys.modules`` entry means there is no gwcs object to detect. The
     check never imports gwcs itself.
+
+    Parameters
+    ----------
+    wcs : WCS object
+        A low-level WCS object.
+
+    Returns
+    -------
+    result : bool
+        Whether ``wcs`` is a `gwcs.wcs.WCS` object.
     """
     # The HAS_GWCS optional dependency flag is deliberately not used.
     # Resolving it imports gwcs whenever it is installed, which costs
@@ -45,16 +71,29 @@ def _is_gwcs(wcs):
     return gwcs_cls is not None and isinstance(wcs, gwcs_cls)
 
 
-def _to_radians(values, unit):
+def to_radians(values, unit):
     """
     Convert world coordinate values from the given unit to radians.
+
+    Parameters
+    ----------
+    values : array_like
+        The world coordinate values.
+
+    unit : str
+        The unit of ``values``.
+
+    Returns
+    -------
+    result : `~numpy.ndarray`
+        The values in radians.
     """
     if unit == 'deg':
         return np.deg2rad(values)
     return np.asarray(values, dtype=float) * u.Unit(unit).to(u.rad)
 
 
-def _frame_rotation(wcs, skycoord):
+def frame_rotation(wcs, skycoord):
     """
     Return the rotation from the frame of a sky coordinate to the
     celestial frame of a WCS.
@@ -82,7 +121,7 @@ def _frame_rotation(wcs, skycoord):
     rotation : float
         The rotation angle in radians.
     """
-    low_level_wcs = _low_level_wcs(wcs)
+    low_level_wcs = get_low_level_wcs(wcs)
     key = next(comp[0] for comp in low_level_wcs.world_axis_object_components
                if comp[1] == 0)
     frame = low_level_wcs.world_axis_object_classes[key][2].get('frame')
@@ -104,7 +143,208 @@ def _frame_rotation(wcs, skycoord):
     return center.position_angle(north.transform_to(frame)).to_value(u.rad)
 
 
-def _pixel_to_world_radians(wcs, x, y):
+def get_celestial_axis_indices(wcs, *, name='wcs'):
+    """
+    Get the indices of the celestial longitude and latitude world axes
+    of a WCS.
+
+    The second element of each ``world_axis_object_components`` entry
+    is the index of the axis within the sky coordinate, 0 for the
+    longitude and 1 for the latitude, whatever the axis order of the
+    WCS.
+
+    Parameters
+    ----------
+    wcs : WCS object
+        A world coordinate system (WCS) transformation that
+        supports the `astropy shared interface for WCS
+        <https://docs.astropy.org/en/stable/wcs/wcsapi.html>`_ (e.g.,
+        `astropy.wcs.WCS`, `gwcs.wcs.WCS`).
+
+    name : str, optional
+        The name of the WCS input used in the error message.
+
+    Returns
+    -------
+    lon_idx, lat_idx : int
+        The indices of the longitude and latitude world axes.
+
+    Raises
+    ------
+    ValueError
+        If the WCS does not have exactly one celestial longitude axis
+        and one celestial latitude axis, or if it is a gwcs object
+        without an output coordinate frame.
+    """
+    low_level_wcs = get_low_level_wcs(wcs)
+    msg = (f'{name} must have exactly one celestial longitude axis and '
+           'one celestial latitude axis')
+
+    # A gwcs object whose output coordinate frame is missing or is
+    # given only by name has an output_frame of None (gwcs 1.0.3 and
+    # earlier) and cannot describe its world axes. In later versions,
+    # such a frame is an EmptyFrame, whose world axes all have the
+    # component index 0, so the check below rejects it.
+    if is_gwcs(low_level_wcs) and low_level_wcs.output_frame is None:
+        raise ValueError(msg)
+
+    component_indices = [comp[1] for comp
+                         in low_level_wcs.world_axis_object_components]
+    if component_indices.count(0) != 1 or component_indices.count(1) != 1:
+        raise ValueError(msg)
+    return component_indices.index(0), component_indices.index(1)
+
+
+def validate_wcs(wcs, *, high_level=True, name='wcs'):
+    """
+    Validate that an input is a two-dimensional celestial WCS.
+
+    The check reads only the axis descriptions of the WCS and evaluates
+    no transform, so it is cheap enough to run on every call of a
+    function that takes a WCS.
+
+    Parameters
+    ----------
+    wcs : object
+        The input to validate.
+
+    high_level : bool, optional
+        Whether ``wcs`` must support the high-level interface (e.g.,
+        ``pixel_to_world``). If `False`, an object that supports only
+        the low-level interface (e.g.,
+        `~astropy.wcs.wcsapi.SlicedLowLevelWCS`) is also valid.
+
+    name : str, optional
+        The name of the WCS input used in the error messages.
+
+    Raises
+    ------
+    TypeError
+        If ``wcs`` does not support the astropy shared interface for
+        WCS, or if it supports only the low-level interface and
+        ``high_level`` is `True`.
+
+    ValueError
+        If ``wcs`` does not have exactly two pixel dimensions and two
+        world axes, or does not have exactly one celestial longitude
+        axis and one celestial latitude axis.
+    """
+    low_level_wcs = get_low_level_wcs(wcs)
+    if not hasattr(low_level_wcs, 'pixel_n_dim'):
+        msg = (f'{name} must be a WCS object that supports the astropy '
+               'shared interface for WCS')
+        raise TypeError(msg)
+    if high_level and not hasattr(wcs, 'pixel_to_world'):
+        msg = (f'{name} must support the high-level WCS interface (e.g., '
+               'pixel_to_world). A WCS object that supports only the '
+               'low-level interface can be wrapped with '
+               'astropy.wcs.wcsapi.HighLevelWCSWrapper.')
+        raise TypeError(msg)
+
+    if low_level_wcs.pixel_n_dim != 2:
+        msg = (f'{name} must have exactly two pixel dimensions, but it '
+               f'has {low_level_wcs.pixel_n_dim}')
+        raise ValueError(msg)
+    if low_level_wcs.world_n_dim != 2:
+        msg = (f'{name} must have exactly two world axes, but it has '
+               f'{low_level_wcs.world_n_dim}')
+        raise ValueError(msg)
+    get_celestial_axis_indices(low_level_wcs, name=name)
+
+
+# Remove in 4.0
+def get_user_stacklevel():
+    """
+    Get the warning stack level of the first caller outside photutils.
+
+    The frames of the photutils package, except those of its test
+    modules, and of the astropy decorators that photutils uses are
+    skipped. A warning is then attributed to the user code that called
+    photutils, whatever the depth of the internal calls and decorators.
+
+    Returns
+    -------
+    stacklevel : int
+        The stack level to pass to `warnings.warn` from the function
+        that calls this one.
+    """
+    package_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    package_prefix = package_dir + os.sep
+    tests_dir = f'{os.sep}tests{os.sep}'
+    decorators_file = astropy_decorators.__file__
+    stacklevel = 1
+    frame = sys._getframe(1)
+    while frame is not None:
+        filename = frame.f_code.co_filename
+        if filename != decorators_file and (
+                not filename.startswith(package_prefix)
+                or tests_dir in filename[len(package_dir):]):
+            break
+        frame = frame.f_back
+        stacklevel += 1
+    return stacklevel
+
+
+# Remove in 4.0
+def ignore_invalid_wcs(wcs, *, required=False, high_level=True, name='wcs'):
+    """
+    Validate a WCS input whose invalid values are deprecated.
+
+    Before version 3.2, an invalid WCS was accepted by some tools as
+    long as it was not used. Such an input is checked as in
+    `validate_wcs`, but an invalid input that is not required emits a
+    deprecation warning and is ignored instead of raising an error.
+
+    Parameters
+    ----------
+    wcs : object or `None`
+        The input to validate.
+
+    required : bool, optional
+        Whether ``wcs`` is needed for the results (e.g., to convert a
+        sky aperture to pixels). If `True`, an invalid input raises an
+        error as in `validate_wcs`.
+
+    high_level : bool, optional
+        Whether ``wcs`` must support the high-level interface (e.g.,
+        ``pixel_to_world``).
+
+    name : str, optional
+        The name of the WCS input used in the error and warning
+        messages.
+
+    Returns
+    -------
+    wcs : object or `None`
+        The input ``wcs``, or `None` if it is invalid and not required.
+
+    Warns
+    -----
+    PhotutilsDeprecationWarning
+        If ``wcs`` is not a two-dimensional celestial WCS and is not
+        required.
+    """
+    if wcs is None:
+        return None
+    if required:
+        validate_wcs(wcs, high_level=high_level, name=name)
+        return wcs
+
+    try:
+        validate_wcs(wcs, high_level=high_level, name=name)
+    except (TypeError, ValueError) as exc:
+        msg = (f'{str(exc).rstrip(".")}. An invalid {name} input was '
+               'deprecated in version 3.2 and will raise a '
+               f'{type(exc).__name__} in version 4.0. The {name} is '
+               'ignored. Use a two-dimensional celestial WCS or None '
+               'instead.')
+        warnings.warn(msg, PhotutilsDeprecationWarning,
+                      stacklevel=get_user_stacklevel())
+        return None
+    return wcs
+
+
+def pixel_to_world_radians(wcs, x, y):
     """
     Convert pixel coordinates to world longitude and latitude in
     radians, ignoring any gwcs bounding box.
@@ -144,37 +384,27 @@ def _pixel_to_world_radians(wcs, x, y):
     lon, lat : `~numpy.ndarray`
         The world longitude and latitude in radians.
     """
-    low_level_wcs = _low_level_wcs(wcs)
+    low_level_wcs = get_low_level_wcs(wcs)
 
-    # The second element of each world_axis_object_components entry
-    # is the index of the axis within the sky coordinate, 0 for the
-    # longitude and 1 for the latitude, whatever the axis order of the
-    # WCS. The check comes before the transform so that an invalid WCS
-    # is rejected without evaluating it.
-    component_indices = [comp[1] for comp
-                         in low_level_wcs.world_axis_object_components]
-    if component_indices.count(0) != 1 or component_indices.count(1) != 1:
-        msg = ('wcs must have exactly one celestial longitude axis and '
-               'one celestial latitude axis')
-        raise ValueError(msg)
-    lon_idx = component_indices.index(0)
-    lat_idx = component_indices.index(1)
+    # The check comes before the transform so that an invalid WCS is
+    # rejected without evaluating it.
+    lon_idx, lat_idx = get_celestial_axis_indices(low_level_wcs)
     units = low_level_wcs.world_axis_units
 
-    if _is_gwcs(low_level_wcs):
+    if is_gwcs(low_level_wcs):
         world = low_level_wcs(x, y, with_bounding_box=False)
     else:
         world = low_level_wcs.pixel_to_world_values(x, y)
-    return (_to_radians(world[lon_idx], units[lon_idx]),
-            _to_radians(world[lat_idx], units[lat_idx]))
+    return (to_radians(world[lon_idx], units[lon_idx]),
+            to_radians(world[lat_idx], units[lat_idx]))
 
 
-def _world_to_pixel(wcs, skycoord):
+def world_to_pixel(wcs, skycoord):
     """
     Convert a sky coordinate to pixel coordinates, ignoring any gwcs
     bounding box.
 
-    See `_pixel_to_world_radians` for why the bounding box is bypassed.
+    See `pixel_to_world_radians` for why the bounding box is bypassed.
     The forward transform is well defined outside the box, so a source
     just beyond the array edge inverts to a finite pixel position
     instead of NaN.
@@ -195,15 +425,15 @@ def _world_to_pixel(wcs, skycoord):
     x, y : float or `~numpy.ndarray`
         The pixel coordinates.
     """
-    low_level_wcs = _low_level_wcs(wcs)
-    if _is_gwcs(low_level_wcs):
+    low_level_wcs = get_low_level_wcs(wcs)
+    if is_gwcs(low_level_wcs):
         values = high_level_objects_to_values(skycoord,
                                               low_level_wcs=low_level_wcs)
         return low_level_wcs.invert(*values, with_bounding_box=False)
     return wcs.world_to_pixel(skycoord)
 
 
-def _check_jacobian_defined(jacobian, pixcoord):
+def check_jacobian_defined(jacobian, pixcoord):
     """
     Raise a ValueError if a Jacobian is not finite.
 
@@ -227,7 +457,7 @@ def _check_jacobian_defined(jacobian, pixcoord):
         raise ValueError(msg)
 
 
-def _sky_to_pixel_jacobian(wcs, skycoord, *, pixcoord=None):
+def sky_to_pixel_jacobian(wcs, skycoord, *, pixcoord=None):
     """
     Compute the pixel center and the local Jacobian for a sky-to-pixel
     conversion.
@@ -265,7 +495,7 @@ def _sky_to_pixel_jacobian(wcs, skycoord, *, pixcoord=None):
         The Jacobian matrix ``d(pixel)/d(sky_arcsec)``.
     """
     if pixcoord is None:
-        x0, y0 = _world_to_pixel(wcs, skycoord)
+        x0, y0 = world_to_pixel(wcs, skycoord)
     else:
         x0, y0 = pixcoord
     if not (np.isfinite(x0) and np.isfinite(y0)):
@@ -282,7 +512,7 @@ def _sky_to_pixel_jacobian(wcs, skycoord, *, pixcoord=None):
         raise ValueError(msg)
     center = (float(x0), float(y0))
     forward = compute_pixel_to_sky_jacobians(wcs, x0, y0)[0]
-    _check_jacobian_defined(forward, center)
+    check_jacobian_defined(forward, center)
 
     # The explicit 2x2 inverse is much faster than np.linalg.inv on a
     # single small matrix.
@@ -295,8 +525,8 @@ def _sky_to_pixel_jacobian(wcs, skycoord, *, pixcoord=None):
     return center, inverse
 
 
-def _svd_ellipse_from_composite(m_comp, *, sky_angle=False,
-                                input_circular=False):
+def svd_ellipse_from_composite(m_comp, *, sky_angle=False,
+                               input_circular=False):
     """
     Extract ellipse widths, heights, and angles from composite matrices
     using SVD.
@@ -394,7 +624,7 @@ def _svd_ellipse_from_composite(m_comp, *, sky_angle=False,
     return out_width, out_height, angle
 
 
-def _geometric_mean_singular_values(matrices):
+def geometric_mean_singular_values(matrices):
     """
     Return the geometric mean of the two singular values of 2x2
     matrices.
@@ -482,7 +712,7 @@ def compute_pixel_to_sky_jacobians(wcs, x, y):
     # ordered center, -x, +x, -y, +y.
     xx = np.concatenate((x, x - 0.5, x + 0.5, x, x))
     yy = np.concatenate((y, y, y, y - 0.5, y + 0.5))
-    lon, lat = _pixel_to_world_radians(wcs, xx, yy)
+    lon, lat = pixel_to_world_radians(wcs, xx, yy)
 
     # Unit vectors pointing at the four edge positions. The center block
     # is needed only through its longitude and latitude below.
@@ -566,9 +796,9 @@ def sky_to_pixel_mean_scale(wcs, skycoord, *, pixcoord=None):
     mean_scale : float
         The mean scale factor (pixels per arcsec).
     """
-    center, jacobian = _sky_to_pixel_jacobian(wcs, skycoord,
-                                              pixcoord=pixcoord)
-    return center, float(_geometric_mean_singular_values(jacobian))
+    center, jacobian = sky_to_pixel_jacobian(wcs, skycoord,
+                                             pixcoord=pixcoord)
+    return center, float(geometric_mean_singular_values(jacobian))
 
 
 def pixel_to_sky_mean_scale(wcs, pixcoord):
@@ -602,8 +832,8 @@ def pixel_to_sky_mean_scale(wcs, pixcoord):
     """
     jacobian = compute_pixel_to_sky_jacobians(wcs, pixcoord[0],
                                               pixcoord[1])[0]
-    _check_jacobian_defined(jacobian, pixcoord)
-    return float(_geometric_mean_singular_values(jacobian))
+    check_jacobian_defined(jacobian, pixcoord)
+    return float(geometric_mean_singular_values(jacobian))
 
 
 def pixel_shape_to_sky_svd(wcs, pixcoord, width, height, pixel_angle_rad):
@@ -664,7 +894,7 @@ def pixel_shape_to_sky_svd(wcs, pixcoord, width, height, pixel_angle_rad):
     """
     forward = compute_pixel_to_sky_jacobians(wcs, pixcoord[0],
                                              pixcoord[1])[0]
-    _check_jacobian_defined(forward, pixcoord)
+    check_jacobian_defined(forward, pixcoord)
 
     # Build M_pix: columns are pixel semiaxis vectors, one matrix per
     # broadcast width and height.
@@ -684,7 +914,7 @@ def pixel_shape_to_sky_svd(wcs, pixcoord, width, height, pixel_angle_rad):
     # M_sky = F @ M_pix: columns are sky semiaxis vectors.
     m_sky = forward @ m_pix
 
-    sky_width, sky_height, sky_angle = _svd_ellipse_from_composite(
+    sky_width, sky_height, sky_angle = svd_ellipse_from_composite(
         m_sky, sky_angle=True,
         input_circular=np.isclose(width, height))
 
@@ -763,13 +993,13 @@ def sky_shape_to_pixel_svd(wcs, skycoord, width_arcsec, height_arcsec,
         degrees, with the broadcast shape of ``width_arcsec`` and
         ``height_arcsec``.
     """
-    center, jacobian = _sky_to_pixel_jacobian(wcs, skycoord,
-                                              pixcoord=pixcoord)
+    center, jacobian = sky_to_pixel_jacobian(wcs, skycoord,
+                                             pixcoord=pixcoord)
 
     # The Jacobian is defined in the WCS celestial frame, so rotate the
     # position angle from the skycoord frame into that frame.
     if skycoord is not None:
-        sky_angle_rad = sky_angle_rad + _frame_rotation(wcs, skycoord)
+        sky_angle_rad = sky_angle_rad + frame_rotation(wcs, skycoord)
 
     # Build M_sky: columns are sky semiaxis vectors in tangent-plane
     # coordinates (xi=East, eta=North). The width axis is at the given
@@ -793,7 +1023,7 @@ def sky_shape_to_pixel_svd(wcs, skycoord, width_arcsec, height_arcsec,
     # M_pix = J @ M_sky: columns are pixel semiaxis vectors
     m_pix = jacobian @ m_sky
 
-    pixel_width, pixel_height, pixel_angle = _svd_ellipse_from_composite(
+    pixel_width, pixel_height, pixel_angle = svd_ellipse_from_composite(
         m_pix, input_circular=np.isclose(width_arcsec, height_arcsec))
 
     if not shape:
@@ -855,8 +1085,8 @@ def sky_to_pixel_svd_scales(wcs, skycoord, *, pixcoord=None):
         [0, 360) degrees. The axis direction is defined only modulo 180
         degrees.
     """
-    center, jacobian = _sky_to_pixel_jacobian(wcs, skycoord,
-                                              pixcoord=pixcoord)
+    center, jacobian = sky_to_pixel_jacobian(wcs, skycoord,
+                                             pixcoord=pixcoord)
     u_mat, s_vals, _vt = np.linalg.svd(jacobian)
 
     # Pixel angle of the major axis: direction of u_mat[:, 0] in pixel
@@ -916,7 +1146,7 @@ def pixel_to_sky_svd_scales(wcs, pixcoord):
     """
     forward = compute_pixel_to_sky_jacobians(wcs, pixcoord[0],
                                              pixcoord[1])[0]
-    _check_jacobian_defined(forward, pixcoord)
+    check_jacobian_defined(forward, pixcoord)
     u_mat, s_vals, _vt = np.linalg.svd(forward)
 
     # Sky position angle (PA) of the major axis, measured from

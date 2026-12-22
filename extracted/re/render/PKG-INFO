@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: render
-Version: 1.16.0
+Version: 1.17.0
 Summary: Python SDK for Render Workflows
 Author-email: Render <support@render.com>
 License-File: LICENSE
@@ -16,8 +16,10 @@ Classifier: Programming Language :: Python :: 3.14
 Requires-Python: <4.0,>=3.11
 Requires-Dist: aiohttp<4,>=3.12.14
 Requires-Dist: attrs>=23.2.0
+Requires-Dist: backports-zstd<2,>=1.0.0; python_version < '3.14'
 Requires-Dist: httpx2<3,>=2.13.1
 Requires-Dist: python-dateutil<3,>=2.8.2
+Requires-Dist: websockets<18,>=17.4
 Provides-Extra: key-value
 Requires-Dist: redis>=4.2.0; extra == 'key-value'
 Description-Content-Type: text/markdown
@@ -355,9 +357,13 @@ Rules for flow code:
 - **Await each `ctx` call before making the next.** A flow runs one `ctx` call
   at a time. A `ctx` call made while another is open, such as from
   `asyncio.gather`, `asyncio.TaskGroup` or `asyncio.create_task`, fails the run.
-- **Await only `ctx` calls.** Awaiting anything else in flow code, such as
-  `asyncio.sleep` or an HTTP client, isn't supported: it isn't recorded, so a
-  replay can't repeat it. Do that work inside a step.
+- **Await only `ctx` calls.** Flow code runs on an event loop with no timers,
+  threads or sockets, because none of them is recorded and a replay couldn't
+  repeat them. `asyncio.sleep` with a delay, `asyncio.timeout`,
+  `asyncio.to_thread` and async network clients fail the run, even if the flow
+  catches the error. Use `ctx.sleep` to wait, and do other work inside a step.
+  `asyncio.sleep(0)` works. A flow that awaits something no `ctx` call settles,
+  such as an `asyncio.Event` nothing sets, fails the run.
 - **Steps make no `ctx` calls.** They can be sync or async functions. A step's
   arguments and result are recorded as JSON.
 - **Set retries on steps, not flows.** Flows take no retry policy: they replay
@@ -365,6 +371,33 @@ Rules for flow code:
 - **If a step fails for good, the run fails**, even if the flow catches the
   error. Raise `TerminalFlowError` from a step to fail it without retrying.
 - **Don't pass secrets through step inputs or outputs.** Render stores them.
+
+To await I/O from a flow, such as an HTTP request or a database query, move
+the call into a step. The step can await anything, because it runs on an
+ordinary event loop:
+
+```python
+# Fails the run: the flow loop can't open a socket.
+@app.flow
+async def ship(ctx: FlowContext, order_id: str) -> str:
+    async with httpx.AsyncClient() as http:
+        order = (await http.get(f"https://api.example.com/orders/{order_id}")).json()
+    ...
+
+
+# Works: the request runs in a step, and a replay reuses its recorded result.
+async def fetch_order(order_id: str) -> dict:
+    async with httpx.AsyncClient() as http:
+        response = await http.get(f"https://api.example.com/orders/{order_id}")
+        response.raise_for_status()
+        return response.json()
+
+
+@app.flow
+async def ship(ctx: FlowContext, order_id: str) -> str:
+    order = await ctx.step("fetch", fetch_order, order_id)
+    ...
+```
 
 Flows written for v1.13.0 were sync functions. Make each one `async def` and
 put `await` before each `ctx` call; registering a sync flow raises an error
@@ -407,12 +440,13 @@ Rules for sleeping:
 - **Sleep for the same duration on every replay.** The duration is part of the
   replay check, so a duration computed from the clock outside a step fails the
   run when it wakes. Read the clock inside a step.
-- **Let the suspend propagate.** `ctx` calls raise `FlowSuspended` when the
-  attempt suspends. It's a `BaseException`, so
-  `except Exception` doesn't catch it, and if the flow catches it anyway, the
-  next `ctx` call raises it again and the attempt still suspends.
+- **Let the suspend propagate.** When the attempt suspends, the `ctx` call the
+  flow is waiting on raises `asyncio.CancelledError`, so `finally` blocks run,
+  and the attempt ends with `FlowSuspended`. If the flow catches the
+  cancellation, its next `ctx` call raises again and the attempt still
+  suspends.
 
-#### Invoking tasks
+#### Invoking tasks and flows
 
 `await ctx.invoke(task, *args)` runs a registered task as its own task run, as
 a step, and returns the task's return value. The task runs on its own instance
@@ -433,13 +467,39 @@ async def checkout(ctx: FlowContext, order_ids: list[str]) -> list[str]:
     return [await ctx.invoke(charge, o) for o in order_ids]
 ```
 
+`ctx.invoke` also takes a registered flow. The flow runs as a child flow run
+with its own steps and history, and the calling flow waits for its result the
+same way it waits for a task. If the child flow fails or is canceled,
+`ctx.invoke` raises `StepError`.
+
+```python
+@app.flow
+async def fulfill(ctx: FlowContext, order_id: str) -> str:
+    await ctx.invoke(charge, order_id)
+    return await ctx.step("ship", ship, order_id)
+
+
+@app.flow
+async def checkout_and_fulfill(ctx: FlowContext, order_ids: list[str]) -> list[str]:
+    return [await ctx.invoke(fulfill, o) for o in order_ids]
+```
+
 Rules for invoking:
 
-- **Pass the task's arguments positionally.**
+- **Pass the arguments positionally.**
 - **Await the invoke before the next `ctx` call.** `ctx.invoke` starts the
-  task when it's called. If the flow makes another `ctx` call or returns
+  run when it's called. If the flow makes another `ctx` call or returns
   before awaiting it, the run fails with an error that names the step.
-- A flow can't invoke another flow, and a step can't call `ctx.invoke`.
+- A step can't call `ctx.invoke`, and `ctx.step` doesn't take a flow. A plain
+  task can't start a flow with `ctx.run`.
+
+#### Flow run IDs
+
+The flow context exposes a read-only `ctx.metadata` object with
+`flow_run_id`, `root_flow_run_id`, and `parent_flow_run_id` fields. For a
+top-level flow, `root_flow_run_id` equals `flow_run_id` and
+`parent_flow_run_id` is `None`. For a child flow, `parent_flow_run_id` is the
+flow that invoked it and `root_flow_run_id` is the top-level flow.
 
 #### Waiting for signals
 

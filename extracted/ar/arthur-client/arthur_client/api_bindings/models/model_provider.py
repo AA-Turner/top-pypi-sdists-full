@@ -33,6 +33,7 @@ class ModelProvider(str, Enum):
     VERTEX_AI = 'vertex_ai'
     HOSTED_VLLM = 'hosted_vllm'
     AZURE = 'azure'
+    SCALEDOWN = 'scaledown'
 
     @classmethod
     def from_json(cls, json_str: str) -> Self:

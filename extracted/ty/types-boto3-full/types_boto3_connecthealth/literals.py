@@ -8,9 +8,9 @@ Copyright 2026 Vlad Emelianov
 Usage::
 
     ```python
-    from types_boto3_connecthealth.literals import ChecklistItemStatusType
+    from types_boto3_connecthealth.literals import BaseSectionNameType
 
-    data: ChecklistItemStatusType = "DISCUSSED"
+    data: BaseSectionNameType = "ASSESSMENT"
     ```
 """
 
@@ -23,6 +23,7 @@ else:
 
 
 __all__ = (
+    "BaseSectionNameType",
     "ChecklistItemStatusType",
     "ConnectHealthServiceName",
     "CustomTemplateBaseType",
@@ -58,6 +59,27 @@ __all__ = (
 )
 
 
+BaseSectionNameType = Literal[
+    "ASSESSMENT",
+    "BEHAVIOR",
+    "CHIEF_COMPLAINT",
+    "DATA",
+    "DIAGNOSTIC_TESTING",
+    "GOAL",
+    "HISTORY_OF_PRESENT_ILLNESS",
+    "INTERVENTION",
+    "OBJECTIVE",
+    "PAST_FAMILY_HISTORY",
+    "PAST_MEDICAL_HISTORY",
+    "PAST_SOCIAL_HISTORY",
+    "PHYSICAL_EXAMINATION",
+    "PLAN",
+    "PROGRESS",
+    "RESPONSE",
+    "REVIEW_OF_SYSTEMS",
+    "SITUATION",
+    "SUBJECTIVE",
+]
 ChecklistItemStatusType = Literal["DISCUSSED", "NOT_DISCUSSED", "PARTIALLY_DISCUSSED"]
 CustomTemplateBaseType = Literal[
     "BEHAVIORAL_SOAP", "BIRP", "DAP", "GIRPP", "HISTORY_AND_PHYSICAL", "SIRP"

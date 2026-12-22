@@ -1,12 +1,16 @@
 from __future__ import annotations
 """
 Autogenerate code from xml spec
-Date:2026-12-04 11:50:26.811655+00:00
+Date:2026-12-20 15:01:14.399140+00:00
 """
 
 from datetime import datetime, timezone
 from enum import IntEnum, IntFlag
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from asyncua import ua
 
 from asyncua.ua.uatypes import SByte, Byte, Bytes, ByteString, Int16, Int32, Int64, UInt16, UInt32
 from asyncua.ua.uatypes import UInt64, Boolean, Float, Double, Null, String, CharArray, DateTime, Guid
@@ -1979,8 +1983,8 @@ class ExceptionDeviationFormat(IntEnum):
     Unknown = 4
 
 
-@dataclass(slots=True) # type: ignore
-class Union: # type: ignore
+@dataclass(slots=True)
+class Union:
     """
     https://reference.opcfoundation.org/v105/Core/docs/Part3/8.41
 
@@ -2033,8 +2037,8 @@ class EphemeralKeyType:
 
     data_type = NodeId(ObjectIds.EphemeralKeyType)
 
-    PublicKey: 'ua.ByteString' = None
-    Signature: 'ua.ByteString' = None
+    PublicKey: 'ua.Nullable[ua.ByteString]' = None
+    Signature: 'ua.Nullable[ua.ByteString]' = None
 
 
 @dataclass(slots=True)
@@ -2054,10 +2058,10 @@ class EndpointType:
 
     data_type = NodeId(ObjectIds.EndpointType)
 
-    EndpointUrl: 'ua.String' = None
+    EndpointUrl: 'ua.Nullable[ua.String]' = None
     SecurityMode: 'ua.MessageSecurityMode' = field(default_factory=lambda:MessageSecurityMode.Invalid)
-    SecurityPolicyUri: 'ua.String' = None
-    TransportProfileUri: 'ua.String' = None
+    SecurityPolicyUri: 'ua.Nullable[ua.String]' = None
+    TransportProfileUri: 'ua.Nullable[ua.String]' = None
 
 
 @dataclass(slots=True)
@@ -2079,7 +2083,7 @@ class BitFieldDefinition:
 
     data_type = NodeId(ObjectIds.BitFieldDefinition)
 
-    Name: 'ua.String' = None
+    Name: 'ua.Nullable[ua.String]' = None
     Description: 'ua.LocalizedText' = field(default_factory=lambda: LocalizedText())
     Reserved: 'ua.Boolean' = True
     StartingBitPosition: 'ua.UInt32' = 0
@@ -2234,7 +2238,7 @@ class IdentityMappingRuleType:
     data_type = NodeId(ObjectIds.IdentityMappingRuleType)
 
     CriteriaType: 'ua.IdentityCriteriaType' = field(default_factory=lambda:IdentityCriteriaType.UserName)
-    Criteria: 'ua.String' = None
+    Criteria: 'ua.Nullable[ua.String]' = None
 
 
 @dataclass(slots=True)
@@ -2256,7 +2260,7 @@ class CurrencyUnitType:
 
     NumericCode: 'ua.Int16' = 0
     Exponent: 'ua.SByte' = field(default_factory=lambda: SByte())
-    AlphabeticCode: 'ua.String' = None
+    AlphabeticCode: 'ua.Nullable[ua.String]' = None
     Currency: 'ua.LocalizedText' = field(default_factory=lambda: LocalizedText())
 
 
@@ -2275,9 +2279,9 @@ class AnnotationDataType:
 
     data_type = NodeId(ObjectIds.AnnotationDataType)
 
-    Annotation: 'ua.String' = None
-    Discipline: 'ua.String' = None
-    Uri: 'ua.String' = None
+    Annotation: 'ua.Nullable[ua.String]' = None
+    Discipline: 'ua.Nullable[ua.String]' = None
+    Uri: 'ua.Nullable[ua.String]' = None
 
 
 @dataclass(slots=True)
@@ -2394,7 +2398,7 @@ class BaseConfigurationRecordDataType:
 
     data_type = NodeId(ObjectIds.BaseConfigurationRecordDataType)
 
-    Name: 'ua.String' = None
+    Name: 'ua.Nullable[ua.String]' = None
     RecordProperties: 'list[ua.KeyValuePair]' = field(default_factory=list)
 
 
@@ -2419,7 +2423,7 @@ class CertificateGroupDataType(BaseConfigurationRecordDataType):
 
     data_type = NodeId(ObjectIds.CertificateGroupDataType)
 
-    Name: 'ua.String' = None
+    Name: 'ua.Nullable[ua.String]' = None
     RecordProperties: 'list[ua.KeyValuePair]' = field(default_factory=list)
     Purpose: 'ua.NodeId' = field(default_factory=lambda: NodeId())
     CertificateTypes: 'list[ua.NodeId]' = field(default_factory=list)
@@ -2440,7 +2444,7 @@ class ConfigurationUpdateTargetType:
 
     data_type = NodeId(ObjectIds.ConfigurationUpdateTargetType)
 
-    Path: 'ua.String' = None
+    Path: 'ua.Nullable[ua.String]' = None
     UpdateType: 'ua.ConfigurationUpdateType' = field(default_factory=lambda:ConfigurationUpdateType.Insert)
 
 
@@ -2483,10 +2487,10 @@ class EndpointDataType(BaseConfigurationRecordDataType):
 
     data_type = NodeId(ObjectIds.EndpointDataType)
 
-    Name: 'ua.String' = None
+    Name: 'ua.Nullable[ua.String]' = None
     RecordProperties: 'list[ua.KeyValuePair]' = field(default_factory=list)
     DiscoveryUrls: 'list[ua.UriString]' = field(default_factory=list)
-    NetworkName: 'ua.String' = None
+    NetworkName: 'ua.Nullable[ua.String]' = None
     Port: 'ua.UInt16' = 0
 
 
@@ -2519,14 +2523,14 @@ class ServerEndpointDataType(EndpointDataType):
 
     data_type = NodeId(ObjectIds.ServerEndpointDataType)
 
-    Name: 'ua.String' = None
+    Name: 'ua.Nullable[ua.String]' = None
     RecordProperties: 'list[ua.KeyValuePair]' = field(default_factory=list)
     DiscoveryUrls: 'list[ua.UriString]' = field(default_factory=list)
-    NetworkName: 'ua.String' = None
+    NetworkName: 'ua.Nullable[ua.String]' = None
     Port: 'ua.UInt16' = 0
     EndpointUrls: 'list[ua.UriString]' = field(default_factory=list)
     SecuritySettingNames: 'list[ua.String]' = field(default_factory=list)
-    TransportProfileUri: 'ua.UriString' = None
+    TransportProfileUri: 'ua.Nullable[ua.UriString]' = None
     UserTokenSettingNames: 'list[ua.String]' = field(default_factory=list)
     ReverseConnectUrls: 'list[ua.String]' = field(default_factory=list)
 
@@ -2550,11 +2554,11 @@ class SecuritySettingsDataType(BaseConfigurationRecordDataType):
 
     data_type = NodeId(ObjectIds.SecuritySettingsDataType)
 
-    Name: 'ua.String' = None
+    Name: 'ua.Nullable[ua.String]' = None
     RecordProperties: 'list[ua.KeyValuePair]' = field(default_factory=list)
     SecurityModes: 'list[ua.MessageSecurityMode]' = field(default_factory=list)
     SecurityPolicyUris: 'list[ua.String]' = field(default_factory=list)
-    CertificateGroupName: 'ua.String' = None
+    CertificateGroupName: 'ua.Nullable[ua.String]' = None
 
 
 @dataclass(slots=True)
@@ -2582,14 +2586,14 @@ class UserTokenSettingsDataType(BaseConfigurationRecordDataType):
 
     data_type = NodeId(ObjectIds.UserTokenSettingsDataType)
 
-    Name: 'ua.String' = None
+    Name: 'ua.Nullable[ua.String]' = None
     RecordProperties: 'list[ua.KeyValuePair]' = field(default_factory=list)
     TokenType: 'ua.UserTokenType' = field(default_factory=lambda:UserTokenType.Anonymous)
-    IssuedTokenType: 'ua.String' = None
-    IssuerEndpointUrl: 'ua.String' = None
-    SecurityPolicyUri: 'ua.String' = None
-    CertificateGroupName: 'ua.String' = None
-    AuthorizationServiceName: 'ua.String' = None
+    IssuedTokenType: 'ua.Nullable[ua.String]' = None
+    IssuerEndpointUrl: 'ua.Nullable[ua.String]' = None
+    SecurityPolicyUri: 'ua.Nullable[ua.String]' = None
+    CertificateGroupName: 'ua.Nullable[ua.String]' = None
+    AuthorizationServiceName: 'ua.Nullable[ua.String]' = None
 
 
 @dataclass(slots=True)
@@ -2609,7 +2613,7 @@ class ServiceCertificateDataType:
 
     data_type = NodeId(ObjectIds.ServiceCertificateDataType)
 
-    Certificate: 'ua.ByteString' = None
+    Certificate: 'ua.Nullable[ua.ByteString]' = None
     Issuers: 'list[ua.ByteString]' = field(default_factory=list)
     ValidFrom: 'ua.UtcTime' = field(default_factory=lambda: datetime.now(timezone.utc))
     ValidTo: 'ua.UtcTime' = field(default_factory=lambda: datetime.now(timezone.utc))
@@ -2634,11 +2638,11 @@ class AuthorizationServiceConfigurationDataType(BaseConfigurationRecordDataType)
 
     data_type = NodeId(ObjectIds.AuthorizationServiceConfigurationDataType)
 
-    Name: 'ua.String' = None
+    Name: 'ua.Nullable[ua.String]' = None
     RecordProperties: 'list[ua.KeyValuePair]' = field(default_factory=list)
-    ServiceUri: 'ua.UriString' = None
+    ServiceUri: 'ua.Nullable[ua.UriString]' = None
     ServiceCertificates: 'list[ua.ServiceCertificateDataType]' = field(default_factory=list)
-    IssuerEndpointSettings: 'ua.String' = None
+    IssuerEndpointSettings: 'ua.Nullable[ua.String]' = None
 
 
 @dataclass(slots=True)
@@ -2653,7 +2657,7 @@ class DecimalDataType:
     data_type = NodeId(ObjectIds.DecimalDataType)
 
     Scale: 'ua.Int16' = 0
-    Value: 'ua.ByteString' = None
+    Value: 'ua.Nullable[ua.ByteString]' = None
 
 
 @dataclass(slots=True)
@@ -2709,8 +2713,8 @@ class PortableQualifiedName:
 
     data_type = NodeId(ObjectIds.PortableQualifiedName)
 
-    NamespaceUri: 'ua.String' = None
-    Name: 'ua.String' = None
+    NamespaceUri: 'ua.Nullable[ua.String]' = None
+    Name: 'ua.Nullable[ua.String]' = None
 
 
 @dataclass(slots=True)
@@ -2726,7 +2730,7 @@ class PortableNodeId:
 
     data_type = NodeId(ObjectIds.PortableNodeId)
 
-    NamespaceUri: 'ua.String' = None
+    NamespaceUri: 'ua.Nullable[ua.String]' = None
     Identifier: 'ua.NodeId' = field(default_factory=lambda: NodeId())
 
 
@@ -2776,13 +2780,13 @@ class FieldMetaData:
 
     data_type = NodeId(ObjectIds.FieldMetaData)
 
-    Name: 'ua.String' = None
+    Name: 'ua.Nullable[ua.String]' = None
     Description: 'ua.LocalizedText' = field(default_factory=lambda: LocalizedText())
     FieldFlags: 'ua.DataSetFieldFlags' = field(default_factory=lambda:DataSetFieldFlags(0))
     BuiltInType: 'ua.Byte' = 0
     DataType: 'ua.NodeId' = field(default_factory=lambda: NodeId())
     ValueRank: 'ua.Int32' = 0
-    ArrayDimensions: 'list[ua.UInt32]' = field(default_factory=list)
+    ArrayDimensions: 'ua.Nullable[list[ua.UInt32]]' = field(default_factory=list)
     MaxStringLength: 'ua.UInt32' = 0
     DataSetFieldId: 'ua.Guid' = Guid(int=0)
     Properties: 'list[ua.KeyValuePair]' = field(default_factory=list)
@@ -2845,7 +2849,7 @@ class PublishedVariableDataType:
     SamplingIntervalHint: 'ua.Duration' = 0
     DeadbandType: 'ua.UInt32' = 0
     DeadbandValue: 'ua.Double' = 0
-    IndexRange: 'ua.NumericRange' = None
+    IndexRange: 'ua.Nullable[ua.NumericRange]' = None
     SubstituteValue: 'ua.Variant' = field(default_factory=lambda: Variant())
     MetaDataProperties: 'list[ua.QualifiedName]' = field(default_factory=list)
 
@@ -2894,7 +2898,7 @@ class ActionTargetDataType:
     data_type = NodeId(ObjectIds.ActionTargetDataType)
 
     ActionTargetId: 'ua.UInt16' = 0
-    Name: 'ua.String' = None
+    Name: 'ua.Nullable[ua.String]' = None
     Description: 'ua.LocalizedText' = field(default_factory=lambda: LocalizedText())
 
 
@@ -2962,15 +2966,15 @@ class DataSetWriterDataType:
 
     data_type = NodeId(ObjectIds.DataSetWriterDataType)
 
-    Name: 'ua.String' = None
+    Name: 'ua.Nullable[ua.String]' = None
     Enabled: 'ua.Boolean' = True
     DataSetWriterId: 'ua.UInt16' = 0
     DataSetFieldContentMask: 'ua.DataSetFieldContentMask' = field(default_factory=lambda:DataSetFieldContentMask(0))
     KeyFrameCount: 'ua.UInt32' = 0
-    DataSetName: 'ua.String' = None
+    DataSetName: 'ua.Nullable[ua.String]' = None
     DataSetWriterProperties: 'list[ua.KeyValuePair]' = field(default_factory=list)
-    TransportSettings: 'type[ua.DataSetWriterTransportDataType]' = field(default_factory=lambda: DataSetWriterTransportDataType())
-    MessageSettings: 'type[ua.DataSetWriterMessageDataType]' = field(default_factory=lambda: DataSetWriterMessageDataType())
+    TransportSettings: 'ua.AllowSubtypes[ua.DataSetWriterTransportDataType]' = field(default_factory=lambda: DataSetWriterTransportDataType())
+    MessageSettings: 'ua.AllowSubtypes[ua.DataSetWriterMessageDataType]' = field(default_factory=lambda: DataSetWriterMessageDataType())
 
 
 @dataclass(slots=True)
@@ -3014,7 +3018,7 @@ class NetworkAddressDataType:
 
     data_type = NodeId(ObjectIds.NetworkAddressDataType)
 
-    NetworkInterface: 'ua.String' = None
+    NetworkInterface: 'ua.Nullable[ua.String]' = None
 
 
 @dataclass(slots=True)
@@ -3030,8 +3034,8 @@ class NetworkAddressUrlDataType(NetworkAddressDataType):
 
     data_type = NodeId(ObjectIds.NetworkAddressUrlDataType)
 
-    NetworkInterface: 'ua.String' = None
-    Url: 'ua.String' = None
+    NetworkInterface: 'ua.Nullable[ua.String]' = None
+    Url: 'ua.Nullable[ua.String]' = None
 
 
 @dataclass(slots=True)
@@ -3108,10 +3112,10 @@ class FieldTargetDataType:
     data_type = NodeId(ObjectIds.FieldTargetDataType)
 
     DataSetFieldId: 'ua.Guid' = Guid(int=0)
-    ReceiverIndexRange: 'ua.NumericRange' = None
+    ReceiverIndexRange: 'ua.Nullable[ua.NumericRange]' = None
     TargetNodeId: 'ua.NodeId' = field(default_factory=lambda: NodeId())
     AttributeId: 'ua.IntegerId' = 0
-    WriteIndexRange: 'ua.NumericRange' = None
+    WriteIndexRange: 'ua.Nullable[ua.NumericRange]' = None
     OverrideValueHandling: 'ua.OverrideValueHandling' = field(default_factory=lambda:OverrideValueHandling.Disabled)
     OverrideValue: 'ua.Variant' = field(default_factory=lambda: Variant())
 
@@ -3141,7 +3145,7 @@ class StandaloneSubscribedDataSetRefDataType(SubscribedDataSetDataType):
 
     data_type = NodeId(ObjectIds.StandaloneSubscribedDataSetRefDataType)
 
-    DataSetName: 'ua.String' = None
+    DataSetName: 'ua.Nullable[ua.String]' = None
 
 
 @dataclass(slots=True)
@@ -3307,7 +3311,7 @@ class TransmitQosPriorityDataType(TransmitQosDataType):
 
     data_type = NodeId(ObjectIds.TransmitQosPriorityDataType)
 
-    PriorityLabel: 'ua.String' = None
+    PriorityLabel: 'ua.Nullable[ua.String]' = None
 
 
 @dataclass(slots=True)
@@ -3331,7 +3335,7 @@ class ReceiveQosPriorityDataType(ReceiveQosDataType):
 
     data_type = NodeId(ObjectIds.ReceiveQosPriorityDataType)
 
-    PriorityLabel: 'ua.String' = None
+    PriorityLabel: 'ua.Nullable[ua.String]' = None
 
 
 @dataclass(slots=True)
@@ -3345,7 +3349,7 @@ class DatagramConnectionTransportDataType(ConnectionTransportDataType):
 
     data_type = NodeId(ObjectIds.DatagramConnectionTransportDataType)
 
-    DiscoveryAddress: 'type[ua.NetworkAddressDataType]' = field(default_factory=lambda: NetworkAddressDataType())
+    DiscoveryAddress: 'ua.AllowSubtypes[ua.NetworkAddressDataType]' = field(default_factory=lambda: NetworkAddressDataType())
 
 
 @dataclass(slots=True)
@@ -3367,11 +3371,11 @@ class DatagramConnectionTransport2DataType(DatagramConnectionTransportDataType):
 
     data_type = NodeId(ObjectIds.DatagramConnectionTransport2DataType)
 
-    DiscoveryAddress: 'type[ua.NetworkAddressDataType]' = field(default_factory=lambda: NetworkAddressDataType())
+    DiscoveryAddress: 'ua.AllowSubtypes[ua.NetworkAddressDataType]' = field(default_factory=lambda: NetworkAddressDataType())
     DiscoveryAnnounceRate: 'ua.UInt32' = 0
     DiscoveryMaxMessageSize: 'ua.UInt32' = 0
-    QosCategory: 'ua.String' = None
-    DatagramQos: 'list[type[ua.QosDataType]]' = field(default_factory=list)
+    QosCategory: 'ua.Nullable[ua.String]' = None
+    DatagramQos: 'list[ua.AllowSubtypes[ua.QosDataType]]' = field(default_factory=list)
 
 
 @dataclass(slots=True)
@@ -3416,11 +3420,11 @@ class DatagramWriterGroupTransport2DataType(DatagramWriterGroupTransportDataType
 
     MessageRepeatCount: 'ua.Byte' = 0
     MessageRepeatDelay: 'ua.Duration' = 0
-    Address: 'type[ua.NetworkAddressDataType]' = field(default_factory=lambda: NetworkAddressDataType())
-    QosCategory: 'ua.String' = None
-    DatagramQos: 'list[type[ua.TransmitQosDataType]]' = field(default_factory=list)
+    Address: 'ua.AllowSubtypes[ua.NetworkAddressDataType]' = field(default_factory=lambda: NetworkAddressDataType())
+    QosCategory: 'ua.Nullable[ua.String]' = None
+    DatagramQos: 'list[ua.AllowSubtypes[ua.TransmitQosDataType]]' = field(default_factory=list)
     DiscoveryAnnounceRate: 'ua.UInt32' = 0
-    Topic: 'ua.String' = None
+    Topic: 'ua.Nullable[ua.String]' = None
 
 
 @dataclass(slots=True)
@@ -3440,10 +3444,10 @@ class DatagramDataSetReaderTransportDataType(DataSetReaderTransportDataType):
 
     data_type = NodeId(ObjectIds.DatagramDataSetReaderTransportDataType)
 
-    Address: 'type[ua.NetworkAddressDataType]' = field(default_factory=lambda: NetworkAddressDataType())
-    QosCategory: 'ua.String' = None
-    DatagramQos: 'list[type[ua.ReceiveQosDataType]]' = field(default_factory=list)
-    Topic: 'ua.String' = None
+    Address: 'ua.AllowSubtypes[ua.NetworkAddressDataType]' = field(default_factory=lambda: NetworkAddressDataType())
+    QosCategory: 'ua.Nullable[ua.String]' = None
+    DatagramQos: 'list[ua.AllowSubtypes[ua.ReceiveQosDataType]]' = field(default_factory=list)
+    Topic: 'ua.Nullable[ua.String]' = None
 
 
 @dataclass(slots=True)
@@ -3465,7 +3469,7 @@ class DtlsPubSubConnectionDataType:
 
     data_type = NodeId(ObjectIds.DtlsPubSubConnectionDataType)
 
-    ClientCipherSuite: 'ua.String' = None
+    ClientCipherSuite: 'ua.Nullable[ua.String]' = None
     ServerCipherSuites: 'list[ua.String]' = field(default_factory=list)
     ZeroRTT: 'ua.Boolean' = True
     CertificateGroupId: 'ua.NodeId' = field(default_factory=lambda: NodeId())
@@ -3485,8 +3489,8 @@ class BrokerConnectionTransportDataType(ConnectionTransportDataType):
 
     data_type = NodeId(ObjectIds.BrokerConnectionTransportDataType)
 
-    ResourceUri: 'ua.String' = None
-    AuthenticationProfileUri: 'ua.String' = None
+    ResourceUri: 'ua.Nullable[ua.String]' = None
+    AuthenticationProfileUri: 'ua.Nullable[ua.String]' = None
 
 
 @dataclass(slots=True)
@@ -3506,9 +3510,9 @@ class BrokerWriterGroupTransportDataType(WriterGroupTransportDataType):
 
     data_type = NodeId(ObjectIds.BrokerWriterGroupTransportDataType)
 
-    QueueName: 'ua.String' = None
-    ResourceUri: 'ua.String' = None
-    AuthenticationProfileUri: 'ua.String' = None
+    QueueName: 'ua.Nullable[ua.String]' = None
+    ResourceUri: 'ua.Nullable[ua.String]' = None
+    AuthenticationProfileUri: 'ua.Nullable[ua.String]' = None
     RequestedDeliveryGuarantee: 'ua.BrokerTransportQualityOfService' = field(default_factory=lambda:BrokerTransportQualityOfService.NotSpecified)
 
 
@@ -3533,11 +3537,11 @@ class BrokerDataSetWriterTransportDataType(DataSetWriterTransportDataType):
 
     data_type = NodeId(ObjectIds.BrokerDataSetWriterTransportDataType)
 
-    QueueName: 'ua.String' = None
-    ResourceUri: 'ua.String' = None
-    AuthenticationProfileUri: 'ua.String' = None
+    QueueName: 'ua.Nullable[ua.String]' = None
+    ResourceUri: 'ua.Nullable[ua.String]' = None
+    AuthenticationProfileUri: 'ua.Nullable[ua.String]' = None
     RequestedDeliveryGuarantee: 'ua.BrokerTransportQualityOfService' = field(default_factory=lambda:BrokerTransportQualityOfService.NotSpecified)
-    MetaDataQueueName: 'ua.String' = None
+    MetaDataQueueName: 'ua.Nullable[ua.String]' = None
     MetaDataUpdateTime: 'ua.Duration' = 0
 
 
@@ -3560,11 +3564,11 @@ class BrokerDataSetReaderTransportDataType(DataSetReaderTransportDataType):
 
     data_type = NodeId(ObjectIds.BrokerDataSetReaderTransportDataType)
 
-    QueueName: 'ua.String' = None
-    ResourceUri: 'ua.String' = None
-    AuthenticationProfileUri: 'ua.String' = None
+    QueueName: 'ua.Nullable[ua.String]' = None
+    ResourceUri: 'ua.Nullable[ua.String]' = None
+    AuthenticationProfileUri: 'ua.Nullable[ua.String]' = None
     RequestedDeliveryGuarantee: 'ua.BrokerTransportQualityOfService' = field(default_factory=lambda:BrokerTransportQualityOfService.NotSpecified)
-    MetaDataQueueName: 'ua.String' = None
+    MetaDataQueueName: 'ua.Nullable[ua.String]' = None
 
 
 @dataclass(slots=True)
@@ -3606,7 +3610,7 @@ class PubSubConfigurationValueDataType:
     data_type = NodeId(ObjectIds.PubSubConfigurationValueDataType)
 
     ConfigurationElement: 'ua.PubSubConfigurationRefDataType' = field(default_factory=lambda: PubSubConfigurationRefDataType())
-    Name: 'ua.String' = None
+    Name: 'ua.Nullable[ua.String]' = None
     Identifier: 'ua.Variant' = field(default_factory=lambda: Variant())
 
 
@@ -3629,12 +3633,12 @@ class JsonNetworkMessage:
 
     data_type = NodeId(ObjectIds.JsonNetworkMessage)
 
-    MessageId: 'ua.String' = None
-    MessageType: 'ua.String' = None
-    PublisherId: 'ua.String' = None
-    WriterGroupName: 'ua.String' = None
-    DataSetClassId: 'ua.String' = None
-    Messages: 'list[ua.ExtensionObject]' = field(default_factory=list)
+    MessageId: 'ua.Nullable[ua.String]' = None
+    MessageType: 'ua.Nullable[ua.String]' = None
+    PublisherId: 'ua.Nullable[ua.String]' = None
+    WriterGroupName: 'ua.Nullable[ua.String]' = None
+    DataSetClassId: 'ua.Nullable[ua.String]' = None
+    Messages: 'list[ua.AnyExtensionObjectField]' = field(default_factory=list)
 
 
 @dataclass(slots=True)
@@ -3667,16 +3671,16 @@ class JsonDataSetMessage:
     data_type = NodeId(ObjectIds.JsonDataSetMessage)
 
     DataSetWriterId: 'ua.UInt16' = 0
-    DataSetWriterName: 'ua.String' = None
-    PublisherId: 'ua.String' = None
-    WriterGroupName: 'ua.String' = None
+    DataSetWriterName: 'ua.Nullable[ua.String]' = None
+    PublisherId: 'ua.Nullable[ua.String]' = None
+    WriterGroupName: 'ua.Nullable[ua.String]' = None
     SequenceNumber: 'ua.UInt32' = 0
     MetaDataVersion: 'ua.ConfigurationVersionDataType' = field(default_factory=lambda: ConfigurationVersionDataType())
     MinorVersion: 'ua.VersionTime' = 0
     Timestamp: 'ua.DateTime' = field(default_factory=lambda: datetime.now(timezone.utc))
     Status: 'ua.StatusCode' = field(default_factory=lambda: StatusCode())
-    MessageType: 'ua.String' = None
-    Payload: 'ua.ExtensionObject' = ExtensionObject()
+    MessageType: 'ua.Nullable[ua.String]' = None
+    Payload: 'ua.AnyExtensionObjectField' = ExtensionObject()
 
 
 @dataclass(slots=True)
@@ -3700,9 +3704,9 @@ class JsonStatusMessage:
 
     data_type = NodeId(ObjectIds.JsonStatusMessage)
 
-    MessageId: 'ua.String' = None
-    MessageType: 'ua.String' = None
-    PublisherId: 'ua.String' = None
+    MessageId: 'ua.Nullable[ua.String]' = None
+    MessageType: 'ua.Nullable[ua.String]' = None
+    PublisherId: 'ua.Nullable[ua.String]' = None
     Timestamp: 'ua.UtcTime' = field(default_factory=lambda: datetime.now(timezone.utc))
     IsCyclic: 'ua.Boolean' = True
     Status: 'ua.PubSubState' = field(default_factory=lambda:PubSubState.Disabled)
@@ -3734,15 +3738,15 @@ class JsonActionNetworkMessage:
 
     data_type = NodeId(ObjectIds.JsonActionNetworkMessage)
 
-    MessageId: 'ua.String' = None
-    MessageType: 'ua.String' = None
-    PublisherId: 'ua.String' = None
+    MessageId: 'ua.Nullable[ua.String]' = None
+    MessageType: 'ua.Nullable[ua.String]' = None
+    PublisherId: 'ua.Nullable[ua.String]' = None
     Timestamp: 'ua.UtcTime' = field(default_factory=lambda: datetime.now(timezone.utc))
-    ResponseAddress: 'ua.String' = None
-    CorrelationData: 'ua.ByteString' = None
-    RequestorId: 'ua.String' = None
+    ResponseAddress: 'ua.Nullable[ua.String]' = None
+    CorrelationData: 'ua.Nullable[ua.ByteString]' = None
+    RequestorId: 'ua.Nullable[ua.String]' = None
     TimeoutHint: 'ua.Duration' = 0
-    Messages: 'list[ua.ExtensionObject]' = field(default_factory=list)
+    Messages: 'list[ua.AnyExtensionObjectField]' = field(default_factory=list)
 
 
 @dataclass(slots=True)
@@ -3776,15 +3780,15 @@ class JsonActionRequestMessage:
 
     DataSetWriterId: 'ua.UInt16' = 0
     ActionTargetId: 'ua.UInt16' = 0
-    DataSetWriterName: 'ua.String' = None
-    WriterGroupName: 'ua.String' = None
+    DataSetWriterName: 'ua.Nullable[ua.String]' = None
+    WriterGroupName: 'ua.Nullable[ua.String]' = None
     MetaDataVersion: 'ua.ConfigurationVersionDataType' = field(default_factory=lambda: ConfigurationVersionDataType())
     MinorVersion: 'ua.VersionTime' = 0
     Timestamp: 'ua.DateTime' = field(default_factory=lambda: datetime.now(timezone.utc))
-    MessageType: 'ua.String' = None
+    MessageType: 'ua.Nullable[ua.String]' = None
     RequestId: 'ua.UInt16' = 0
     ActionState: 'ua.ActionState' = field(default_factory=lambda:ActionState.Idle)
-    Payload: 'ua.ExtensionObject' = ExtensionObject()
+    Payload: 'ua.AnyExtensionObjectField' = ExtensionObject()
 
 
 @dataclass(slots=True)
@@ -3820,16 +3824,16 @@ class JsonActionResponseMessage:
 
     DataSetWriterId: 'ua.UInt16' = 0
     ActionTargetId: 'ua.UInt16' = 0
-    DataSetWriterName: 'ua.String' = None
-    WriterGroupName: 'ua.String' = None
+    DataSetWriterName: 'ua.Nullable[ua.String]' = None
+    WriterGroupName: 'ua.Nullable[ua.String]' = None
     MetaDataVersion: 'ua.ConfigurationVersionDataType' = field(default_factory=lambda: ConfigurationVersionDataType())
     MinorVersion: 'ua.VersionTime' = 0
     Timestamp: 'ua.DateTime' = field(default_factory=lambda: datetime.now(timezone.utc))
     Status: 'ua.StatusCode' = field(default_factory=lambda: StatusCode())
-    MessageType: 'ua.String' = None
+    MessageType: 'ua.Nullable[ua.String]' = None
     RequestId: 'ua.UInt16' = 0
     ActionState: 'ua.ActionState' = field(default_factory=lambda:ActionState.Idle)
-    Payload: 'ua.ExtensionObject' = ExtensionObject()
+    Payload: 'ua.AnyExtensionObjectField' = ExtensionObject()
 
 
 @dataclass(slots=True)
@@ -3846,7 +3850,7 @@ class AliasNameDataType:
     data_type = NodeId(ObjectIds.AliasNameDataType)
 
     AliasName: 'ua.QualifiedName' = field(default_factory=lambda: QualifiedName())
-    ReferencedNodes: 'list[ua.ExpandedNodeId]' = field(default_factory=list)
+    ReferencedNodes: 'list[ua.ExpandedNodeIdField]' = field(default_factory=list)
 
 
 @dataclass(slots=True)
@@ -3867,7 +3871,7 @@ class AliasNameVerboseDataType:
     data_type = NodeId(ObjectIds.AliasNameVerboseDataType)
 
     AliasName: 'ua.QualifiedName' = field(default_factory=lambda: QualifiedName())
-    ReferencedNodes: 'list[ua.ExpandedNodeId]' = field(default_factory=list)
+    ReferencedNodes: 'list[ua.ExpandedNodeIdField]' = field(default_factory=list)
     ServerUris: 'list[ua.String]' = field(default_factory=list)
     AliasNameCategoryId: 'ua.NodeId' = field(default_factory=lambda: NodeId())
 
@@ -3902,7 +3906,7 @@ class AliasUpdateDataType:
 
     data_type = NodeId(ObjectIds.AliasUpdateDataType)
 
-    ApplicationUri: 'ua.String' = None
+    ApplicationUri: 'ua.Nullable[ua.String]' = None
     Categories: 'list[ua.AliasCategoryUpdateDataType]' = field(default_factory=list)
 
 
@@ -3921,9 +3925,9 @@ class UserManagementDataType:
 
     data_type = NodeId(ObjectIds.UserManagementDataType)
 
-    UserName: 'ua.String' = None
+    UserName: 'ua.Nullable[ua.String]' = None
     UserConfiguration: 'ua.UserConfigurationMask' = field(default_factory=lambda:UserConfigurationMask(0))
-    Description: 'ua.String' = None
+    Description: 'ua.Nullable[ua.String]' = None
 
 
 @dataclass(slots=True)
@@ -3943,8 +3947,8 @@ class PriorityMappingEntryType:
 
     data_type = NodeId(ObjectIds.PriorityMappingEntryType)
 
-    MappingUri: 'ua.String' = None
-    PriorityLabel: 'ua.String' = None
+    MappingUri: 'ua.Nullable[ua.String]' = None
+    PriorityLabel: 'ua.Nullable[ua.String]' = None
     PriorityValue_PCP: 'ua.Byte' = 0
     PriorityValue_DSCP: 'ua.UInt32' = 0
 
@@ -3971,7 +3975,7 @@ class LldpManagementAddressTxPortType:
     data_type = NodeId(ObjectIds.LldpManagementAddressTxPortType)
 
     AddressSubtype: 'ua.UInt32' = 0
-    ManAddress: 'ua.String' = None
+    ManAddress: 'ua.Nullable[ua.String]' = None
     TxEnable: 'ua.Boolean' = True
     AddrLen: 'ua.UInt32' = 0
     IfSubtype: 'ua.ManAddrIfSubtype' = field(default_factory=lambda:ManAddrIfSubtype.None_)
@@ -3996,7 +4000,7 @@ class LldpManagementAddressType:
     data_type = NodeId(ObjectIds.LldpManagementAddressType)
 
     AddressSubtype: 'ua.UInt32' = 0
-    Address: 'ua.String' = None
+    Address: 'ua.Nullable[ua.String]' = None
     IfSubtype: 'ua.ManAddrIfSubtype' = field(default_factory=lambda:ManAddrIfSubtype.None_)
     IfId: 'ua.UInt32' = 0
 
@@ -4015,7 +4019,7 @@ class LldpTlvType:
     data_type = NodeId(ObjectIds.LldpTlvType)
 
     TlvType: 'ua.UInt32' = 0
-    TlvInfo: 'ua.ByteString' = None
+    TlvInfo: 'ua.Nullable[ua.ByteString]' = None
 
 
 @dataclass(slots=True)
@@ -4036,7 +4040,7 @@ class ReferenceDescriptionDataType:
     SourceNode: 'ua.NodeId' = field(default_factory=lambda: NodeId())
     ReferenceType: 'ua.NodeId' = field(default_factory=lambda: NodeId())
     IsForward: 'ua.Boolean' = True
-    TargetNode: 'ua.ExpandedNodeId' = field(default_factory=lambda: ExpandedNodeId())
+    TargetNode: 'ua.ExpandedNodeIdField' = field(default_factory=lambda: ExpandedNodeId())
 
 
 @dataclass(slots=True)
@@ -4054,7 +4058,7 @@ class ReferenceListEntryDataType:
 
     ReferenceType: 'ua.NodeId' = field(default_factory=lambda: NodeId())
     IsForward: 'ua.Boolean' = True
-    TargetNode: 'ua.ExpandedNodeId' = field(default_factory=lambda: ExpandedNodeId())
+    TargetNode: 'ua.ExpandedNodeIdField' = field(default_factory=lambda: ExpandedNodeId())
 
 
 @dataclass(slots=True)
@@ -4094,7 +4098,7 @@ class TraceContextDataType(SpanContextDataType):
     TraceId: 'ua.Guid' = Guid(int=0)
     SpanId: 'ua.UInt64' = 0
     ParentSpanId: 'ua.UInt64' = 0
-    ParentIdentifier: 'ua.String' = None
+    ParentIdentifier: 'ua.Nullable[ua.String]' = None
 
 
 @dataclass(slots=True)
@@ -4110,7 +4114,7 @@ class NameValuePair:
 
     data_type = NodeId(ObjectIds.NameValuePair)
 
-    Name: 'ua.String' = None
+    Name: 'ua.Nullable[ua.String]' = None
     Value: 'ua.Variant' = field(default_factory=lambda: Variant())
 
 
@@ -4194,7 +4198,7 @@ class SubscribedDataSetMirrorDataType(SubscribedDataSetDataType):
 
     data_type = NodeId(ObjectIds.SubscribedDataSetMirrorDataType)
 
-    ParentNodeName: 'ua.String' = None
+    ParentNodeName: 'ua.Nullable[ua.String]' = None
     RolePermissions: 'list[ua.RolePermissionType]' = field(default_factory=list)
 
 
@@ -4225,13 +4229,13 @@ class SecurityGroupDataType:
 
     data_type = NodeId(ObjectIds.SecurityGroupDataType)
 
-    Name: 'ua.String' = None
+    Name: 'ua.Nullable[ua.String]' = None
     SecurityGroupFolder: 'list[ua.String]' = field(default_factory=list)
     KeyLifetime: 'ua.Duration' = 0
-    SecurityPolicyUri: 'ua.String' = None
+    SecurityPolicyUri: 'ua.Nullable[ua.String]' = None
     MaxFutureKeyCount: 'ua.UInt32' = 0
     MaxPastKeyCount: 'ua.UInt32' = 0
-    SecurityGroupId: 'ua.String' = None
+    SecurityGroupId: 'ua.Nullable[ua.String]' = None
     RolePermissions: 'list[ua.RolePermissionType]' = field(default_factory=list)
     GroupProperties: 'list[ua.KeyValuePair]' = field(default_factory=list)
 
@@ -4269,11 +4273,11 @@ class StructureField:
 
     data_type = NodeId(ObjectIds.StructureField)
 
-    Name: 'ua.String' = None
+    Name: 'ua.Nullable[ua.String]' = None
     Description: 'ua.LocalizedText' = field(default_factory=lambda: LocalizedText())
     DataType: 'ua.NodeId' = field(default_factory=lambda: NodeId())
     ValueRank: 'ua.Int32' = 0
-    ArrayDimensions: 'list[ua.UInt32]' = field(default_factory=list)
+    ArrayDimensions: 'ua.Nullable[list[ua.UInt32]]' = field(default_factory=list)
     MaxStringLength: 'ua.UInt32' = 0
     IsOptional: 'ua.Boolean' = True
 
@@ -4340,10 +4344,10 @@ class Argument:
 
     data_type = NodeId(ObjectIds.Argument)
 
-    Name: 'ua.String' = None
+    Name: 'ua.Nullable[ua.String]' = None
     DataType: 'ua.NodeId' = field(default_factory=lambda: NodeId())
     ValueRank: 'ua.Int32' = 0
-    ArrayDimensions: 'list[ua.UInt32]' = field(default_factory=list)
+    ArrayDimensions: 'ua.Nullable[list[ua.UInt32]]' = field(default_factory=list)
     Description: 'ua.LocalizedText' = field(default_factory=lambda: LocalizedText())
 
 
@@ -4387,7 +4391,7 @@ class EnumField(EnumValueType):
     Value: 'ua.Int64' = 0
     DisplayName: 'ua.LocalizedText' = field(default_factory=lambda: LocalizedText())
     Description: 'ua.LocalizedText' = field(default_factory=lambda: LocalizedText())
-    Name: 'ua.String' = None
+    Name: 'ua.Nullable[ua.String]' = None
 
 
 @dataclass(slots=True)
@@ -4477,7 +4481,7 @@ class UABinaryFileDataType(DataTypeSchemaHeader):
     StructureDataTypes: 'list[ua.StructureDescription]' = field(default_factory=list)
     EnumDataTypes: 'list[ua.EnumDescription]' = field(default_factory=list)
     SimpleDataTypes: 'list[ua.SimpleTypeDescription]' = field(default_factory=list)
-    SchemaLocation: 'ua.String' = None
+    SchemaLocation: 'ua.Nullable[ua.String]' = None
     FileHeader: 'list[ua.KeyValuePair]' = field(default_factory=list)
     Body: 'ua.Variant' = field(default_factory=lambda: Variant())
 
@@ -4513,7 +4517,7 @@ class DataSetMetaDataType(DataTypeSchemaHeader):
     StructureDataTypes: 'list[ua.StructureDescription]' = field(default_factory=list)
     EnumDataTypes: 'list[ua.EnumDescription]' = field(default_factory=list)
     SimpleDataTypes: 'list[ua.SimpleTypeDescription]' = field(default_factory=list)
-    Name: 'ua.String' = None
+    Name: 'ua.Nullable[ua.String]' = None
     Description: 'ua.LocalizedText' = field(default_factory=lambda: LocalizedText())
     Fields: 'list[ua.FieldMetaData]' = field(default_factory=list)
     DataSetClassId: 'ua.Guid' = Guid(int=0)
@@ -4539,11 +4543,11 @@ class PublishedDataSetDataType:
 
     data_type = NodeId(ObjectIds.PublishedDataSetDataType)
 
-    Name: 'ua.String' = None
+    Name: 'ua.Nullable[ua.String]' = None
     DataSetFolder: 'list[ua.String]' = field(default_factory=list)
     DataSetMetaData: 'ua.DataSetMetaDataType' = field(default_factory=lambda: DataSetMetaDataType())
     ExtensionFields: 'list[ua.KeyValuePair]' = field(default_factory=list)
-    DataSetSource: 'type[ua.PublishedDataSetSourceDataType]' = field(default_factory=lambda: PublishedDataSetSourceDataType())
+    DataSetSource: 'ua.AllowSubtypes[ua.PublishedDataSetSourceDataType]' = field(default_factory=lambda: PublishedDataSetSourceDataType())
 
 
 @dataclass(slots=True)
@@ -4600,10 +4604,10 @@ class StandaloneSubscribedDataSetDataType(SubscribedDataSetDataType):
 
     data_type = NodeId(ObjectIds.StandaloneSubscribedDataSetDataType)
 
-    Name: 'ua.String' = None
+    Name: 'ua.Nullable[ua.String]' = None
     DataSetFolder: 'list[ua.String]' = field(default_factory=list)
     DataSetMetaData: 'ua.DataSetMetaDataType' = field(default_factory=lambda: DataSetMetaDataType())
-    SubscribedDataSet: 'type[ua.SubscribedDataSetDataType]' = field(default_factory=lambda: SubscribedDataSetDataType())
+    SubscribedDataSet: 'ua.AllowSubtypes[ua.SubscribedDataSetDataType]' = field(default_factory=lambda: SubscribedDataSetDataType())
 
 
 @dataclass(slots=True)
@@ -4629,12 +4633,12 @@ class JsonDataSetMetaDataMessage:
 
     data_type = NodeId(ObjectIds.JsonDataSetMetaDataMessage)
 
-    MessageId: 'ua.String' = None
-    MessageType: 'ua.String' = None
-    PublisherId: 'ua.String' = None
+    MessageId: 'ua.Nullable[ua.String]' = None
+    MessageType: 'ua.Nullable[ua.String]' = None
+    PublisherId: 'ua.Nullable[ua.String]' = None
     DataSetWriterId: 'ua.UInt16' = 0
-    WriterGroupName: 'ua.String' = None
-    DataSetWriterName: 'ua.String' = None
+    WriterGroupName: 'ua.Nullable[ua.String]' = None
+    DataSetWriterName: 'ua.Nullable[ua.String]' = None
     Timestamp: 'ua.UtcTime' = field(default_factory=lambda: datetime.now(timezone.utc))
     MetaData: 'ua.DataSetMetaDataType' = field(default_factory=lambda: DataSetMetaDataType())
 
@@ -4666,11 +4670,11 @@ class JsonActionMetaDataMessage:
 
     data_type = NodeId(ObjectIds.JsonActionMetaDataMessage)
 
-    MessageId: 'ua.String' = None
-    MessageType: 'ua.String' = None
-    PublisherId: 'ua.String' = None
+    MessageId: 'ua.Nullable[ua.String]' = None
+    MessageType: 'ua.Nullable[ua.String]' = None
+    PublisherId: 'ua.Nullable[ua.String]' = None
     DataSetWriterId: 'ua.UInt16' = 0
-    DataSetWriterName: 'ua.String' = None
+    DataSetWriterName: 'ua.Nullable[ua.String]' = None
     Timestamp: 'ua.UtcTime' = field(default_factory=lambda: datetime.now(timezone.utc))
     ActionTargets: 'list[ua.ActionTargetDataType]' = field(default_factory=list)
     Request: 'ua.DataSetMetaDataType' = field(default_factory=lambda: DataSetMetaDataType())
@@ -4691,8 +4695,8 @@ class OptionSet:
 
     data_type = NodeId(ObjectIds.OptionSet)
 
-    Value: 'ua.ByteString' = None
-    ValidBits: 'ua.ByteString' = None
+    Value: 'ua.Nullable[ua.ByteString]' = None
+    ValidBits: 'ua.Nullable[ua.ByteString]' = None
 
 
 @dataclass(slots=True)
@@ -4735,12 +4739,12 @@ class ApplicationDescription:
 
     data_type = NodeId(ObjectIds.ApplicationDescription)
 
-    ApplicationUri: 'ua.String' = None
-    ProductUri: 'ua.String' = None
+    ApplicationUri: 'ua.Nullable[ua.String]' = None
+    ProductUri: 'ua.Nullable[ua.String]' = None
     ApplicationName: 'ua.LocalizedText' = field(default_factory=lambda: LocalizedText())
     ApplicationType: 'ua.ApplicationType' = field(default_factory=lambda:ApplicationType.Server)
-    GatewayServerUri: 'ua.String' = None
-    DiscoveryProfileUri: 'ua.String' = None
+    GatewayServerUri: 'ua.Nullable[ua.String]' = None
+    DiscoveryProfileUri: 'ua.Nullable[ua.String]' = None
     DiscoveryUrls: 'list[ua.String]' = field(default_factory=list)
 
 
@@ -4763,9 +4767,9 @@ class ApplicationIdentityDataType(BaseConfigurationRecordDataType):
 
     data_type = NodeId(ObjectIds.ApplicationIdentityDataType)
 
-    Name: 'ua.String' = None
+    Name: 'ua.Nullable[ua.String]' = None
     RecordProperties: 'list[ua.KeyValuePair]' = field(default_factory=list)
-    ApplicationUri: 'ua.UriString' = None
+    ApplicationUri: 'ua.Nullable[ua.UriString]' = None
     ApplicationNames: 'list[ua.LocalizedText]' = field(default_factory=list)
     AdditionalServers: 'list[ua.ApplicationDescription]' = field(default_factory=list)
 
@@ -4827,9 +4831,9 @@ class JsonApplicationDescriptionMessage:
 
     data_type = NodeId(ObjectIds.JsonApplicationDescriptionMessage)
 
-    MessageId: 'ua.String' = None
-    MessageType: 'ua.String' = None
-    PublisherId: 'ua.String' = None
+    MessageId: 'ua.Nullable[ua.String]' = None
+    MessageType: 'ua.Nullable[ua.String]' = None
+    PublisherId: 'ua.Nullable[ua.String]' = None
     Timestamp: 'ua.UtcTime' = field(default_factory=lambda: datetime.now(timezone.utc))
     Description: 'ua.ApplicationDescription' = field(default_factory=lambda: ApplicationDescription())
     ServerCapabilities: 'list[ua.String]' = field(default_factory=list)
@@ -4862,9 +4866,9 @@ class RequestHeader:
     Timestamp: 'ua.UtcTime' = field(default_factory=lambda: datetime.now(timezone.utc))
     RequestHandle: 'ua.IntegerId' = 0
     ReturnDiagnostics: 'ua.UInt32' = 0
-    AuditEntryId: 'ua.String' = None
+    AuditEntryId: 'ua.Nullable[ua.String]' = None
     TimeoutHint: 'ua.UInt32' = 0
-    AdditionalHeader: 'ua.ExtensionObject' = ExtensionObject()
+    AdditionalHeader: 'ua.AnyExtensionObjectField' = ExtensionObject()
 
 
 @dataclass(slots=True)
@@ -4893,7 +4897,7 @@ class ResponseHeader:
     ServiceResult: 'ua.StatusCode' = field(default_factory=lambda: StatusCode())
     ServiceDiagnostics: 'ua.DiagnosticInfo' = field(default_factory=lambda: DiagnosticInfo())
     StringTable: 'list[ua.String]' = field(default_factory=list)
-    AdditionalHeader: 'ua.ExtensionObject' = ExtensionObject()
+    AdditionalHeader: 'ua.AnyExtensionObjectField' = ExtensionObject()
 
 
 @dataclass(slots=True)
@@ -4966,7 +4970,7 @@ class FindServersParameters:
     :vartype ServerUris: String
     """
 
-    EndpointUrl: 'ua.String' = None
+    EndpointUrl: 'ua.Nullable[ua.String]' = None
     LocaleIds: 'list[ua.LocaleId]' = field(default_factory=list)
     ServerUris: 'list[ua.String]' = field(default_factory=list)
 
@@ -5029,8 +5033,8 @@ class ServerOnNetwork:
     data_type = NodeId(ObjectIds.ServerOnNetwork)
 
     RecordId: 'ua.UInt32' = 0
-    ServerName: 'ua.String' = None
-    DiscoveryUrl: 'ua.String' = None
+    ServerName: 'ua.Nullable[ua.String]' = None
+    DiscoveryUrl: 'ua.Nullable[ua.String]' = None
     ServerCapabilities: 'list[ua.String]' = field(default_factory=list)
 
 
@@ -5122,11 +5126,11 @@ class UserTokenPolicy:
 
     data_type = NodeId(ObjectIds.UserTokenPolicy)
 
-    PolicyId: 'ua.String' = None
+    PolicyId: 'ua.Nullable[ua.String]' = None
     TokenType: 'ua.UserTokenType' = field(default_factory=lambda:UserTokenType.Anonymous)
-    IssuedTokenType: 'ua.String' = None
-    IssuerEndpointUrl: 'ua.String' = None
-    SecurityPolicyUri: 'ua.String' = None
+    IssuedTokenType: 'ua.Nullable[ua.String]' = None
+    IssuerEndpointUrl: 'ua.Nullable[ua.String]' = None
+    SecurityPolicyUri: 'ua.Nullable[ua.String]' = None
 
 
 @dataclass(slots=True)
@@ -5156,10 +5160,10 @@ class PubSubKeyPushTargetDataType:
 
     data_type = NodeId(ObjectIds.PubSubKeyPushTargetDataType)
 
-    ApplicationUri: 'ua.String' = None
+    ApplicationUri: 'ua.Nullable[ua.String]' = None
     PushTargetFolder: 'list[ua.String]' = field(default_factory=list)
-    EndpointUrl: 'ua.String' = None
-    SecurityPolicyUri: 'ua.String' = None
+    EndpointUrl: 'ua.Nullable[ua.String]' = None
+    SecurityPolicyUri: 'ua.Nullable[ua.String]' = None
     UserTokenType: 'ua.UserTokenPolicy' = field(default_factory=lambda: UserTokenPolicy())
     RequestedKeyCount: 'ua.UInt16' = 0
     RetryInterval: 'ua.Duration' = 0
@@ -5192,13 +5196,13 @@ class EndpointDescription:
 
     data_type = NodeId(ObjectIds.EndpointDescription)
 
-    EndpointUrl: 'ua.String' = None
+    EndpointUrl: 'ua.Nullable[ua.String]' = None
     Server: 'ua.ApplicationDescription' = field(default_factory=lambda: ApplicationDescription())
-    ServerCertificate: 'ua.ApplicationInstanceCertificate' = None
+    ServerCertificate: 'ua.Nullable[ua.ApplicationInstanceCertificate]' = None
     SecurityMode: 'ua.MessageSecurityMode' = field(default_factory=lambda:MessageSecurityMode.Invalid)
-    SecurityPolicyUri: 'ua.String' = None
+    SecurityPolicyUri: 'ua.Nullable[ua.String]' = None
     UserIdentityTokens: 'list[ua.UserTokenPolicy]' = field(default_factory=list)
-    TransportProfileUri: 'ua.String' = None
+    TransportProfileUri: 'ua.Nullable[ua.String]' = None
     SecurityLevel: 'ua.Byte' = 0
 
 
@@ -5225,10 +5229,10 @@ class PubSubGroupDataType:
 
     data_type = NodeId(ObjectIds.PubSubGroupDataType)
 
-    Name: 'ua.String' = None
+    Name: 'ua.Nullable[ua.String]' = None
     Enabled: 'ua.Boolean' = True
     SecurityMode: 'ua.MessageSecurityMode' = field(default_factory=lambda:MessageSecurityMode.Invalid)
-    SecurityGroupId: 'ua.String' = None
+    SecurityGroupId: 'ua.Nullable[ua.String]' = None
     SecurityKeyServices: 'list[ua.EndpointDescription]' = field(default_factory=list)
     MaxNetworkMessageSize: 'ua.UInt32' = 0
     GroupProperties: 'list[ua.KeyValuePair]' = field(default_factory=list)
@@ -5275,10 +5279,10 @@ class WriterGroupDataType(PubSubGroupDataType):
 
     data_type = NodeId(ObjectIds.WriterGroupDataType)
 
-    Name: 'ua.String' = None
+    Name: 'ua.Nullable[ua.String]' = None
     Enabled: 'ua.Boolean' = True
     SecurityMode: 'ua.MessageSecurityMode' = field(default_factory=lambda:MessageSecurityMode.Invalid)
-    SecurityGroupId: 'ua.String' = None
+    SecurityGroupId: 'ua.Nullable[ua.String]' = None
     SecurityKeyServices: 'list[ua.EndpointDescription]' = field(default_factory=list)
     MaxNetworkMessageSize: 'ua.UInt32' = 0
     GroupProperties: 'list[ua.KeyValuePair]' = field(default_factory=list)
@@ -5287,9 +5291,9 @@ class WriterGroupDataType(PubSubGroupDataType):
     KeepAliveTime: 'ua.Duration' = 0
     Priority: 'ua.Byte' = 0
     LocaleIds: 'list[ua.LocaleId]' = field(default_factory=list)
-    HeaderLayoutUri: 'ua.String' = None
-    TransportSettings: 'type[ua.WriterGroupTransportDataType]' = field(default_factory=lambda: WriterGroupTransportDataType())
-    MessageSettings: 'type[ua.WriterGroupMessageDataType]' = field(default_factory=lambda: WriterGroupMessageDataType())
+    HeaderLayoutUri: 'ua.Nullable[ua.String]' = None
+    TransportSettings: 'ua.AllowSubtypes[ua.WriterGroupTransportDataType]' = field(default_factory=lambda: WriterGroupTransportDataType())
+    MessageSettings: 'ua.AllowSubtypes[ua.WriterGroupMessageDataType]' = field(default_factory=lambda: WriterGroupMessageDataType())
     DataSetWriters: 'list[ua.DataSetWriterDataType]' = field(default_factory=list)
 
 
@@ -5336,7 +5340,7 @@ class DataSetReaderDataType:
 
     data_type = NodeId(ObjectIds.DataSetReaderDataType)
 
-    Name: 'ua.String' = None
+    Name: 'ua.Nullable[ua.String]' = None
     Enabled: 'ua.Boolean' = True
     PublisherId: 'ua.Variant' = field(default_factory=lambda: Variant())
     WriterGroupId: 'ua.UInt16' = 0
@@ -5345,14 +5349,14 @@ class DataSetReaderDataType:
     DataSetFieldContentMask: 'ua.DataSetFieldContentMask' = field(default_factory=lambda:DataSetFieldContentMask(0))
     MessageReceiveTimeout: 'ua.Duration' = 0
     KeyFrameCount: 'ua.UInt32' = 0
-    HeaderLayoutUri: 'ua.String' = None
+    HeaderLayoutUri: 'ua.Nullable[ua.String]' = None
     SecurityMode: 'ua.MessageSecurityMode' = field(default_factory=lambda:MessageSecurityMode.Invalid)
-    SecurityGroupId: 'ua.String' = None
+    SecurityGroupId: 'ua.Nullable[ua.String]' = None
     SecurityKeyServices: 'list[ua.EndpointDescription]' = field(default_factory=list)
     DataSetReaderProperties: 'list[ua.KeyValuePair]' = field(default_factory=list)
-    TransportSettings: 'type[ua.DataSetReaderTransportDataType]' = field(default_factory=lambda: DataSetReaderTransportDataType())
-    MessageSettings: 'type[ua.DataSetReaderMessageDataType]' = field(default_factory=lambda: DataSetReaderMessageDataType())
-    SubscribedDataSet: 'type[ua.SubscribedDataSetDataType]' = field(default_factory=lambda: SubscribedDataSetDataType())
+    TransportSettings: 'ua.AllowSubtypes[ua.DataSetReaderTransportDataType]' = field(default_factory=lambda: DataSetReaderTransportDataType())
+    MessageSettings: 'ua.AllowSubtypes[ua.DataSetReaderMessageDataType]' = field(default_factory=lambda: DataSetReaderMessageDataType())
+    SubscribedDataSet: 'ua.AllowSubtypes[ua.SubscribedDataSetDataType]' = field(default_factory=lambda: SubscribedDataSetDataType())
 
 
 @dataclass(slots=True)
@@ -5384,15 +5388,15 @@ class ReaderGroupDataType(PubSubGroupDataType):
 
     data_type = NodeId(ObjectIds.ReaderGroupDataType)
 
-    Name: 'ua.String' = None
+    Name: 'ua.Nullable[ua.String]' = None
     Enabled: 'ua.Boolean' = True
     SecurityMode: 'ua.MessageSecurityMode' = field(default_factory=lambda:MessageSecurityMode.Invalid)
-    SecurityGroupId: 'ua.String' = None
+    SecurityGroupId: 'ua.Nullable[ua.String]' = None
     SecurityKeyServices: 'list[ua.EndpointDescription]' = field(default_factory=list)
     MaxNetworkMessageSize: 'ua.UInt32' = 0
     GroupProperties: 'list[ua.KeyValuePair]' = field(default_factory=list)
-    TransportSettings: 'type[ua.ReaderGroupTransportDataType]' = field(default_factory=lambda: ReaderGroupTransportDataType())
-    MessageSettings: 'type[ua.ReaderGroupMessageDataType]' = field(default_factory=lambda: ReaderGroupMessageDataType())
+    TransportSettings: 'ua.AllowSubtypes[ua.ReaderGroupTransportDataType]' = field(default_factory=lambda: ReaderGroupTransportDataType())
+    MessageSettings: 'ua.AllowSubtypes[ua.ReaderGroupMessageDataType]' = field(default_factory=lambda: ReaderGroupMessageDataType())
     DataSetReaders: 'list[ua.DataSetReaderDataType]' = field(default_factory=list)
 
 
@@ -5423,13 +5427,13 @@ class PubSubConnectionDataType:
 
     data_type = NodeId(ObjectIds.PubSubConnectionDataType)
 
-    Name: 'ua.String' = None
+    Name: 'ua.Nullable[ua.String]' = None
     Enabled: 'ua.Boolean' = True
     PublisherId: 'ua.Variant' = field(default_factory=lambda: Variant())
-    TransportProfileUri: 'ua.String' = None
-    Address: 'type[ua.NetworkAddressDataType]' = field(default_factory=lambda: NetworkAddressDataType())
+    TransportProfileUri: 'ua.Nullable[ua.String]' = None
+    Address: 'ua.AllowSubtypes[ua.NetworkAddressDataType]' = field(default_factory=lambda: NetworkAddressDataType())
     ConnectionProperties: 'list[ua.KeyValuePair]' = field(default_factory=list)
-    TransportSettings: 'type[ua.ConnectionTransportDataType]' = field(default_factory=lambda: ConnectionTransportDataType())
+    TransportSettings: 'ua.AllowSubtypes[ua.ConnectionTransportDataType]' = field(default_factory=lambda: ConnectionTransportDataType())
     WriterGroups: 'list[ua.WriterGroupDataType]' = field(default_factory=list)
     ReaderGroups: 'list[ua.ReaderGroupDataType]' = field(default_factory=list)
 
@@ -5471,9 +5475,9 @@ class JsonPubSubConnectionMessage:
 
     data_type = NodeId(ObjectIds.JsonPubSubConnectionMessage)
 
-    MessageId: 'ua.String' = None
-    MessageType: 'ua.String' = None
-    PublisherId: 'ua.String' = None
+    MessageId: 'ua.Nullable[ua.String]' = None
+    MessageType: 'ua.Nullable[ua.String]' = None
+    PublisherId: 'ua.Nullable[ua.String]' = None
     Timestamp: 'ua.UtcTime' = field(default_factory=lambda: datetime.now(timezone.utc))
     Connection: 'ua.PubSubConnectionDataType' = field(default_factory=lambda: PubSubConnectionDataType())
 
@@ -5495,9 +5499,9 @@ class JsonActionResponderMessage:
 
     data_type = NodeId(ObjectIds.JsonActionResponderMessage)
 
-    MessageId: 'ua.String' = None
-    MessageType: 'ua.String' = None
-    PublisherId: 'ua.String' = None
+    MessageId: 'ua.Nullable[ua.String]' = None
+    MessageType: 'ua.Nullable[ua.String]' = None
+    PublisherId: 'ua.Nullable[ua.String]' = None
     Timestamp: 'ua.UtcTime' = field(default_factory=lambda: datetime.now(timezone.utc))
     Connection: 'ua.PubSubConnectionDataType' = field(default_factory=lambda: PubSubConnectionDataType())
 
@@ -5562,9 +5566,9 @@ class JsonServerEndpointsMessage:
 
     data_type = NodeId(ObjectIds.JsonServerEndpointsMessage)
 
-    MessageId: 'ua.String' = None
-    MessageType: 'ua.String' = None
-    PublisherId: 'ua.String' = None
+    MessageId: 'ua.Nullable[ua.String]' = None
+    MessageType: 'ua.Nullable[ua.String]' = None
+    PublisherId: 'ua.Nullable[ua.String]' = None
     Timestamp: 'ua.UtcTime' = field(default_factory=lambda: datetime.now(timezone.utc))
     Description: 'ua.ApplicationDescription' = field(default_factory=lambda: ApplicationDescription())
     Endpoints: 'list[ua.EndpointDescription]' = field(default_factory=list)
@@ -5581,7 +5585,7 @@ class GetEndpointsParameters:
     :vartype ProfileUris: String
     """
 
-    EndpointUrl: 'ua.String' = None
+    EndpointUrl: 'ua.Nullable[ua.String]' = None
     LocaleIds: 'list[ua.LocaleId]' = field(default_factory=list)
     ProfileUris: 'list[ua.String]' = field(default_factory=list)
 
@@ -5651,13 +5655,13 @@ class RegisteredServer:
 
     data_type = NodeId(ObjectIds.RegisteredServer)
 
-    ServerUri: 'ua.String' = None
-    ProductUri: 'ua.String' = None
+    ServerUri: 'ua.Nullable[ua.String]' = None
+    ProductUri: 'ua.Nullable[ua.String]' = None
     ServerNames: 'list[ua.LocalizedText]' = field(default_factory=list)
     ServerType: 'ua.ApplicationType' = field(default_factory=lambda:ApplicationType.Server)
-    GatewayServerUri: 'ua.String' = None
+    GatewayServerUri: 'ua.Nullable[ua.String]' = None
     DiscoveryUrls: 'list[ua.String]' = field(default_factory=list)
-    SemaphoreFilePath: 'ua.String' = None
+    SemaphoreFilePath: 'ua.Nullable[ua.String]' = None
     IsOnline: 'ua.Boolean' = True
 
 
@@ -5721,7 +5725,7 @@ class MdnsDiscoveryConfiguration(DiscoveryConfiguration):
 
     data_type = NodeId(ObjectIds.MdnsDiscoveryConfiguration)
 
-    MdnsServerName: 'ua.String' = None
+    MdnsServerName: 'ua.Nullable[ua.String]' = None
     ServerCapabilities: 'list[ua.String]' = field(default_factory=list)
 
 
@@ -5735,7 +5739,7 @@ class RegisterServer2Parameters:
     """
 
     Server: 'ua.RegisteredServer' = field(default_factory=lambda: RegisteredServer())
-    DiscoveryConfiguration: 'list[ua.ExtensionObject]' = field(default_factory=list)
+    DiscoveryConfiguration: 'list[ua.ExtensionObjectField[ua.DiscoveryConfiguration]]' = field(default_factory=list)
 
 
 @dataclass(slots=True)
@@ -5820,7 +5824,7 @@ class OpenSecureChannelParameters:
     ClientProtocolVersion: 'ua.UInt32' = 0
     RequestType: 'ua.SecurityTokenRequestType' = field(default_factory=lambda:SecurityTokenRequestType.Issue)
     SecurityMode: 'ua.MessageSecurityMode' = field(default_factory=lambda:MessageSecurityMode.Invalid)
-    ClientNonce: 'ua.ByteString' = None
+    ClientNonce: 'ua.Nullable[ua.ByteString]' = None
     RequestedLifetime: 'ua.UInt32' = 0
 
 
@@ -5855,7 +5859,7 @@ class OpenSecureChannelResult:
 
     ServerProtocolVersion: 'ua.UInt32' = 0
     SecurityToken: 'ua.ChannelSecurityToken' = field(default_factory=lambda: ChannelSecurityToken())
-    ServerNonce: 'ua.ByteString' = None
+    ServerNonce: 'ua.Nullable[ua.ByteString]' = None
 
 
 @dataclass(slots=True)
@@ -5919,8 +5923,8 @@ class SignedSoftwareCertificate:
 
     data_type = NodeId(ObjectIds.SignedSoftwareCertificate)
 
-    CertificateData: 'ua.ByteString' = None
-    Signature: 'ua.ByteString' = None
+    CertificateData: 'ua.Nullable[ua.ByteString]' = None
+    Signature: 'ua.Nullable[ua.ByteString]' = None
 
 
 @dataclass(slots=True)
@@ -5936,8 +5940,8 @@ class SignatureData:
 
     data_type = NodeId(ObjectIds.SignatureData)
 
-    Algorithm: 'ua.String' = None
-    Signature: 'ua.ByteString' = None
+    Algorithm: 'ua.Nullable[ua.String]' = None
+    Signature: 'ua.Nullable[ua.ByteString]' = None
 
 
 @dataclass(slots=True)
@@ -5962,11 +5966,11 @@ class CreateSessionParameters:
     """
 
     ClientDescription: 'ua.ApplicationDescription' = field(default_factory=lambda: ApplicationDescription())
-    ServerUri: 'ua.String' = None
-    EndpointUrl: 'ua.String' = None
-    SessionName: 'ua.String' = None
-    ClientNonce: 'ua.ByteString' = None
-    ClientCertificate: 'ua.ApplicationInstanceCertificate' = None
+    ServerUri: 'ua.Nullable[ua.String]' = None
+    EndpointUrl: 'ua.Nullable[ua.String]' = None
+    SessionName: 'ua.Nullable[ua.String]' = None
+    ClientNonce: 'ua.Nullable[ua.ByteString]' = None
+    ClientCertificate: 'ua.Nullable[ua.ApplicationInstanceCertificate]' = None
     RequestedSessionTimeout: 'ua.Duration' = 0
     MaxResponseMessageSize: 'ua.UInt32' = 0
 
@@ -6017,8 +6021,8 @@ class CreateSessionResult:
     SessionId: 'ua.NodeId' = field(default_factory=lambda: NodeId())
     AuthenticationToken: 'ua.SessionAuthenticationToken' = field(default_factory=lambda: NodeId())
     RevisedSessionTimeout: 'ua.Duration' = 0
-    ServerNonce: 'ua.ByteString' = None
-    ServerCertificate: 'ua.ApplicationInstanceCertificate' = None
+    ServerNonce: 'ua.Nullable[ua.ByteString]' = None
+    ServerCertificate: 'ua.Nullable[ua.ApplicationInstanceCertificate]' = None
     ServerEndpoints: 'list[ua.EndpointDescription]' = field(default_factory=list)
     ServerSoftwareCertificates: 'list[ua.SignedSoftwareCertificate]' = field(default_factory=list)
     ServerSignature: 'ua.SignatureData' = field(default_factory=lambda: SignatureData())
@@ -6056,7 +6060,7 @@ class UserIdentityToken:
 
     data_type = NodeId(ObjectIds.UserIdentityToken)
 
-    PolicyId: 'ua.String' = None
+    PolicyId: 'ua.Nullable[ua.String]' = None
 
 
 @dataclass(slots=True)
@@ -6070,7 +6074,7 @@ class AnonymousIdentityToken(UserIdentityToken):
 
     data_type = NodeId(ObjectIds.AnonymousIdentityToken)
 
-    PolicyId: 'ua.String' = None
+    PolicyId: 'ua.Nullable[ua.String]' = None
 
 
 @dataclass(slots=True)
@@ -6090,10 +6094,10 @@ class UserNameIdentityToken(UserIdentityToken):
 
     data_type = NodeId(ObjectIds.UserNameIdentityToken)
 
-    PolicyId: 'ua.String' = None
-    UserName: 'ua.String' = None
-    Password: 'ua.ByteString' = None
-    EncryptionAlgorithm: 'ua.String' = None
+    PolicyId: 'ua.Nullable[ua.String]' = None
+    UserName: 'ua.Nullable[ua.String]' = None
+    Password: 'ua.Nullable[ua.ByteString]' = None
+    EncryptionAlgorithm: 'ua.Nullable[ua.String]' = None
 
 
 @dataclass(slots=True)
@@ -6109,8 +6113,8 @@ class X509IdentityToken(UserIdentityToken):
 
     data_type = NodeId(ObjectIds.X509IdentityToken)
 
-    PolicyId: 'ua.String' = None
-    CertificateData: 'ua.ByteString' = None
+    PolicyId: 'ua.Nullable[ua.String]' = None
+    CertificateData: 'ua.Nullable[ua.ByteString]' = None
 
 
 @dataclass(slots=True)
@@ -6128,9 +6132,9 @@ class IssuedIdentityToken(UserIdentityToken):
 
     data_type = NodeId(ObjectIds.IssuedIdentityToken)
 
-    PolicyId: 'ua.String' = None
-    TokenData: 'ua.ByteString' = None
-    EncryptionAlgorithm: 'ua.String' = None
+    PolicyId: 'ua.Nullable[ua.String]' = None
+    TokenData: 'ua.Nullable[ua.ByteString]' = None
+    EncryptionAlgorithm: 'ua.Nullable[ua.String]' = None
 
 
 @dataclass(slots=True)
@@ -6151,7 +6155,7 @@ class ActivateSessionParameters:
     ClientSignature: 'ua.SignatureData' = field(default_factory=lambda: SignatureData())
     ClientSoftwareCertificates: 'list[ua.SignedSoftwareCertificate]' = field(default_factory=list)
     LocaleIds: 'list[ua.LocaleId]' = field(default_factory=list)
-    UserIdentityToken: 'ua.ExtensionObject' = ExtensionObject()
+    UserIdentityToken: 'ua.ExtensionObjectField[ua.UserIdentityToken]' = ExtensionObject()
     UserTokenSignature: 'ua.SignatureData' = field(default_factory=lambda: SignatureData())
 
 
@@ -6186,7 +6190,7 @@ class ActivateSessionResult:
     :vartype DiagnosticInfos: DiagnosticInfo
     """
 
-    ServerNonce: 'ua.ByteString' = None
+    ServerNonce: 'ua.Nullable[ua.ByteString]' = None
     Results: 'list[ua.StatusCode]' = field(default_factory=list)
     DiagnosticInfos: 'list[ua.DiagnosticInfo]' = field(default_factory=list)
 
@@ -6406,7 +6410,7 @@ class VariableAttributes(NodeAttributes):
     Value: 'ua.Variant' = field(default_factory=lambda: Variant())
     DataType: 'ua.NodeId' = field(default_factory=lambda: NodeId())
     ValueRank: 'ua.Int32' = 0
-    ArrayDimensions: 'list[ua.UInt32]' = field(default_factory=list)
+    ArrayDimensions: 'ua.Nullable[list[ua.UInt32]]' = field(default_factory=list)
     AccessLevel: 'ua.Byte' = 0
     UserAccessLevel: 'ua.Byte' = 0
     MinimumSamplingInterval: 'ua.Duration' = 0
@@ -6511,7 +6515,7 @@ class VariableTypeAttributes(NodeAttributes):
     Value: 'ua.Variant' = field(default_factory=lambda: Variant())
     DataType: 'ua.NodeId' = field(default_factory=lambda: NodeId())
     ValueRank: 'ua.Int32' = 0
-    ArrayDimensions: 'list[ua.UInt32]' = field(default_factory=list)
+    ArrayDimensions: 'ua.Nullable[list[ua.UInt32]]' = field(default_factory=list)
     IsAbstract: 'ua.Boolean' = True
 
 
@@ -6680,13 +6684,13 @@ class AddNodesItem:
 
     data_type = NodeId(ObjectIds.AddNodesItem)
 
-    ParentNodeId: 'ua.ExpandedNodeId' = field(default_factory=lambda: ExpandedNodeId())
+    ParentNodeId: 'ua.ExpandedNodeIdField' = field(default_factory=lambda: ExpandedNodeId())
     ReferenceTypeId: 'ua.NodeId' = field(default_factory=lambda: NodeId())
-    RequestedNewNodeId: 'ua.ExpandedNodeId' = field(default_factory=lambda: ExpandedNodeId())
+    RequestedNewNodeId: 'ua.ExpandedNodeIdField' = field(default_factory=lambda: ExpandedNodeId())
     BrowseName: 'ua.QualifiedName' = field(default_factory=lambda: QualifiedName())
     NodeClass: 'ua.NodeClass' = field(default_factory=lambda:NodeClass.Unspecified)
-    NodeAttributes: 'ua.ExtensionObject' = ExtensionObject()
-    TypeDefinition: 'ua.ExpandedNodeId' = field(default_factory=lambda: ExpandedNodeId())
+    NodeAttributes: 'ua.ExtensionObjectField[ua.NodeAttributes]' = ExtensionObject()
+    TypeDefinition: 'ua.ExpandedNodeIdField' = field(default_factory=lambda: ExpandedNodeId())
 
 
 @dataclass(slots=True)
@@ -6783,8 +6787,8 @@ class AddReferencesItem:
     SourceNodeId: 'ua.NodeId' = field(default_factory=lambda: NodeId())
     ReferenceTypeId: 'ua.NodeId' = field(default_factory=lambda: NodeId())
     IsForward: 'ua.Boolean' = True
-    TargetServerUri: 'ua.String' = None
-    TargetNodeId: 'ua.ExpandedNodeId' = field(default_factory=lambda: ExpandedNodeId())
+    TargetServerUri: 'ua.Nullable[ua.String]' = None
+    TargetNodeId: 'ua.ExpandedNodeIdField' = field(default_factory=lambda: ExpandedNodeId())
     TargetNodeClass: 'ua.NodeClass' = field(default_factory=lambda:NodeClass.Unspecified)
 
 
@@ -6933,7 +6937,7 @@ class DeleteReferencesItem:
     SourceNodeId: 'ua.NodeId' = field(default_factory=lambda: NodeId())
     ReferenceTypeId: 'ua.NodeId' = field(default_factory=lambda: NodeId())
     IsForward: 'ua.Boolean' = True
-    TargetNodeId: 'ua.ExpandedNodeId' = field(default_factory=lambda: ExpandedNodeId())
+    TargetNodeId: 'ua.ExpandedNodeIdField' = field(default_factory=lambda: ExpandedNodeId())
     DeleteBidirectional: 'ua.Boolean' = True
 
 
@@ -7074,11 +7078,11 @@ class ReferenceDescription:
 
     ReferenceTypeId: 'ua.NodeId' = field(default_factory=lambda: NodeId())
     IsForward: 'ua.Boolean' = True
-    NodeId: 'ua.ExpandedNodeId' = field(default_factory=lambda: ExpandedNodeId())
+    NodeId: 'ua.ExpandedNodeIdField' = field(default_factory=lambda: ExpandedNodeId())
     BrowseName: 'ua.QualifiedName' = field(default_factory=lambda: QualifiedName())
     DisplayName: 'ua.LocalizedText' = field(default_factory=lambda: LocalizedText())
     NodeClass: 'ua.NodeClass' = field(default_factory=lambda:NodeClass.Unspecified)
-    TypeDefinition: 'ua.ExpandedNodeId' = field(default_factory=lambda: ExpandedNodeId())
+    TypeDefinition: 'ua.ExpandedNodeIdField' = field(default_factory=lambda: ExpandedNodeId())
 
 
 @dataclass(slots=True)
@@ -7097,7 +7101,7 @@ class BrowseResult:
     data_type = NodeId(ObjectIds.BrowseResult)
 
     StatusCode: 'ua.StatusCode' = field(default_factory=lambda: StatusCode())
-    ContinuationPoint: 'ua.ContinuationPoint' = None
+    ContinuationPoint: 'ua.Nullable[ua.ContinuationPoint]' = None
     References: 'list[ua.ReferenceDescription]' = field(default_factory=list)
 
 
@@ -7256,7 +7260,7 @@ class BrowsePathTarget:
 
     data_type = NodeId(ObjectIds.BrowsePathTarget)
 
-    TargetId: 'ua.ExpandedNodeId' = field(default_factory=lambda: ExpandedNodeId())
+    TargetId: 'ua.ExpandedNodeIdField' = field(default_factory=lambda: ExpandedNodeId())
     RemainingPathIndex: 'ua.Index' = 0
 
 
@@ -7490,7 +7494,7 @@ class QueryDataDescription:
 
     RelativePath: 'ua.RelativePath' = field(default_factory=lambda: RelativePath())
     AttributeId: 'ua.IntegerId' = 0
-    IndexRange: 'ua.NumericRange' = None
+    IndexRange: 'ua.Nullable[ua.NumericRange]' = None
 
 
 @dataclass(slots=True)
@@ -7508,7 +7512,7 @@ class NodeTypeDescription:
 
     data_type = NodeId(ObjectIds.NodeTypeDescription)
 
-    TypeDefinitionNode: 'ua.ExpandedNodeId' = field(default_factory=lambda: ExpandedNodeId())
+    TypeDefinitionNode: 'ua.ExpandedNodeIdField' = field(default_factory=lambda: ExpandedNodeId())
     IncludeSubTypes: 'ua.Boolean' = True
     DataToReturn: 'list[ua.QueryDataDescription]' = field(default_factory=list)
 
@@ -7528,8 +7532,8 @@ class QueryDataSet:
 
     data_type = NodeId(ObjectIds.QueryDataSet)
 
-    NodeId: 'ua.ExpandedNodeId' = field(default_factory=lambda: ExpandedNodeId())
-    TypeDefinitionNode: 'ua.ExpandedNodeId' = field(default_factory=lambda: ExpandedNodeId())
+    NodeId: 'ua.ExpandedNodeIdField' = field(default_factory=lambda: ExpandedNodeId())
+    TypeDefinitionNode: 'ua.ExpandedNodeIdField' = field(default_factory=lambda: ExpandedNodeId())
     Values: 'list[ua.Variant]' = field(default_factory=list)
 
 
@@ -7568,7 +7572,7 @@ class ContentFilterElement:
     data_type = NodeId(ObjectIds.ContentFilterElement)
 
     FilterOperator: 'ua.FilterOperator' = field(default_factory=lambda:FilterOperator.Equals)
-    FilterOperands: 'list[ua.ExtensionObject]' = field(default_factory=list)
+    FilterOperands: 'list[ua.ExtensionObjectField[ua.FilterOperand]]' = field(default_factory=list)
 
 
 @dataclass(slots=True)
@@ -7643,10 +7647,10 @@ class AttributeOperand(FilterOperand):
     data_type = NodeId(ObjectIds.AttributeOperand)
 
     NodeId: 'ua.NodeId' = field(default_factory=lambda: NodeId())
-    Alias: 'ua.String' = None
+    Alias: 'ua.Nullable[ua.String]' = None
     BrowsePath: 'ua.RelativePath' = field(default_factory=lambda: RelativePath())
     AttributeId: 'ua.IntegerId' = 0
-    IndexRange: 'ua.NumericRange' = None
+    IndexRange: 'ua.Nullable[ua.NumericRange]' = None
 
 
 @dataclass(slots=True)
@@ -7669,7 +7673,7 @@ class SimpleAttributeOperand(FilterOperand):
     TypeDefinitionId: 'ua.NodeId' = field(default_factory=lambda: NodeId())
     BrowsePath: 'list[ua.QualifiedName]' = field(default_factory=list)
     AttributeId: 'ua.IntegerId' = 0
-    IndexRange: 'ua.NumericRange' = None
+    IndexRange: 'ua.Nullable[ua.NumericRange]' = None
 
 
 @dataclass(slots=True)
@@ -7807,7 +7811,7 @@ class QueryFirstResult:
     """
 
     QueryDataSets: 'list[ua.QueryDataSet]' = field(default_factory=list)
-    ContinuationPoint: 'ua.ContinuationPoint' = None
+    ContinuationPoint: 'ua.Nullable[ua.ContinuationPoint]' = None
     ParsingResults: 'list[ua.ParsingResult]' = field(default_factory=list)
     DiagnosticInfos: 'list[ua.DiagnosticInfo]' = field(default_factory=list)
     FilterResult: 'ua.ContentFilterResult' = field(default_factory=lambda: ContentFilterResult())
@@ -7843,7 +7847,7 @@ class QueryNextParameters:
     """
 
     ReleaseContinuationPoint: 'ua.Boolean' = True
-    ContinuationPoint: 'ua.ContinuationPoint' = None
+    ContinuationPoint: 'ua.Nullable[ua.ContinuationPoint]' = None
 
 
 @dataclass(slots=True)
@@ -7876,7 +7880,7 @@ class QueryNextResult:
     """
 
     QueryDataSets: 'list[ua.QueryDataSet]' = field(default_factory=list)
-    RevisedContinuationPoint: 'ua.ContinuationPoint' = None
+    RevisedContinuationPoint: 'ua.Nullable[ua.ContinuationPoint]' = None
 
 
 @dataclass(slots=True)
@@ -7918,7 +7922,7 @@ class ReadValueId:
 
     NodeId: 'ua.NodeId' = field(default_factory=lambda: NodeId())
     AttributeId: 'ua.IntegerId' = 0
-    IndexRange: 'ua.NumericRange' = None
+    IndexRange: 'ua.Nullable[ua.NumericRange]' = None
     DataEncoding: 'ua.QualifiedName' = field(default_factory=lambda: QualifiedName())
 
 
@@ -7999,9 +8003,9 @@ class HistoryReadValueId:
     data_type = NodeId(ObjectIds.HistoryReadValueId)
 
     NodeId: 'ua.NodeId' = field(default_factory=lambda: NodeId())
-    IndexRange: 'ua.NumericRange' = None
+    IndexRange: 'ua.Nullable[ua.NumericRange]' = None
     DataEncoding: 'ua.QualifiedName' = field(default_factory=lambda: QualifiedName())
-    ContinuationPoint: 'ua.ContinuationPoint' = None
+    ContinuationPoint: 'ua.Nullable[ua.ContinuationPoint]' = None
 
 
 @dataclass(slots=True)
@@ -8020,8 +8024,8 @@ class HistoryReadResult:
     data_type = NodeId(ObjectIds.HistoryReadResult)
 
     StatusCode: 'ua.StatusCode' = field(default_factory=lambda: StatusCode())
-    ContinuationPoint: 'ua.ContinuationPoint' = None
-    HistoryData: 'ua.ExtensionObject' = ExtensionObject()
+    ContinuationPoint: 'ua.Nullable[ua.ContinuationPoint]' = None
+    HistoryData: 'ua.ExtensionObjectField[ua.HistoryData | ua.HistoryEvent]' = ExtensionObject()
 
 
 @dataclass(slots=True)
@@ -8139,7 +8143,7 @@ class ModificationInfo:
 
     ModificationTime: 'ua.UtcTime' = field(default_factory=lambda: datetime.now(timezone.utc))
     UpdateType: 'ua.HistoryUpdateType' = field(default_factory=lambda:HistoryUpdateType.Insert)
-    UserName: 'ua.String' = None
+    UserName: 'ua.Nullable[ua.String]' = None
 
 
 @dataclass(slots=True)
@@ -8172,7 +8176,7 @@ class HistoryReadParameters:
     :vartype NodesToRead: HistoryReadValueId
     """
 
-    HistoryReadDetails: 'ua.ExtensionObject' = ExtensionObject()
+    HistoryReadDetails: 'ua.ExtensionObjectField[ua.HistoryReadDetails]' = ExtensionObject()
     TimestampsToReturn: 'ua.TimestampsToReturn' = field(default_factory=lambda:TimestampsToReturn.Source)
     ReleaseContinuationPoints: 'ua.Boolean' = True
     NodesToRead: 'list[ua.HistoryReadValueId]' = field(default_factory=list)
@@ -8240,7 +8244,7 @@ class WriteValue:
 
     NodeId: 'ua.NodeId' = field(default_factory=lambda: NodeId())
     AttributeId: 'ua.IntegerId' = 0
-    IndexRange: 'ua.NumericRange' = None
+    IndexRange: 'ua.Nullable[ua.NumericRange]' = None
     Value: 'ua.DataValue' = field(default_factory=lambda: DataValue())
 
 
@@ -8431,7 +8435,7 @@ class HistoryUpdateParameters:
     :vartype HistoryUpdateDetails: ExtensionObject
     """
 
-    HistoryUpdateDetails: 'list[ua.ExtensionObject]' = field(default_factory=list)
+    HistoryUpdateDetails: 'list[ua.ExtensionObjectField[ua.HistoryUpdateDetails]]' = field(default_factory=list)
 
 
 @dataclass(slots=True)
@@ -8839,7 +8843,7 @@ class MonitoringParameters:
 
     ClientHandle: 'ua.IntegerId' = 0
     SamplingInterval: 'ua.Duration' = 0
-    Filter: 'ua.ExtensionObject' = ExtensionObject()
+    Filter: 'ua.ExtensionObjectField[ua.MonitoringFilter]' = ExtensionObject()
     QueueSize: 'ua.Counter' = 0
     DiscardOldest: 'ua.Boolean' = True
 
@@ -8887,7 +8891,7 @@ class MonitoredItemCreateResult:
     MonitoredItemId: 'ua.IntegerId' = 0
     RevisedSamplingInterval: 'ua.Duration' = 0
     RevisedQueueSize: 'ua.Counter' = 0
-    FilterResult: 'ua.ExtensionObject' = ExtensionObject()
+    FilterResult: 'ua.ExtensionObjectField[ua.MonitoringFilterResult]' = ExtensionObject()
 
 
 @dataclass(slots=True)
@@ -8986,7 +8990,7 @@ class MonitoredItemModifyResult:
     StatusCode: 'ua.StatusCode' = field(default_factory=lambda: StatusCode())
     RevisedSamplingInterval: 'ua.Duration' = 0
     RevisedQueueSize: 'ua.Counter' = 0
-    FilterResult: 'ua.ExtensionObject' = ExtensionObject()
+    FilterResult: 'ua.ExtensionObjectField[ua.MonitoringFilterResult]' = ExtensionObject()
 
 
 @dataclass(slots=True)
@@ -9499,7 +9503,7 @@ class NotificationMessage:
 
     SequenceNumber: 'ua.Counter' = 0
     PublishTime: 'ua.UtcTime' = field(default_factory=lambda: datetime.now(timezone.utc))
-    NotificationData: 'list[ua.ExtensionObject]' = field(default_factory=list)
+    NotificationData: 'list[ua.ExtensionObjectField[ua.NotificationData]]' = field(default_factory=list)
 
 
 @dataclass(slots=True)
@@ -9964,11 +9968,11 @@ class BuildInfo:
 
     data_type = NodeId(ObjectIds.BuildInfo)
 
-    ProductUri: 'ua.String' = None
-    ManufacturerName: 'ua.String' = None
-    ProductName: 'ua.String' = None
-    SoftwareVersion: 'ua.String' = None
-    BuildNumber: 'ua.String' = None
+    ProductUri: 'ua.Nullable[ua.String]' = None
+    ManufacturerName: 'ua.Nullable[ua.String]' = None
+    ProductName: 'ua.Nullable[ua.String]' = None
+    SoftwareVersion: 'ua.Nullable[ua.String]' = None
+    BuildNumber: 'ua.Nullable[ua.String]' = None
     BuildDate: 'ua.UtcTime' = field(default_factory=lambda: datetime.now(timezone.utc))
 
 
@@ -9987,7 +9991,7 @@ class RedundantServerDataType:
 
     data_type = NodeId(ObjectIds.RedundantServerDataType)
 
-    ServerId: 'ua.String' = None
+    ServerId: 'ua.Nullable[ua.String]' = None
     ServiceLevel: 'ua.Byte' = 0
     ServerState: 'ua.ServerState' = field(default_factory=lambda:ServerState.Running)
 
@@ -10019,7 +10023,7 @@ class NetworkGroupDataType:
 
     data_type = NodeId(ObjectIds.NetworkGroupDataType)
 
-    ServerUri: 'ua.String' = None
+    ServerUri: 'ua.Nullable[ua.String]' = None
     NetworkPaths: 'list[ua.EndpointUrlListDataType]' = field(default_factory=list)
 
 
@@ -10150,14 +10154,14 @@ class SessionSecurityDiagnosticsDataType:
     data_type = NodeId(ObjectIds.SessionSecurityDiagnosticsDataType)
 
     SessionId: 'ua.NodeId' = field(default_factory=lambda: NodeId())
-    ClientUserIdOfSession: 'ua.String' = None
+    ClientUserIdOfSession: 'ua.Nullable[ua.String]' = None
     ClientUserIdHistory: 'list[ua.String]' = field(default_factory=list)
-    AuthenticationMechanism: 'ua.String' = None
-    Encoding: 'ua.String' = None
-    TransportProtocol: 'ua.String' = None
+    AuthenticationMechanism: 'ua.Nullable[ua.String]' = None
+    Encoding: 'ua.Nullable[ua.String]' = None
+    TransportProtocol: 'ua.Nullable[ua.String]' = None
     SecurityMode: 'ua.MessageSecurityMode' = field(default_factory=lambda:MessageSecurityMode.Invalid)
-    SecurityPolicyUri: 'ua.String' = None
-    ClientCertificate: 'ua.ByteString' = None
+    SecurityPolicyUri: 'ua.Nullable[ua.String]' = None
+    ClientCertificate: 'ua.Nullable[ua.ByteString]' = None
 
 
 @dataclass(slots=True)
@@ -10273,10 +10277,10 @@ class SessionDiagnosticsDataType:
     data_type = NodeId(ObjectIds.SessionDiagnosticsDataType)
 
     SessionId: 'ua.NodeId' = field(default_factory=lambda: NodeId())
-    SessionName: 'ua.String' = None
+    SessionName: 'ua.Nullable[ua.String]' = None
     ClientDescription: 'ua.ApplicationDescription' = field(default_factory=lambda: ApplicationDescription())
-    ServerUri: 'ua.String' = None
-    EndpointUrl: 'ua.String' = None
+    ServerUri: 'ua.Nullable[ua.String]' = None
+    EndpointUrl: 'ua.Nullable[ua.String]' = None
     LocaleIds: 'list[ua.LocaleId]' = field(default_factory=list)
     ActualSessionTimeout: 'ua.Duration' = 0
     MaxResponseMessageSize: 'ua.UInt32' = 0
@@ -10509,7 +10513,7 @@ class EUInformation:
 
     data_type = NodeId(ObjectIds.EUInformation)
 
-    NamespaceUri: 'ua.String' = None
+    NamespaceUri: 'ua.Nullable[ua.String]' = None
     UnitId: 'ua.Int32' = 0
     DisplayName: 'ua.LocalizedText' = field(default_factory=lambda: LocalizedText())
     Description: 'ua.LocalizedText' = field(default_factory=lambda: LocalizedText())
@@ -10620,10 +10624,10 @@ class ProgramDiagnosticDataType:
     data_type = NodeId(ObjectIds.ProgramDiagnosticDataType)
 
     CreateSessionId: 'ua.NodeId' = field(default_factory=lambda: NodeId())
-    CreateClientName: 'ua.String' = None
+    CreateClientName: 'ua.Nullable[ua.String]' = None
     InvocationCreationTime: 'ua.UtcTime' = field(default_factory=lambda: datetime.now(timezone.utc))
     LastTransitionTime: 'ua.UtcTime' = field(default_factory=lambda: datetime.now(timezone.utc))
-    LastMethodCall: 'ua.String' = None
+    LastMethodCall: 'ua.Nullable[ua.String]' = None
     LastMethodSessionId: 'ua.NodeId' = field(default_factory=lambda: NodeId())
     LastMethodInputArguments: 'list[ua.Argument]' = field(default_factory=list)
     LastMethodOutputArguments: 'list[ua.Argument]' = field(default_factory=list)
@@ -10665,10 +10669,10 @@ class ProgramDiagnostic2DataType:
     data_type = NodeId(ObjectIds.ProgramDiagnostic2DataType)
 
     CreateSessionId: 'ua.NodeId' = field(default_factory=lambda: NodeId())
-    CreateClientName: 'ua.String' = None
+    CreateClientName: 'ua.Nullable[ua.String]' = None
     InvocationCreationTime: 'ua.UtcTime' = field(default_factory=lambda: datetime.now(timezone.utc))
     LastTransitionTime: 'ua.UtcTime' = field(default_factory=lambda: datetime.now(timezone.utc))
-    LastMethodCall: 'ua.String' = None
+    LastMethodCall: 'ua.Nullable[ua.String]' = None
     LastMethodSessionId: 'ua.NodeId' = field(default_factory=lambda: NodeId())
     LastMethodInputArguments: 'list[ua.Argument]' = field(default_factory=list)
     LastMethodOutputArguments: 'list[ua.Argument]' = field(default_factory=list)
@@ -10693,8 +10697,8 @@ class Annotation:
 
     data_type = NodeId(ObjectIds.Annotation)
 
-    Message: 'ua.String' = None
-    UserName: 'ua.String' = None
+    Message: 'ua.Nullable[ua.String]' = None
+    UserName: 'ua.Nullable[ua.String]' = None
     AnnotationTime: 'ua.UtcTime' = field(default_factory=lambda: datetime.now(timezone.utc))
 
 

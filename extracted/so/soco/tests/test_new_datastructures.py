@@ -176,6 +176,25 @@ class TestDidlObject:
         assert didl_object.desc == "DUMMY"
         assert didl_object.item_class == "object"
 
+    @pytest.mark.parametrize(
+        "value, expected",
+        [("true", True), ("1", True), ("false", False), ("0", False)],
+    )
+    def test_didl_object_from_element_restricted(self, value, expected):
+        """Test that both the word and the numeric form of restricted are
+        parsed"""
+        elt = XML.fromstring(
+            self.didl_xml.replace('restricted="true"', f'restricted="{value}"')
+        )
+        didl_object = data_structures.DidlObject.from_element(elt)
+        assert didl_object.restricted is expected
+
+    def test_didl_object_from_element_missing_restricted(self):
+        """Test that a missing restricted attribute is read as True"""
+        elt = XML.fromstring(self.didl_xml.replace(' restricted="true"', ""))
+        didl_object = data_structures.DidlObject.from_element(elt)
+        assert didl_object.restricted is True
+
     def test_didl_object_from_element_unoff_subelement(self):
         """Test that for a DidlObject created from an element with an
         unofficial .# specified sub class, that the sub class is
@@ -268,6 +287,16 @@ class TestDidlObject:
             "resources": [resource.to_dict() for resource in resources_list],
         }
         assert data_structures.DidlObject.from_dict(the_dict) == didl_object
+
+    def test_didl_object_repr_and_str(self):
+        item = data_structures.DidlObject(
+            title="Caf\u00e9 title", parent_id="p", item_id="i"
+        )
+        expected = f"<DidlObject 'Caf? title' at {hex(id(item))}>"
+        assert repr(item) == expected
+        assert str(item) == expected
+        item.title = None
+        assert repr(item).startswith("<DidlObject '{'parent_id': 'p'")
 
     def test_didl_object_from_dict_resources_remove_nones(self):
         resources_list = [data_structures.DidlResource("a%20uri", "a:protocol:info:xx")]
@@ -392,6 +421,28 @@ class TestDidlObject:
         )[0]
         assert_xml_equal(elt2, elt)
 
+    def test_didl_object_to_element_skips_none(self):
+        """Test that an attribute set to None is not written as 'None'"""
+        track = data_structures.DidlMusicTrack(
+            title="a_title",
+            parent_id="pid",
+            item_id="iid",
+            artist="an_artist",
+            album=None,
+        )
+        elt = track.to_element()
+        assert elt.find("upnp:artist").text == "an_artist"
+        assert elt.find("upnp:album") is None
+        # to_dict() still includes the attribute, as before
+        assert track.to_dict()["album"] is None
+
+    def test_didl_object_to_element_keeps_falsy(self):
+        """Test that a set but falsy attribute is still written"""
+        track = data_structures.DidlMusicTrack(
+            title="a_title", parent_id="pid", item_id="iid", original_track_number=0
+        )
+        assert track.to_element().find("upnp:originalTrackNumber").text == "0"
+
 
 # There is an overview of all observed classes, whether they are in or
 # out of base DIDL in official_and_extended_didl_classes.txt
@@ -422,6 +473,15 @@ def test_didl_class_to_soco_class_none_raises():
     with pytest.raises(DIDLMetadataError) as excinfo:
         data_structures.didl_class_to_soco_class(None)
     assert "None" in str(excinfo.value)
+
+
+@pytest.mark.parametrize(
+    "bad_class",
+    ["", "object.", "object..custom", "object.item..sonos-favorite"],
+)
+def test_form_name_rejects_empty_segments(bad_class):
+    with pytest.raises(DIDLMetadataError):
+        data_structures.form_name(bad_class)
 
 
 class TestDidlFavorite:
@@ -504,3 +564,39 @@ def test_didl_class_to_soco_class_generated_class_has_docstring():
     assert soco_class.__doc__ == f"Class that represents a {didl_class}"
     # The module docstring must not have leaked in as a namespace key.
     assert data_structures.__doc__ not in soco_class.__dict__
+
+
+@pytest.mark.parametrize(
+    "list_class, extra_args",
+    [
+        (data_structures.ListOfMusicInfoItems, ()),
+        (data_structures.Queue, ()),
+        (data_structures.SearchResult, ("tracks",)),
+    ],
+)
+def test_list_of_music_info_items_indexing(list_class, extra_args):
+    """Test that result lists support normal indexing and slicing"""
+    items = ["a", "b", "c", "d"]
+    if extra_args:
+        result = list_class(items, *extra_args, 4, 4, 1)
+    else:
+        result = list_class(items, 4, 4, 1)
+    assert isinstance(result, list)
+    assert result[0] == "a"
+    assert result[-1] == "d"
+    assert result[1:3] == ["b", "c"]
+    assert result[::-1] == ["d", "c", "b", "a"]
+    assert result[:] == items
+    with pytest.raises(IndexError):
+        result[4]  # pylint: disable=pointless-statement
+
+
+def test_list_of_music_info_items_legacy_metadata_access():
+    """Test that the deprecated dict-style metadata access still works"""
+    result = data_structures.SearchResult(["a", "b"], "tracks", 2, 5, 1)
+    with pytest.warns(UserWarning):
+        assert result["total_matches"] == 5
+    with pytest.warns(UserWarning):
+        assert result["search_type"] == "tracks"
+    with pytest.warns(UserWarning):
+        assert result["item_list"] == ["a", "b"]

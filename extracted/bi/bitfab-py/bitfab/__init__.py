@@ -1,11 +1,6 @@
 """Bitfab client for provider-based API calls."""
 
 from bitfab import finalizers
-from bitfab.assertion_categories import (
-    AssertionCategoriesClient,
-    AssertionCategory,
-    AssertionCategorySummary,
-)
 from bitfab.assertion_status import (
     ApprovalFields,
     ApprovalState,
@@ -107,6 +102,7 @@ from bitfab.labels import (
     LabelSource,
     TraceLabels,
 )
+from bitfab.livekit_simulate import recorded_call_scenario
 from bitfab.mock_override import (
     NO_MOCK_OVERRIDE,
     MockOverride,
@@ -185,6 +181,7 @@ from bitfab.sandbox_stores import (
     SandboxStoresClient,
     ScenarioSandboxStore,
 )
+from bitfab.sandbox_token import carries_sandbox_token
 from bitfab.selective_replay import ReplayNodeIdentity, SelectiveReplayOptions
 from bitfab.service_calls import ServiceCallHeldBackError
 from bitfab.spans import (
@@ -276,9 +273,6 @@ __all__ = [
     "ApprovalFields",
     "ApprovalState",
     "Approver",
-    "AssertionCategoriesClient",
-    "AssertionCategory",
-    "AssertionCategorySummary",
     "AssertionCode",
     "AssertionEvidenceError",
     "AssertionEvidenceParameter",
@@ -470,6 +464,7 @@ __all__ = [
     "VerdictStatus",
     "VerdictUpdate",
     "VerdictsClient",
+    "carries_sandbox_token",
     "finalizers",
     "flush_traces",
     "get_current_replay_branch",
@@ -486,6 +481,7 @@ __all__ = [
     "postgres_sandbox",
     "postgres_sandbox_url",
     "record_github_refs",
+    "recorded_call_scenario",
     "report_replay_progress",
     "reseed_from_registry",
     "sandbox_active",
@@ -510,10 +506,18 @@ from bitfab.browserbase import (  # noqa: E402, F401
     BrowserbaseMcpServer,
     BrowserbaseStepContext,
 )
+from bitfab.browserbase_mcp import BrowserbaseNotRecordedError  # noqa: E402, F401
+from bitfab.browserbase_sandbox import browserbase_sandbox  # noqa: E402, F401
 from bitfab.retell import BitfabRetellIntegration  # noqa: E402, F401
 
 __all__.extend(
-    ["BitfabBrowserbaseIntegration", "BrowserbaseMcpServer", "BrowserbaseStepContext"]
+    [
+        "BitfabBrowserbaseIntegration",
+        "BrowserbaseMcpServer",
+        "BrowserbaseNotRecordedError",
+        "BrowserbaseStepContext",
+        "browserbase_sandbox",
+    ]
 )
 __all__.append("BitfabRetellIntegration")
 

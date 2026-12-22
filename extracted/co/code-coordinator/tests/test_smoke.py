@@ -3665,6 +3665,177 @@ def test_dispatch_smoke_fanout_second_work_row_gets_its_own_legs(repo: Repo) -> 
     assert second_completed.test_state == "running"
 
 
+def test_find_leg_for_partition_skips_a_leg_anchored_to_a_stale_head() -> None:
+    """#4467: a candidate leg whose own `test_head_sha` disagrees with the
+    branch's live head ran against a commit the branch has since moved past
+    (a #241 conflict-fix push) — it must never be treated as "already
+    handled", or the stale leg's own stale verdict gets folded straight
+    into a brand-new round instead of a fresh leg ever being dispatched.
+    """
+    from coord.smoke import _find_leg_for_partition
+
+    def _leg(head_sha: str | None, *, state: str = "failed") -> Assignment:
+        return Assignment(
+            machine_name="dell64", repo_name="api", issue_number=1,
+            issue_title="[smoke:gtk] fix", briefing="b",
+            assignment_id="leg-1", status="done", branch="issue-1-fix",
+            dispatched_at=1.0, finished_at=2.0, type="smoke",
+            review_of_assignment_id="work-1", test_state=state,
+            test_head_sha=head_sha,
+        )
+
+    board_stale = Board(completed=[_leg("oldsha")])
+    assert _find_leg_for_partition(
+        board_stale, repo_name="api", branch="issue-1-fix",
+        capabilities=("gtk",), review_of_assignment_id="work-1",
+        current_head_sha="newsha",
+    ) is None
+
+    board_fresh = Board(completed=[_leg("newsha")])
+    found = _find_leg_for_partition(
+        board_fresh, repo_name="api", branch="issue-1-fix",
+        capabilities=("gtk",), review_of_assignment_id="work-1",
+        current_head_sha="newsha",
+    )
+    assert found is not None and found.assignment_id == "leg-1"
+
+    # Fails open — exactly the #821/#1475 convention every other #1479
+    # staleness check follows — whenever either SHA is unknown: a leg that
+    # predates this anchor (`test_head_sha=None`) or an unresolvable live
+    # SHA (`current_head_sha=None`) is still treated as "already handled".
+    board_no_anchor = Board(completed=[_leg(None)])
+    found = _find_leg_for_partition(
+        board_no_anchor, repo_name="api", branch="issue-1-fix",
+        capabilities=("gtk",), review_of_assignment_id="work-1",
+        current_head_sha="newsha",
+    )
+    assert found is not None and found.assignment_id == "leg-1"
+
+    found = _find_leg_for_partition(
+        board_fresh, repo_name="api", branch="issue-1-fix",
+        capabilities=("gtk",), review_of_assignment_id="work-1",
+        current_head_sha=None,
+    )
+    assert found is not None and found.assignment_id == "leg-1"
+
+
+def test_dispatch_smoke_fanout_stale_leg_is_not_reaggregated_onto_new_head(
+    repo: Repo, coord_db, monkeypatch,
+) -> None:
+    """#4467 regression (quadraui#3631/#3624 live incidents): a fan-out
+    leg's own verdict must only ever count for the head SHA it actually ran
+    against. `_find_leg_for_partition` used to match a candidate leg purely
+    on ``(repo, branch, capabilities, review_of_assignment_id)`` — with no
+    notion of WHICH commit the branch was at when that leg ran — so a
+    conflict-fix push that landed a new head on the same branch still
+    "found" the OLD, pre-push legs (one FAILED, from before the base was
+    fixed) as already handling this round, folded their stale verdict
+    straight into a brand-new manifest, and dispatched nothing fresh for
+    the new head at all.
+    """
+    from coord.smoke import (
+        _capability_matched_machines,
+        _dispatch_smoke_fanout,
+        partition_capability_requirements,
+    )
+    from coord.state import _record_dispatched_assignment_local, get_connection
+
+    cfg = Config(
+        repos=[repo],
+        machines=[
+            _machine("dell64", "dell64.tail", caps=["gtk"], path="/d/api"),
+            _machine("macmini", "macmini.tail", caps=["macos"], path="/m/api"),
+        ],
+        smoke_tests=SmokeTestsConfig(
+            auto_queue=True,
+            capability_rules=[
+                SmokeRule(files=["quadraui/src/gtk/"], requires=["gtk"]),
+                SmokeRule(files=["quadraui/src/macos/"], requires=["macos"]),
+            ],
+        ),
+    )
+    branch = "issue-3631-fix"
+    work_parent_id = "work-3631"
+
+    # The FIRST round, dispatched against an OLD head: the gtk leg FAILED
+    # (develop was broken at the time — the analogous quadraui#3653), the
+    # macos leg PASSED. Both legs are terminal and carry the OLD head's
+    # anchor.
+    board = Board(
+        completed=[
+            Assignment(
+                machine_name="dell64", repo_name="api", issue_number=3631,
+                issue_title="[smoke:gtk] fix", briefing="b",
+                assignment_id="leg-gtk-old", status="done",
+                branch=branch, dispatched_at=1.0, finished_at=2.0,
+                type="smoke", review_of_assignment_id=work_parent_id,
+                test_state="failed", test_head_sha="oldsha",
+            ),
+            Assignment(
+                machine_name="macmini", repo_name="api", issue_number=3631,
+                issue_title="[smoke:macos] fix", briefing="b",
+                assignment_id="leg-macos-old", status="done",
+                branch=branch, dispatched_at=1.0, finished_at=2.0,
+                type="smoke", review_of_assignment_id=work_parent_id,
+                test_state="passed", test_head_sha="oldsha",
+            ),
+        ],
+    )
+
+    # The branch has since moved — a conflict-fix push landed a new head.
+    monkeypatch.setattr("coord.github_ops.get_branch_sha", lambda *a, **k: "newsha")
+
+    completed = _completed(machine="dell64", branch=branch, repo="api")
+    completed.assignment_id = work_parent_id
+    _record_dispatched_assignment_local(assignment=completed, repo_github="acme/api")
+
+    diff = ["quadraui/src/gtk/a.rs", "quadraui/src/macos/c.rs"]
+    client = _MultiHostClient(assign={
+        "dell64.tail": {"id": "leg-gtk-new"},
+        "macmini.tail": {"id": "leg-macos-new"},
+    })
+
+    def _capable_for(caps: list[str]) -> bool:
+        return bool(_capability_matched_machines(caps, "api", cfg))
+
+    partitions, unroutable = partition_capability_requirements(
+        diff, cfg.smoke_tests.capability_rules, _capable_for,
+    )
+    assert not unroutable
+
+    new_legs = _dispatch_smoke_fanout(
+        completed, board, cfg, touched=diff, partitions=partitions,
+        http_client=client,
+    )
+
+    # Both partitions get FRESH legs — neither the old FAILED gtk leg nor
+    # the old PASSED macos leg is reused, since both ran against a head the
+    # branch has since moved past.
+    assert len(new_legs) == 2
+    assert {a.assignment_id for a in new_legs} == {"leg-gtk-new", "leg-macos-new"}
+
+    reason = completed.test_reason or ""
+    assert "leg-gtk-new" in reason and "leg-macos-new" in reason
+    assert "leg-gtk-old" not in reason and "leg-macos-old" not in reason
+    # The aggregate is genuinely `running` again — not immediately re-folded
+    # to `failed` from the stale leg's verdict.
+    assert completed.test_state == "running"
+
+    # Every freshly-dispatched leg — and the parent itself — is anchored to
+    # the NEW head, so a LATER tick (`_find_leg_for_partition`) or
+    # `coord.merge_queue.evaluate_smoke_verdict` can tell it apart from a
+    # verdict recorded against a since-superseded one.
+    rows = get_connection().execute(
+        "SELECT assignment_id, test_head_sha FROM assignments "
+        "WHERE assignment_id IN (?, ?, ?)",
+        ("leg-gtk-new", "leg-macos-new", work_parent_id),
+    ).fetchall()
+    anchors = {r["assignment_id"]: r["test_head_sha"] for r in rows}
+    assert anchors["leg-gtk-new"] == "newsha"
+    assert anchors["leg-macos-new"] == "newsha"
+    assert anchors[work_parent_id] == "newsha"
+
+
 def test_dispatch_smoke_fanout_concurrent_ticks_never_double_dispatch_a_partition(
     repo: Repo, coord_db,
 ) -> None:
@@ -5707,6 +5878,101 @@ def test_dispatch_pending_smoke_does_not_redispatch_a_failed_verdict(
         result = dispatch_pending_smoke(board, gtk_and_server_config, gh_ops=gh)
     assert result == []
     assert not mock_dispatch.called
+
+
+def test_verdict_is_stale_true_for_a_fanout_failed_verdict_whose_head_moved(
+    gtk_and_server_config: Config,
+) -> None:
+    """#4467: a #3182 fan-out aggregate ``failed`` verdict (``test_reason``
+    carries the ``[[smoke-fanout:...]]`` manifest — the only shape that
+    ever legitimately anchors ``test_head_sha`` on a failure) whose anchor
+    disagrees with the branch's live head IS genuinely stale —
+    ``_test_verdict_is_stale`` (and, through it, ``dispatch_pending_smoke``)
+    must re-dispatch it rather than leave it deadlocked at ``SMOKE_FAILED``
+    forever."""
+    from coord.smoke import _test_verdict_is_stale
+    from coord.smoke_tags import _encode_fanout_manifest
+
+    manifest = _encode_fanout_manifest([("leg1", ("gtk",), None)])
+    row = replace(
+        _completed(), test_state="failed",
+        test_reason=f"{manifest}\nTest stage failed (#3182): develop was broken.",
+        test_head_sha="oldsha",
+    )
+    board = Board(completed=[row])
+    gh = _FakeGh(branch_sha="newsha")
+    assert _test_verdict_is_stale(row, board, gtk_and_server_config, gh) is True
+
+
+def test_verdict_is_stale_false_for_a_non_fanout_failed_verdict_with_leftover_anchor(
+    gtk_and_server_config: Config,
+) -> None:
+    """#4467 review (blocking): a PLAIN ``failed`` verdict — no fan-out
+    manifest — whose ``test_head_sha`` is a LEFTOVER anchor from an earlier,
+    unrelated ``passed`` verdict on the same row (stamped only for
+    passed/skipped, `coord.state._record_test_verdict_local`, and never
+    cleared or re-stamped by a later failed write) must never read as
+    stale, no matter how far the live branch head has since moved. Reading
+    this as stale would erase a REAL failure at the current head and loop
+    `dispatch_pending_smoke` forever re-dispatching and re-failing it."""
+    from coord.smoke import _test_verdict_is_stale
+
+    row = replace(
+        _completed(), test_state="failed",
+        test_reason="real regression at the new head",
+        test_head_sha="oldsha-from-an-earlier-pass",
+    )
+    board = Board(completed=[row])
+    gh = _FakeGh(branch_sha="newsha")
+    assert _test_verdict_is_stale(row, board, gtk_and_server_config, gh) is False
+
+
+def test_dispatch_pending_smoke_does_not_loop_a_genuine_failure_with_stale_anchor(
+    gtk_and_server_config: Config, monkeypatch,
+) -> None:
+    """#4467 review (blocking) regression: drive ``dispatch_pending_smoke``
+    across TWO ticks for a row that passed at an old head (anchoring
+    ``test_head_sha``), then genuinely failed at a NEW head without that
+    anchor ever being cleared or re-stamped. Before the fix, tick 1 misread
+    this as stale, cleared the real failure and re-dispatched; tick 2 would
+    see the SAME stale-looking shape again (the anchor is still the old
+    one) and loop forever. With the fix neither tick ever re-dispatches."""
+    from unittest.mock import patch as _patch
+
+    from coord.state import (
+        _record_dispatched_assignment_local,
+        load_assignment_test_state,
+        record_test_staleness_anchor,
+        record_test_verdict,
+    )
+
+    monkeypatch.setattr("coord.state.get_issue_test_mode", lambda *a, **k: None)
+
+    parent = replace(_completed(), assignment_id="no-loop-1")
+    _record_dispatched_assignment_local(assignment=parent, repo_github="acme/api")
+    # Persist the real shape: an EARLIER pass anchored `test_head_sha` to
+    # the old head, then a LATER genuine failure at the new head landed
+    # without ever clearing or re-stamping that anchor — exactly what a
+    # single-leg Test re-dispatch does today (only passed/skipped writes
+    # stamp the anchor, `coord.state._record_test_verdict_local`).
+    record_test_staleness_anchor(
+        assignment_id=parent.assignment_id,
+        test_head_sha="oldsha-from-an-earlier-pass",
+        test_base_sha=None, test_patch_id=None,
+    )
+    record_test_verdict(
+        assignment_id=parent.assignment_id, test_state="failed",
+        test_reason="real regression at the new head",
+    )
+    gh = _FakeGh(branch_sha="newsha")
+
+    for _tick in range(2):
+        board = Board(completed=[replace(parent)])
+        with _patch("coord.smoke._dispatch_smoke_legs") as mock_dispatch:
+            result = dispatch_pending_smoke(board, gtk_and_server_config, gh_ops=gh)
+        assert result == []
+        assert not mock_dispatch.called
+        assert load_assignment_test_state(parent.assignment_id) == "failed"
 
 
 def test_dispatch_pending_smoke_keeps_skipping_skipped_verdict_with_gh_ops(

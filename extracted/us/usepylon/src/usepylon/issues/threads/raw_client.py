@@ -35,7 +35,7 @@ class RawThreadsClient:
         """
         Returns all threads for the specified issue.
 
-        **Rate limit:** 120 requests per minute
+        **Rate limit:** 240 requests per minute
 
         Parameters
         ----------
@@ -290,7 +290,7 @@ class AsyncRawThreadsClient:
         """
         Returns all threads for the specified issue.
 
-        **Rate limit:** 120 requests per minute
+        **Rate limit:** 240 requests per minute
 
         Parameters
         ----------

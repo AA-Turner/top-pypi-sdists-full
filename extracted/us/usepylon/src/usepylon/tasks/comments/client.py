@@ -35,7 +35,7 @@ class CommentsClient:
         """
         Returns all comments for a task, ordered by creation time.
 
-        **Rate limit:** 300 requests per minute
+        **Rate limit:** 600 requests per minute
 
         Parameters
         ----------
@@ -75,7 +75,7 @@ class CommentsClient:
         """
         Creates a new comment on a task. The authenticated user is the author.
 
-        **Rate limit:** 120 requests per minute
+        **Rate limit:** 180 requests per minute
 
         Parameters
         ----------
@@ -158,7 +158,7 @@ class CommentsClient:
         """
         Updates an existing comment. Only the original author can update their comment.
 
-        **Rate limit:** 120 requests per minute
+        **Rate limit:** 180 requests per minute
 
         Parameters
         ----------
@@ -217,7 +217,7 @@ class AsyncCommentsClient:
         """
         Returns all comments for a task, ordered by creation time.
 
-        **Rate limit:** 300 requests per minute
+        **Rate limit:** 600 requests per minute
 
         Parameters
         ----------
@@ -265,7 +265,7 @@ class AsyncCommentsClient:
         """
         Creates a new comment on a task. The authenticated user is the author.
 
-        **Rate limit:** 120 requests per minute
+        **Rate limit:** 180 requests per minute
 
         Parameters
         ----------
@@ -364,7 +364,7 @@ class AsyncCommentsClient:
         """
         Updates an existing comment. Only the original author can update their comment.
 
-        **Rate limit:** 120 requests per minute
+        **Rate limit:** 180 requests per minute
 
         Parameters
         ----------

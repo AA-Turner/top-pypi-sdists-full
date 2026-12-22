@@ -1,36 +1,48 @@
-Metadata-Version: 2.1
+Metadata-Version: 2.4
 Name: pytube
-Version: 15.0.0
+Version: 16.2.1
 Summary: Python 3 library for downloading YouTube Videos.
-Home-page: https://github.com/pytube/pytube
-Author: Ronnie Ghose, Taylor Fox Dahlin, Nick Ficano
-Author-email: hey@pytube.io
-License: The Unlicense (Unlicense)
+Author: Ronnie Ghose, Taylor Fox Dahlin, Nick Ficano
+License-Expression: Unlicense
+Project-URL: Homepage, https://github.com/pytube/pytube
+Project-URL: Documentation, https://pytube.github.io/pytube/
 Project-URL: Bug Reports, https://github.com/pytube/pytube/issues
-Project-URL: Read the Docs, https://pytube.io
 Keywords: youtube,download,video,stream
-Platform: UNKNOWN
 Classifier: Development Status :: 5 - Production/Stable
 Classifier: Environment :: Console
 Classifier: Intended Audience :: Developers
-Classifier: License :: OSI Approved :: The Unlicense (Unlicense)
 Classifier: Natural Language :: English
 Classifier: Operating System :: OS Independent
-Classifier: Programming Language :: Python :: 3.7
-Classifier: Programming Language :: Python :: 3.8
-Classifier: Programming Language :: Python :: 3.9
-Classifier: Programming Language :: Python :: 3.10
-Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python
+Classifier: Programming Language :: Python :: 3.11
+Classifier: Programming Language :: Python :: 3.12
+Classifier: Programming Language :: Python :: 3.13
+Classifier: Programming Language :: Python :: 3.14
+Classifier: Programming Language :: Python :: 3.15
 Classifier: Topic :: Internet
 Classifier: Topic :: Multimedia :: Video
 Classifier: Topic :: Software Development :: Libraries :: Python Modules
 Classifier: Topic :: Terminals
 Classifier: Topic :: Utilities
-Requires-Python: >=3.7
+Requires-Python: >=3.11
 Description-Content-Type: text/markdown
 License-File: LICENSE
-
+Provides-Extra: test
+Requires-Dist: pytest; extra == "test"
+Requires-Dist: pytest-mock; extra == "test"
+Requires-Dist: coverage; extra == "test"
+Requires-Dist: ruff; extra == "test"
+Provides-Extra: dev
+Requires-Dist: pytube[test]; extra == "dev"
+Requires-Dist: build; extra == "dev"
+Requires-Dist: twine; extra == "dev"
+Requires-Dist: pre-commit; extra == "dev"
+Provides-Extra: docs
+Requires-Dist: typing_extensions; extra == "docs"
+Requires-Dist: sphinx; extra == "docs"
+Requires-Dist: sphinx-rtd-theme; extra == "docs"
+Requires-Dist: sphinx-intl; extra == "docs"
+Dynamic: license-file
 
 <div align="center">
   <p>
@@ -38,12 +50,10 @@ License-File: LICENSE
   </p>
   <p align="center">
 	<a href="https://pypi.org/project/pytube/"><img src="https://img.shields.io/pypi/dm/pytube?style=flat-square" alt="pypi"/></a>
-	<a href="https://pytube.io/en/latest/"><img src="https://readthedocs.org/projects/python-pytube/badge/?version=latest&style=flat-square" /></a>
+	<a href="https://pytube.github.io/pytube/"><img src="https://github.com/pytube/pytube/actions/workflows/docs.yml/badge.svg" alt="Documentation" /></a>
 	<a href="https://pypi.org/project/pytube/"><img src="https://img.shields.io/pypi/v/pytube?style=flat-square" /></a>
   </p>
 </div>
-
-### Actively soliciting contributors!
 
 Have ideas for how pytube can be improved? Feel free to open an issue or a pull request!
 
@@ -53,7 +63,7 @@ Have ideas for how pytube can be improved? Feel free to open an issue or a pull 
 
 ## Documentation
 
-Detailed documentation about the usage of the library can be found at [pytube.io](https://pytube.io). This is recommended for most cases. If you want to hastily download a single video, the [quick start](#Quickstart) guide below might be what you're looking for.
+Detailed documentation about the usage of the library can be found at [pytube.github.io/pytube](https://pytube.github.io/pytube/). This is recommended for most cases. If you want to hastily download a single video, the [quick start](#Quickstart) guide below might be what you're looking for.
 
 ## Description
 
@@ -68,23 +78,24 @@ Furthermore, *pytube* includes a command-line utility, allowing you to download 
 
 ## Features
 
-- Support for both progressive & DASH streams
-- Support for downloading the complete playlist
+- Support for both progressive & DASH streams, merging DASH video and audio with ffmpeg when it's installed
+- Atomic stream downloads (`download(atomic=True)`) to avoid leaving partial data at the destination (abrupt termination such as SIGTERM may still leave a temporary file)
+- Support for downloading complete playlists and searching videos, playlists, and channels
 - Easily register ``on_download_progress`` & ``on_download_complete`` callbacks
-- Command-line interfaced included
-- Caption track support
-- Outputs caption tracks to .srt format (SubRip Subtitle)
-- Ability to capture thumbnail URL
-- Extensively documented source code
+- Command-line interface included
+- Caption track support with `.srt`, WebVTT (`.vtt`), plain-text, and JSON export helpers
+- Video metadata including chapters, key moments, heatmaps, all thumbnail sizes, and storyboard sprite sheets
+- Configurable OAuth token cache directory (`PYTUBE_OAUTH_CACHE_DIR` env var for `YouTube`, or `cache_dir` argument on `InnerTube`) and pluggable `po_token_verifier` hook
+- Multi-language documentation (`EN` | `ES` | `PT-BR` | `中文`)
 - No third-party dependencies
 
 ## Quickstart
 
-This guide covers the most basic usage of the library. For more detailed information, please refer to [pytube.io](https://pytube.io).
+This guide covers the most basic usage of the library. For more detailed information, please refer to [pytube.github.io/pytube](https://pytube.github.io/pytube/).
 
 ### Installation
 
-Pytube requires an installation of Python 3.6 or greater, as well as pip. (Pip is typically bundled with Python [installations](https://python.org/downloads).)
+Pytube requires an installation of Python 3.11 or greater, as well as pip. (Pip is typically bundled with Python [installations](https://python.org/downloads).)
 
 To install from PyPI with pip:
 
@@ -104,26 +115,28 @@ To download a video using the library in a script, you'll need to import the You
 
 ```python
  >>> from pytube import YouTube
- >>> YouTube('https://youtu.be/2lAe1cqCOXo').streams.first().download()
- >>> yt = YouTube('http://youtube.com/watch?v=2lAe1cqCOXo')
- >>> yt.streams
-  ... .filter(progressive=True, file_extension='mp4')
-  ... .order_by('resolution')
-  ... .desc()
-  ... .first()
-  ... .download()
+ >>> yt = YouTube('https://youtube.com/watch?v=2lAe1cqCOXo')
+ >>> yt.streams.get_highest_resolution().download()
+ >>> yt.streams.get_audio_only().download(filename_prefix='audio-')
 ```
+
+YouTube now often serves a video's picture and sound as separate streams, with no stream that has both. When that happens, `get_highest_resolution()`, `get_lowest_resolution()` and `get_by_resolution()` return a `MergedStream`: its `download()` fetches the video and audio and merges them into one file with [ffmpeg](https://ffmpeg.org), which needs to be installed and on your `PATH`. Without ffmpeg it raises `FFmpegNotFound`, and you can still download the parts yourself:
+
+```python
+ >>> yt.streams.filter(only_video=True).order_by('resolution').last().download(filename_prefix='video-')
+ >>> yt.streams.get_audio_only().download(filename_prefix='audio-')
+```
+
+These methods return `None` when there's no matching stream, for example when `get_by_resolution()` is asked for a resolution the video doesn't have.
 
 ### Using the command-line interface
 
-Using the CLI is remarkably straightforward as well. To download a video at the highest progressive quality, you can use the following command:
+Using the CLI is remarkably straightforward as well. To download a video at the highest quality with both video and audio, you can use the following command (it uses ffmpeg to merge separate video and audio streams):
 ```bash
-$ pytube https://youtube.com/watch?v=2lAe1cqCOXo
+$ pytube "https://youtube.com/watch?v=2lAe1cqCOXo"
 ```
 
 You can also do the same for a playlist:
 ```bash
-$ pytube https://www.youtube.com/playlist?list=PLS1QulWo1RIaJECMeUT4LFwJ-ghgoSH6n
+$ pytube "https://www.youtube.com/playlist?list=PLS1QulWo1RIaJECMeUT4LFwJ-ghgoSH6n"
 ```
-
-

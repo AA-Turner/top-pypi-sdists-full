@@ -225,6 +225,77 @@ def predict_deployed() -> Iterator[_Platform]:
 
 
 class TestTheRoundTripToTheRegistry:
+    def test_authored_program_pins_only_declared_route_tools(self):
+        from cmpnd import authored
+
+        platform = _Platform()
+        platform.tools.append({**platform.tools[0], "name": "other"})
+        with _running(platform):
+            prepared = authored.prepare_stdin(
+                f"""
+import cmpnd
+import dspy
+from cmpnd.preview import Route
+
+search, other = cmpnd.mcp_tools({_SERVER!r})
+
+def lookup(question: str):
+    return search(query=question)
+
+program = cmpnd.Program("research", module=dspy.Predict("question -> answer"),
+                        lm=dspy.LM("openai/gpt-5-mini"), routes=[Route.post("/lookup", lookup)],
+                        tools=[search])
+""",
+                api_key="ct_test_key",
+                endpoint=platform.endpoint,
+            )
+        assert [ref["tool"] for ref in prepared.facts.tool_references] == ["web_search_exa"]
+
+    def test_python_deploy_pins_route_and_module_tools_together(self):
+        import io
+        import zipfile
+
+        platform = _Platform()
+        platform.tools.append({**platform.tools[0], "name": "lookup"})
+        with _running(platform):
+            cmpnd.configuration._configure("ct_test_key", platform.endpoint, None, "p_0123456789Ab")
+            config = cmpnd.configuration.require_config()
+            search, lookup = cmpnd.mcp_tools(_SERVER)
+
+            def answer(question: str):
+                return lookup(query=question)
+
+            tools = [lookup]
+            program = cmpnd.Program(
+                "research",
+                module=dspy.ReAct("question -> answer", tools=[search]),
+                lm=dspy.LM("openai/gpt-5-mini"),
+                routes=[cmpnd.preview.Route.post("/answer", answer)],
+                tools=tools,
+            )
+            tools.clear()
+            deployment.deploy_program_under(program, config.program_id, config)
+
+        with zipfile.ZipFile(io.BytesIO(platform.sent("PUT")[0].content)) as archive:
+            manifest = json.loads(archive.read("manifest.json"))
+            source = archive.read("program.py")
+        namespace = {}
+        with mock.patch.object(cmpnd, "mcp_tools", autospec=True, return_value=[search, lookup]):
+            exec(source, namespace)
+        assert namespace["lookup"] is lookup
+        assert sorted(tool["name"] for tool in manifest["tools"]) == ["lookup", "web_search_exa"]
+        assert sorted(ref["tool"] for ref in platform.create_body()["tool_references"]) == ["lookup", "web_search_exa"]
+
+    def test_program_tools_refuse_non_mcp_dependencies(self):
+        program = cmpnd.Program(
+            "research",
+            module=dspy.Predict("question -> answer"),
+            lm=dspy.LM("openai/gpt-5-mini"),
+            tools=[dspy.Tool(look_up_the_weather)],
+        )
+        with pytest.raises(ValueError, match="cmpnd.mcp_tool"):
+            deployment._mcp_tool_references(program)
+
     def test_authored_helper_pins_a_direct_tool(self):
         from cmpnd import authored
 

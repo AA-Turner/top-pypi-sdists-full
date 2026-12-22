@@ -8,21 +8,25 @@ import collections
 import contextlib
 import copy
 import errno
+import fnmatch
 import gc
 import logging
 import multiprocessing
 import os
 import random
+import re
 import secrets
 import signal
 import stat
 import sys
+import tempfile
 import threading
 import time
 import traceback
 import types
 import uuid
 from collections import OrderedDict
+from itertools import islice
 
 import tornado
 import tornado.ioloop
@@ -59,6 +63,7 @@ import salt.utils.jid
 import salt.utils.metrics
 import salt.utils.minion
 import salt.utils.minions
+import salt.utils.msgpack
 import salt.utils.network
 import salt.utils.platform
 import salt.utils.process
@@ -67,8 +72,10 @@ import salt.utils.resources
 import salt.utils.schedule
 import salt.utils.ssdp
 import salt.utils.state
+import salt.utils.stringutils
 import salt.utils.tracing
 import salt.utils.user
+import salt.utils.yaml
 import salt.utils.zeromq
 from salt._compat import ipaddress
 from salt.config import DEFAULT_MINION_OPTS
@@ -98,6 +105,16 @@ try:
 except ImportError:
     HAS_PSUTIL = False
 
+# Paths for cgroup-aware memory-limit detection. Module-level so tests can
+# monkeypatch to a synthetic cgroup filesystem laid out under tmp_path.
+_CGROUP_PROC_PATH = "/proc/self/cgroup"
+_CGROUP_FS_ROOT = "/sys/fs/cgroup"
+# cgroup v1 kernel "no limit" sentinel is (LONG_MAX / PAGE_SIZE) * PAGE_SIZE,
+# i.e. ~9.22 EB. We compare against 2**62 (~4.6 EB) which is comfortably
+# above any real limit but below the sentinel — anything at or above this
+# is treated as "unlimited".
+_CGROUP_V1_UNLIMITED_THRESHOLD = 1 << 62
+
 try:
     import resource
 
@@ -105,15 +122,29 @@ try:
 except ImportError:
     HAS_RESOURCE = False
 
-try:
-    import salt.utils.win_functions
+# Deferred: only pull in salt.utils.win_functions (+ ctypes/pywin32/etc.)
+# on Windows.  ``salt.utils.win_functions`` is importable on Linux too
+# (its inner ``import win32...`` block falls through and it exports
+# ``HAS_WIN32 = False``), so previously every minion process paid the
+# module + transitive cost even though the only use-site
+# (``enable_ctrl_logoff_handler`` below) is Windows-only.
+if sys.platform == "win32":
+    try:
+        import salt.utils.win_functions
 
-    HAS_WIN_FUNCTIONS = True
-except ImportError:
+        HAS_WIN_FUNCTIONS = True
+    except ImportError:
+        HAS_WIN_FUNCTIONS = False
+else:
     HAS_WIN_FUNCTIONS = False
 
 
 log = logging.getLogger(__name__)
+
+# How many mine sends a Minion keeps pending (in flight plus waiting) for
+# one master and the minion ID in the load before it drops new mine updates.
+# See Minion._mine_send.
+_MINE_SEND_MAX_PENDING = 3
 
 
 # Flag so we register the observable gauges exactly once per minion
@@ -160,6 +191,11 @@ def _register_minion_observables():
 # signal handler sets this so that a SIGTERM arriving while the minion is
 # stuck retrying master DNS resolution can shut the io_loop down promptly
 # instead of waiting for ``retry_dns`` seconds * forever. See #69466.
+#
+# NOTE: this is a main-process mechanism only. A forked per-job worker holds
+# its own dead copy of this event that the parent can never set, so workers
+# must not rely on it to escape the retry loop -- they bound resolve_dns via
+# retry_dns_count instead (see Minion._target).
 _RESOLVE_DNS_ABORT = threading.Event()
 
 
@@ -201,6 +237,48 @@ def _interruptible_sleep(duration, abort_event, chunk=1.0):
 # 4. Store the AES key
 # 5. Connect to the publisher
 # 6. Handle publications
+
+
+def _sync_grains(opts):
+    """
+    Sync custom grains from ``salt://_grains`` when the minion uses the local
+    file client.
+
+    Custom grains can be referenced from pillar, and pillar is compiled before
+    ``saltutil.sync_grains`` has had a chance to run, so without this the
+    custom grains are missing and pillar rendering fails. A minion that gets
+    its files from a master is not affected: the sync runs against the master
+    once the minion has connected.
+
+    Every environment in ``file_roots`` is synced, because the environments in
+    the top file cannot be known before pillar is available.
+
+    This only adds and updates grains. It never removes any, whatever
+    ``clean_dynamic_modules`` says: modules in ``extension_modules`` that are
+    not in ``file_roots`` (those shipped by salt-ssh, for example) are not ours
+    to delete implicitly at start-up.
+
+    The sync runs against a throwaway ``cachedir`` so that it leaves nothing
+    behind in the real one. The fileserver caches its file lists per
+    environment and backend, not per set of roots, so a list cached here could
+    later be served to something that reads the same ``cachedir`` with
+    different roots (``state.pkg`` on a salt-ssh target, for instance).
+
+    A failure here is logged and otherwise ignored so it cannot prevent the
+    minion from starting.
+    """
+    if opts.get("file_client", "remote") != "local":
+        return
+
+    file_roots = opts.get("file_roots") or {}
+    saltenv = ["base"] + sorted(env for env in file_roots if env != "base")
+    try:
+        with tempfile.TemporaryDirectory(prefix="salt-grains-sync-") as cachedir:
+            sync_opts = opts.copy()
+            sync_opts["cachedir"] = cachedir
+            salt.utils.extmods.sync(sync_opts, "grains", saltenv=saltenv, clean=False)
+    except Exception as exc:  # pylint: disable=broad-except
+        log.error("Failed to sync custom grains: %s", exc)
 
 
 def resolve_dns(opts, fallback=True):
@@ -287,7 +365,10 @@ def resolve_dns(opts, fallback=True):
 
     if "master_ip" in ret and "master_ip" in opts:
         if ret["master_ip"] != opts["master_ip"]:
-            log.warning(
+            # DNS-driven master IP updates are the intended behavior of
+            # ``master_alive_interval``; log as INFO rather than WARNING
+            # so operators are not alerted on normal failover activity.
+            log.info(
                 "Master ip address changed from %s to %s",
                 opts["master_ip"],
                 ret["master_ip"],
@@ -465,11 +546,19 @@ def _terminate_subprocess_list(subprocess_list, signum, grace_seconds=2.0):
 
     if not salt.utils.platform.is_windows():
         for proc in procs:
+            # With ``multiprocessing: False`` the entries are
+            # ``threading.Thread`` objects, which have no ``pid`` and cannot be
+            # signalled.  Reading ``.pid`` there raises ``AttributeError``,
+            # which is not an ``OSError``, so it escaped and aborted the whole
+            # teardown before ``destroy()`` ever ran.
+            pid = getattr(proc, "pid", None)
+            if pid is None:
+                continue
             try:
-                os.kill(proc.pid, signum)
+                os.kill(pid, signum)
             except OSError as exc:
                 if exc.errno not in (errno.ESRCH, errno.EACCES):
-                    log.warning("Failed to signal job child pid %s: %s", proc.pid, exc)
+                    log.warning("Failed to signal job child pid %s: %s", pid, exc)
 
     deadline = time.time() + grace_seconds
     for proc in procs:
@@ -537,6 +626,7 @@ def load_args_and_kwargs(func, args, data=None, ignore_invalid=False):
     _args = []
     _kwargs = {}
     invalid_kwargs = []
+    named_args = argspec.namedargs
 
     for arg in args:
         if isinstance(arg, dict) and arg.get("__kwarg__", False) is True:
@@ -545,30 +635,28 @@ def load_args_and_kwargs(func, args, data=None, ignore_invalid=False):
                 # Skip __kwarg__ when checking kwargs
                 if key == "__kwarg__":
                     continue
-                if argspec.keywords or key in argspec.args:
-                    # Function supports **kwargs or is a positional argument to
-                    # the function.
+                if argspec.keywords or key in named_args:
+                    # Function supports **kwargs or has a parameter with
+                    # this name that can be passed a keyword argument.
                     _kwargs[key] = val
                 else:
-                    # **kwargs not in argspec and parsed argument name not in
-                    # list of positional arguments. This keyword argument is
-                    # invalid.
+                    # **kwargs not in argspec and parsed argument name not
+                    # a parameter that can be passed a keyword argument.
+                    # This keyword argument is invalid.
                     invalid_kwargs.append(f"{key}={val}")
             continue
 
         else:
-            string_kwarg = salt.utils.args.parse_input([arg], condition=False)[
-                1
-            ]  # pylint: disable=W0632
+            string_kwarg = salt.utils.args.parse_input([arg], condition=False)[1]
             if string_kwarg:
-                if argspec.keywords or next(iter(string_kwarg.keys())) in argspec.args:
-                    # Function supports **kwargs or is a positional argument to
-                    # the function.
+                if argspec.keywords or next(iter(string_kwarg)) in named_args:
+                    # Function supports **kwargs or has a parameter with
+                    # this name that can be passed a keyword argument.
                     _kwargs.update(string_kwarg)
                 else:
-                    # **kwargs not in argspec and parsed argument name not in
-                    # list of positional arguments. This keyword argument is
-                    # invalid.
+                    # **kwargs not in argspec and parsed argument name not
+                    # a parameter that can be passed a keyword argument.
+                    # This keyword argument is invalid.
                     for key, val in string_kwarg.items():
                         invalid_kwargs.append(f"{key}={val}")
             else:
@@ -635,6 +723,224 @@ def service_name():
     Return the proper service name based on platform
     """
     return "salt_minion" if "bsd" in sys.platform else "salt-minion"
+
+
+# The loaders a threaded job needs from one MinionBase.gen_modules() call. They
+# share that call's __context__ dict, so a job that looks up its function, runs it
+# through an executor and reads its retcode back using one generation is
+# unaffected by a sibling job rebuilding the shared minion attributes (#61830).
+ModuleGeneration = collections.namedtuple(
+    "ModuleGeneration", ("functions", "executors", "resource_loaders")
+)
+
+
+def _read_cgroup_file(path):
+    """
+    Read a cgroup pseudo-file. Return the stripped contents on success or
+    ``None`` on any error. Cgroup files are stable on Linux; we intentionally
+    swallow every failure (missing file, permission denied, non-Linux host,
+    exotic mount layout) and let the caller fall back to system-wide memory.
+    """
+    try:
+        with salt.utils.files.fopen(path, "r") as fh:
+            return fh.read().strip()
+    except Exception:  # pylint: disable=broad-exception-caught
+        return None
+
+
+def _parse_self_cgroup(content):
+    """
+    Parse ``/proc/self/cgroup`` content. Return a tuple
+    ``(v2_path, v1_memory_path)`` where each element is a string starting
+    with ``/`` or ``None`` if that hierarchy isn't present.
+
+    v2 line format:  ``0::/system.slice/salt-minion.service``
+    v1 line format:  ``5:memory:/system.slice/salt-minion.service``
+    """
+    v2_path = None
+    v1_memory_path = None
+    if not content:
+        return v2_path, v1_memory_path
+    for line in content.splitlines():
+        parts = line.split(":", 2)
+        if len(parts) != 3:
+            continue
+        hierarchy_id, controllers, cgroup_path = parts
+        if hierarchy_id == "0" and controllers == "":
+            v2_path = cgroup_path or "/"
+        elif "memory" in controllers.split(","):
+            v1_memory_path = cgroup_path or "/"
+    return v2_path, v1_memory_path
+
+
+def _detect_cgroup_memory(proc_path=None, fs_root=None):
+    """
+    Detect the memory limit and current usage that apply to this process
+    via cgroups.
+
+    Returns ``(limit_bytes, used_bytes, source)`` where ``source`` is
+    ``"cgroup-v2"``, ``"cgroup-v1"``, or ``None``. When no cgroup limit
+    applies (unified hierarchy reports ``"max"``, v1 reports the unlimited
+    sentinel, or the files can't be read) returns ``(None, None, None)``.
+
+    Any I/O or parse failure is logged at DEBUG and swallowed — this helper
+    must never raise into the caller.
+    """
+    proc_path = proc_path or _CGROUP_PROC_PATH
+    fs_root = fs_root or _CGROUP_FS_ROOT
+    content = _read_cgroup_file(proc_path)
+    if content is None:
+        log.debug(
+            "No cgroup information at %s; skipping cgroup memory detection", proc_path
+        )
+        return None, None, None
+    v2_path, v1_memory_path = _parse_self_cgroup(content)
+
+    # Prefer cgroup v2 (unified hierarchy) when both are present. On a
+    # v1 host the v2 line will be absent; on a hybrid host the v2 line
+    # exists but has no controllers, in which case v2 memory files simply
+    # won't be found and we'll fall through to v1.
+    if v2_path is not None:
+        max_str = _read_cgroup_file(
+            os.path.join(fs_root, v2_path.lstrip("/"), "memory.max")
+        )
+        if max_str is not None:
+            if max_str == "max":
+                log.debug("cgroup v2 memory.max is 'max' (unlimited)")
+            else:
+                try:
+                    limit = int(max_str)
+                except ValueError:
+                    log.debug("Unparseable cgroup v2 memory.max: %r", max_str)
+                else:
+                    current_str = _read_cgroup_file(
+                        os.path.join(fs_root, v2_path.lstrip("/"), "memory.current")
+                    )
+                    try:
+                        current = int(current_str) if current_str is not None else 0
+                    except ValueError:
+                        current = 0
+                    return limit, current, "cgroup-v2"
+
+    if v1_memory_path is not None:
+        v1_base = os.path.join(fs_root, "memory", v1_memory_path.lstrip("/"))
+        limit_str = _read_cgroup_file(os.path.join(v1_base, "memory.limit_in_bytes"))
+        if limit_str is not None:
+            try:
+                limit = int(limit_str)
+            except ValueError:
+                log.debug("Unparseable cgroup v1 memory.limit_in_bytes: %r", limit_str)
+            else:
+                if limit >= _CGROUP_V1_UNLIMITED_THRESHOLD:
+                    log.debug(
+                        "cgroup v1 memory.limit_in_bytes is at unlimited sentinel: %s",
+                        limit,
+                    )
+                else:
+                    usage_str = _read_cgroup_file(
+                        os.path.join(v1_base, "memory.usage_in_bytes")
+                    )
+                    try:
+                        used = int(usage_str) if usage_str is not None else 0
+                    except ValueError:
+                        used = 0
+                    return limit, used, "cgroup-v1"
+
+    return None, None, None
+
+
+def _parse_size_opt(value):
+    """
+    Parse a size expressed as int-bytes or a string (``"5G"``, ``"500M"``,
+    or plain digits). Return an int number of bytes, or ``None`` on any
+    parse failure. Zero and negatives are treated as invalid.
+    """
+    if value is None:
+        return None
+    if isinstance(value, bool):
+        # bool is a subclass of int — reject to avoid True->1-byte surprise.
+        return None
+    if isinstance(value, int):
+        return value if value > 0 else None
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    if not text:
+        return None
+    try:
+        parsed = int(text)
+        if parsed > 0:
+            return parsed
+    except ValueError:
+        pass
+    bytes_ = salt.utils.stringutils.human_to_bytes(text)
+    return bytes_ if bytes_ > 0 else None
+
+
+def _headroom_to_bytes(value, reference):
+    """
+    Convert a ``minion_memory_headroom`` opt to an absolute byte count
+    relative to ``reference``. Accepts a percentage string (``"5%"``), a
+    size string / int (``"500M"``, ``5368709120``), or ``None``. Returns
+    ``None`` on any parse failure or when ``value`` is ``None``.
+    """
+    if value is None:
+        return None
+    if isinstance(value, str) and value.strip().endswith("%"):
+        text = value.strip()[:-1].strip()
+        try:
+            pct = float(text)
+        except ValueError:
+            log.debug("Unparseable percentage in minion_memory_headroom: %r", value)
+            return None
+        if not 0 < pct <= 100:
+            log.debug("minion_memory_headroom percentage out of range: %r", value)
+            return None
+        return int(reference * pct / 100.0)
+    bytes_ = _parse_size_opt(value)
+    if bytes_ is None:
+        log.debug("Unparseable minion_memory_headroom: %r", value)
+    return bytes_
+
+
+def _resolve_memory_reference(max_opt):
+    """
+    Resolve the reference "total memory available to this minion" and the
+    current used bytes.
+
+    Precedence:
+        1. ``minion_memory_max`` config (int bytes or size string).
+        2. cgroup v2 ``memory.max`` (with ``memory.current`` for used).
+        3. cgroup v1 ``memory.limit_in_bytes`` (with ``memory.usage_in_bytes``).
+        4. ``psutil.virtual_memory().total`` (with ``.used``).
+
+    Returns ``(reference_bytes, used_bytes, source)`` where ``source`` is
+    one of ``"config"``, ``"cgroup-v2"``, ``"cgroup-v1"``, ``"system"``.
+    """
+    import psutil  # local import mirrors the caller's guarded pattern
+
+    if max_opt is not None:
+        configured = _parse_size_opt(max_opt)
+        if configured is not None:
+            vm = psutil.virtual_memory()
+            # If the operator's cap is <= system total we assume they're
+            # describing a per-process cap and use it as the reference; we
+            # still need a "used" number so we consult cgroup usage first
+            # (accurate for the process) then fall back to system used.
+            cg_limit, cg_used, cg_source = _detect_cgroup_memory()
+            if cg_source is not None:
+                used = cg_used
+            else:
+                used = vm.used
+            return configured, used, "config"
+        log.debug("Unparseable minion_memory_max: %r", max_opt)
+
+    cg_limit, cg_used, cg_source = _detect_cgroup_memory()
+    if cg_source is not None:
+        return cg_limit, cg_used, cg_source
+
+    vm = psutil.virtual_memory()
+    return vm.total, vm.used, "system"
 
 
 def _ensure_ipc_write_token(opts):
@@ -735,29 +1041,38 @@ class MinionBase:
         if context is None:
             context = {}
         if initial_load:
-            self.opts["pillar"] = salt.pillar.get_pillar(
+            pillar = salt.pillar.get_pillar(
                 self.opts,
                 self.opts["grains"],
                 self.opts["id"],
                 self.opts["saltenv"],
                 pillarenv=self.opts.get("pillarenv"),
-            ).compile_pillar()
+                snapshot=True,
+            )
+            try:
+                self.opts["pillar"] = pillar.compile_pillar()
+            finally:
+                pillar.destroy()
 
-        # Populate opts["resources"] from pillar now that pillar is available.
-        # Must happen before the resource loader loop below so that per-type
-        # execution module loaders are created for the correct set of types.
-        self.opts["resources"] = self._discover_resources()
+        # Resource inventory is NOT materialized into ``opts["resources"]``
+        # anymore -- the full ID list is streamed from ``discover()``
+        # inside :meth:`_register_resources_with_master` and consumed in
+        # chunks.  The configured type list (from the ``resource_types``
+        # minion opt) drives per-type loader construction and ``init()``
+        # dispatch below.
+        enabled_types = salt.utils.resources.enabled_resource_types(self.opts)
 
         self.utils = salt.loader.utils(self.opts, context=context)
-        self.functions = salt.loader.minion_mods(
+        functions = salt.loader.minion_mods(
             self.opts, utils=self.utils, context=context
         )
+        self.functions = functions
         self.serializers = salt.loader.serializers(self.opts)
         self.returners = salt.loader.returners(
-            self.opts, functions=self.functions, context=context
+            self.opts, functions=functions, context=context
         )
         self.proxy = salt.loader.proxy(
-            self.opts, functions=self.functions, returners=self.returners
+            self.opts, functions=functions, returners=self.returners
         )
         # Load resource connection modules (salt/resource/*.py) and build
         # one execution-module loader per managed resource type.
@@ -780,7 +1095,7 @@ class MinionBase:
         # assignment is atomic in CPython, so the old loaders remain visible
         # until the new complete set is ready.
         _new_resource_loaders = {}
-        for resource_type in self.opts.get("resources", {}):
+        for resource_type in enabled_types:
             rtype_base = (
                 f"{self.opts.get('loaded_base_name', 'salt.loaded.int')}"
                 f".resource.{resource_type}"
@@ -792,13 +1107,14 @@ class MinionBase:
                 utils=self.utils,
                 context=context,
                 loaded_base_name=rtype_base,
+                minion_mods=self.functions,
             )
         self.resource_loaders = _new_resource_loaders
 
         # Call init() on each resource type so that __context__ is populated
         # before any per-resource operations (grains, ping, etc.) are dispatched.
         # Mirrors how proxy.init() is called during proxy-minion startup.
-        for resource_type in self.opts.get("resources", {}):
+        for resource_type in enabled_types:
             init_fn = f"{resource_type}.init"
             if init_fn in self.resource_funcs:
                 try:
@@ -816,77 +1132,95 @@ class MinionBase:
         self.function_errors = {}  # Keep the funcs clean
         self.states = salt.loader.states(
             self.opts,
-            functions=self.functions,
+            functions=functions,
             utils=self.utils,
             serializers=self.serializers,
             context=context,
         )
-        self.rend = salt.loader.render(
-            self.opts, functions=self.functions, context=context
-        )
+        self.rend = salt.loader.render(self.opts, functions=functions, context=context)
         #        self.matcher = Matcher(self.opts, self.functions)
         self.matchers = salt.loader.matchers(self.opts)
-        self.functions["sys.reload_modules"] = self.gen_modules
-        self.executors = salt.loader.executors(
-            self.opts, functions=self.functions, proxy=self.proxy, context=context
+        functions["sys.reload_modules"] = self._reload_modules
+        executors = salt.loader.executors(
+            self.opts, functions=functions, proxy=self.proxy, context=context
         )
+        self.executors = executors
+        # Return the loaders this call built so that a threaded job
+        # (multiprocessing=False) can run against them, rather than re-reading
+        # the shared self.functions/self.executors/self.resource_loaders
+        # attributes, which a sibling job's gen_modules() may have rebound by
+        # then. See issue #61830.
+        return ModuleGeneration(functions, executors, _new_resource_loaders)
 
-    def _discover_resources(self):
+    def _reload_modules(self, initial_load=False, context=None):
         """
-        Build ``opts["resources"]`` by calling each resource type's
-        ``discover(opts)`` function.
+        Tell the minion to reload the execution modules
 
-        Resource types are read from the pillar subtree at
-        ``opts["pillar"][opts["resource_pillar_key"]]`` (default key
-        ``"resources"``, configurable via minion option ``resource_pillar_key``).
-        A temporary resource loader is used to call each type's
-        ``discover(opts)``; the return value is a dict of
-        ``{resource_type: [resource_id, ...]}``.
+        CLI Example:
 
-        If the merged pillar contains no key by that name, that is treated the
-        same as an empty mapping: no pillar-declared resource types, so
-        discovery returns an empty dict (no stale IDs left in
-        ``opts["resources"]``).
+        .. code-block:: bash
 
-        If the pillar *does* contain that key (even if its value is empty /
-        all entries removed), that is an authoritative declaration and the
-        result reflects only what the pillar says (via ``discover()`` per
-        type).
-
-        Called from :meth:`gen_modules` after pillar is compiled and before
-        the per-type execution-module loaders are created.
+            salt '*' sys.reload_modules
         """
-        pillar_resources = salt.utils.resources.pillar_resources_tree(self.opts)
+        # This is what sys.reload_modules is bound to. gen_modules() returns the
+        # rebuilt loaders, which are not serializable, so it cannot be bound
+        # directly: its return value would be put on the wire. Reload the
+        # modules and return None instead.
+        self.gen_modules(initial_load=initial_load, context=context)
 
-        # A minimal resource loader is sufficient here — discover() only reads
-        # from the opts dict passed to it and does not need other dunders.
-        discovery_loader = salt.loader.resource(self.opts)
-        discovered = {}
-        for resource_type in pillar_resources:
-            discover_fn = f"{resource_type}.discover"
-            if discover_fn not in discovery_loader:
-                log.warning(
-                    "No resource module found for type '%s'; skipping discovery.",
-                    resource_type,
-                )
-                continue
+    def _iter_resource_ids(self, resource_type, *, raise_on_error=False):
+        """
+        Yield bare resource IDs for ``resource_type`` by invoking that
+        type's ``discover(opts)`` function.
+
+        The returned iterable is consumed once per call: the register
+        loop uses this to stream fixed-size chunks (see
+        :meth:`_register_resources_with_master`); job-dispatch
+        resolvers call it per-dispatch and iterate briefly.  The full
+        ID list is never kept resident -- Salt's minion-memory-ceiling
+        invariant is enforced structurally by never calling ``list()``
+        on this iterator from common code.
+
+        With ``raise_on_error=True``, report loader and discovery errors
+        to the caller so registration can distinguish failure from an
+        empty inventory.
+        """
+        funcs = getattr(self, "resource_funcs", None)
+        if not funcs:
             try:
-                ids = discovery_loader[discover_fn](self.opts)
-                if ids:
-                    discovered[resource_type] = list(ids)
-                    log.debug(
-                        "Discovered %d resource(s) of type '%s': %s",
-                        len(ids),
-                        resource_type,
-                        ids,
-                    )
+                funcs = salt.loader.resource(self.opts)
             except Exception as exc:  # pylint: disable=broad-except
+                if raise_on_error:
+                    raise
                 log.warning(
-                    "Resource discovery failed for type '%s': %s",
+                    "Resource loader unavailable for type '%s': %s",
                     resource_type,
                     exc,
                 )
-        return discovered
+                return
+        discover_fn = f"{resource_type}.discover"
+        if discover_fn not in funcs:
+            if raise_on_error:
+                raise SaltInvocationError(f"Missing discovery function {discover_fn}")
+            log.warning(
+                "No resource module found for type '%s'; skipping discovery.",
+                resource_type,
+            )
+            return
+        try:
+            ids = funcs[discover_fn](self.opts)
+        except Exception as exc:  # pylint: disable=broad-except
+            if raise_on_error:
+                raise
+            log.warning(
+                "Resource discovery failed for type '%s': %s",
+                resource_type,
+                exc,
+            )
+            return
+        if ids is None:
+            return
+        yield from ids
 
     @staticmethod
     def process_schedule(minion, loop_interval):
@@ -1052,7 +1386,10 @@ class MinionBase:
                 # If failover is set, minion have to failover on DNS errors instead of retry DNS resolve.
                 # See issue 21082 for details
                 if opts["retry_dns"] and opts["master_type"] == "failover":
-                    log.critical(
+                    # Auto-correcting a config knob is informational, not a
+                    # critical failure; operators scanning for CRITICAL lines
+                    # should not be paged for a helpful default fix-up.
+                    log.info(
                         "'master_type' set to 'failover' but 'retry_dns' is not 0."
                         " Setting 'retry_dns' to 0 to failover to the next master on"
                         " DNS errors."
@@ -1396,6 +1733,7 @@ class SMinion(MinionBase):
         # We need to call super().__init__ first to get the OptsDict conversion
         super().__init__(opts)
 
+        _sync_grains(self.opts)
         new_grains = salt.loader.grains(self.opts)
         self.opts.mutate_key("grains", new_grains)
 
@@ -1480,6 +1818,16 @@ class MasterMinion:
     def destroy(self):
         """
         Destroy the MasterMinion object
+
+        Each component's teardown is isolated in its own try/except and its
+        attribute is *unconditionally* reset to ``{}`` afterward, so that one
+        component raising during teardown can never (a) leave a later
+        component un-torn-down, or (b) leave an already-destroyed component's
+        attribute in a state ``__del__``'s "already torn down" check can't
+        recognize. This also guarantees ``destroy()`` itself never raises,
+        since callers (``RunnerClient``/``WheelClient``) now call it
+        unconditionally from their own ``destroy()``, which in turn may run
+        from a ``finally:`` block (see ``salt/cli/run.py``).
         """
         if self.returners is not None:
             # Some returners have a destroy method
@@ -1490,42 +1838,72 @@ class MasterMinion:
                         func.destroy()
                 except Exception:  # pylint: disable=broad-except
                     pass
-            if hasattr(self.returners, "destroy"):
-                self.returners.destroy()
-            self.returners = {}
-        if self.functions is not None and hasattr(self.functions, "destroy"):
-            self.functions.destroy()
+            try:
+                if hasattr(self.returners, "destroy"):
+                    self.returners.destroy()
+            except Exception as exc:  # pylint: disable=broad-except
+                log.error("Error destroying MasterMinion returners: %s", exc)
+        self.returners = {}
+        try:
+            if self.functions is not None and hasattr(self.functions, "destroy"):
+                self.functions.destroy()
+        except Exception as exc:  # pylint: disable=broad-except
+            log.error("Error destroying MasterMinion functions: %s", exc)
         self.functions = {}
-        if self.utils is not None and hasattr(self.utils, "destroy"):
-            self.utils.destroy()
+        try:
+            if self.utils is not None and hasattr(self.utils, "destroy"):
+                self.utils.destroy()
+        except Exception as exc:  # pylint: disable=broad-except
+            log.error("Error destroying MasterMinion utils: %s", exc)
         self.utils = {}
         if hasattr(self, "states") and self.states is not None:
-            if hasattr(self.states, "destroy"):
-                self.states.destroy()
+            try:
+                if hasattr(self.states, "destroy"):
+                    self.states.destroy()
+            except Exception as exc:  # pylint: disable=broad-except
+                log.error("Error destroying MasterMinion states: %s", exc)
             self.states = {}
         if hasattr(self, "rend") and self.rend is not None:
-            if hasattr(self.rend, "destroy"):
-                self.rend.destroy()
+            try:
+                if hasattr(self.rend, "destroy"):
+                    self.rend.destroy()
+            except Exception as exc:  # pylint: disable=broad-except
+                log.error("Error destroying MasterMinion rend: %s", exc)
             self.rend = {}
         if hasattr(self, "matchers") and self.matchers is not None:
-            if hasattr(self.matchers, "destroy"):
-                self.matchers.destroy()
+            try:
+                if hasattr(self.matchers, "destroy"):
+                    self.matchers.destroy()
+            except Exception as exc:  # pylint: disable=broad-except
+                log.error("Error destroying MasterMinion matchers: %s", exc)
             self.matchers = {}
         if hasattr(self, "executors") and self.executors is not None:
-            if hasattr(self.executors, "destroy"):
-                self.executors.destroy()
+            try:
+                if hasattr(self.executors, "destroy"):
+                    self.executors.destroy()
+            except Exception as exc:  # pylint: disable=broad-except
+                log.error("Error destroying MasterMinion executors: %s", exc)
             self.executors = {}
         if hasattr(self, "proxy") and self.proxy is not None:
-            if hasattr(self.proxy, "destroy"):
-                self.proxy.destroy()
+            try:
+                if hasattr(self.proxy, "destroy"):
+                    self.proxy.destroy()
+            except Exception as exc:  # pylint: disable=broad-except
+                log.error("Error destroying MasterMinion proxy: %s", exc)
             self.proxy = {}
         if hasattr(self, "serializers") and self.serializers is not None:
-            if hasattr(self.serializers, "destroy"):
-                self.serializers.destroy()
+            try:
+                if hasattr(self.serializers, "destroy"):
+                    self.serializers.destroy()
+            except Exception as exc:  # pylint: disable=broad-except
+                log.error("Error destroying MasterMinion serializers: %s", exc)
             self.serializers = {}
         if self.opts and "grains" in self.opts:
-            if hasattr(self.opts["grains"], "destroy"):
-                self.opts["grains"].destroy()
+            try:
+                if hasattr(self.opts["grains"], "destroy"):
+                    self.opts["grains"].destroy()
+            except Exception as exc:  # pylint: disable=broad-except
+                log.error("Error destroying MasterMinion grains: %s", exc)
             self.opts["grains"] = {}
 
     def __enter__(self):
@@ -1544,10 +1922,14 @@ class MasterMinion:
         # fallback and requires callers to use a context manager or
         # explicit ``destroy()``.
         try:
+            # ``destroy()`` leaves these as ``{}``, not ``None`` (see
+            # above), so the "already torn down" check must treat an
+            # empty mapping the same as unset, or a properly-destroyed
+            # MasterMinion still trips this warning at GC time.
             already_torn_down = (
-                getattr(self, "returners", None) is None
-                and getattr(self, "functions", None) is None
-                and getattr(self, "utils", None) is None
+                not getattr(self, "returners", None)
+                and not getattr(self, "functions", None)
+                and not getattr(self, "utils", None)
             )
         except Exception:  # pylint: disable=broad-except
             return
@@ -1626,10 +2008,30 @@ class MinionManager(MinionBase):
         except RuntimeError:
             self.io_loop = asyncio.new_event_loop()
             asyncio.set_event_loop(self.io_loop)
+        # Hold strong references to every background task spawned on this
+        # loop. Without them the ``asyncio`` module-level ``WeakSet`` is the
+        # only reference to the Task object, which lets CPython's garbage
+        # collector destroy pending Tasks mid-``await`` and emit
+        # ``Task was destroyed but it is pending!`` -- see the same comment
+        # on ``Minion._spawn_background``. Siblings of #70733 (SIGTERM-time
+        # drains); this one covers the bootstrap / retry-loop sites. #70748.
+        self._background_tasks = set()
         self.process_manager = ProcessManager(name="MultiMinionProcessManager")
-        self.io_loop.create_task(self.process_manager.run(asynchronous=True))
+        self._spawn_background(self.process_manager.run(asynchronous=True))
         self.event_publisher = None
         self.event = None
+
+    def _spawn_background(self, coro):
+        """
+        Schedule a fire-and-forget coroutine on ``self.io_loop`` while
+        keeping a strong reference to the resulting :class:`asyncio.Task`
+        until it completes. See ``Minion._spawn_background`` for the
+        rationale (identical bug class). #70748.
+        """
+        task = self.io_loop.create_task(coro)
+        self._background_tasks.add(task)
+        task.add_done_callback(self._background_tasks.discard)
+        return task
 
     # pylint: disable=W1701
     def __del__(self):
@@ -1640,7 +2042,7 @@ class MinionManager(MinionBase):
     def _bind(self):
         # start up the event publisher, so we can see events during startup
         self.event_publisher = salt.transport.ipc_publish_server("minion", self.opts)
-        self.io_loop.create_task(
+        self._spawn_background(
             self.event_publisher.publisher(
                 self.event_publisher.publish_payload,
                 io_loop=self.io_loop,
@@ -1670,6 +2072,30 @@ class MinionManager(MinionBase):
                 if hasattr(minion, "destroy"):
                     minion.destroy()
             self.minions = []
+        # Cancel any still-pending background tasks we spawned.  Without
+        # this, a background Task that never got scheduled (loop never
+        # ran, e.g., in unit tests that construct + destroy without
+        # driving the loop) would be GC'd pending and asyncio would
+        # emit ``Task was destroyed but it is pending!`` -- exactly the
+        # signature #70748 fixes elsewhere.  Cancelling closes the
+        # underlying coroutine so no RuntimeWarning fires either.
+        bg = getattr(self, "_background_tasks", None)
+        if bg:
+            for task in list(bg):
+                if not task.done():
+                    try:
+                        task.cancel()
+                    except RuntimeError:
+                        # Loop already closed; coroutine may still be
+                        # pending.  Close it so Python doesn't emit the
+                        # "coroutine was never awaited" RuntimeWarning.
+                        coro = getattr(task, "get_coro", lambda: None)()
+                        if coro is not None:
+                            try:
+                                coro.close()
+                            except Exception:  # pylint: disable=broad-except
+                                pass
+            bg.clear()
         # Close the local event publisher and event bus.  ``stop_async``
         # (invoked from the SIGTERM signal handler) already does this,
         # but ``destroy`` is *also* reached from
@@ -1760,7 +2186,7 @@ class MinionManager(MinionBase):
                 loaded_base_name="salt.loader.{}".format(s_opts["master"]),
                 jid_queue=self.jid_queue,
             )
-            self.io_loop.create_task(self._connect_minion(minion))
+            self._spawn_background(self._connect_minion(minion))
         self.io_loop.call_later(timeout, self._check_minions)
 
     async def _connect_minion(self, minion):
@@ -1781,14 +2207,40 @@ class MinionManager(MinionBase):
                 break
             except SaltClientError as exc:
                 minion.destroy()
+                # ``destroy()`` flips ``_running`` to ``False``; without
+                # resetting it the next (successful) ``tune_in(start=False)``
+                # call would fall into the "scheduled to stop" branch in
+                # ``_pre_tune`` and return without binding this master.
+                minion._running = None
                 failed = True
-                log.error(
-                    "Error while bringing up minion for multi-master. Is "
-                    "master at %s responding? The error message was %s",
-                    minion.opts["master"],
-                    exc,
-                    exc_info=True,
-                )
+                # ``SaltClientError`` re-raised from the pillar channel after
+                # a ``cluster_retry`` deferral wraps the original
+                # ``AuthenticationError`` whose message carries the sentinel
+                # suffix (see ``salt.channel.client.CLUSTER_NOT_READY_SUFFIX``).
+                # Suppress the noisy ERROR + traceback for that transient
+                # cluster-not-ready case — the loop retries on its own.  Any
+                # other ``SaltClientError`` keeps the existing ERROR path.
+                cause = exc.__cause__
+                if (
+                    cause is not None
+                    and salt.channel.client._is_cluster_not_ready_message(
+                        getattr(cause, "message", None)
+                    )
+                ):
+                    log.info(
+                        "Master %s is still catching up (cluster not "
+                        "ready); retrying in %ss",
+                        minion.opts["master"],
+                        auth_wait,
+                    )
+                else:
+                    log.error(
+                        "Error while bringing up minion for multi-master. Is "
+                        "master at %s responding? The error message was %s",
+                        minion.opts["master"],
+                        exc,
+                        exc_info=True,
+                    )
                 last = time.time()
                 if auth_wait < self.max_auth_wait:
                     auth_wait += self.auth_wait
@@ -1803,7 +2255,7 @@ class MinionManager(MinionBase):
                 )
                 log.error(err)
                 break
-            except Exception as e:  # pylint: disable=broad-except
+            except Exception:  # pylint: disable=broad-except
                 minion.destroy()
                 failed = True
                 log.critical(
@@ -1833,7 +2285,27 @@ class MinionManager(MinionBase):
         except (KeyboardInterrupt, SystemExit):
             pass
         finally:
-            self.io_loop.close()
+            if not self.io_loop.is_closed():
+                try:
+                    # A background task, for example a sign-in that waits for a
+                    # master that is down, holds sockets that it only closes
+                    # while it unwinds.  That needs the loop to keep running
+                    # after the cancel, so cancel the tasks and let them finish
+                    # before the loop is closed.  Without this their sockets
+                    # stay open and the garbage collector later blocks in
+                    # zmq_ctx_term() (#70624, #70857).  ``destroy()`` may have
+                    # cancelled the tasks already (SIGTERM); those are waited
+                    # for as well.
+                    salt.utils.asynchronous.cancel_and_drain(
+                        self.io_loop, list(self._background_tasks)
+                    )
+                except Exception:  # pylint: disable=broad-except
+                    # Best effort.  Whatever goes wrong while draining, for
+                    # example something stopping the loop, the loop must still
+                    # be closed and the minion must go on stopping.
+                    log.warning("Error draining the event loop", exc_info=True)
+                finally:
+                    self.io_loop.close()
 
     @property
     def restart(self):
@@ -1856,6 +2328,18 @@ class MinionManager(MinionBase):
         # hostname is unresolvable is silently swallowed until systemd
         # escalates to SIGKILL. See #69466.
         request_resolve_dns_abort()
+        if self.io_loop is None or self.io_loop.is_closed():
+            # A stale MinionManager whose io_loop tune_in() already
+            # closed -- e.g. a SIGTERM landing between destroy() and
+            # cli.daemons.Minion.start()'s retry loop constructing a
+            # replacement MinionManager. There's nothing left to
+            # gracefully drain (minions/event_publisher/event were
+            # already torn down by destroy()); scheduling stop_async on
+            # a closed loop would itself raise "RuntimeError: Event
+            # loop is closed", so just run the parent handler directly.
+            # See #70178.
+            parent_sig_handler(signum, None)
+            return
         self.io_loop.create_task(self.stop_async(signum, parent_sig_handler))
 
     async def stop_async(self, signum, parent_sig_handler):
@@ -1939,21 +2423,12 @@ class Minion(MinionBase):
         # MinionManager wrapper.
         _ensure_ipc_write_token(self.opts)
 
-        # Clean up stale queue lock that might have been left behind if the minion
-        # was killed forcefully (SIGKILL). This ensures recovery on restart.
-        # In multimaster, each Minion instance has its own per-master lock path,
-        # so this cleanup cannot interfere across masters sharing a cachedir.
-        lock_path = salt.utils.state.queue_lock_path(self.opts)
-        if os.path.isfile(lock_path):
-            try:
-                os.remove(lock_path)
-                log.info("Removed stale lock file: %s", lock_path)
-            except OSError:
-                pass
-
-        # Clean up orphaned running_ files from crashed minions
-        # These can be left behind if minion crashes after rename but before cleanup
-        self._cleanup_orphaned_queue_files()
+        # Queue-lock + orphaned-running-file cleanup live on the CLI daemon
+        # entry point (salt.cli.daemons.Minion.prepare) because they must
+        # run exactly once per daemon startup. Running them from
+        # ``Minion.__init__`` also fired them in every per-job subprocess
+        # on multiprocessing spawn-start platforms, which stomped on
+        # locks held by sibling jobs (issue #70580 side-effect).
 
         self.timeout = timeout
         self.safe = safe
@@ -1969,6 +2444,11 @@ class Minion(MinionBase):
         self.jid_queue = [] if jid_queue is None else jid_queue
         self.periodic_callbacks = {}
         self.req_channel = None
+        # Per master URI and opts["id"], the lock that orders mine sends,
+        # and per minion ID in the load the number of sends in flight or
+        # waiting for it.  See _mine_send.
+        self._mine_send_locks = {}
+        self._mine_send_pending = {}
         # Track when system resource limits are hit (EMFILE/ENFILE) to apply backpressure
         self._system_resource_limit_hit_timestamp = 0
 
@@ -2030,7 +2510,7 @@ class Minion(MinionBase):
             time.sleep(sleep_time)
 
         self.process_manager = ProcessManager(name="MinionProcessManager")
-        self.io_loop.create_task(self.process_manager.run(asynchronous=True))
+        self._spawn_background(self.process_manager.run(asynchronous=True))
         # We don't have the proxy setup yet, so we can't start engines
         # Engines need to be able to access __proxy__
         if not salt.utils.platform.is_proxy():
@@ -2056,41 +2536,11 @@ class Minion(MinionBase):
 
     def _cleanup_orphaned_queue_files(self):
         """
-        Clean up orphaned running_ queue files that may have been left behind
-        if the minion crashed after renaming queued_ to running_ but before cleanup.
+        Compatibility shim; delegates to ``salt.utils.state.cleanup_orphaned_queue_files``.
+        The real cleanup lives on the daemon entry point now so it does not
+        run inside per-job subprocesses on spawn-start platforms.
         """
-        for queue_dir in (
-            salt.utils.state.state_queue_dir(self.opts),
-            salt.utils.state.job_queue_dir(self.opts),
-        ):
-            if not os.path.exists(queue_dir):
-                continue
-
-            try:
-                for fn in os.listdir(queue_dir):
-                    if not fn.startswith("running_") or not fn.endswith(".p"):
-                        continue
-
-                    path = os.path.join(queue_dir, fn)
-                    try:
-                        # Check if file is older than 5 minutes (300 seconds)
-                        # This gives running jobs time to complete and clean up
-                        stat_info = os.stat(path)
-                        age_seconds = time.time() - stat_info.st_mtime
-
-                        if age_seconds > 300:  # 5 minutes
-                            log.info(
-                                "Removing orphaned running queue file: %s (age: %.1fs)",
-                                path,
-                                age_seconds,
-                            )
-                            os.remove(path)
-                    except OSError as exc:
-                        log.debug(
-                            "Could not check/cleanup running file %s: %s", path, exc
-                        )
-            except OSError as exc:
-                log.debug("Could not list queue directory %s: %s", queue_dir, exc)
+        salt.utils.state.cleanup_orphaned_queue_files(self.opts)
 
     def sync_connect_master(self, timeout=None, failed=False):
         """
@@ -2194,6 +2644,7 @@ class Minion(MinionBase):
                 self.opts["id"],
                 self.opts["saltenv"],
                 pillarenv=self.opts.get("pillarenv"),
+                snapshot=True,
             )
             self.opts["pillar"] = await async_pillar.compile_pillar()
             # Async aclose awaits the transport's send/recv exit
@@ -2201,11 +2652,9 @@ class Minion(MinionBase):
             # the pyzmq Context.__del__ wedge that sync ``destroy``
             # can leave behind (see PR-70316 trace).
             await async_pillar.aclose()
-            # _setup_core uses _load_modules only — unlike gen_modules it does not
-            # run _discover_resources().  tune_in schedules _register_resources_with_master
-            # right after connect; without this, the master registry gets {} until an
-            # async pillar refresh completes (easy to miss with saltutil.sync_all).
-            self.opts["resources"] = self._discover_resources()
+            # Resource types are configured via ``resource_types`` opt and
+            # materialized lazily by the register loop; no eager discovery
+            # happens here (see :meth:`_register_resources_with_master`).
 
         if not self.ready:
             self._setup_core()
@@ -2218,7 +2667,9 @@ class Minion(MinionBase):
                 self.function_errors,
                 self.executors,
             ) = self._load_modules()
-            self.opts["resources"] = self._discover_resources()
+            # Resource types are opt-driven and unchanged by a pillar
+            # refresh; the chunked register path re-streams IDs when
+            # ``resource_refresh`` fires.
             if hasattr(self, "schedule"):
                 self.schedule.functions = self.functions
                 self.schedule.returners = self.returners
@@ -2364,6 +2815,11 @@ class Minion(MinionBase):
                 opts, force_refresh, proxy=proxy, context=context
             )
             opts.mutate_key("grains", new_grains)
+        if opts.get("proxy") and proxy is not None:
+            # The grains loader replaces opts["grains"]. Keep the existing
+            # proxy loader's dunder current too, without reloading the proxy
+            # module and resetting its connection globals or __context__.
+            proxy.pack["__grains__"] = opts["grains"]
         self.utils = salt.loader.utils(opts, proxy=proxy, context=context)
 
         if opts.get("multimaster", False):
@@ -2387,6 +2843,7 @@ class Minion(MinionBase):
                 utils=self.utils,
                 notify=notify,
                 proxy=proxy,
+                loaded_base_name=self.loaded_base_name,
                 context=context,
             )
         returners = salt.loader.returners(opts, functions, proxy=proxy, context=context)
@@ -2445,6 +2902,18 @@ class Minion(MinionBase):
                     tag=f"__master_req_channel_return/{request_id}", no_block=True
                 )
                 if ret:
+                    if ret.get("error"):
+                        # Mirror ``_send_req_sync``: an ``error`` field on
+                        # the return event means the handler could not
+                        # deliver the payload (timeout, channel_unavailable
+                        # during master reconnect, ...).  Raise so callers
+                        # see a real failure instead of silently unwrapping
+                        # ``ret["ret"]`` -- which would otherwise be
+                        # indistinguishable from the master actually
+                        # replying ``None``.
+                        raise SaltReqTimeoutError(
+                            f"Request timed out in main process: {ret['error']}"
+                        )
                     break
                 await asyncio.sleep(0.3)
             else:
@@ -2458,9 +2927,22 @@ class Minion(MinionBase):
         top level process in the main thread only. Worker threads and
         processess should call _send_req_sync or _send_req_async as nessecery.
         """
-        return await self.req_channel.send(
-            load, timeout=timeout, tries=self.opts["return_retry_tries"]
-        )
+        try:
+            return await self.req_channel.send(
+                load, timeout=timeout, tries=self.opts["return_retry_tries"]
+            )
+        except AttributeError as exc:
+            # ``_handle_tag_master_disconnected`` nulls ``self.req_channel``
+            # while ``eval_master`` rebuilds it; a send that lands in that
+            # window raises ``AttributeError`` on the ``.send`` lookup.
+            # Callers on this path -- ``_fire_master_main``,
+            # ``_return_pub_main`` (scheduled-job returns), resource-chunk
+            # registration -- already handle ``SaltReqTimeoutError``, so
+            # surface the condition that way rather than invent a new
+            # exception type.
+            raise SaltReqTimeoutError(
+                f"req_channel unavailable (master reconnect in progress): {exc}"
+            ) from exc
 
     def _fire_master_prepare(
         self, data, tag, events, pretag, include_startup_grains=False
@@ -2761,6 +3243,21 @@ class Minion(MinionBase):
         """
         Check if we have enough memory to start a new process.
         Returns True if we have headroom, False otherwise.
+
+        The reference "total memory" and the required headroom can both be
+        tuned via minion config:
+
+        * ``minion_memory_max`` — explicit override for the reference total
+          (int bytes or a size string like ``"5G"``).
+        * ``minion_memory_headroom`` — required free headroom, either a
+          percentage of the reference (``"5%"``) or an absolute size
+          (``"5G"`` / ``"500M"`` / int bytes).
+
+        When neither opt is set the check preserves the legacy behavior
+        (``psutil.virtual_memory().percent > 95``) byte-for-byte. When an
+        opt is set the reference is resolved from
+        ``minion_memory_max`` > cgroup v2 > cgroup v1 >
+        ``psutil.virtual_memory().total``.
         """
         if not HAS_PSUTIL:
             return True
@@ -2768,11 +3265,44 @@ class Minion(MinionBase):
         try:
             import psutil
 
-            mem = psutil.virtual_memory()
-            if mem.percent > 95:
+            headroom_opt = self.opts.get("minion_memory_headroom")
+            max_opt = self.opts.get("minion_memory_max")
+
+            if headroom_opt is None and max_opt is None:
+                # Legacy fast path — no config, no cgroup lookup, no
+                # behavior change on upgrade.
+                mem = psutil.virtual_memory()
+                if mem.percent > 95:
+                    log.warning(
+                        "Memory limit reached (Used: %s%%). Pausing queue processing.",
+                        mem.percent,
+                    )
+                    return False
+                return True
+
+            reference, used, source = _resolve_memory_reference(max_opt)
+            headroom_bytes = _headroom_to_bytes(headroom_opt, reference)
+            if headroom_bytes is None:
+                # Parse failure already logged at DEBUG; fall back to a
+                # 5% headroom on the resolved reference so operator intent
+                # (they asked for cgroup-aware behavior) is honored.
+                headroom_bytes = int(reference * 0.05)
+
+            log.debug(
+                "Memory headroom check: source=%s reference=%s used=%s headroom=%s",
+                source,
+                reference,
+                used,
+                headroom_bytes,
+            )
+            if used + headroom_bytes > reference:
                 log.warning(
-                    "Memory limit reached (Used: %s%%). Pausing queue processing.",
-                    mem.percent,
+                    "Memory limit reached (Used: %s of %s, headroom: %s, source: %s). "
+                    "Pausing queue processing.",
+                    used,
+                    reference,
+                    headroom_bytes,
+                    source,
                 )
                 return False
         except Exception:  # pylint: disable=broad-exception-caught
@@ -2915,7 +3445,7 @@ class Minion(MinionBase):
             return
 
         self._process_queue_processing_active = True
-        self.io_loop.create_task(self._process_process_queue_async())
+        self._spawn_background(self._process_process_queue_async())
 
     async def _process_process_queue_async(self):
         """
@@ -3063,7 +3593,7 @@ class Minion(MinionBase):
 
                         log.info("Re-submitting queued job %s", data.get("jid"))
 
-                        self.io_loop.create_task(self._handle_decoded_payload(data))
+                        self._spawn_background(self._handle_decoded_payload(data))
 
                         # Remove from queue
                         try:
@@ -3101,6 +3631,14 @@ class Minion(MinionBase):
     def _target(cls, minion_instance, opts, data, connected, creds_map):
         if creds_map:
             salt.crypt.AsyncAuth.creds_map = creds_map
+        # A forked per-job worker is short-lived and must never sit in the
+        # unbounded resolve_dns() retry loop when the master is unresolvable
+        # (the parent's _RESOLVE_DNS_ABORT event does not cross the fork
+        # boundary, so a stuck worker cannot be aborted short of SIGKILL and
+        # would leak). Fail fast so the worker raises, exits, and is reaped
+        # normally. An explicit operator-set retry_dns_count is honored.
+        if opts.get("retry_dns_count") is None:
+            opts["retry_dns_count"] = 0
         if not minion_instance:
             minion_instance = cls(opts, load_grains=False)
             minion_instance.connected = connected
@@ -3120,24 +3658,40 @@ class Minion(MinionBase):
                 minion_instance.proc_dir = get_proc_dir(opts["cachedir"], uid=uid)
 
         with salt.utils.ctx.request_context({"data": data, "opts": opts}):
-            if isinstance(data["fun"], tuple) or isinstance(data["fun"], list):
+            if isinstance(data["fun"], (tuple, list)):
                 return Minion._thread_multi_return(minion_instance, opts, data)
             else:
                 return Minion._thread_return(minion_instance, opts, data)
 
     def _execute_job_function(
-        self, function_name, function_args, executors, opts, data, functions=None
+        self,
+        function_name,
+        function_args,
+        executors,
+        opts,
+        data,
+        functions=None,
+        executor_loader=None,
     ):
         """
         Executes a function within a job given it's name, the args and the executors.
         It also checks if the function is allowed to run if 'blackout mode' is enabled.
 
-        ``functions`` defaults to ``self.functions`` but callers may pass a
-        different loader (e.g. a per-resource-type loader) to route execution
-        to the correct module set.
+        ``functions`` is the loader this job runs against and ``executor_loader``
+        the executors it runs through. They default to ``self.functions`` and
+        ``self.executors`` for callers that do not thread loaders. A threaded
+        job (multiprocessing: False) passes the loaders of the generation its
+        own gen_modules() call returned, so the func lookup, the retcode reset
+        and an executor that sets the retcode itself (such as sudo) all use the
+        generation it reads its retcode back from, rather than the shared
+        attributes a sibling job may have rebound (#61830). A resource job
+        passes that generation's per-resource-type loader to route execution to
+        the correct module set.
         """
         if functions is None:
             functions = self.functions
+        if executor_loader is None:
+            executor_loader = self.executors
         minion_blackout_violation = False
         if self.connected and self.opts["pillar"].get("minion_blackout", False):
             whitelist = self.opts["pillar"].get("minion_blackout_whitelist", [])
@@ -3185,9 +3739,9 @@ class Minion(MinionBase):
 
         for name in executors:
             fname = f"{name}.execute"
-            if fname not in self.executors:
+            if fname not in executor_loader:
                 raise SaltInvocationError(f"Executor '{name}' is not available")
-            return_data = self.executors[fname](opts, data, func, args, kwargs)
+            return_data = executor_loader[fname](opts, data, func, args, kwargs)
             if return_data is not None:
                 return return_data
 
@@ -3224,7 +3778,7 @@ class Minion(MinionBase):
         # covers; recorded in the finally below.
         _exec_perf_start = time.perf_counter()
 
-        minion_instance.gen_modules()
+        generation = minion_instance.gen_modules()
 
         fn_ = os.path.join(minion_instance.proc_dir, str(data["jid"]))
 
@@ -3249,11 +3803,11 @@ class Minion(MinionBase):
             )
             allow_missing_funcs = any(
                 [
-                    minion_instance.executors[f"{executor}.allow_missing_func"](
+                    generation.executors[f"{executor}.allow_missing_func"](
                         function_name
                     )
                     for executor in executors
-                    if f"{executor}.allow_missing_func" in minion_instance.executors
+                    if f"{executor}.allow_missing_func" in generation.executors
                 ]
             )
             # Resolve which execution-module loader to use.  For resource
@@ -3265,7 +3819,7 @@ class Minion(MinionBase):
             resource_target = data.get("resource_target")
             if resource_target:
                 resource_type = resource_target["type"]
-                functions_to_use = minion_instance.resource_loaders.get(resource_type)
+                functions_to_use = generation.resource_loaders.get(resource_type)
                 if functions_to_use is None:
                     ret["return"] = (
                         f"No resource loader available for type '{resource_type}'. "
@@ -3285,9 +3839,25 @@ class Minion(MinionBase):
                     _loader_ctx.resource_ctxvar.set(resource_target)
                     grains_fn = f"{resource_type}.grains"
                     if grains_fn in minion_instance.resource_funcs:
-                        functions_to_use.pack["__grains__"] = (
-                            minion_instance.resource_funcs[grains_fn]()
-                        )
+                        resource_grains = minion_instance.resource_funcs[grains_fn]()
+                        functions_to_use.pack["__grains__"] = resource_grains
+                        # Also propagate resource grains into opts["grains"]
+                        # so downstream consumers that read grains from opts
+                        # rather than the loader-packed ``__grains__`` dunder
+                        # (state engine render pipeline, Jinja, pillar refresh,
+                        # module virtualname gates) see resource-scoped
+                        # grains rather than the managing minion's.  Local
+                        # rebind -- the minion's own ``self.opts["grains"]``
+                        # is untouched; downstream code in this branch reads
+                        # the local ``opts`` name.
+                        if isinstance(resource_grains, dict):
+                            opts = {
+                                **opts,
+                                "grains": {
+                                    **(opts.get("grains") or {}),
+                                    **resource_grains,
+                                },
+                            }
             elif (
                 function_name in cls._MERGE_RESOURCE_FUNS
                 and data.get("resource_targets")
@@ -3306,7 +3876,7 @@ class Minion(MinionBase):
                 ret["retcode"] = salt.defaults.exitcodes.EX_OK
                 ret["success"] = True
             else:
-                functions_to_use = minion_instance.functions
+                functions_to_use = generation.functions
             if (
                 ret.get("retcode") is None
                 and functions_to_use is not None
@@ -3320,6 +3890,7 @@ class Minion(MinionBase):
                         opts,
                         data,
                         functions=functions_to_use,
+                        executor_loader=generation.executors,
                     )
                     log.info(
                         "Job %s execution finished, return_data: %s",
@@ -3499,9 +4070,7 @@ class Minion(MinionBase):
                         "retcode": salt.defaults.exitcodes.EX_OK,
                         "out": "highstate",
                     }
-                    resource_loader = getattr(
-                        minion_instance, "resource_loaders", {}
-                    ).get(rtype)
+                    resource_loader = generation.resource_loaders.get(rtype)
 
                     if resource_loader is None:
                         per_resource_ret["return"] = (
@@ -3530,6 +4099,7 @@ class Minion(MinionBase):
                                 opts,
                                 data,
                                 functions=resource_loader,
+                                executor_loader=generation.executors,
                             )
                         except Exception as exc:  # pylint: disable=broad-except
                             log.error(
@@ -3742,7 +4312,7 @@ class Minion(MinionBase):
         loop = asyncio.new_event_loop()
         asyncio.set_event_loop(loop)
 
-        minion_instance.gen_modules()
+        generation = minion_instance.gen_modules()
 
         fn_ = os.path.join(minion_instance.proc_dir, str(data["jid"]))
 
@@ -3799,14 +4369,18 @@ class Minion(MinionBase):
                     ret["success"][function_name] = False
                 try:
                     return_data = minion_instance._execute_job_function(
-                        function_name, function_args, executors, opts, data
+                        function_name,
+                        function_args,
+                        executors,
+                        opts,
+                        data,
+                        functions=generation.functions,
+                        executor_loader=generation.executors,
                     )
 
                     key = ind if multifunc_ordered else data["fun"][ind]
                     ret["return"][key] = return_data
-                    retcode = minion_instance.functions.pack["__context__"].get(
-                        "retcode", 0
-                    )
+                    retcode = generation.functions.pack["__context__"].get("retcode", 0)
                     if retcode == 0:
                         # No nonzero retcode in __context__ dunder. Check if return
                         # is a dictionary with a "result" or "success" key.
@@ -4154,7 +4728,7 @@ class Minion(MinionBase):
                 else:
                     data["fun"] = "state.highstate"
                     data["arg"] = []
-                self.io_loop.create_task(self._handle_decoded_payload(data))
+                self._spawn_background(self._handle_decoded_payload(data))
 
     def _refresh_grains_watcher(self, refresh_interval_in_minutes):
         """
@@ -4220,26 +4794,108 @@ class Minion(MinionBase):
             include_startup_grains=include_grains,
         )
 
-    def _collect_resource_grains(self):
+    def _overlay_resource_grain_file(self, rtype, rid, gdict):
         """
-        Render per-resource grain dicts for every resource this minion manages.
+        Overlay the per-salt-resource operator-set grain file on top of a
+        plugin's static-return grain dict.
 
-        For each ``(resource_type, resource_id)`` pair, sets the per-call
-        :data:`salt.loader.context.resource_ctxvar` and invokes
-        ``resource_funcs[f"{type}.grains"]()``. Returns a mapping keyed by
-        composite SRN ``"<type>:<id>"`` -> grain dict, suitable for shipping
-        to the master in :meth:`_register_resources_with_master`.
+        Operators can call ``salt <rid> grains.setval key val`` against a
+        salt resource; the common ``salt/resources/modules/grains.py``
+        module persists those overrides to a per-salt-resource YAML overlay at::
 
-        Resource types without a ``grains`` callable are skipped silently.
-        Per-resource grain failures are logged and skipped; a single broken
-        resource never blocks registration of the others.
+            <self.opts["cachedir"]>/resources/<rtype>/<rid>/grains.yaml
+
+        This reader loads that YAML (if present) and returns
+        ``gdict | overlay`` -- operator-set keys win over the plugin's static
+        return. The write path is the single source of truth for the file
+        format; this reader is intentionally forgiving:
+
+        * Missing overlay file -> return ``gdict`` unchanged (no overlay
+          present is the common case for untouched salt resources).
+        * Unreadable file or malformed / non-mapping YAML -> log a WARNING
+          and return ``gdict`` unchanged. A single corrupt overlay must
+          never crash resource registration for the rest of the minion's
+          inventory.
+        * Reserved keys ``resource_id`` and ``type`` are blocked at write
+          time by the common grains module, but this reader defensively
+          drops them from the overlay if encountered so a hand-edited or
+          out-of-band file cannot shadow the minion-authoritative salt resource
+          identity keys.
+
+        :param str rtype: Salt resource type (e.g. ``vcenter``).
+        :param str rid: Salt resource id within ``rtype``.
+        :param dict gdict: The plugin's static-return grain dict for this
+            salt resource. Not mutated; a new dict is returned.
+        :returns: ``gdict`` merged with the overlay (overlay wins), or
+            ``gdict`` unchanged when no usable overlay is present.
+        :rtype: dict
+        """
+        overlay_path = os.path.join(
+            self.opts["cachedir"], "resources", rtype, rid, "grains.yaml"
+        )
+        if not os.path.isfile(overlay_path):
+            return gdict
+        try:
+            with salt.utils.files.fopen(overlay_path) as fp_:
+                overlay = salt.utils.yaml.safe_load(fp_)
+            if not isinstance(overlay, dict):
+                raise ValueError(
+                    f"overlay root is {type(overlay).__name__}, expected mapping"
+                )
+        except Exception as exc:  # pylint: disable=broad-except
+            log.warning(
+                "Ignoring unreadable/malformed resource grain overlay for %s:%s: %s",
+                rtype,
+                rid,
+                exc,
+            )
+            return gdict
+        # Lazy import to avoid import cycles -- the common grains module
+        # defines the authoritative RESERVED_KEYS tuple. Attribute access
+        # (not ``from ... import``) so tests mocking the module attribute
+        # take effect here.
+        import salt.resources.modules.grains as _framework_grains  # noqa: PLC0415
+
+        overlay_copy = dict(overlay)
+        for reserved in _framework_grains.RESERVED_KEYS:
+            overlay_copy.pop(reserved, None)
+        return gdict | overlay_copy
+
+    def _collect_resource_grains(self, resources=None):
+        """
+        Render per-resource grain dicts for the given resource set.
+
+        ``resources`` is a mapping ``{resource_type: [resource_id, ...]}``
+        -- normally one type's chunk at a time, supplied by
+        :meth:`_register_resources_with_master`.  When called without
+        arguments the method streams every enabled type by iterating
+        each type's ``discover()`` in turn; it is up to the caller to
+        bound the working set (target resolution calls per-type).
+
+        Returns a mapping keyed by composite ``"<type>:<id>"`` ->
+        grain dict, suitable for shipping to the master.  Resource types
+        without a ``grains`` callable are skipped silently; per-resource
+        grain failures are logged and skipped so a single broken
+        resource never blocks the siblings.
+
+        Operator-set grains written via ``salt/resources/modules/grains.py``
+        are overlaid on top of each plugin's static return (operator wins)
+        via :meth:`_overlay_resource_grain_file` before the dict is shipped
+        to the master.
 
         :rtype: dict[str, dict]
         """
         import salt.loader.context as _loader_ctx  # noqa: PLC0415
 
+        if resources is None:
+            # Streaming form: iterate each enabled type's discover() so the
+            # caller never has to pre-build an inventory dict.  Used by the
+            # target-resolution grain cache fallback.
+            resources = {}
+            for rtype in salt.utils.resources.enabled_resource_types(self.opts):
+                resources[rtype] = list(self._iter_resource_ids(rtype))
+
         resource_grains = {}
-        resources = self.opts.get("resources", {})
         for rtype, rids in (resources or {}).items():
             grains_fn = f"{rtype}.grains"
             if grains_fn not in getattr(self, "resource_funcs", {}):
@@ -4260,82 +4916,181 @@ class Minion(MinionBase):
                 finally:
                     _loader_ctx.resource_ctxvar.reset(tok)
                 if isinstance(gdict, dict):
-                    resource_grains[f"{rtype}:{rid}"] = gdict
+                    resource_grains[f"{rtype}:{rid}"] = (
+                        self._overlay_resource_grain_file(rtype, rid, gdict)
+                    )
         return resource_grains
+
+    def _refresh_resource_loaders(self):
+        """
+        Force every per-resource-type :class:`LazyLoader` to re-scan
+        its probe directories on the next access.
+
+        Called from the :event:`resource_refresh` event handler before
+        re-registering with the master so a prior
+        ``saltutil.sync_resources`` that added, removed, or modified
+        per-type modules is actually reflected in the loader.  A
+        long-lived minion otherwise keeps the stale module cache
+        indefinitely -- e.g. a hot-removed per-type ``grains.py``
+        continues to shadow the common cross-type module.
+
+        :class:`LazyLoader.clear` wipes ``loaded_files``,
+        ``missing_modules``, ``missing_virtualnames``,
+        ``loaded_modules`` and the ``_dict`` cache, then calls
+        ``_refresh_file_mapping`` so the next function lookup
+        re-walks the probed directories.
+        """
+        loaders = getattr(self, "resource_loaders", None)
+        if not isinstance(loaders, dict):
+            return
+        for rtype, loader in loaders.items():
+            try:
+                loader.clear()
+            except Exception as exc:  # pylint: disable=broad-except
+                log.warning(
+                    "Failed to refresh resource loader for type %s: %s",
+                    rtype,
+                    exc,
+                )
 
     async def _register_resources_with_master(self):
         """
-        Send this minion's resource list to the master for registry population.
+        Register this minion's resources with the master.
 
-        Called on startup (and reconnect) so that the master's
-        ``minion_resources`` cache bank is up-to-date.  This allows
-        :class:`salt.utils.minions.CkMinions` to include resource IDs when
-        expanding glob / non-compound targets (e.g. ``salt '*' test.ping``).
+        For each enabled type, stage IDs from ``discover(opts)`` in a
+        temporary spool that rolls to disk for large inventories. Publish
+        only after the type's iterator is exhausted successfully, so a
+        failed discovery cannot change that type's last known inventory.
 
-        Also ships a per-resource ``resource_grains`` mapping so the master
-        can populate its ``resource_grains`` cache bank for ``-G`` /
-        ``salt -G`` grain-based targeting of resources.
+        Successful inventories are sent in chunks of at most
+        :conf_minion:`resource_register_chunk_size` IDs. Grains are
+        collected only for the chunk being sent.
 
-        **Freshness model.** The ``resource_grains`` snapshot is taken at
-        the moment of this call by :meth:`_collect_resource_grains`. A
-        per-resource ``<type>.grains_refresh()`` invocation that mutates
-        the underlying state does **not** automatically propagate to the
-        master — the master's view is refreshed only when this method runs
-        again. The triggers that re-run it are:
+        Successful discovery refreshes the master's ``resource_grains``
+        bank. Registration is triggered by:
 
         * minion start / reconnect (``tune_in``);
-        * the ``resource_refresh`` event on the minion event bus (see
-          ``manage_event_iter``); and
-        * a successful ``saltutil.refresh_pillar`` / ``module_refresh``
-          (because :meth:`_post_master_init` re-discovers resources).
+        * the ``resource_refresh`` event on the minion event bus;
+        * a successful ``saltutil.refresh_pillar`` / ``module_refresh``.
 
-        Operators who need the master to see fresh resource grains after
-        an out-of-band state change should fire ``resource_refresh`` or
-        run ``salt-call saltutil.refresh_pillar``.
-
-        An empty resource dict is sent deliberately when the minion has no
-        resources — this clears any stale entries left by a previous
-        registration (e.g. after a resource type is removed from the pillar).
+        A final chunk with ``chunk_final=True`` is sent per type (and a
+        type=None chunk when the minion manages no types at all) so the
+        master-side registry can prune stale entries left by a previous
+        registration.
         """
-        resources = self.opts.get("resources", {})
-        if resources and not getattr(self, "resource_funcs", None):
-            # ``resource_funcs`` is the loader for ``salt/resource/<type>.py``
-            # connection modules. Unlike ``functions``/``returners`` (built
-            # by :meth:`_setup_core` during :meth:`_post_master_init`), the
-            # resource loaders are normally materialised lazily on the
-            # **first job dispatch** by :meth:`_thread_return.gen_modules`.
-            # Resource registration runs **before** any job has been
-            # dispatched, so without this eager call ``resource_funcs`` is
-            # an empty :class:`LazyLoader` and
-            # :meth:`_collect_resource_grains` finds no ``<type>.grains``
-            # callables to invoke — the master ends up with an empty
-            # ``resource_grains`` bank and ``salt -G ...`` silently fails
-            # to match resources. The cost is paid once per registration;
-            # subsequent calls hit the populated loader and skip this
-            # branch.
+        # ``self.tok`` is assigned on a successful auth handshake
+        # (see ``connect_master``).  Early callers -- e.g. a
+        # ``pillar_refresh`` fired before the first auth round-trip
+        # has completed, a proxy minion that has not yet attached its
+        # pub channel, or a bare ``Minion`` built for a unit test --
+        # may not have it yet.  Rather than crash with AttributeError
+        # inside ``_send_register_chunk``, bail: the register will be
+        # retried on the next pillar_refresh / tune_in once auth has
+        # populated ``tok``.
+        if getattr(self, "tok", None) is None:
+            log.debug("Skipping resource register: auth token not yet available")
+            return
+        enabled_types = salt.utils.resources.enabled_resource_types(self.opts)
+        chunk_size = max(int(self.opts.get("resource_register_chunk_size", 10000)), 1)
+
+        if enabled_types and not getattr(self, "resource_funcs", None):
+            # Resource loaders are normally built lazily on first job
+            # dispatch; registration runs earlier, so eagerly rebuild
+            # modules here or the discover + grains callables are
+            # missing from ``resource_funcs``.
             try:
                 self.gen_modules()
             except Exception as exc:  # pylint: disable=broad-except
                 log.warning(
-                    "Failed to gen_modules before resource grain collection: %s",
+                    "Failed to gen_modules before resource registration: %s",
                     exc,
                 )
-        resource_grains = self._collect_resource_grains() if resources else {}
-        # Cache locally so :meth:`_resolve_resource_targets` can resolve
-        # ``tgt_type == "grain"`` without re-rendering.
-        self._resource_grains_cache = resource_grains
+
+        for rtype in enabled_types:
+            with tempfile.SpooledTemporaryFile(max_size=1024 * 1024) as inventory:
+                try:
+                    packer = salt.utils.msgpack.Packer(use_bin_type=True)
+                    for rid in self._iter_resource_ids(rtype, raise_on_error=True):
+                        inventory.write(packer.pack(rid))
+                    inventory.seek(0)
+                except Exception:  # pylint: disable=broad-except
+                    log.warning(
+                        "Unable to stage discovered resources for type '%s'; "
+                        "keeping the previous inventory",
+                        rtype,
+                        exc_info=True,
+                    )
+                    continue
+
+                ids = salt.utils.msgpack.Unpacker(inventory, raw=False)
+                chunk_index = 0
+                while True:
+                    chunk_ids = list(islice(ids, chunk_size))
+                    final = len(chunk_ids) < chunk_size
+                    await self._send_register_chunk(
+                        rtype, chunk_ids, chunk_index, final=final
+                    )
+                    if final:
+                        break
+                    chunk_index += 1
+
+        if not enabled_types:
+            # No enabled types -- still send a final empty chunk so the
+            # master clears any stale state from a previous config.
+            await self._send_register_chunk(None, [], 0, final=True)
+
+        # Explicitly clear any stale ``_resource_grains_cache`` left
+        # by a prior (pre-refactor) register.  We deliberately do NOT
+        # populate it here -- holding the full inventory's grain dict
+        # on the minion violates the memory-ceiling invariant.
+        # :meth:`_resolve_resource_targets` renders grains on-demand
+        # per-type when a job is dispatched (bounded by one type's
+        # chunk).
+        self._resource_grains_cache = None
+
+    async def _send_register_chunk(self, rtype, ids, index, final):
+        """
+        Ship one chunk of the register payload to the master.
+
+        A chunked RPC per ``(rtype, index)`` carries only the IDs in
+        that chunk plus the grains for them.  Chunk sequencing is
+        communicated via the ``chunk_rtype``/``chunk_index``/
+        ``chunk_final`` fields; a master that ignores these fields
+        simply applies each chunk as a standalone registration -- for
+        a multi-chunk type the per-chunk writes are additive against
+        the mmap registry.  ``chunk_final=True`` is the signal for
+        stale-entry pruning for ``rtype``.
+        """
+        resources = {rtype: list(ids)} if rtype else {}
+        resource_grains = (
+            self._collect_resource_grains({rtype: ids}) if rtype and ids else {}
+        )
         load = {
             "cmd": "_register_resources",
             "id": self.opts["id"],
             "resources": resources,
             "resource_grains": resource_grains,
+            "chunk_rtype": rtype,
+            "chunk_index": index,
+            "chunk_final": final,
             "tok": self.tok,
         }
         try:
             await self._send_req_async_main(load, timeout=self._return_retry_timer())
-            log.debug("Registered resources with master: %s", list(resources.keys()))
+            log.debug(
+                "Registered resource chunk type=%s index=%d final=%s count=%d",
+                rtype,
+                index,
+                final,
+                len(resources.get(rtype, []) if rtype else []),
+            )
         except Exception as err:  # pylint: disable=broad-except
-            log.warning("Unable to register resources with master: %s", err)
+            log.warning(
+                "Unable to register resource chunk (type=%s index=%d): %s",
+                rtype,
+                index,
+                err,
+            )
 
     def module_refresh(self, force_refresh=False, notify=False):
         """
@@ -4427,6 +5182,7 @@ class Minion(MinionBase):
                 self.opts["saltenv"],
                 pillarenv=self.opts.get("pillarenv"),
                 clean_cache=clean_cache,
+                snapshot=True,
             )
             try:
                 new_pillar = await async_pillar.compile_pillar()
@@ -4443,29 +5199,67 @@ class Minion(MinionBase):
                     current_schedule, new_schedule
                 )
                 self.opts["pillar"] = new_pillar
-                self.functions.pack["__pillar__"] = self.opts["pillar"]
-                # The two-loader model (see ``salt.loader.minion_mods``)
-                # exposes an inner unfiltered loader on
-                # ``self.functions._dunder_salt`` that is the ``__salt__``
-                # packed into every loaded execution module.  PR-#70250
-                # routes minion-internal callsites (e.g. beacons'
-                # ``config.merge`` in ``process_beacons``, scheduler
-                # ``timezone.get_offset`` / ``config.merge``, sys.doc
-                # error-path lookups) through that inner loader so they
-                # succeed under a strict ``whitelist_modules``.  The inner
-                # loader has its own ``pack["__pillar__"]`` captured at
-                # loader-build time; without this mirror, ``config.merge``
-                # dispatched via the inner loader keeps reading the
-                # pre-refresh pillar, so pillar-injected beacons never
-                # activate (regression on ``test_pillar_refresh_pillar_beacons``).
-                _inner = getattr(self.functions, "_dunder_salt", None)
-                if _inner is not None and hasattr(_inner, "pack"):
-                    _inner.pack["__pillar__"] = self.opts["pillar"]
-                # Re-discover resources now that pillar has changed.  Must
-                # happen *after* opts["pillar"] is updated so that
-                # _discover_resources sees the new resource declarations (or
-                # their absence when a type is removed from the pillar).
-                self.opts["resources"] = self._discover_resources()
+                # ``self.functions`` is None when Minion has not yet finished
+                # gen_modules() (see the initializer path in __init__ and the
+                # destroy() sequence). Re-pack the exec-module loader only
+                # when it exists; regular minions rebuild it in gen_modules()
+                # on the next job, and proxy minions get a full rebuild
+                # further down when opts["proxy"] is set.
+                if getattr(self, "functions", None) is not None:
+                    self.functions.pack["__pillar__"] = self.opts["pillar"]
+                    # The two-loader model (see ``salt.loader.minion_mods``)
+                    # exposes an inner unfiltered loader on
+                    # ``self.functions._dunder_salt`` that is the ``__salt__``
+                    # packed into every loaded execution module.  PR-#70250
+                    # routes minion-internal callsites (e.g. beacons'
+                    # ``config.merge`` in ``process_beacons``, scheduler
+                    # ``timezone.get_offset`` / ``config.merge``, sys.doc
+                    # error-path lookups) through that inner loader so they
+                    # succeed under a strict ``whitelist_modules``.  The inner
+                    # loader has its own ``pack["__pillar__"]`` captured at
+                    # loader-build time; without this mirror, ``config.merge``
+                    # dispatched via the inner loader keeps reading the
+                    # pre-refresh pillar, so pillar-injected beacons never
+                    # activate (regression on ``test_pillar_refresh_pillar_beacons``).
+                    _inner = getattr(self.functions, "_dunder_salt", None)
+                    if _inner is not None and hasattr(_inner, "pack"):
+                        _inner.pack["__pillar__"] = self.opts["pillar"]
+
+                # On a proxy minion, re-pack the freshly compiled pillar into
+                # the proxy loader so already-loaded proxy modules see the
+                # updated __pillar__ on their next call. Rebinding
+                # self.opts["pillar"] above orphans the dict that the proxy
+                # loader's pack still aliased, leaving proxy modules with stale
+                # pillar (#58197). Mirrors the deltaproxy __grains__ re-pack and
+                # avoids reload_modules(), so each module's connection state and
+                # __context__ are preserved. Gated on opts["proxy"] so regular
+                # minions -- which also build a lazy proxy loader in
+                # gen_modules() -- are untouched. For deltaproxy this covers
+                # every sub-proxy too: handle_event dispatches each sub-proxy's
+                # pillar_refresh to that sub-proxy instance, so ``self`` is the
+                # sub-proxy and its own loader is re-packed here.
+                if self.opts.get("proxy") and getattr(self, "proxy", None):
+                    self.proxy.pack["__pillar__"] = self.opts["pillar"]
+
+                    # The exec-module loaders (functions/returners/executors/
+                    # utils) snapshot opts["pillar"] by value when they are
+                    # built, so re-packing the proxy loader above does not
+                    # freshen them. module_refresh() is already called at the
+                    # top of pillar_refresh, but that runs before the rebind
+                    # above, so those loaders captured the OLD pillar. On a
+                    # regular minion this is masked because every job rebuilds
+                    # the loaders via gen_modules(); a proxy minion's job path
+                    # never does, so exec modules would serve stale __pillar__
+                    # until the next refresh (#59393). Rebuild them here, after
+                    # the rebind, so they see the freshly compiled pillar.
+                    # Proxy-scoped so a regular minion pays no extra rebuild.
+                    self.module_refresh(force_refresh)
+
+                # Re-register resources with the master.  Inventory lives
+                # in minion opts (``resource_types`` + per-type keys), not
+                # in pillar -- a pillar refresh does not change the ID
+                # set, but we still re-stream so transient loader state
+                # (e.g. newly synced resource modules) is picked up.
                 await self._register_resources_with_master()
             finally:
                 # See ``_post_master_init`` for why aclose is preferred
@@ -4615,23 +5409,78 @@ class Minion(MinionBase):
                 exc_info=err,
             )
 
-    def _mine_send(self, tag, data):
+    async def _mine_send(self, tag, data):
         """
         Send mine data to the master
         """
-        # Consider using a long-running req channel to send mine data
-        with salt.channel.client.ReqChannel.factory(self.opts) as channel:
-            data["tok"] = self.tok
-            try:
-                ret = channel.send(
-                    data,
-                    timeout=self._return_retry_timer(),
-                    tries=self.opts["return_retry_tries"],
-                )
-                return ret
-            except SaltReqTimeoutError:
-                log.warning("Unable to send mine data to master.")
-                return None
+        # Sends go to a master one at a time, in the order the events
+        # arrived, so an older update can't land after a newer update or a
+        # delete.  While a master is down a single send can take minutes or
+        # longer, so once a few are pending for one minion ID new mine
+        # updates for it are dropped instead of piling up.  mine.delete and
+        # mine.flush are always queued: nothing sends them again, so
+        # dropping one would leave the data it removes on the master.
+        #
+        # The lock is per opts["id"], not per ID in the load.  The channel
+        # sends every load under opts["id"], so the master keeps the mine
+        # data of a deltaproxy's sub-proxies in the control proxy's record,
+        # and two sends in flight at once can undo each other there.  The
+        # cap is per ID in the load, so a mine.update run on all the
+        # sub-proxies at once does not lose updates while the master is up.
+        #
+        # On failover eval_master points self.opts at the new master in
+        # place.  Each send keeps a copy of the opts it came in with and
+        # queues for that master, so sends still waiting on the old master
+        # don't hold up the new one and don't reach it after newer data.
+        opts = dict(self.opts)
+        key = (opts.get("master_uri"), opts["id"])
+        minion_id = data.get("id") or opts["id"]
+        pending = self._mine_send_pending.get(key, {})
+        count = pending.get(minion_id, 0)
+        if count >= _MINE_SEND_MAX_PENDING and data.get("cmd") == "_mine":
+            log.warning(
+                "Not sending mine data for %s to master %s, %d earlier mine "
+                "sends are still pending.",
+                minion_id,
+                opts["master"],
+                count,
+            )
+            return None
+        if not pending:
+            self._mine_send_locks[key] = asyncio.Lock()
+            self._mine_send_pending[key] = pending
+        pending[minion_id] = count + 1
+        try:
+            async with self._mine_send_locks[key]:
+                # Consider using a long-running req channel to send mine data
+                async with salt.channel.client.AsyncReqChannel.factory(
+                    opts, io_loop=self.io_loop
+                ) as channel:
+                    data["tok"] = self.tok
+                    try:
+                        ret = await channel.send(
+                            data,
+                            timeout=self._return_retry_timer(),
+                            tries=self.opts["return_retry_tries"],
+                        )
+                        return ret
+                    except SaltReqTimeoutError:
+                        log.warning("Unable to send mine data to master.")
+                        return None
+                    except SaltClientError as exc:
+                        # Usually signing in to the master again failed,
+                        # for example because it timed out while the
+                        # master is unreachable.  A reply whose nonce does
+                        # not match raises it too.
+                        log.warning("Unable to send mine data to master: %s", exc)
+                        return None
+        finally:
+            pending[minion_id] -= 1
+            if not pending[minion_id]:
+                del pending[minion_id]
+            if not pending:
+                del self._mine_send_pending[key]
+                del self._mine_send_locks[key]
 
     async def handle_event(self, package):
         """
@@ -4683,9 +5532,45 @@ class Minion(MinionBase):
         elif tag.startswith("__master_req_channel_payload"):
             request_id, job_master = tag.rsplit("/", 2)[1:]
             if job_master == self.opts["master"]:
+                # Snapshot the channel into a local so the subsequent
+                # ``.send`` cannot race the master-disconnect teardown in
+                # ``_handle_tag_master_disconnected`` (which nulls
+                # ``req_channel`` while ``eval_master`` rebuilds it).
+                # Reading ``self.req_channel`` twice -- once to check and
+                # once to use -- would reintroduce the TOCTOU; reading it
+                # once into a local closes that window.
+                channel = _minion.req_channel
+                if channel is None:
+                    # Return event landed inside the null-window between
+                    # the old channel being closed and the new one being
+                    # built.  Fire an explicit error on the return tag so
+                    # the originating request terminates deterministically
+                    # instead of hanging until its own timeout, which
+                    # callers would otherwise report as a hard failure on
+                    # a job whose underlying state had succeeded.
+                    log.warning(
+                        "req_channel unavailable (master reconnect in "
+                        "progress); returning channel_unavailable for "
+                        "request id=%s",
+                        request_id,
+                    )
+                    with salt.utils.event.get_event(
+                        "minion", opts=self.opts, listen=False, io_loop=self.io_loop
+                    ) as event:
+                        try:
+                            await event.fire_event_async(
+                                {"ret": None, "error": "channel_unavailable"},
+                                f"__master_req_channel_return/{request_id}",
+                            )
+                        except Exception as exc:  # pylint: disable=broad-except
+                            log.error(
+                                "Error firing master request channel-unavailable event: %s",
+                                exc,
+                            )
+                    return
                 ret = None
                 try:
-                    ret = await _minion.req_channel.send(
+                    ret = await channel.send(
                         data,
                         timeout=_minion._return_retry_timer(),
                         tries=_minion.opts["return_retry_tries"],
@@ -4720,7 +5605,10 @@ class Minion(MinionBase):
                     except Exception as exc:  # pylint: disable=broad-except
                         log.error("Error firing master request return event: %s", exc)
             else:
-                log.error(
+                # Benign skip: this req was issued against a different master
+                # in a multi-master / failover topology.  Normal routing
+                # behaviour, not an error condition.  See #70891.
+                log.debug(
                     "Skipping req for other master: cmd=%s master=%s id=%s",
                     data["cmd"],
                     job_master,
@@ -4736,7 +5624,15 @@ class Minion(MinionBase):
         elif tag.startswith("matchers_refresh"):
             _minion.matchers_refresh()
         elif tag.startswith("resource_refresh"):
-            _minion.opts["resources"] = _minion._discover_resources()
+            # Rebuild resource loaders FIRST so a prior
+            # ``saltutil.sync_resources`` that added / removed /
+            # modified per-type modules is reflected in the loader
+            # before the re-register call collects grains through it.
+            # Without this, a hot-removed per-type ``grains.py`` stays
+            # in the LazyLoader's module cache and continues to shadow
+            # the common module -- the minion-is-a-long-lived-process
+            # trap.
+            _minion._refresh_resource_loaders()
             _minion._spawn_background(_minion._register_resources_with_master())
         elif tag.startswith("manage_schedule"):
             _minion.manage_schedule(tag, data)
@@ -4752,7 +5648,7 @@ class Minion(MinionBase):
         elif tag.startswith("environ_setenv"):
             self.environ_setenv(tag, data)
         elif tag.startswith("_minion_mine"):
-            self._mine_send(tag, data)
+            await self._mine_send(tag, data)
         elif tag.startswith("fire_master"):
             if self.connected:
                 log.debug(
@@ -4804,7 +5700,9 @@ class Minion(MinionBase):
                 self.connected = False
                 log.info("Connection to master %s lost", self.opts["master"])
                 if self.opts["transport"] != "tcp":
-                    self.schedule.delete_job(name=master_event(type="alive"))
+                    self.schedule.delete_job(
+                        name=master_event(type="alive", master=self.opts["master"])
+                    )
 
                 log.info("Trying to tune in to next master from master-list")
 
@@ -4854,8 +5752,6 @@ class Minion(MinionBase):
                     )
                     await self.req_channel.connect()
 
-                    # put the current schedule into the new loaders
-                    self.opts["schedule"] = self.schedule.option("schedule")
                     (
                         self.functions,
                         self.returners,
@@ -5102,7 +5998,7 @@ class Minion(MinionBase):
             return
 
         self._state_queue_processing_active = True
-        self.io_loop.create_task(self._process_state_queue_async())
+        self._spawn_background(self._process_state_queue_async())
 
     async def _process_state_queue_async(self):
         """
@@ -5372,7 +6268,7 @@ class Minion(MinionBase):
                                     "minion is running under an init system."
                                 )
 
-                    self.io_loop.create_task(
+                    self._spawn_background(
                         self._fire_master_main(
                             "ping",
                             "minion_ping",
@@ -5414,7 +6310,21 @@ class Minion(MinionBase):
                 self.destroy()
             finally:
                 if not self.io_loop.is_closed():
-                    self.io_loop.close()
+                    try:
+                        # Same hazard as ``MinionManager.tune_in``: a
+                        # background task (sign-in, mine send, reconnect)
+                        # that is still waiting when the loop stops only
+                        # closes its sockets while it unwinds after a
+                        # cancel, which needs more loop iterations.
+                        # Drain here so a later ``gc.collect()`` does not
+                        # block in ``zmq_ctx_term()`` (#70624, #70857).
+                        salt.utils.asynchronous.cancel_and_drain(
+                            self.io_loop, list(self._background_tasks)
+                        )
+                    except Exception:  # pylint: disable=broad-except
+                        log.warning("Error draining the event loop", exc_info=True)
+                    finally:
+                        self.io_loop.close()
 
     async def _handle_payload(self, payload):
         if payload is not None and payload["enc"] == "aes":
@@ -5432,8 +6342,24 @@ class Minion(MinionBase):
                 fun = load.get("fun")
                 is_merge_fun = isinstance(fun, str) and fun in self._MERGE_RESOURCE_FUNS
                 if not is_merge_fun:
+                    # Build a stripped base load once so each per-resource
+                    # payload stays O(1) rather than O(N).  Without this,
+                    # the full ``resource_targets`` list (and, on CLI
+                    # ``--static`` retries, the N-wide parent ``tgt`` list)
+                    # would ride along in every per-resource copy and, if
+                    # any copy is queued via :meth:`_queue_job`, be
+                    # msgpacked to disk once per resource — causing
+                    # quadratic queued-file disk usage.
+                    base_load = dict(load)
+                    base_load.pop("resource_targets", None)
+                    if (
+                        isinstance(base_load.get("tgt"), (list, tuple))
+                        and len(base_load.get("tgt", ())) > 1
+                    ):
+                        base_load["tgt"] = "*"
+                        base_load["tgt_type"] = "glob"
                     for resource in load.get("resource_targets", []):
-                        resource_load = dict(load)
+                        resource_load = dict(base_load)
                         resource_load["resource_target"] = resource
                         # Flag so _handle_decoded_payload_impl can bypass JID
                         # deduplication — resource jobs share the parent JID by
@@ -5474,7 +6400,9 @@ class Minion(MinionBase):
             )
             if match_func is None:
                 return False
-            if load["tgt_type"] in ("grain", "grain_pcre", "pillar"):
+            if load["tgt_type"] == "compound":
+                minion_matches = match_func(load["tgt"], match_resources=False)
+            elif load["tgt_type"] in ("grain", "grain_pcre", "pillar"):
                 delimiter = load.get("delimiter", DEFAULT_TARGET_DELIM)
                 minion_matches = match_func(load["tgt"], delimiter=delimiter)
             else:
@@ -5483,6 +6411,16 @@ class Minion(MinionBase):
             minion_matches = self.matchers["glob_match.match"](load["tgt"])
 
         resource_targets = self._resolve_resource_targets(load)
+        # Consume the snapshot here so fan-out does not copy it into
+        # every individual Resource job.
+        owners = load.pop("resource_owners", None)
+        if owners is not None:
+            resource_targets = [
+                resource
+                for resource in resource_targets
+                if tuple(owners.get(resource["id"], ()))
+                == (resource["type"], self.opts["id"])
+            ]
         load["resource_targets"] = resource_targets
         # For pure resource targets (e.g. ``T@dummy:dummy-01`` or a bare
         # resource id glob like ``salt 'dummy-01' state.single``) the
@@ -5497,53 +6435,24 @@ class Minion(MinionBase):
         # produces no return.
         fun = load.get("fun")
         is_merge_fun = isinstance(fun, str) and fun in self._MERGE_RESOURCE_FUNS
-        is_pure_resource = self._is_pure_resource_target(load)
-        load["pure_resource_target"] = is_pure_resource
-        load["minion_is_target"] = (
-            bool(minion_matches) and (is_merge_fun or not is_pure_resource)
-        ) or (is_merge_fun and bool(resource_targets))
+        load["pure_resource_target"] = bool(resource_targets) and not minion_matches
+        load["minion_is_target"] = bool(minion_matches) or (
+            is_merge_fun and bool(resource_targets)
+        )
 
         if not load["minion_is_target"] and not resource_targets:
             return False
         return True
 
-    def _is_pure_resource_target(self, load):
-        """
-        Return True when the target expression addresses only Salt
-        Resources — not the managing minion itself.
-
-        Two shapes count as pure-resource:
-
-        * Compound expressions whose every term is a ``T@`` or ``M@``
-          engine (with the usual boolean operators).
-        * Bare-id glob targets (no wildcards) whose ``tgt`` matches a
-          managed resource id. ``salt 'dummy-01' state.single …``
-          looks like an ordinary glob to the master but is logically a
-          pure-resource target from the managing minion's point of
-          view — the bare id is the resource, not the minion.
-        """
-        tgt = load.get("tgt", "")
-        tgt_type = load.get("tgt_type", "glob")
-        if tgt_type == "compound":
-            words = tgt.split() if isinstance(tgt, str) else list(tgt)
-            opers = {"and", "or", "not", "(", ")"}
-            return all(
-                w in opers or w.startswith("T@") or w.startswith("M@") for w in words
-            )
-        if (
-            tgt_type == "glob"
-            and isinstance(tgt, str)
-            and not any(c in tgt for c in ("*", "?", "["))
-        ):
-            resources = self.opts.get("resources", {})
-            for rids in resources.values():
-                if tgt in rids:
-                    return True
-        return False
-
     # Functions that are internal Salt plumbing and should never be dispatched
     # to managed resources.  Resources don't participate in job-status queries,
-    # module refreshes, or other minion-only housekeeping calls.
+    # minion-pillar refreshes, or other minion-only housekeeping calls.
+    #
+    # ``saltutil.refresh_grains`` is INTENTIONALLY NOT in this set -- it has
+    # a resource-context implementation in
+    # ``salt/resources/modules/saltutil.py`` that re-ships the resource's
+    # overlay to the master.  The managing-minion stock version is reached
+    # via ``__minion__`` from inside the resource module.
     _NO_RESOURCE_FUNS = frozenset(
         {
             "saltutil.find_job",
@@ -5552,7 +6461,6 @@ class Minion(MinionBase):
             "saltutil.kill_job",
             "saltutil.signal_job",
             "saltutil.term_job",
-            "saltutil.refresh_grains",
             "saltutil.sync_all",
             "saltutil.sync_grains",
             "saltutil.sync_modules",
@@ -5590,7 +6498,7 @@ class Minion(MinionBase):
             return "_|-".join(parts)
         return f"no_|-{rid}_|-{rid}_|-None"
 
-    def _resource_term_matches(self, term, rtype, rid, gdict, resources):
+    def _resource_term_matches(self, term, rtype, rid, gdict):
         """
         Evaluate a single compound-expression term against one resource.
 
@@ -5601,62 +6509,53 @@ class Minion(MinionBase):
         Supported engines (everything else returns ``False`` because it
         targets minions, not resources):
 
-        * ``T@type[:id]`` — resource-type / resource-id match.
+        * ``T@type`` — bare resource-type match (any resource of this type).
+        * ``T@type:*`` / ``T@type:`` — same as the bare-type form.
+        * ``T@type:<glob>`` — ``fnmatch`` glob against the resource id
+          (any of ``*``, ``?``, ``[...]``).
+        * ``T@type:<id>`` — literal resource-id match.
         * ``G@key:value`` — per-resource grain ``subdict_match``.
         * ``P@key:regex`` — per-resource grain regex match.
         * ``L@a,b,c`` — bare-id list membership.
         * ``E@regex`` — bare-id regex match.
+        * ``M@minion-id`` — exact managing minion ID.
         """
-        if term.startswith("T@"):
-            pattern = term[2:]
-            if ":" in pattern:
-                t, _, r = pattern.partition(":")
-                if not r:
-                    return rtype == t and rid in resources.get(t, [])
-                return rtype == t and rid == r and rid in resources.get(t, [])
-            return rtype == pattern and rid in resources.get(pattern, [])
-        if term.startswith("G@"):
-            try:
-                return bool(
-                    salt.utils.data.subdict_match(
-                        gdict,
-                        term[2:],
-                        delimiter=DEFAULT_TARGET_DELIM,
-                        regex_match=False,
-                    )
-                )
-            except Exception:  # pylint: disable=broad-except
+        target = salt.utils.minions.parse_target(term)
+        engine, pattern = target["engine"], target["pattern"]
+        if engine == "T":
+            target_type, _, target_id = pattern.partition(":")
+            if rtype != target_type:
                 return False
-        if term.startswith("P@"):
+            # Bare ``T@type`` / trailing ``:`` / ``T@type:*`` degenerate
+            # to "any resource of this type".
+            if not target_id or target_id == "*":
+                return True
+            # ``T@type:<glob>`` -- fnmatch when any of ``*``, ``?``, ``[``.
+            if any(c in target_id for c in "*?["):
+                return fnmatch.fnmatchcase(rid, target_id)
+            return rid == target_id
+        if engine == "M":
+            return self.opts.get("id") == pattern
+        if engine in ("G", "P"):
+            return salt.utils.data.subdict_match(
+                gdict,
+                pattern,
+                delimiter=target["delimiter"] or DEFAULT_TARGET_DELIM,
+                regex_match=engine == "P",
+            )
+        if engine == "L":
+            return rid in [item.strip() for item in pattern.split(",")]
+        if engine == "E":
             try:
-                return bool(
-                    salt.utils.data.subdict_match(
-                        gdict,
-                        term[2:],
-                        delimiter=DEFAULT_TARGET_DELIM,
-                        regex_match=True,
-                    )
-                )
-            except Exception:  # pylint: disable=broad-except
+                return bool(re.match(pattern, rid))
+            except re.error:
                 return False
-        if term.startswith("L@"):
-            return rid in [t.strip() for t in term[2:].split(",") if t.strip()]
-        if term.startswith("E@"):
-            try:
-                import re as _re  # noqa: PLC0415
-
-                return bool(_re.match(term[2:], rid))
-            except _re.error:
-                return False
-        # M@, I@, J@, S@, N@, R@, plain glob — these target minions or
-        # operate on data resources don't carry. Treated as non-matching
-        # so that compounds like ``G@a:1 and not S@10/8`` evaluate against
-        # a resource purely on its grains (the ``S@`` term contributes
-        # ``False`` and ``not False`` is ``True``, leaving the grain term
-        # to decide).
+        if engine is None:
+            return fnmatch.fnmatch(rid, pattern)
+        # Pillar, IP and other minion-only engines have no Resource data.
         return False
 
-    def _resource_matches_compound(self, tgt, srn, gdict, resources):
+    def _resource_matches_compound(self, tgt, srn, gdict):
         """
         Evaluate a full compound expression against one resource.
 
@@ -5679,9 +6578,11 @@ class Minion(MinionBase):
         parts = []
         for word in words:
             if word in ("and", "or", "not", "(", ")"):
+                if word == "not" and parts and parts[-1] not in ("and", "or", "("):
+                    parts.append("and")
                 parts.append(word)
                 continue
-            matched = self._resource_term_matches(word, rtype, rid, gdict, resources)
+            matched = self._resource_term_matches(word, rtype, rid, gdict)
             parts.append("True" if matched else "False")
         expression = " ".join(parts).strip()
         if not expression:
@@ -5695,29 +6596,28 @@ class Minion(MinionBase):
 
     def _resolve_resource_targets(self, load):
         """
-        Return the list of per-resource dicts ``{"id": ..., "type": ...}`` that
-        the target expression matches against ``opts["resources"]``.
+        Return the list of per-resource dicts ``{"id": ..., "type": ...}``
+        that the target expression matches against the resources this
+        minion manages.
 
-        For wildcard glob targets (e.g. ``salt '*'``), returns all managed
-        resources so that the command also runs against resources.
-        For compound T@ targets, returns only the matched resources.
-        For list targets, returns resources whose bare id appears in the list.
-        For an exact glob with no wildcards, returns a single resource if ``tgt``
-        is a bare id managed by this minion (``salt <resource-id>``).
-        For specific-name glob targets that are not resource ids (e.g.
-        ``salt 'minion'``), grain, pillar, or compound expressions with no T@
-        terms, returns an empty list — the operator is targeting the minion
-        itself, not its resources.
-        Internal/plumbing functions (see ``_NO_RESOURCE_FUNS``) are never
-        dispatched to resources.
+        Resource IDs are streamed per enabled type via
+        :meth:`_iter_resource_ids` -- no inventory dict is materialized
+        in ``self.opts``.  The resulting target list is bounded by the
+        matched-resource count, not by the total inventory.
+
+        Wildcard globs can match resource IDs directly and also include the
+        resources of matching managing minions. List and PCRE targets match
+        resource IDs, and grain targets match each resource's own grains.
+        Compound targets evaluate identity and grains per resource.
+        Internal functions in ``_NO_RESOURCE_FUNS`` run only on minions.
         """
-        resources = self.opts.get("resources", {})
-        if not resources:
+        enabled_types = salt.utils.resources.enabled_resource_types(self.opts)
+        if not enabled_types:
             return []
 
         fun = load.get("fun")
-        # Multi-fun jobs (``fun`` is a list) bypass resource dispatch — the
-        # multifun execution path doesn't fold per-resource returns.
+        # Multi-fun jobs (``fun`` is a list) bypass resource dispatch --
+        # the multifun execution path doesn't fold per-resource returns.
         if not isinstance(fun, str):
             return []
         if fun in self._NO_RESOURCE_FUNS:
@@ -5727,28 +6627,23 @@ class Minion(MinionBase):
         tgt_type = load.get("tgt_type", "glob")
 
         if tgt_type == "compound":
-            # Per-resource boolean evaluation of the compound expression.
-            # Each resource is treated as an independent target whose
-            # identity (``type``, ``id``) and grain dict drive the truth
-            # value of every term; ``and`` / ``or`` / ``not`` / parens are
-            # evaluated using Python's boolean operators after rendering
-            # each term to ``True``/``False``.
-            rg = getattr(self, "_resource_grains_cache", None)
-            if rg is None:
-                rg = self._collect_resource_grains()
-                self._resource_grains_cache = rg
-            # Include every managed resource even if it has no grain entry
-            # — so plain ``T@type`` / ``T@type:id`` compounds still match
-            # for resources whose connection module exposes no ``grains``.
-            all_srns = dict(rg)
-            for rtype, rids in (resources or {}).items():
-                for rid in rids or ():
-                    all_srns.setdefault(f"{rtype}:{rid}", {})
+            words = tgt.split() if isinstance(tgt, str) else tgt
+            if not salt.utils.minions.compound_targets_resources(words):
+                return []
+            match_grains = any(
+                salt.utils.minions.parse_target(word)["engine"] in ("G", "P")
+                for word in words
+            )
             targets = []
-            for srn, gdict in all_srns.items():
-                if self._resource_matches_compound(tgt, srn, gdict, resources):
-                    rtype, _, rid = srn.partition(":")
-                    if rid:
+            for rtype in enabled_types:
+                rids = self._iter_resource_ids(rtype)
+                grains = {}
+                if match_grains:
+                    rids = list(rids)
+                    grains = self._collect_resource_grains({rtype: rids})
+                for rid in rids:
+                    srn = f"{rtype}:{rid}"
+                    if self._resource_matches_compound(words, srn, grains.get(srn, {})):
                         targets.append({"id": rid, "type": rtype})
             return targets
 
@@ -5758,56 +6653,62 @@ class Minion(MinionBase):
                 if isinstance(tgt, str)
                 else [str(t).strip() for t in tgt if str(t).strip()]
             )
+            if not tokens:
+                return []
+            token_set = set(tokens)
             targets = []
-            for token in tokens:
-                for rtype, rids in resources.items():
-                    if token in rids:
-                        targets.append({"id": token, "type": rtype})
+            for rtype in enabled_types:
+                for rid in self._iter_resource_ids(rtype):
+                    if rid in token_set:
+                        targets.append({"id": rid, "type": rtype})
             return targets
 
         if tgt_type in ("grain", "grain_pcre"):
             # Match each managed resource's per-resource grains against
-            # ``tgt`` (a ``key:value`` expression). Uses the cache populated
-            # by :meth:`_register_resources_with_master`; refreshes on miss
-            # so a never-registered minion still resolves its own targets.
-            rg = getattr(self, "_resource_grains_cache", None)
-            if rg is None:
-                rg = self._collect_resource_grains()
-                self._resource_grains_cache = rg
+            # ``tgt`` (a ``key:value`` expression).  Render grains
+            # per-type so a 200K-resource minion never holds all grain
+            # dicts resident -- each type's grain dict is dropped after
+            # its scan completes.
             targets = []
-            for srn, gdict in rg.items():
-                if salt.utils.data.subdict_match(
-                    gdict,
-                    tgt,
-                    delimiter=DEFAULT_TARGET_DELIM,
-                    regex_match=(tgt_type == "grain_pcre"),
-                ):
-                    rtype, _, rid = srn.partition(":")
-                    if rid:
-                        targets.append({"id": rid, "type": rtype})
+            for rtype in enabled_types:
+                rids = list(self._iter_resource_ids(rtype))
+                rg = self._collect_resource_grains({rtype: rids})
+                for srn, gdict in rg.items():
+                    if salt.utils.data.subdict_match(
+                        gdict,
+                        tgt,
+                        delimiter=load.get("delimiter", DEFAULT_TARGET_DELIM),
+                        regex_match=(tgt_type == "grain_pcre"),
+                    ):
+                        _rtype, _, rid = srn.partition(":")
+                        if rid:
+                            targets.append({"id": rid, "type": _rtype})
+                del rg
             return targets
 
-        # For glob targets, only dispatch to resources when the pattern
-        # contains a wildcard.  A bare name like ``salt 'minion' test.ping``
-        # targets the minion itself; it should not implicitly run against its
-        # resources.  ``salt '*' test.ping`` or ``salt 'web*' test.ping``
-        # opts in to resource dispatch.
-        if (
-            tgt_type == "glob"
-            and isinstance(tgt, str)
-            and not any(c in tgt for c in ("*", "?", "["))
-        ):
-            for rtype, rids in resources.items():
-                if tgt in rids:
-                    return [{"id": tgt, "type": rtype}]
+        if tgt_type == "glob":
+            if not isinstance(tgt, str):
+                return []
+            wildcard = not salt.utils.minions._is_literal_glob(
+                tgt
+            )  # pylint: disable=protected-access
+            match_manager = wildcard and fnmatch.fnmatch(self.opts.get("id", ""), tgt)
+
+            def match(rid):
+                return match_manager or fnmatch.fnmatch(rid, tgt)
+
+        elif tgt_type == "pcre":
+            match = re.compile(tgt).match
+        else:
+            # Pillar, IP and other minion-only engines have no Resource data.
             return []
 
-        # Wildcard glob — dispatch to all managed resources.
-        all_resources = []
-        for rtype, rids in resources.items():
-            for rid in rids:
-                all_resources.append({"id": rid, "type": rtype})
-        return all_resources
+        return [
+            {"id": rid, "type": rtype}
+            for rtype in enabled_types
+            for rid in self._iter_resource_ids(rtype)
+            if match(rid)
+        ]
 
     def destroy(self):
         """
@@ -5817,6 +6718,26 @@ class Minion(MinionBase):
         if hasattr(self, "process_manager") and self.process_manager is not None:
             self.process_manager.stop_restarting()
             self.process_manager.kill_children()
+        # Cancel any still-pending background tasks spawned via
+        # ``_spawn_background``.  Without this, a strong-referenced Task
+        # that never got scheduled (loop never ran, e.g., short-lived
+        # unit tests) would be GC'd pending with the asyncio
+        # "Task was destroyed but it is pending!" warning -- exactly
+        # the signature #70748 fixes elsewhere.
+        bg = getattr(self, "_background_tasks", None)
+        if bg:
+            for task in list(bg):
+                if not task.done():
+                    try:
+                        task.cancel()
+                    except RuntimeError:
+                        coro = getattr(task, "get_coro", lambda: None)()
+                        if coro is not None:
+                            try:
+                                coro.close()
+                            except Exception:  # pylint: disable=broad-except
+                                pass
+            bg.clear()
         if hasattr(self, "schedule"):
             del self.schedule
         if hasattr(self, "pub_channel") and self.pub_channel is not None:
@@ -6102,6 +7023,23 @@ class SyndicManager(MinionBase):
         self.pub_futures = {}
         # Local client (set in tune_in())
         self.local = None
+        # Hold strong references to fire-and-forget tasks so CPython's
+        # garbage collector doesn't destroy them mid-``await`` -- see
+        # ``Minion._spawn_background`` and ``MinionManager._spawn_background``
+        # for the identical bug class. #70748.
+        self._background_tasks = set()
+
+    def _spawn_background(self, coro):
+        """
+        Schedule a fire-and-forget coroutine on ``self.io_loop`` while
+        keeping a strong reference to the resulting :class:`asyncio.Task`
+        until it completes. See ``Minion._spawn_background`` for the
+        rationale. #70748.
+        """
+        task = self.io_loop.create_task(coro)
+        self._background_tasks.add(task)
+        task.add_done_callback(self._background_tasks.discard)
+        return task
 
     def _spawn_syndics(self):
         """
@@ -6124,7 +7062,7 @@ class SyndicManager(MinionBase):
                 except Exception as exc:  # pylint: disable=broad-except
                     future.set_exception(exc)
 
-            self.io_loop.create_task(connect(future, s_opts))
+            self._spawn_background(connect(future, s_opts))
 
     async def _connect_syndic(self, opts):
         """
@@ -6153,11 +7091,34 @@ class SyndicManager(MinionBase):
                 break
             except SaltClientError as exc:
                 failed = True
-                log.error(
-                    "Error while bringing up syndic for multi-syndic. Is the "
-                    "master at %s responding?",
-                    opts["master"],
-                )
+                # ``SaltClientError`` re-raised from ``compile_pillar`` after a
+                # ``cluster_retry`` deferral wraps the original
+                # ``AuthenticationError`` whose message carries the
+                # cluster-not-ready sentinel (see
+                # ``salt.channel.client.CLUSTER_NOT_READY_SUFFIX``).  Suppress
+                # the noisy ERROR for that transient cluster-not-ready case —
+                # the syndic connect loop retries on its own.  Any other
+                # ``SaltClientError`` keeps the existing ERROR path.  Mirrors
+                # the demotion applied in ``MinionManager._connect_minion``.
+                cause = exc.__cause__
+                if (
+                    cause is not None
+                    and salt.channel.client._is_cluster_not_ready_message(
+                        getattr(cause, "message", None)
+                    )
+                ):
+                    log.info(
+                        "Syndic master %s is still catching up (cluster "
+                        "not ready); retrying in %ss",
+                        opts["master"],
+                        auth_wait,
+                    )
+                else:
+                    log.error(
+                        "Error while bringing up syndic for multi-syndic. Is the "
+                        "master at %s responding?",
+                        opts["master"],
+                    )
                 last = time.time()
                 if auth_wait < self.max_auth_wait:
                     auth_wait += self.auth_wait
@@ -6181,7 +7142,9 @@ class SyndicManager(MinionBase):
         # if its connected, mark it dead
         if self._syndics[master].done():
             syndic = self._syndics[master].result()  # pylint: disable=no-member
-            self._syndics[master] = syndic.reconnect()
+            # reconnect() is a coroutine; schedule it so callers can use the
+            # stored value like a Future (done()/exception()/result()).
+            self._syndics[master] = self.io_loop.create_task(syndic.reconnect())
         else:
             # TODO: debug?
             log.info(
@@ -6255,11 +7218,26 @@ class SyndicManager(MinionBase):
                     continue
                 else:
                     self.tries = collections.defaultdict(int)
-            # XXX This does not make sense
+            # _return_pub_multi(sync=True) blocks and returns the reply (or ""
+            # on timeout), not a Future. Wrap the outcome in a completed Future
+            # so the retry handling above can inspect it on the next call.
             future = asyncio.Future()
-            future = getattr(syndic_future.result(), func)(
-                values, "_syndic_return", timeout=self._return_retry_timer(), sync=True
-            )
+            try:
+                ret = getattr(syndic_future.result(), func)(
+                    values,
+                    "_syndic_return",
+                    timeout=self._return_retry_timer(),
+                    sync=True,
+                )
+            except Exception as exc:  # pylint: disable=broad-except
+                future.set_exception(exc)
+            else:
+                if isinstance(ret, str) and not ret:
+                    future.set_exception(
+                        SaltReqTimeoutError(f"Timed out returning data to {master}")
+                    )
+                else:
+                    future.set_result(ret)
             self.pub_futures[master] = (future, values)
             return True
         # Loop done and didn't exit: wasn't sent, try again later
@@ -6327,7 +7305,19 @@ class SyndicManager(MinionBase):
             pass
         finally:
             if not self.io_loop.is_closed():
-                self.io_loop.close()
+                try:
+                    # Same hazard as ``MinionManager.tune_in``: drain
+                    # the syndic's background tasks so their sockets
+                    # close before the loop does, and a later
+                    # ``gc.collect()`` doesn't block in
+                    # ``zmq_ctx_term()`` (#70624, #70857).
+                    salt.utils.asynchronous.cancel_and_drain(
+                        self.io_loop, list(self._background_tasks)
+                    )
+                except Exception:  # pylint: disable=broad-except
+                    log.warning("Error draining the event loop", exc_info=True)
+                finally:
+                    self.io_loop.close()
 
     async def _process_event(self, raw):
         # TODO: cleanup: Move down into event class
@@ -6439,6 +7429,22 @@ class SyndicManager(MinionBase):
         if hasattr(self, "mminion") and self.mminion is not None:
             self.mminion.destroy()
             self.mminion = None
+        # Same rationale as ``Minion.destroy`` / ``MinionManager.destroy``
+        # for the background-task cleanup; see #70748.
+        bg = getattr(self, "_background_tasks", None)
+        if bg:
+            for task in list(bg):
+                if not task.done():
+                    try:
+                        task.cancel()
+                    except RuntimeError:
+                        coro = getattr(task, "get_coro", lambda: None)()
+                        if coro is not None:
+                            try:
+                                coro.close()
+                            except Exception:  # pylint: disable=broad-except
+                                pass
+            bg.clear()
 
 
 class ProxyMinionManager(MinionManager):
@@ -6569,6 +7575,27 @@ class ProxyMinion(Minion):
         mp_call = _metaproxy_call(self.opts, "tune_in")
         return mp_call(self, start)
 
+    def destroy(self):
+        """
+        Tear down the proxy minion.
+
+        A deltaproxy holds its sub-proxies in ``deltaproxy_objs``, and each of
+        them owns its own ``req_channel``, schedule, beacons and periodic
+        callbacks.  Nothing used to tear those down, so every stop or restart
+        abandoned them.  Destroy the sub-proxies first, then this minion.
+        """
+        subproxies = getattr(self, "deltaproxy_objs", None) or {}
+        for minion_id, _minion in list(subproxies.items()):
+            try:
+                _minion.destroy()
+            except Exception:  # pylint: disable=broad-except
+                log.warning(
+                    "Unable to tear down sub proxy %s", minion_id, exc_info=True
+                )
+        if subproxies:
+            subproxies.clear()
+        super().destroy()
+
     def _target_load(self, load):
         """
         Verify that the publication is valid and applies to this minion
@@ -6623,13 +7650,18 @@ class SProxyMinion(SMinion):
         salt.utils.extmods.sync(self.opts, "grains")
         new_grains = salt.loader.grains(self.opts)
         self.opts.mutate_key("grains", new_grains)
-        new_pillar = salt.pillar.get_pillar(
+        pillar = salt.pillar.get_pillar(
             self.opts,
             self.opts["grains"],
             self.opts["id"],
             saltenv=self.opts["saltenv"],
             pillarenv=self.opts.get("pillarenv"),
-        ).compile_pillar()
+            snapshot=True,
+        )
+        try:
+            new_pillar = pillar.compile_pillar()
+        finally:
+            pillar.destroy()
         self.opts.mutate_key("pillar", new_pillar)
 
         if "proxy" not in self.opts["pillar"] and "proxy" not in self.opts:
@@ -6724,8 +7756,8 @@ for _attr in (
     "_resource_term_matches",
     "_resource_matches_compound",
     "_resolve_resource_targets",
-    "_is_pure_resource_target",
     "_collect_resource_grains",
+    "_overlay_resource_grain_file",
 ):
     setattr(MinionBase, _attr, getattr(Minion, _attr))
 del _attr

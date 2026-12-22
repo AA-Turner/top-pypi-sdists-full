@@ -13,6 +13,7 @@ from photutils.aperture.circle import CircularAnnulus, CircularAperture
 from photutils.aperture.ellipse import EllipticalAnnulus
 from photutils.aperture.mask import ApertureMask
 from photutils.aperture.rectangle import RectangularAnnulus
+from photutils.utils.tests.thread_test_helpers import check_concurrent_deepcopy
 
 # Positions with no or partial overlap with a 50x50 array
 POSITIONS = [(-20, -20), (-20, 20), (20, -20), (60, 60)]
@@ -27,9 +28,16 @@ class TestApertureMaskConstruction:
     def test_input_shapes(self):
         mask_data = np.ones((10, 10))
         bbox = BoundingBox(5, 10, 5, 10)
-        match = 'mask data and bounding box must have the same shape'
+        match = 'mask data must have the same shape as the bounding box'
         with pytest.raises(ValueError, match=match):
             ApertureMask(mask_data, bbox)
+
+    def test_repr(self):
+        mask = ApertureMask(np.ones((10, 5)), BoundingBox(5, 10, 3, 13))
+        expected = ('ApertureMask(data=<array; shape=(10, 5)>, '
+                    'bbox=BoundingBox(ixmin=5, ixmax=10, iymin=3, '
+                    'iymax=13))')
+        assert repr(mask) == expected
 
     def test_array(self):
         mask_data = np.ones((10, 10))
@@ -267,9 +275,14 @@ class TestGetValues:
         aper = CircularAperture((24.5, 24.5), r=10.0)
         data = np.ones((51, 51))
         mask = aper.to_mask()
-        match = 'mask and data must have the same shape'
+        match = 'mask must have the same shape as data'
         with pytest.raises(ValueError, match=match):
-            mask.get_values(data, mask=np.ones(3))
+            mask.get_values(data, mask=np.ones((3, 3), dtype=bool))
+
+        match = 'mask must be a boolean array'
+        for dtype in (int, float):
+            with pytest.raises(TypeError, match=match):
+                mask.get_values(data, mask=np.zeros(data.shape, dtype=dtype))
 
         arr = mask.get_values(data, mask=None)
         assert_allclose(np.sum(arr), 100.0 * np.pi)
@@ -316,3 +329,12 @@ class TestAnnulusMasks:
         for aperture in apertures:
             for mask in aperture.to_mask(method=method):
                 assert mask.data.min() >= 0.0
+
+
+def test_concurrent_deepcopy():
+    """
+    Regression test that a shared ApertureMask can be deep copied while
+    other threads compute its cached properties.
+    """
+    aperture = CircularAperture((10.0, 10.0), r=4.0)
+    check_concurrent_deepcopy(aperture.to_mask)

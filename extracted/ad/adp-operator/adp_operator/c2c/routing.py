@@ -555,7 +555,7 @@ def send_routing_error(
         response["invalid_route"] = invalid_route
     send_json(connection, response, newline=request_type in (
         "run", "call", "frontend_stream", "http_stream", "file_stream",
-        "proxy_stream", "channel",
+        "proxy_stream", "subscription_stream", "channel",
     ))
 
 
@@ -605,6 +605,7 @@ def forward_request(
     try:
         if message.get("type") in (
             "file_stream", "http_stream", "frontend_stream", "proxy_stream",
+            "subscription_stream",
         ):
             with registry.open_stream(next_hop_id, forwarded) as downstream:
                 send_json(connection, {

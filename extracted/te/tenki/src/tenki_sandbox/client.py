@@ -19,6 +19,7 @@ from ._convert import (
     session_costs,
     session_metrics,
     workspace_usage_limit,
+    base_image_defaults,
 )
 from ._pagination import advance_page_token
 from ._pb import pb
@@ -51,6 +52,7 @@ from .injection_credentials import (
     safe_injection_error,
 )
 from .models import (
+    BaseImageDefaults,
     PublicEgressSpec,
     CIRunnerSizes,
     EgressHttpRule,
@@ -74,7 +76,7 @@ from . import _storage
 from .resources import Snapshots, StorageConnections, Templates, Volumes
 from .sandbox import Sandbox
 from .secret_files import RuntimeSecretFile, valid_secret_files
-from .template_spec import TemplateSpec, _resource_id
+from .template_spec import TemplateSpec, _resource_id, well_formed_base
 from .warning import (
     WarningHandler,
     default_warning_handler,
@@ -169,6 +171,7 @@ class Client:
         image: str | Image | None = None,
         container_image: str | CreateContainerImage | None = None,
         from_template_spec: str | Template | None = None,
+        from_base_image: str | None = None,
         setup_env: dict[str, str] | None = None,
         setup_secrets: dict[str, str] | None = None,
         direct_runtime: TemplateSpec | None = None,
@@ -196,6 +199,9 @@ class Client:
         ``disk_size_gb`` is 5-100 GiB: a create with no ``image``, ``snapshot_id`` or
         ``from_template_spec`` defaults to 5, while one with a source inherits
         that source's disk unless this is set.
+        ``from_base_image`` boots from a base such as ``"v2"``; without it the
+        server's default base applies. It cannot be combined with ``image``,
+        ``container_image``, ``snapshot_id`` or ``from_template_spec``.
         ``tags`` holds at most 20 tags. Each is trimmed and lowercased, then must be
         at most 32 characters of ``a-z``, ``0-9``, ``_``, ``:``, ``.`` or ``-``,
         starting with a letter or digit.
@@ -253,6 +259,7 @@ class Client:
             image=image,
             container_image=container_image,
             from_template_spec=from_template_spec,
+            from_base_image=from_base_image,
             setup_env=setup_env,
             setup_secrets=setup_secrets,
             direct_runtime=direct_runtime,
@@ -306,6 +313,7 @@ class Client:
         image: str | Image | None = None,
         container_image: str | CreateContainerImage | None = None,
         from_template_spec: str | Template | None = None,
+        from_base_image: str | None = None,
         setup_env: dict[str, str] | None = None,
         setup_secrets: dict[str, str] | None = None,
         direct_runtime: TemplateSpec | None = None,
@@ -357,6 +365,7 @@ class Client:
             image=image,
             container_image=container_image,
             from_template_spec=from_template_spec,
+            from_base_image=from_base_image,
             setup_env=setup_env,
             setup_secrets=setup_secrets,
             direct_runtime=direct_runtime,
@@ -409,6 +418,7 @@ class Client:
         image: str | Image | None = None,
         container_image: str | CreateContainerImage | None = None,
         from_template_spec: str | Template | None = None,
+        from_base_image: str | None = None,
         setup_env: dict[str, str] | None = None,
         setup_secrets: dict[str, str] | None = None,
         direct_runtime: TemplateSpec | None = None,
@@ -455,6 +465,7 @@ class Client:
             image=image,
             container_image=container_image,
             from_template_spec=from_template_spec,
+            from_base_image=from_base_image,
             setup_env=setup_env,
             setup_secrets=setup_secrets,
             direct_runtime=direct_runtime,
@@ -683,6 +694,14 @@ class Client:
         except Exception as err:
             raise map_rpc_error(err) from err
 
+    def get_base_image_defaults(self, *, workspace_id: str = "") -> BaseImageDefaults:
+        """The workspace's default base; an empty ``workspace_id`` uses the API key's workspace."""
+        req = pb.GetBaseImageDefaultsRequest(workspace_id=workspace_id.strip())
+        try:
+            return base_image_defaults(self._rpc.get_base_image_defaults(req))
+        except Exception as err:
+            raise map_rpc_error(err) from err
+
     def get_usage(self) -> list[WorkspaceUsageLimit]:
         """Current usage against the workspace's limits.
 
@@ -814,6 +833,7 @@ def build_create_session_request(
     image: str | Image | None = None,
     container_image: str | CreateContainerImage | None = None,
     from_template_spec: str | Template | None = None,
+    from_base_image: str | None = None,
     setup_env: dict[str, str] | None = None,
     setup_secrets: dict[str, str] | None = None,
     direct_runtime: TemplateSpec | None = None,
@@ -896,6 +916,13 @@ def build_create_session_request(
         raise ValueError(
             "only one of image, container_image, snapshot_id, or from_template_spec may be set"
         )
+    base = from_base_image.strip() if isinstance(from_base_image, str) else ""
+    if from_base_image is not None and not well_formed_base(base):
+        raise ValueError("Not a valid sandbox base version")
+    if from_base_image is not None and (snapshot_id or image or from_template_spec or container_image):
+        raise ValueError(
+            "from_base_image cannot be combined with image, container_image, snapshot_id, or from_template_spec"
+        )
     if snapshot_id:
         req.snapshot_id = snapshot_id
     if image:
@@ -912,6 +939,8 @@ def build_create_session_request(
                 fail_if_not_ready=True,
             )
         )
+    if base:
+        req.base_image_version = base
     if github_token:
         req.env["GH_TOKEN"] = github_token
         req.env["GIT_TOKEN"] = github_token

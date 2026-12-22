@@ -28,6 +28,22 @@ def test_project_no_init_error(project_no_init, pdm):
         assert "The pyproject.toml has not been initialized yet" in result.stderr
 
 
+@pytest.mark.parametrize(
+    "command, option",
+    [
+        ("install", "--no-lock"),
+        ("export", "--no-markers"),
+        ("lock", "--no-cross-platform"),
+        ("lock", "--static-urls"),
+        ("lock", "--no-static-urls"),
+    ],
+)
+def test_removed_options(pdm, project, command, option):
+    result = pdm([command, option], obj=project)
+    assert result.exit_code == 2
+    assert option in result.stderr
+
+
 def test_help_option(pdm):
     result = pdm(["--help"])
     assert "usage: pdm [-h]" in result.output.lower()
@@ -249,6 +265,23 @@ def test_show_self_package(project, pdm):
     assert "test-project\n0.0.0\n" == result.output
 
 
+def test_export_pylock_requires_lockfile(pdm, project):
+    output = project.root / "exported.pylock.toml"
+    result = pdm(["export", "-f", "pylock", "-o", str(output)], obj=project)
+
+    assert result.exit_code == 1
+    assert "No lockfile found, please run `pdm lock` first." in result.stderr
+    assert not output.exists()
+
+
+def test_export_pylock_rejects_pyproject(pdm, fixture_project):
+    project = fixture_project("demo-package")
+    result = pdm(["export", "-f", "pylock", "--pyproject"], obj=project)
+
+    assert result.exit_code == 1
+    assert "The --pyproject option is only supported for requirements export." in result.stderr
+
+
 def test_export_to_requirements_txt(pdm, fixture_project):
     project = fixture_project("demo-package")
     requirements_txt = project.root / "requirements.txt"
@@ -357,11 +390,6 @@ def test_export_with_platform_markers(pdm, project):
     assert 'urllib3==1.22; sys_platform == "fake"' in result_lines
     assert 'idna==2.7; python_version >= "3.7"' in result_lines
 
-    result = pdm(["export", "--no-hashes", "--no-markers"], obj=project, strict=True)
-    result_lines = result.output.splitlines()
-    assert not any(line.startswith("urllib3") for line in result_lines)
-    assert "idna==2.7" in result_lines
-
 
 @pytest.mark.usefixtures("repository", "vcs")
 def test_export_with_vcs_deps(pdm, project):
@@ -391,3 +419,29 @@ def test_truncated_log_on_failure(pdm, project, tmp_path, monkeypatch):
     log_file = next((tmp_path / "logs").glob("pdm-lock-*.log"))
     assert log_file.stat().st_size < 200
     assert "[truncated]" in log_file.read_text()
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["config"],
+        ["publish"],
+        ["self", "list"],
+        ["plugin", "list"],
+        ["python", "list"],
+        ["py", "list"],
+        ["cache", "info"],
+        ["venv", "list"],
+        ["use", "3.11"],
+        ["--conf", "install", "config"],
+        ["-vc", "install", "cache", "info"],
+    ],
+)
+def test_host_commands_ignore_project_options(project, pdm, mocker, args):
+    project.pyproject.settings["options"] = {arg: ["--unexpected"] for arg in args if not arg.startswith("-")}
+    handle = mocker.patch("pdm.core.Core.handle")
+    original = args.copy()
+    result = pdm(args, obj=project)
+    assert result.exit_code == 0, result.stderr
+    handle.assert_called_once()
+    assert args == original

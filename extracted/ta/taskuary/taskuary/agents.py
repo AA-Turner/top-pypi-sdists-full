@@ -194,7 +194,12 @@ def _resolve_cmd(name: str) -> list:
 # grammar: one that names a credential goes, unless it is how an AI or the code host its work pushes to signs in (the CLI, git, gh) or Taskuary's own
 _SECRET_ENV = re.compile(r'(TOKEN|SECRET|PASSWORD|PASSWD|PASSPHRASE|APIKEY|_KEY|CREDENTIALS?|_PAT|_AUTH)$', re.I)
 _SIGN_IN_ENV = re.compile(r'^(ANTHROPIC|CLAUDE|OPENAI|CODEX|GEMINI|GOOGLE|AWS|AZURE|VERTEX|CLOUD_ML|COPILOT|GH|GITHUB|GITLAB|GLAB|TASKUARY)_', re.I)
-def ambient(base) -> dict: return {k: v for k, v in dict(base).items() if not _SECRET_ENV.search(k) or _SIGN_IN_ENV.match(k)}
+# A task's identity and authority are supplied by session_env, never inherited by a child or a pooled connector.
+_TASK_ENV = frozenset('TASKUARY_AGENT TASKUARY_TASK TASKUARY_CWD TASKUARY_SID TASKUARY_URL TASKUARY_OUTPUTS TASKUARY_TOKEN'.split())
+
+
+def ambient(base) -> dict:
+    return {k: v for k, v in dict(base).items() if k.upper() not in _TASK_ENV and (not _SECRET_ENV.search(k) or _SIGN_IN_ENV.match(k))}
 
 
 def child_env(base: dict = None, home: str = None, windows: bool = None) -> dict:
@@ -1754,6 +1759,12 @@ def _ahead_cwd() -> str:
     return str(sandbox.agent_home() if sandbox.on() else config.home())
 
 
+def acp_base(profile, launch):
+    """A reusable adapter must not inherit its parent task's identity."""
+    base = _over(spawn_env(profile), launch['env'])
+    return {k: v for k,v in base.items() if k.upper() not in _TASK_ENV}
+
+
 def _acp_ready(cmd, env: dict, timeout) -> None:
     "Start and initialise the next connector for this launch, in the background."
     from . import clipool, sandbox
@@ -1801,9 +1812,9 @@ def prime_adapters(wait: float = PRIME_AFTER) -> list:
             # environment a task's start asks for (spawn_env, the adapter's own) - timed 2026-11-22: the first Claude task's connect took 7.6 s
             # beside a prime that had just warmed a different process
             if l['session_env']:
-                if l['ahead']: _acp_ready(l['cmd'], {**spawn_env({}), **l['env']}, 120)     # ...its line said once it is up
+                if l['ahead']: _acp_ready(l['cmd'], acp_base({}, l), 120)     # ...its line said once it is up
                 done.append(name); continue
-            t0 = time.time(); c = acp_mod.ACPClient(l['cmd'][0], l['cmd'][1:], cwd=_ahead_cwd(), env={**os.environ, **l['env']}, timeout=120)
+            t0 = time.time(); c = acp_mod.ACPClient(l['cmd'][0], l['cmd'][1:], cwd=_ahead_cwd(), env=acp_base({}, l), timeout=120)
             try: c.connect(); done.append(name); logger.info(f'acp: {name} adapter primed in {time.time() - t0:.1f}s - the first task start finds it warm')
             finally: c.close()
         except Exception as e: logger.debug(f'acp: {name} adapter not primed - {e}')
@@ -1876,27 +1887,9 @@ def _acp_open(name: str, launch: dict, cwd, env: dict, resume, timeout, trace, f
         client.close(); raise
 
 
-# OUR MODEL ID, THE AGENT'S SPELLING (the owner's chat, 2026-11-06: "claude offers no model 'claude-opus-5-5' over ACP - it runs on opus"
-# as an agent step). claude-agent-acp offers aliases - default, opus, sonnet, haiku, opus[1m] - and may offer dated ids; codex-acp offers
-# Codex's own ids. Ours is matched to the closest one quietly: plumbing is a debug line, never the owner's chat. Only a model the agent
-# has nothing near - one this sign-in cannot run - is said, in plain words.
-_FAMILIES = ('opus', 'sonnet', 'haiku')
-def _bare(v) -> str: return re.sub(r'(\[[^\]]*\]|-\d{8})$', '', str(v or '').lower())
-def _parts(v) -> list: return re.split(r'[^a-z0-9]+', str(v or '').lower())
-
-
 def offered_model(want: str, vals: list) -> str:
-    """The value the agent offers for model `want`: the same id; else it without a date or [1m] suffix; else claude's family
-    (claude-opus-5-5 -> opus, the bare alias first); else the offered id that begins `want` or that `want` begins. '' when none is near."""
-    vals, w = [str(v) for v in vals or [] if v], _bare(want)
-    if not (w and vals): return ''
-    if (x := next((v for v in vals if v.lower() == str(want).lower()), '')): return x
-    if (same := [v for v in vals if _bare(v) == w]): return min(same, key=lambda v: ('[' in v, len(v)))
-    if (fam := next((f for f in _FAMILIES if f in _parts(w)), '')):
-        c = [v for v in vals if fam in _parts(v)]
-        return min(c, key=lambda v: (v.lower() != fam, '[' in v, len(v))) if c else ''
-    near = [v for v in vals if _bare(v).startswith(w) or w.startswith(_bare(v))]
-    return min(near, key=lambda v: (abs(len(_bare(v)) - len(w)), len(v))) if near else ''
+    """Only the requested ID. A family alias or older version may have different prices and capabilities."""
+    return next((v for v in vals if v and str(v).casefold() == str(want).casefold()), '')
 
 
 def offered_effort(want: str, vals: list) -> str:
@@ -1920,20 +1913,26 @@ def in_mode(client, launch: dict, name: str) -> None:
 
 
 def _acp_gears(client, profile: dict, name: str, trace):
-    """The run's model and effort as session config options, each as the agent spells it (offered_model, offered_effort). A model it has
-    nothing near is said to the owner; everything else is a debug line, and it runs on its own."""
-    if not profile.get('model'): return
+    """Pin the selected adapter model before any prompt, including resumed conversations."""
     from .climodels import split_pick
-    for cat, want in zip(('model', 'thought_level'), split_pick(profile['model'])):
-        if not want or not client.option(cat): continue
-        vals = client.values(cat)
-        to = (offered_model if cat == 'model' else offered_effort)(want, vals) if vals else want
-        if to and client.set_option(cat, to):
-            if to != want: logger.debug(f'acp: {name} {cat} {want!r} runs as its {to!r}')
-            continue
-        now = client.option(cat).get('currentValue') or 'its default'
-        logger.debug(f'acp: {name} offers no {cat} near {want!r} (it offers {vals}) - it runs on {now}')
-        if cat == 'model': trace('progress', 'acp', f"{want} is not available on this {_cli_name(name)} sign-in, so this ran on {now}")
+    model, effort = split_pick(profile.get('model'))
+    client.required_model = ''
+    if model:
+        # Our own id goes to the adapter, which knows which of its rows really runs it (claude-agent-acp: resolvedModel). A nearest name
+        # picked here ran claude-fable-5 for claude-fable-5-2 - another model at another price.
+        offered = client.values('model')
+        value = offered_model(model, offered) or model
+        if not client.set_option('model', value):
+            choices = ', '.join(offered) or 'no selectable models'
+            msg = f"Cannot select {model} on {_cli_name(name)}. Available models: {choices}. Choose a listed model to continue."
+            trace('progress', 'acp', msg)
+            raise acp_mod.ACPAgentError(msg)
+        client.required_model = client.option('model').get('currentValue') or value
+    if effort and client.option('thought_level'):
+        vals = client.values('thought_level')
+        to = offered_effort(effort, vals) if vals else effort
+        if to: client.set_option('thought_level', to)
+    client.verify_model()
 
 
 STOP_GRACE = 2.0                 # seconds a stopped turn has to honour session/cancel before its process is closed
@@ -2004,7 +2003,7 @@ def run_acp(profile: dict, prompt: str, trace, resume: str = None, cancel=None, 
     spawn.agent_ready()                  # ...a start that cannot be walled now says so before its adapter is fetched (sandbox.must)
     profile = with_cmd(profile, store); name = profile['cmd']
     launch, cwd, keep = acp_launch(profile), _long(profile.get('cwd')), profile.get('keep_alive')
-    env, base = _over(spawn_env(profile, extra_env), launch['env']), _over(spawn_env(profile), launch['env'])
+    env, base = _over(spawn_env(profile, extra_env), launch['env']), acp_base(profile, launch)
     from . import clipool, gate as gate_
     sig = _acp_sig(launch, cwd, env)
     opener = lambda: acp_mod.Conversation(_acp_open(name, launch, cwd, env, resume, profile.get('timeout'), trace, fresh_if_gone=True, base=base), sig)
@@ -2090,7 +2089,8 @@ def run_acp(profile: dict, prompt: str, trace, resume: str = None, cancel=None, 
             try: stop, said = client.prompt(prompt, sent=asked.set)
             except acp_mod.ACPAgentError:
                 # prompt clears last_turn on entry. A cancellation or trailing adapter error can still carry usage.
-                if client.last_turn: aiusage.note_turn(aiusage.acp(client.last_turn))
+                if client.last_turn:
+                    aiusage.note_turn(aiusage.acp_turn(_cli_name(name), client.last_turn, client.session_id, since))
                 raise
             conv.turns += 1; conv.used = time.time()
         ok = True
@@ -2178,6 +2178,9 @@ def run_cli(profile: dict, prompt: str, trace, resume: str = None, cancel=None, 
     # The ACP road, for the profiles marked for it: every run with hands, on a CLI that speaks the protocol natively or through its
     # adapter (claude, codex) - there or not at all: its steps are asked for in ACP's permission request, and a command line would run
     # them outside it. No-tool judgements (triage, the drafter), a stranger's look and every pane stay on the argv road below.
+    profile = with_cmd(profile, store)
+    if profile.get('acp_ok') and clis_mod.row(profile.get('cmd')).get('name') == 'muse' and not _acp_road(profile):
+        raise RuntimeError('Muse has no permission adapter for this task. Choose an agent with ACP support.')
     if _acp_road(profile):
         try: return run_acp(profile, prompt, trace, resume=resume, cancel=cancel, extra_env=extra_env, store=store)
         except AdapterMissing: raise          # ...nothing to try again: its start waits on the connector (adapter_missing)
@@ -2195,7 +2198,7 @@ def run_cli(profile: dict, prompt: str, trace, resume: str = None, cancel=None, 
                 e = again
             logger.warning(f"acp: {profile.get('cmd')} did not start twice - {str(e)[:300]}")
             raise start_failed(str(profile.get('cmd') or ''), str(e), profile.get('card')) from e
-    profile = with_cmd(profile, store); name = profile['cmd']
+    name = profile['cmd']
     family = _cli_name(name)
     args = list(profile.get('args') or preset_args(name) or ['-p'])
     # Codex's normal exec output is human prose with no boundary between commands, searches,
@@ -2546,7 +2549,7 @@ def _warm_acp(profile: dict, resume, extra_env, store, swap: bool) -> bool:
     from . import clipool
     try:
         name, launch, cwd = profile['cmd'], acp_launch(profile), _long(profile.get('cwd'))
-        env, base = _over(spawn_env(profile, extra_env), launch['env']), _over(spawn_env(profile), launch['env'])
+        env, base = _over(spawn_env(profile, extra_env), launch['env']), acp_base(profile, launch)
         sig = _acp_sig(launch, cwd, env)
         return clipool.warm_with(profile['keep_alive'], sig, lambda: acp_mod.Conversation(
             _acp_open(name, launch, cwd, env, resume, profile.get('timeout'), lambda *a: None, fresh_if_gone=True, base=base), sig), resume, swap=swap)

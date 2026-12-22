@@ -5,7 +5,17 @@ They may change at any time, so please do not use them directly.
 import hashlib
 import re
 from collections.abc import Sequence
-from decimal import ROUND_FLOOR, Context, Decimal, Inexact
+from decimal import (
+    ROUND_FLOOR,
+    ROUND_HALF_EVEN,
+    Context,
+    Decimal,
+    DivisionByZero,
+    Inexact,
+    InvalidOperation,
+    Overflow,
+    localcontext,
+)
 from typing import TYPE_CHECKING
 from urllib.parse import urljoin, urlsplit, urlunsplit
 
@@ -23,6 +33,14 @@ _LOWER_LIMIT = "0"
 _UPPER_LIMIT = "922337203685.4775807"
 _EXPONENT = 7
 _ONE = Decimal(10**7)
+# Amounts and prices are computed in this context, which is Python's default one,
+# instead of the caller's. An application may lower its own precision below the 19
+# digits an amount can have, which used to round amounts without an error.
+_DECIMAL_CONTEXT = Context(
+    prec=28,
+    rounding=ROUND_HALF_EVEN,
+    traps=[InvalidOperation, DivisionByZero, Overflow],
+)
 
 
 def sha256(data: bytes) -> bytes:
@@ -30,7 +48,14 @@ def sha256(data: bytes) -> bytes:
 
 
 def best_rational_approximation(x) -> dict[str, int]:
-    x = Decimal(x)
+    try:
+        with localcontext(_DECIMAL_CONTEXT):
+            return _best_rational_approximation(Decimal(x))
+    except InvalidOperation as e:
+        raise ValueError(f"Value of '{x}' is not a number.") from e
+
+
+def _best_rational_approximation(x: Decimal) -> dict[str, int]:
     int32_max = Decimal(2147483647)
     fractions = [[Decimal(0), Decimal(1)], [Decimal(1), Decimal(0)]]
     i = 2
@@ -88,8 +113,7 @@ def urljoin_with_query(base: str, path: str | None) -> str:
 def is_valid_hash(data: str) -> bool:
     if not data:
         return False
-    asset_code_re = re.compile(r"^[a-zA-Z0-9]{64}$")
-    return bool(asset_code_re.match(data))
+    return bool(re.fullmatch(r"[0-9a-fA-F]{64}", data))
 
 
 def raise_if_not_valid_ed25519_public_key(value: str, argument_name: str) -> None:
@@ -102,9 +126,15 @@ def raise_if_not_valid_ed25519_public_key(value: str, argument_name: str) -> Non
 
 
 def raise_if_not_valid_amount(value: str, argument_name: str) -> None:
-    amount = Decimal(value)
+    try:
+        amount = Decimal(value)
+    except InvalidOperation as e:
+        raise ValueError(
+            f'Value of argument "{argument_name}" is not a number: {value}'
+        ) from e
     exponent = amount.as_tuple().exponent
-    if not isinstance(exponent, int) or abs(exponent) > _EXPONENT:
+    # Only a negative exponent is decimal places: 1E+8 is a whole number.
+    if not isinstance(exponent, int) or exponent < -_EXPONENT:
         raise ValueError(
             f'Value of argument "{argument_name}" must have at most 7 digits after the decimal: {amount}'
         )
@@ -112,6 +142,15 @@ def raise_if_not_valid_amount(value: str, argument_name: str) -> None:
         raise ValueError(
             f'Value of argument "{argument_name}" must represent a positive number '
             f"and the max valid value is {_UPPER_LIMIT}: {amount}"
+        )
+
+
+def raise_if_not_valid_offer_id(value: int, argument_name: str) -> None:
+    # stellar-core rejects a negative offer ID as malformed, and an Int64 cannot
+    # hold more than 2**63 - 1; anything else would be written modulo 2**64.
+    if not 0 <= value <= 2**63 - 1:
+        raise ValueError(
+            f'Value of argument "{argument_name}" must be an integer between 0 and 2**63 - 1: {value}'
         )
 
 
@@ -187,23 +226,27 @@ def to_xdr_amount(value: str | Decimal) -> int:
         serialization.
 
     """
-    # throw exception if value * ONE has decimal places (it can't be represented as int64)
-    try:
-        amount = int(
-            (Decimal(value) * _ONE).to_integral_exact(context=Context(traps=[Inexact]))
-        )
-    except Inexact as e:
-        raise ValueError(
-            f"Value of '{value}' must have at most 7 digits after the decimal."
-        ) from e
-
-    if amount < 0 or amount > 9223372036854775807:
-        raise ValueError(
-            f"Value of '{value}' must represent a positive number "
-            "and the max valid value is 922337203685.4775807."
-        )
-
-    return amount
+    with localcontext(_DECIMAL_CONTEXT) as context:
+        # An amount is a whole number of stroops. Rounding any digit of it away is
+        # an error, in the product too, which holds no more than 28 digits.
+        context.traps[Inexact] = True
+        try:
+            amount = Decimal(value)
+        except InvalidOperation as e:
+            raise ValueError(f"Value of '{value}' is not a number.") from e
+        if not amount.is_finite():
+            raise ValueError(f"Value of '{value}' is not a number.")
+        if amount < 0 or amount > Decimal(_UPPER_LIMIT):
+            raise ValueError(
+                f"Value of '{value}' must represent a positive number "
+                f"and the max valid value is {_UPPER_LIMIT}."
+            )
+        try:
+            return int((amount * _ONE).to_integral_exact())
+        except Inexact as e:
+            raise ValueError(
+                f"Value of '{value}' must have at most 7 digits after the decimal."
+            ) from e
 
 
 def from_xdr_amount(value: int) -> str:
@@ -213,4 +256,5 @@ def from_xdr_amount(value: int) -> str:
         amount.
 
     """
-    return str(Decimal(value) / _ONE)
+    with localcontext(_DECIMAL_CONTEXT):
+        return format(Decimal(value) / _ONE, "f")

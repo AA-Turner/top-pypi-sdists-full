@@ -240,6 +240,7 @@ class SnapshotService(BaseService):
         self.snapshot_phase_timeout = snapshot_phase_timeout
         self.snapshot_cleanup_phase_timeout = snapshot_cleanup_phase_timeout
         self.abort_requested = False
+        self._crawl_resource_failed = False
         self._abort_signal = asyncio.Event()
         self.abort_error = ""
         self.abort_requested_callback = abort_requested
@@ -273,6 +274,11 @@ class SnapshotService(BaseService):
         self._snapshot_by_process.clear()
 
     async def should_abort(self) -> bool:
+        # The crawl gate stays closed after a shared resource failure. Already
+        # admitted snapshots can still finish their saved-file hooks, unless
+        # the owner is displaced or the user subsequently aborts.
+        if self._crawl_resource_failed:
+            return self.abort_requested
         if self.abort_requested or await wait_for_crawl_resume(self.bus):
             return True
         if self.abort_requested_callback is None:
@@ -285,6 +291,9 @@ class SnapshotService(BaseService):
             self._abort_signal.set()
             return True
         return False
+
+    def _capture_stopped(self) -> bool:
+        return bool(self.abort_error or (self.snapshot_max_size and sum(self._output_sizes.values()) >= self.snapshot_max_size))
 
     async def _runnable_hook_config(self, plugin: Plugin, hook: Hook) -> PluginEnv | None:
         """Return this snapshot's config for a hook, or None if config skips it."""
@@ -493,7 +502,9 @@ class SnapshotService(BaseService):
                 return
             # Disabled final-file consumers must not stop the snapshot's
             # background producers as a side effect of skipping their hook.
-            if plugin.config.wait_for_background_cleanup:
+            # Consecutive readers share one flush. Rechecking the full shutdown
+            # graph and all completion records for every reader is unnecessary.
+            if plugin.config.wait_for_background_cleanup and not event._background_cleaned:
                 cleanup_event = SnapshotCleanupEvent(
                     url=event.url,
                     snapshot_id=event.snapshot_id,
@@ -502,7 +513,11 @@ class SnapshotService(BaseService):
                     event_timeout=self.snapshot_cleanup_phase_timeout,
                 )
                 await _run_event_now(event.emit(cleanup_event), self.snapshot_cleanup_phase_timeout)
-            if groups := plugin.config.hook_wait_for_output_groups.get(hook.name):
+                event._background_cleaned = True
+            # A full flush already joined every earlier producer, including
+            # its retries. Joining a second time here would rethrow a deferred
+            # consumer failure before the remaining file readers can run.
+            if not event._background_cleaned and (groups := plugin.config.hook_wait_for_output_groups.get(hook.name)):
                 await self._wait_for_hook_outputs(event, groups)
             if event._force_stop_signal.is_set() or await self.should_abort():
                 return
@@ -577,7 +592,9 @@ class SnapshotService(BaseService):
                 event_handler_slow_timeout=handler_slow_timeout,
             )
             process_event._snapshot_force_stop_signal = event._force_stop_signal
+            process_event._wait_for_background_cleanup = plugin.config.wait_for_background_cleanup
             if hook.is_background:
+                event._background_cleaned = False
                 background_process = event.emit(process_event)
                 started = asyncio.create_task(wait_for_process_start(self.bus, background_process, started_wait_timeout))
                 force_stopped = asyncio.create_task(event._force_stop_signal.wait())
@@ -610,7 +627,26 @@ class SnapshotService(BaseService):
                     return
             else:
                 foreground_process = event.emit(process_event)
-                await _run_event_now(foreground_process, handler_timeout)
+                try:
+                    await _run_event_now(foreground_process, handler_timeout)
+                except Exception as error:
+                    # A foreground hook can also finish successfully on disk
+                    # while one of its completion listeners fails. Only defer
+                    # that exact stored error. Spawn failures, live processes,
+                    # timeouts of the owner and cancellation still stop work.
+                    completed = await self.bus.find(ProcessCompletedEvent, child_of=foreground_process, past=True, future=False)
+                    if (
+                        completed is None
+                        or not completed.pid
+                        or completed.cancelled
+                        or not completed.event_completed_at
+                        or not any(result.error is error for result in completed.event_results.values())
+                    ):
+                        raise
+                    event._cleanup_errors.append(error)
+                    if not await self.should_abort():
+                        await self._prepare_input_url_outputs(completed, patterns, stop)
+                    return
                 if await self.should_abort():
                     return
                 completed_process = await self.bus.find(
@@ -679,12 +715,10 @@ class SnapshotService(BaseService):
             past=True,
             future=False,
         )
-        if stopped is not None or self.abort_requested:
+        if stopped is not None or self.abort_requested or self.abort_error:
             return
-        # The real process crossed the readiness barrier and then failed. Stop
-        # admitting this snapshot's hooks, not its siblings or the owning crawl.
-        # Cleanup and completion already carry abort_error to the normal notes.
-        self.abort_requested = True
+        # Resource loss ends live capture. Keep the error for completion and
+        # wake waiting producers, but leave saved files available to consumers.
         self._abort_signal.set()
         self.abort_error = f"Required snapshot resource {event.plugin_name}:{event.hook_name} failed (exit {event.exit_code})"
 
@@ -806,13 +840,12 @@ class SnapshotService(BaseService):
             for plugin, hook in self.hooks:
                 if await self.should_abort():
                     break
+                # A size limit or lost recorder stops acquisition. Plugins that
+                # explicitly wait for cleanup still need to process what survived.
+                # A real abort or lost ownership takes precedence over both.
+                if not plugin.config.wait_for_background_cleanup and self._capture_stopped():
+                    continue
                 await self.on_SnapshotEvent__for_hook(plugin, hook, patterns, stop_creating_output_dirs)(event)
-                if await self.should_abort():
-                    break
-                # This is a between-hooks budget, not a disk quota. Cleanup
-                # must still run so background recorders can preserve output.
-                if self.snapshot_max_size and sum(self._output_sizes.values()) >= self.snapshot_max_size:
-                    break
         except BaseException as error:
             snapshot_error = error
         finally:
@@ -944,7 +977,7 @@ class SnapshotService(BaseService):
             # completion and abandons the replacement subprocess. Polling here
             # also lets an abort release this wait immediately instead of waiting
             # for a plugin's potentially hour-long capture timeout.
-            while not await self.should_abort():
+            while not self._capture_stopped() and not await self.should_abort():
                 attempts = await self.bus.filter(
                     ProcessStartedEvent,
                     child_of=root_snapshot_event,
@@ -980,7 +1013,10 @@ class SnapshotService(BaseService):
             where=lambda candidate: candidate.is_background and (candidate.plugin_name, candidate.hook_name) in background_hook_keys,
         )
         started_processes: list[tuple[ProcessEvent, ProcessStartedEvent]] = []
-        cleanup_errors: list[Exception] = []
+        cleanup_errors = root_snapshot_event._cleanup_errors
+        if event.finalize_snapshot:
+            # Do not retain exception tracebacks in the bus history.
+            root_snapshot_event._cleanup_errors = []
         for process_event in background_process_events:
             started_process = await wait_for_process_start(
                 self.bus,
@@ -1069,12 +1105,27 @@ class SnapshotService(BaseService):
                 await asyncio.to_thread(remove_empty_output_dirs, [self.output_dir / plugin.name for plugin, _hook in self.hooks])
             except Exception as error:
                 cleanup_errors.append(error)
+        if cleanup_errors and not event.finalize_snapshot:
+            # A failed consumer does not invalidate files already flushed by
+            # other recorders. Defer its error to final cleanup only after
+            # every writer and its completion consumers have actually settled.
+            attempts = await self.bus.filter(ProcessStartedEvent, child_of=root_snapshot_event, past=True, future=False)
+            for attempt in attempts:
+                if not attempt.is_background:
+                    continue
+                completed = await self.bus.find(ProcessCompletedEvent, event_parent_id=attempt.event_id, past=True, future=False)
+                if attempt.subprocess.returncode is None or completed is None or not completed.event_completed_at:
+                    break
+            else:
+                return
         if cleanup_errors:
             # Report failure only after every plugin has had its
             # chance to flush and stop. The snapshot owner then distinguishes
             # a settled failed attempt from an interrupted, still-live writer.
             error = cleanup_errors[0]
             for later_error in cleanup_errors[1:]:
+                if later_error is error:
+                    continue
                 error.add_note(f"Snapshot cleanup also failed: {later_error}")
             # Later serial cleanup consumers prepare final metadata. They need
             # the owner's failure context before writing that metadata; the
@@ -1084,7 +1135,10 @@ class SnapshotService(BaseService):
 
     async def on_CrawlAbortEvent(self, event: CrawlAbortEvent) -> None:
         """Stop snapshot work, retaining handled failure versus owner loss."""
-        self.abort_requested = True
+        if event.error and not event.user_initiated:
+            self._crawl_resource_failed = True
+        else:
+            self.abort_requested = True
         self._abort_signal.set()
         self.abort_error = self.abort_error or event.error
         self._execution_interrupted = self._execution_interrupted or (not event.user_initiated and not event.error)

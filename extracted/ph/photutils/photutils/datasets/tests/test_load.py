@@ -3,7 +3,10 @@
 Tests for the load module.
 """
 
-from unittest.mock import patch
+from email.message import Message
+from io import BytesIO
+from unittest.mock import call, patch
+from urllib.error import HTTPError, URLError
 
 import numpy as np
 import pytest
@@ -24,7 +27,7 @@ def test_get_path():
     path = _get_path(fn, location='local')
     assert fn in path
 
-    match = 'Invalid location:'
+    match = "location must be 'local', 'remote', or"
     with pytest.raises(ValueError, match=match):
         _get_path('filename', location='invalid')
 
@@ -66,16 +69,15 @@ class TestGetPathRemote:
     """
     Tests for the behavior of _get_path with location='remote'.
 
-    These tests verify that ``download_file`` is called with both the
-    primary astropy data URL and the photutils-datasets fallback URL
-    passed as ``sources``, so that astropy handles the cache lookup
-    and fallback behavior automatically.
+    These tests verify that ``download_file`` is called with the
+    primary astropy data URL first, and that the photutils-datasets
+    URL is used as a fallback source when the primary URL fails.
     """
 
-    def test_calls_download_file_with_sources(self, url_paths):
+    def test_calls_download_file_with_primary_url(self, url_paths):
         """
-        Test that _get_path calls ``download_file`` with the primary
-        URL as the cache key and both URLs in ``sources``.
+        Test that _get_path calls ``download_file`` only with the
+        primary URL when the primary URL succeeds.
         """
         with patch('photutils.datasets.load.download_file') as mock_dl:
             mock_dl.return_value = '/cached/path/test_file.fits'
@@ -86,8 +88,6 @@ class TestGetPathRemote:
             mock_dl.assert_called_once_with(
                 url_paths['primary_url'],
                 cache=True,
-                sources=[url_paths['primary_url'],
-                         url_paths['datasets_url']],
                 show_progress=False,
             )
 
@@ -106,10 +106,61 @@ class TestGetPathRemote:
             mock_dl.assert_called_once_with(
                 url_paths['primary_url'],
                 cache=False,
-                sources=[url_paths['primary_url'],
-                         url_paths['datasets_url']],
                 show_progress=True,
             )
+
+    @pytest.mark.parametrize('error', [URLError('unreachable'),
+                                       TimeoutError('timed out')])
+    def test_falls_back_to_datasets_url(self, url_paths, error):
+        """
+        Test that _get_path downloads the file from the
+        photutils-datasets URL, cached under the primary URL, when the
+        primary URL fails.
+        """
+        with patch('photutils.datasets.load.download_file') as mock_dl:
+            mock_dl.side_effect = [error, '/mirror/path/test_file.fits']
+
+            result = _get_path(url_paths['filename'], location='remote',
+                               cache=False, show_progress=True)
+
+            assert result == '/mirror/path/test_file.fits'
+            assert mock_dl.call_args_list == [
+                call(url_paths['primary_url'], cache=False,
+                     show_progress=True),
+                call(url_paths['primary_url'], cache=False,
+                     sources=[url_paths['datasets_url']],
+                     show_progress=True),
+            ]
+
+    def test_closes_http_error_response(self, url_paths):
+        """
+        Test that _get_path closes the server response held by an HTTP
+        error from the primary URL before falling back to the
+        photutils-datasets URL.
+        """
+        response = BytesIO(b'Bad Gateway')
+        error = HTTPError(url_paths['primary_url'], 502, 'Bad Gateway',
+                          Message(), response)
+        with patch('photutils.datasets.load.download_file') as mock_dl:
+            mock_dl.side_effect = [error, '/mirror/path/test_file.fits']
+
+            result = _get_path(url_paths['filename'], location='remote')
+
+            assert result == '/mirror/path/test_file.fits'
+            assert response.closed
+            assert mock_dl.call_count == 2
+
+    def test_raises_when_all_urls_fail(self, url_paths):
+        """
+        Test that _get_path raises the photutils-datasets URL error
+        when both URLs fail.
+        """
+        errors = [URLError('primary failed'), URLError('mirror failed')]
+        with patch('photutils.datasets.load.download_file') as mock_dl:
+            mock_dl.side_effect = errors
+
+            with pytest.raises(URLError, match='mirror failed'):
+                _get_path(url_paths['filename'], location='remote')
 
 
 def test_load_irac_psf_invalid_channel():
@@ -122,18 +173,6 @@ def test_load_irac_psf_invalid_channel():
         with (pytest.warns(PhotutilsDeprecationWarning),
               pytest.raises(ValueError, match=match)):
             load.load_irac_psf(channel)
-
-
-@pytest.mark.remote_data
-def test_load_star_image():
-    """
-    Test that load_star_image returns an HDU with the expected header
-    and data shape.
-    """
-    with pytest.warns(PhotutilsDeprecationWarning):
-        hdu = load.load_star_image()
-    assert len(hdu.header) == 106
-    assert hdu.data.shape == (1059, 1059)
 
 
 def test_load_fits_as_imagehdu(tmp_path):
@@ -279,7 +318,8 @@ class TestLoadFunctionsMocked:
         filepath = tmp_path / 'irac_ch1_flight.fits'
         hdulist.writeto(filepath)
 
-        match = 'deprecated in version 3.1 .* removed in version 4.0'
+        match = ("The 'load_irac_psf' function was deprecated in version "
+                 r'3\.1\. It will be removed in version 4\.0\.')
         with (pytest.warns(PhotutilsDeprecationWarning, match=match),
               patch('photutils.datasets.load._get_path',
                     return_value=str(filepath))):
@@ -403,7 +443,9 @@ class TestLoadFunctionsMocked:
         filepath = tmp_path / 'hst_wfc3ir_f160w_simulated_starfield.fits'
         hdulist.writeto(filepath)
 
-        match = 'deprecated in version 3.1 .* removed in version 4.0'
+        match = ("The 'load_simulated_hst_star_image' function was "
+                 r'deprecated in version 3\.1\. It will be removed in '
+                 r'version 4\.0\.')
         with (pytest.warns(PhotutilsDeprecationWarning, match=match),
               patch('photutils.datasets.load._get_path',
                     return_value=str(filepath))):

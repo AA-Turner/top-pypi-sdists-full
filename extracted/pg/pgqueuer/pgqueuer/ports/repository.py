@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import dataclasses
-from datetime import timedelta
+import inspect
+from collections.abc import Mapping
+from datetime import datetime, timedelta
 from typing import Literal, Protocol, overload, runtime_checkable
 
 from pgqueuer.domain import models, types
@@ -99,9 +101,9 @@ class QueueRepositoryPort(Protocol):
     async def enqueue(
         self,
         entrypoint: str | list[str],
-        payload: bytes | None | list[bytes | None],
+        payload: bytes | list[bytes | None] | None,
         priority: int | list[int] = 0,
-        execute_after: timedelta | None | list[timedelta | None] = None,
+        execute_after: timedelta | list[timedelta | None] | None = None,
         dedupe_key: str | list[str | None] | None = None,
         headers: dict[str, str] | list[dict[str, str] | None] | None = None,
         *,
@@ -313,6 +315,14 @@ class NotificationListener(Protocol):
         ...
 
 
+@runtime_checkable
+class NotificationChannel(Protocol):
+    """Repository that names the channel its notifications go to."""
+
+    @property
+    def channel(self) -> types.Channel: ...
+
+
 class SchemaManagementPort(Protocol):
     """DDL operations for installing, upgrading, and inspecting the schema."""
 
@@ -345,3 +355,56 @@ class SchemaVerifier(Protocol):
     async def verify_schema(self) -> None:
         """Raise RuntimeError naming every missing object a worker cannot run without."""
         ...
+
+
+@runtime_checkable
+class FencedHeartbeatRepository(Protocol):
+    """Repository that fences job heartbeats to the worker that holds the job.
+
+    Separate from ``QueueRepositoryPort`` so existing custom repositories still
+    satisfy it. The next major release moves ``queue_manager_id`` into
+    ``QueueRepositoryPort.update_heartbeat``.
+    """
+
+    async def update_heartbeat(
+        self,
+        job_ids: list[types.JobId],
+        *,
+        queue_manager_id: QueueManagerId | None = None,
+    ) -> None: ...
+
+
+@runtime_checkable
+class FencedScheduleRepository(Protocol):
+    """Repository that fences schedule release on the fetched ``updated`` value.
+
+    Separate from ``ScheduleRepositoryPort`` so existing custom repositories still
+    satisfy it. The next major release moves ``expected_updated`` into
+    ``ScheduleRepositoryPort.set_schedule_queued``.
+    """
+
+    async def set_schedule_queued(
+        self,
+        ids: set[types.ScheduleId],
+        *,
+        expected_updated: Mapping[types.ScheduleId, datetime] | None = None,
+    ) -> None: ...
+
+
+def accepts_keyword(func: object, name: str) -> bool:
+    """Return True when *func* accepts keyword argument *name*."""
+    if not callable(func):
+        return False
+    try:
+        signature = inspect.signature(func)
+    except (TypeError, ValueError):
+        return False
+    parameter = signature.parameters.get(name)
+    if parameter is not None and parameter.kind in (
+        inspect.Parameter.POSITIONAL_OR_KEYWORD,
+        inspect.Parameter.KEYWORD_ONLY,
+    ):
+        return True
+    return any(
+        param.kind is inspect.Parameter.VAR_KEYWORD for param in signature.parameters.values()
+    )

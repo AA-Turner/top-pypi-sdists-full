@@ -1,8 +1,7 @@
 import copy
-from collections.abc import Callable, Coroutine
+from collections.abc import Awaitable, Callable, Coroutine, Sequence
 from typing import TYPE_CHECKING, Any
 
-import asyncua
 from asyncua import ua
 
 from ..ua.uaerrors import UaError
@@ -12,7 +11,12 @@ if TYPE_CHECKING:
     from asyncua.common.node import Node
 
 
-_BROWSE_MASK = ua.BrowseResultMask.NodeClass | ua.BrowseResultMask.ReferenceTypeId | ua.BrowseResultMask.BrowseName
+_BROWSE_MASK = (
+    ua.BrowseResultMask.NodeClass
+    | ua.BrowseResultMask.ReferenceTypeId
+    | ua.BrowseResultMask.BrowseName
+    | ua.BrowseResultMask.TypeDefinition
+)
 
 
 class Event:
@@ -28,18 +32,14 @@ class Event:
     add properties using the add_property method!!!
     """
 
-    def __init__(self, emitting_node: ua.NodeId | int = ua.ObjectIds.Server) -> None:
+    def __init__(self, emitting_node: ua.NodeId = ua.NodeIds.Server) -> None:
         self.server_handle: int | None = None
         self.select_clauses: list[ua.SimpleAttributeOperand] | None = None
         self.event_fields: list[ua.Variant] | None = None
         self.data_types: dict[str, ua.VariantType] = {}
-        self.emitting_node: ua.NodeId
-        if isinstance(emitting_node, ua.NodeId):
-            self.emitting_node = emitting_node
-        else:
-            self.emitting_node = ua.NodeId(emitting_node)
+        self.emitting_node: ua.NodeId = emitting_node
         # save current attributes
-        self.internal_properties = [*self.__dict__.keys(), "internal_properties"]
+        self.internal_properties: list[str] = [*self.__dict__.keys(), "internal_properties"]
 
     def __str__(self) -> str:
         return "{0}({1})".format(
@@ -48,6 +48,12 @@ class Event:
         )
 
     __repr__ = __str__
+
+    if TYPE_CHECKING:
+
+        def __getattr__(self, name: str) -> Any: ...
+
+        def __setattr__(self, name: str, value: Any) -> None: ...
 
     def add_property(self, name: str, val: Any, datatype: ua.VariantType) -> None:
         setattr(self, name, val)
@@ -105,16 +111,23 @@ class Event:
 
     @staticmethod
     def from_event_fields(select_clauses: list[ua.SimpleAttributeOperand], fields: list[ua.Variant]) -> "Event":
-        ev = Event()
+        """
+        Build an event from the fields of a notification. A standard event type gives an instance of its
+        class in `event_objects`, where the fields that were not selected are None; other types give an Event.
+        """
+        names = [Event.select_clause_name(sattr) for sattr in select_clauses]
+        ev = _empty_event(_event_type_field(names, fields))
         ev.select_clauses = select_clauses
         ev.event_fields = fields
-        for idx, sattr in enumerate(select_clauses):
-            if len(sattr.BrowsePath) == 0:
-                name = sattr.AttributeId.name
-            else:
-                name = Event.browse_path_to_attribute_name(sattr.BrowsePath)
-            ev.add_property(name, fields[idx].Value, fields[idx].VariantType)
+        for name, field in zip(names, fields, strict=True):
+            ev.add_property(name, field.Value, field.VariantType)
         return ev
+
+    @staticmethod
+    def select_clause_name(sattr: ua.SimpleAttributeOperand) -> str:
+        if not sattr.BrowsePath:
+            return ua.AttributeIds(sattr.AttributeId).name
+        return Event.browse_path_to_attribute_name(sattr.BrowsePath)
 
     @staticmethod
     def browse_path_to_attribute_name(browsePath: list[ua.QualifiedName]) -> str:
@@ -126,9 +139,58 @@ class Event:
         return name
 
 
-async def get_filter_from_event_type(eventtypes: list["Node"], where_clause_generation: bool = True) -> ua.EventFilter:
+def _event_type_field(names: list[str], fields: list[ua.Variant]) -> ua.NodeId | None:
+    if "EventType" not in names:
+        return None
+    value = fields[names.index("EventType")].Value
+    return value if isinstance(value, ua.NodeId) else None
+
+
+def _implemented_event_class(nodeid: ua.NodeId) -> type[Event] | None:
+    from asyncua.common.event_objects import IMPLEMENTED_EVENTS
+
+    if nodeid.NamespaceIndex != 0 or not isinstance(nodeid.Identifier, int):
+        return None
+    return IMPLEMENTED_EVENTS.get(nodeid.Identifier)
+
+
+def _empty_event(evtype: ua.NodeId | None) -> Event:
+    event_class = None if evtype is None else _implemented_event_class(evtype)
+    if event_class is None:
+        return Event()
+    ev = event_class()
+    for name in ev.data_types:
+        ev.add_property(name, None, ua.VariantType.Null)
+    return ev
+
+
+async def get_filter_from_event_type(
+    eventtypes: Sequence["Node"], where_clause_generation: bool = True
+) -> ua.EventFilter:
+    """
+    Build an event filter selecting every field of the event types and their supertypes,
+    including the children of their variables and objects, recursively.
+    """
+    return await _event_filter(await select_clauses_from_evtype(eventtypes), eventtypes, where_clause_generation)
+
+
+async def get_default_filter_from_event_type(
+    eventtypes: Sequence["Node"], where_clause_generation: bool = True
+) -> ua.EventFilter:
+    """
+    Build an event filter selecting the variables that the event types and their supertypes declare,
+    plus the Id of those that are state or transition variables. Optional properties are left out,
+    except those of BaseEventType, so that a standard alarm type needs at most 52 select clauses.
+    """
+    clauses = await default_select_clauses_from_evtype(eventtypes)
+    return await _event_filter(clauses, eventtypes, where_clause_generation)
+
+
+async def _event_filter(
+    select_clauses: list[ua.SimpleAttributeOperand], eventtypes: Sequence["Node"], where_clause_generation: bool
+) -> ua.EventFilter:
     evfilter = ua.EventFilter()
-    evfilter.SelectClauses = await select_clauses_from_evtype(eventtypes)
+    evfilter.SelectClauses = select_clauses
     if where_clause_generation:
         evfilter.WhereClause = await where_clause_from_evtype(eventtypes)
     return evfilter
@@ -170,7 +232,7 @@ async def _select_clause_from_childs(
                 )
                 var = child.new_node(child.session, ref.NodeId)
                 refs = await var.get_references(
-                    ua.ObjectIds.Aggregates,
+                    ua.NodeIds.Aggregates,
                     ua.BrowseDirection.Forward,
                     ua.NodeClass.Object | ua.NodeClass.Variable,
                     True,
@@ -182,7 +244,7 @@ async def _select_clause_from_childs(
         elif ref.NodeClass == ua.NodeClass.Object:
             obj = child.new_node(child.session, ref.NodeId)
             refs = await obj.get_references(
-                ua.ObjectIds.Aggregates,
+                ua.NodeIds.Aggregates,
                 ua.BrowseDirection.Forward,
                 ua.NodeClass.Object | ua.NodeClass.Variable,
                 True,
@@ -199,11 +261,9 @@ async def _event_type_nodes_up_to_base(evtype: "Node") -> list["Node"]:
     curr_node = evtype
     while True:
         nodes.append(curr_node)
-        if curr_node.nodeid == ua.NodeId(ua.ObjectIds.BaseEventType):
+        if curr_node.nodeid == ua.NodeIds.BaseEventType:
             break
-        parents = await curr_node.get_referenced_nodes(
-            refs=ua.ObjectIds.HasSubtype, direction=ua.BrowseDirection.Inverse
-        )
+        parents = await curr_node.get_referenced_nodes(refs=ua.NodeIds.HasSubtype, direction=ua.BrowseDirection.Inverse)
         if len(parents) != 1:
             return []
         curr_node = parents[0]
@@ -211,41 +271,121 @@ async def _event_type_nodes_up_to_base(evtype: "Node") -> list["Node"]:
     return nodes
 
 
-async def select_clauses_from_evtype(
-    evtypes: list["Node"],
+async def select_clauses_from_evtype(evtypes: Sequence["Node"]) -> list[ua.SimpleAttributeOperand]:
+    return await _select_clauses(evtypes, _select_all_fields)
+
+
+async def default_select_clauses_from_evtype(evtypes: Sequence["Node"]) -> list[ua.SimpleAttributeOperand]:
+    if not evtypes:
+        return []
+    id_types = await _types_with_id(evtypes[0])
+
+    async def select_fields(
+        type_node: "Node", clauses: list[ua.SimpleAttributeOperand], selected: dict[str, str]
+    ) -> None:
+        await _select_direct_variables(type_node, clauses, selected, id_types)
+
+    return await _select_clauses(evtypes, select_fields)
+
+
+async def _select_clauses(
+    evtypes: Sequence["Node"],
+    select_fields: Callable[["Node", list[ua.SimpleAttributeOperand], dict[str, str]], Awaitable[None]],
 ) -> list[ua.SimpleAttributeOperand]:
     select_clauses: list[ua.SimpleAttributeOperand] = []
     already_selected: dict[str, str] = {}
     add_condition_id = False
     for evtype in evtypes:
-        if not add_condition_id and await is_subtype(evtype, ua.NodeId(ua.ObjectIds.ConditionType)):
+        if not add_condition_id and await is_subtype(evtype, ua.NodeIds.ConditionType):
             add_condition_id = True
-        type_nodes = await _event_type_nodes_up_to_base(evtype)
-        for type_node in type_nodes:
-            refs = await type_node.get_references(
-                ua.ObjectIds.Aggregates,
-                ua.BrowseDirection.Forward,
-                ua.NodeClass.Object | ua.NodeClass.Variable,
-                True,
-                _BROWSE_MASK,
-            )
-            await _select_clause_from_childs(type_node, refs, select_clauses, already_selected, [], type_node.nodeid)
+        for type_node in await _event_type_nodes_up_to_base(evtype):
+            await select_fields(type_node, select_clauses, already_selected)
     if add_condition_id:
         op = ua.SimpleAttributeOperand()
         op.AttributeId = ua.AttributeIds.NodeId
-        op.TypeDefinitionId = ua.NodeId(ua.ObjectIds.ConditionType)
+        op.TypeDefinitionId = ua.NodeIds.ConditionType
         select_clauses.append(op)
     return select_clauses
 
 
-async def where_clause_from_evtype(evtypes: list["Node"]) -> ua.ContentFilter:
+async def _aggregated_children(node: "Node") -> list[ua.ReferenceDescription]:
+    return await node.get_references(
+        ua.NodeIds.Aggregates,
+        ua.BrowseDirection.Forward,
+        ua.NodeClass.Object | ua.NodeClass.Variable,
+        True,
+        _BROWSE_MASK,
+    )
+
+
+async def _select_all_fields(
+    type_node: "Node", select_clauses: list[ua.SimpleAttributeOperand], already_selected: dict[str, str]
+) -> None:
+    refs = await _aggregated_children(type_node)
+    await _select_clause_from_childs(type_node, refs, select_clauses, already_selected, [], type_node.nodeid)
+
+
+async def _select_direct_variables(
+    type_node: "Node",
+    select_clauses: list[ua.SimpleAttributeOperand],
+    already_selected: dict[str, str],
+    id_types: set[ua.NodeId],
+) -> None:
+    variables = [ref for ref in await _aggregated_children(type_node) if ref.NodeClass == ua.NodeClass.Variable]
+    optional_properties = await _optional_properties(type_node, variables)
+    for ref in variables:
+        if _plain_nodeid(ref.NodeId) in optional_properties:
+            continue
+        path = [ref.BrowseName]
+        await _append_new_attribute_to_select_clauses(select_clauses, already_selected, path, type_node.nodeid)
+        if _plain_nodeid(ref.TypeDefinition) in id_types:
+            id_path = [*path, ua.QualifiedName("Id")]
+            await _append_new_attribute_to_select_clauses(select_clauses, already_selected, id_path, type_node.nodeid)
+
+
+async def _optional_properties(type_node: "Node", refs: list[ua.ReferenceDescription]) -> set[ua.NodeId]:
+    if type_node.nodeid == ua.NodeIds.BaseEventType:
+        return set()
+    properties = [_plain_nodeid(ref.NodeId) for ref in refs if ref.ReferenceTypeId == ua.NodeIds.HasProperty]
+    if not properties:
+        return set()
+    params = ua.BrowseParameters()
+    params.NodesToBrowse = [_modelling_rule_browse(nodeid) for nodeid in properties]
+    results = await type_node.session.browse(params)
+    return {
+        nodeid
+        for nodeid, result in zip(properties, results, strict=True)
+        if any(ref.NodeId == ua.NodeIds.ModellingRule_Optional for ref in result.References)
+    }
+
+
+def _modelling_rule_browse(nodeid: ua.NodeId) -> ua.BrowseDescription:
+    return ua.BrowseDescription(
+        NodeId=nodeid,
+        BrowseDirection=ua.BrowseDirection.Forward,
+        ReferenceTypeId=ua.NodeIds.HasModellingRule,
+        IncludeSubtypes=False,
+        ResultMask=ua.BrowseResultMask.None_,
+    )
+
+
+async def _types_with_id(node: "Node") -> set[ua.NodeId]:
+    roots = (ua.NodeIds.StateVariableType, ua.NodeIds.TransitionVariableType)
+    return {subtype.nodeid for root in roots for subtype in await get_node_subtypes(node.new_node(node.session, root))}
+
+
+def _plain_nodeid(nodeid: ua.NodeId) -> ua.NodeId:
+    return ua.NodeId(nodeid.Identifier, nodeid.NamespaceIndex, nodeid.NodeIdType)
+
+
+async def where_clause_from_evtype(evtypes: Sequence["Node"]) -> ua.ContentFilter:
     cf = ua.ContentFilter()
     el = ua.ContentFilterElement()
 
     op = ua.SimpleAttributeOperand()
     op.BrowsePath.append(ua.QualifiedName("EventType", 0))
     op.AttributeId = ua.AttributeIds.Value
-    op.TypeDefinitionId = ua.NodeId(ua.ObjectIds.BaseEventType)
+    op.TypeDefinitionId = ua.NodeIds.BaseEventType
     el.FilterOperands.append(op)
 
     subtypes: list[ua.NodeId] = []
@@ -254,8 +394,7 @@ async def where_clause_from_evtype(evtypes: list["Node"]) -> ua.ContentFilter:
             subtypes.append(st.nodeid)
     subtypes = list(set(subtypes))
     for subtypeid in subtypes:
-        op = ua.LiteralOperand(Value=ua.Variant(subtypeid, ua.VariantType.NodeId))
-        el.FilterOperands.append(op)
+        el.FilterOperands.append(ua.LiteralOperand(Value=ua.Variant(subtypeid, ua.VariantType.NodeId)))
     el.FilterOperator = ua.FilterOperator.InList
     cf.Elements.append(el)
     return cf
@@ -263,45 +402,43 @@ async def where_clause_from_evtype(evtypes: list["Node"]) -> ua.ContentFilter:
 
 async def select_event_attributes_from_type_node(
     node: "Node",
-    attributeSelector: Callable[["Node"], Coroutine[Any, Any, list[Any]]],
-) -> list[Any] | None:
-    attributes: list[Any] = []
+    attributeSelector: Callable[["Node"], Coroutine[Any, Any, list["Node"]]],
+) -> list["Node"] | None:
+    attributes: list["Node"] = []
     curr_node = node
     while True:
         attributes.extend(await attributeSelector(curr_node))
-        if curr_node.nodeid == ua.NodeId(ua.ObjectIds.BaseEventType):
+        if curr_node.nodeid == ua.NodeIds.BaseEventType:
             break
-        parents = await curr_node.get_referenced_nodes(
-            refs=ua.ObjectIds.HasSubtype, direction=ua.BrowseDirection.Inverse
-        )
+        parents = await curr_node.get_referenced_nodes(refs=ua.NodeIds.HasSubtype, direction=ua.BrowseDirection.Inverse)
         if len(parents) != 1:
             return None
         curr_node = parents[0]
     return attributes
 
 
-async def get_event_properties_from_type_node(node: "Node") -> list[Any] | None:
+async def get_event_properties_from_type_node(node: "Node") -> list["Node"] | None:
     return await select_event_attributes_from_type_node(node, lambda n: n.get_properties())
 
 
-async def get_event_variables_from_type_node(node: "Node") -> list[Any] | None:
+async def get_event_variables_from_type_node(node: "Node") -> list["Node"] | None:
     return await select_event_attributes_from_type_node(node, lambda n: n.get_variables())
 
 
-async def get_event_objects_from_type_node(node: "Node") -> list[Any] | None:
+async def get_event_objects_from_type_node(node: "Node") -> list["Node"] | None:
     return await select_event_attributes_from_type_node(
-        node, lambda n: n.get_children(refs=ua.ObjectIds.HasComponent, nodeclassmask=ua.NodeClass.Object)
+        node, lambda n: n.get_children(refs=ua.NodeIds.HasComponent, nodeclassmask=ua.NodeClass.Object)
     )
 
 
 async def get_event_obj_from_type_node(node: "Node") -> Event:
-    if node.nodeid.NamespaceIndex == 0:
-        if node.nodeid.Identifier in asyncua.common.event_objects.IMPLEMENTED_EVENTS:
-            return asyncua.common.event_objects.IMPLEMENTED_EVENTS[node.nodeid.Identifier]()  # type: ignore[index]
+    event_class = _implemented_event_class(node.nodeid)
+    if event_class is not None:
+        return event_class()
 
     parent_nodeid, parent_eventtype = await _find_parent_eventtype(node)
 
-    class CustomEvent(parent_eventtype):  # type: ignore[valid-type]
+    class CustomEvent(parent_eventtype):  # type: ignore[valid-type, misc]
         def __init__(self) -> None:
             parent_eventtype.__init__(self)
             self.EventType = node.nodeid
@@ -331,7 +468,7 @@ async def get_event_obj_from_type_node(node: "Node") -> Event:
                     for prop in await var.get_properties():
                         await self._add_new_property(prop, var)
                 parents = await curr_node.get_referenced_nodes(
-                    refs=ua.ObjectIds.HasSubtype, direction=ua.BrowseDirection.Inverse
+                    refs=ua.NodeIds.HasSubtype, direction=ua.BrowseDirection.Inverse
                 )
                 if len(parents) != 1:
                     raise UaError("Parent of event type could not be found")
@@ -346,10 +483,10 @@ async def get_event_obj_from_type_node(node: "Node") -> Event:
 
 async def _find_parent_eventtype(node: "Node") -> tuple[ua.NodeId, type[Event]]:
     """ """
-    parents = await node.get_referenced_nodes(refs=ua.ObjectIds.HasSubtype, direction=ua.BrowseDirection.Inverse)
+    parents = await node.get_referenced_nodes(refs=ua.NodeIds.HasSubtype, direction=ua.BrowseDirection.Inverse)
     if len(parents) != 1:
         raise UaError("Parent of event type could not be found")
-    if parents[0].nodeid.NamespaceIndex == 0:
-        if parents[0].nodeid.Identifier in asyncua.common.event_objects.IMPLEMENTED_EVENTS:
-            return parents[0].nodeid, asyncua.common.event_objects.IMPLEMENTED_EVENTS[parents[0].nodeid.Identifier]  # type: ignore[index]
+    event_class = _implemented_event_class(parents[0].nodeid)
+    if event_class is not None:
+        return parents[0].nodeid, event_class
     return await _find_parent_eventtype(parents[0])

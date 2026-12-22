@@ -69,12 +69,13 @@ use crate::loader::_helpers::specs::integer_cursor;
 use crate::loader::_helpers::specs::{flattened_object_problems, referenced_columns, table_name};
 use crate::loader::_helpers::specs::{path_values, pinned_unsampled};
 use crate::loader::_helpers::specs::{returned_columns, runnable_transform, transform_input};
+use crate::loader::_helpers::table_queue::as_load_cancel;
 #[cfg(not(feature = "duckdb"))]
 use crate::loader::constants::NO_DUCKDB_SOURCE;
 use crate::loader::constants::NO_TRANSFORM_HOST;
 use crate::loader::constants::{
-    ADOPTED_TABLES_COLUMN_FIX, DRAINED_REASON, KEPT_TABLES_COLUMN_FIX, LOCALHOST,
-    PRIMARY_KEY_PLACEHOLDER, RELOAD_FIX, SOURCE_BATCH_ROWS,
+    ADOPTED_TABLES_COLUMN_FIX, DRAINED_REASON, KEPT_TABLES_COLUMN_FIX, PRIMARY_KEY_PLACEHOLDER,
+    RELOAD_FIX, SOURCE_BATCH_ROWS,
 };
 use crate::loader::errors::LoaderError;
 use crate::loader::models::FilesTransform;
@@ -87,13 +88,13 @@ use crate::loader::models::{
 use crate::odbc_source::main::source_reader::source_reader;
 use crate::postgres_hosts::main::pinned_server::pinned_server;
 use crate::postgres_source::constants::DEFAULT_BATCH_BYTES;
-use crate::postgres_source::main::connect_postgres::connect_postgres;
 use crate::postgres_source::main::copy_table::copy_table;
 use crate::postgres_source::main::cursor_end::cursor_end;
+use crate::postgres_source::main::interrupt_source_on_cancel::interrupt_source_on_cancel;
+use crate::postgres_source::main::open_postgres::open_postgres;
+use crate::postgres_source::main::plain_text_warning::plain_text_warning;
 use crate::postgres_source::main::read_catalog::read_catalog;
-use crate::postgres_source::models::{
-    CopyRequest, PgType, PostgresAddress, ReadColumn, SourceColumn, SourceTable,
-};
+use crate::postgres_source::models::{CopyRequest, PgType, ReadColumn, SourceColumn, SourceTable};
 use crate::project::main::postgres_address::postgres_address;
 use crate::project::main::reader_flatten::reader_flatten;
 use crate::project::main::snowflake_session::snowflake_session;
@@ -139,7 +140,7 @@ use sqlload_auth::auth::main::google_token_cache_file::google_token_cache_file;
 use sqlload_auth::auth::models::GoogleUser;
 use sqlload_auth::http::main::http_client::build_http_client;
 use sqlload_auth::http::models::ConnectionCounter;
-use sqlload_auth::postgres_tls::models::{Encryption, SslMode};
+use sqlload_auth::postgres_tls::models::Encryption;
 
 /// The sources the plan running now has finished checking, which only the line `plan` shows on a terminal reads.
 pub(crate) static PLANNED_SOURCES: std::sync::atomic::AtomicUsize =
@@ -151,7 +152,9 @@ pub(crate) async fn connect_source(
     source: &SourceConfig,
 ) -> Result<(Client, Encryption), LoaderError> {
     let address = postgres_address(project, &source.connection).map_err(LoaderError::Invalid)?;
-    Ok(connect_postgres(address).await?)
+    let opened = open_postgres(address).await?;
+    let connected = interrupt_source_on_cancel(project, &source.connection, opened);
+    Ok(connected)
 }
 
 /// The folder a files source reads: its `path` within its connection.
@@ -250,7 +253,7 @@ pub(crate) async fn source_tables(
                 Err(problem) => return Ok(Err(problem.into())),
             };
             step_doing("connecting");
-            let connected = connect_postgres(address.clone()).await;
+            let connected = open_postgres(address.clone()).await;
             let ended = |ok| {
                 end_step(StepEnd::Connected {
                     role: Role::Source,
@@ -259,9 +262,9 @@ pub(crate) async fn source_tables(
                 });
             };
             let (client, encryption) = match connected {
-                Ok(connected) => {
+                Ok(opened) => {
                     ended(true);
-                    connected
+                    interrupt_source_on_cancel(project, &source.connection, opened)
                 }
                 Err(error) => {
                     ended(false);
@@ -279,7 +282,7 @@ pub(crate) async fn source_tables(
             Ok(
                 match read_catalog(&client, &source.include, &source.exclude).await {
                     Ok(discovered) => Ok((discovered, None, warnings)),
-                    Err(error) => Err(LoaderError::from(error).into()),
+                    Err(error) => Err(as_load_cancel(LoaderError::from(error)).into()),
                 },
             )
         }
@@ -898,26 +901,6 @@ async fn sheet_rows(
     ])
 }
 
-/// A warning when source `source_name` reads `address` over the network in plain text because the server refused TLS under `sslmode = "prefer"`; none for a loopback or Unix socket host, whose traffic stays on the machine, or for an explicit `disable`.
-fn plain_text_warning(
-    (source_name, connection): (&str, &str),
-    address: &PostgresAddress<'_>,
-    encryption: Encryption,
-) -> Option<String> {
-    let reached = address.hostaddr.unwrap_or(address.host);
-    let local = reached == LOCALHOST
-        || address.socket()
-        || reached
-            .parse::<std::net::IpAddr>()
-            .is_ok_and(|ip| ip.is_loopback());
-    (encryption == Encryption::None && address.tls.mode == SslMode::Prefer && !local).then(|| {
-        format!(
-            "[sources.{source_name}] reads {}:{} in plain text: the server does not offer TLS, so sslmode = \"prefer\" fell back; set sslmode = \"require\" (or \"verify-full\") on connection {connection} to refuse plain text, or \"disable\" to accept it",
-            address.server_name(), address.port
-        )
-    })
-}
-
 /// A files source as one source table (file columns, partition columns, the source-file column), and its files: under `--reload` with `after_load.move_to`, those it moved there too.
 pub(crate) async fn discover_files_table(
     (project, options): (&ProjectConfig, &PlanOptions),
@@ -1169,6 +1152,7 @@ pub(crate) fn files_source_parts(
             notes,
             unsampled,
             copy_to_internal_stage: source.copy_to_internal_stage,
+            in_place_only: source.in_place_only,
             transform: None,
             archive: None,
         },

@@ -17,28 +17,12 @@ from pydantic import BaseModel, Field, ConfigDict, RootModel
 
 from .. import schemas
 
-# Response model for get
-GetResponse = schemas.GetWebhooksResponse
-
-
-# Request model for create
-CreateRequest = schemas.CreateWebhooksRequest
-
-
-# Response model for create
-CreateResponse = schemas.CreateWebhooksResponse
-
-
 # Response model for validate
 ValidateResponse = schemas.ValidateWebhooksResponse
 
 
 # Response model for delete
 DeleteResponse = schemas.DeleteWebhooksResponse
-
-
-# Response model for get_stream_links
-GetStreamLinksResponse = schemas.GetWebhooksStreamLinksResponse
 
 
 # Request model for create_webhook_replay_job
@@ -55,3 +39,19 @@ CreateStreamLinkResponse = schemas.CreateWebhooksStreamLinkResponse
 
 # Response model for delete_stream_link
 DeleteStreamLinkResponse = schemas.DeleteWebhooksStreamLinkResponse
+
+
+# Response model for get
+GetResponse = schemas.GetWebhooksResponse
+
+
+# Request model for create
+CreateRequest = schemas.CreateWebhooksRequest
+
+
+# Response model for create
+CreateResponse = schemas.CreateWebhooksResponse
+
+
+# Response model for get_stream_links
+GetStreamLinksResponse = schemas.GetWebhooksStreamLinksResponse

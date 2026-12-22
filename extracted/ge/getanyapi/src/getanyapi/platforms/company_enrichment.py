@@ -186,27 +186,6 @@ class CompanyEnrichmentDatalegionInput(TypedDict, total=False):
     """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is skipped and another source serves, or, with `allowFallbacks` false, the request is refused with no charge. On a paginated walk, later pages must include the source that served page one, or omit `source`, unless no listed source is serving right now."""
 
 
-class CompanyEnrichmentLushaInput(TypedDict, total=False):
-    """Input for Company Enrichment - Lusha."""
-
-    allowFallbacks: NotRequired[bool]
-    """Optional, default true. We recommend leaving it out. Setting it to false is experimental (its behavior may change) and ties the request to the sources listed in `source`: only they may serve, the request is refused with no charge if none of them can, and no other source rescues it when they fail. To control cost, set `max_cost_usd` instead: the REST query parameter or MCP `run_api` argument, on requests paid from your AnyAPI wallet. When true, the listed sources are tried first and any other source may serve after them, at the normal price. Default: true."""
-    company: NotRequired[str]
-    """Company name to look up when you have no domain."""
-    companyId: NotRequired[str]
-    """Lusha's own company identifier, as returned by this SKU's companyId output."""
-    domain: NotRequired[str]
-    """Company domain, e.g. posthog.com. Send the bare domain, without a scheme or www."""
-    ignoreSources: NotRequired[list[str]]
-    """Optional. Source ids to skip for this request, taken from this endpoint's `lanes[].source.id`. The cheapest remaining source serves. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the remaining sources. An id that does not serve this endpoint, or that is also in `source`, is rejected as invalid input with no charge; skipping every source is rejected the same way."""
-    preferLatencyUnderMs: NotRequired[int]
-    """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
-    preferQuality: NotRequired[Literal["best_value", "best_quality"]]
-    """Optional; omit it and routing is unchanged, with the cheapest source serving. Choose `best_value` to prefer the source with the lowest price per quality-weighted benchmark score, or `best_quality` to prefer the source with the highest published benchmark score, which may choose a dearer source even for a small score difference. This can raise your price: when a dearer source scores better, you are quoted and charged its price. Sources without a current benchmark are tried last, and the request is never refused for lacking one. Cannot be combined with `preferLatencyUnderMs`. Has no effect on an API without a benchmark, and on a paginated walk applies to the first page only: later pages stay with the source that page chose, at the price it was quoted."""
-    source: NotRequired[list[str]]
-    """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is skipped and another source serves, or, with `allowFallbacks` false, the request is refused with no charge. On a paginated walk, later pages must include the source that served page one, or omit `source`, unless no listed source is serving right now."""
-
-
 class CompanyEnrichmentPeopledatalabsInput(TypedDict, total=False):
     """Input for Company Enrichment - People Data Labs."""
 
@@ -1642,174 +1621,6 @@ class CompanyEnrichmentDatalegionTicker(BaseModel):
     symbol: str = Field(description="Ticker symbol, e.g. HUBS.")
 
 
-class CompanyEnrichmentLushaData(BaseModel):
-    model_config = ConfigDict(extra="allow", populate_by_name=True)
-
-    address: str | None = Field(
-        default=None, description="Headquarters address as one display string."
-    )
-    alternative_domains: list[str] | None = Field(
-        default=None,
-        alias="alternativeDomains",
-        description="Other domains the company owns.",
-    )
-    alternative_name: str | None = Field(
-        default=None,
-        alias="alternativeName",
-        description="Alternative name Lusha holds for the company.",
-    )
-    company_id: str | None = Field(
-        default=None,
-        alias="companyId",
-        description="Lusha's own company identifier. Send it back as this SKU's companyId input.",
-    )
-    company_type: str | None = Field(
-        default=None,
-        alias="companyType",
-        description="Ownership type, e.g. Private Company.",
-    )
-    description: str | None = Field(default=None, description="Company description.")
-    domain: str | None = Field(default=None, description="Primary company domain.")
-    email_domain: str | None = Field(
-        default=None,
-        alias="emailDomain",
-        description="Domain the company's work email addresses use.",
-    )
-    employee_range: str | None = Field(
-        default=None,
-        alias="employeeRange",
-        description="Employee headcount band as Lusha bands it, e.g. 51 - 200.",
-    )
-    employees_on_linkedin: int | None = Field(
-        default=None,
-        alias="employeesOnLinkedin",
-        description="Employees LinkedIn shows for the company.",
-    )
-    facebook_url: str | None = Field(
-        default=None, alias="facebookUrl", description="Company Facebook page URL."
-    )
-    founded: int | None = Field(
-        default=None, description="Year the company was founded."
-    )
-    fqdn: str | None = Field(
-        default=None, description="Fully qualified host for the company website."
-    )
-    image: str | None = Field(default=None, description="Company logo URL.")
-    linkedin_followers: int | None = Field(
-        default=None, alias="linkedinFollowers", description="LinkedIn follower count."
-    )
-    linkedin_url: str | None = Field(
-        default=None, alias="linkedinUrl", description="Company LinkedIn page URL."
-    )
-    location: CompanyEnrichmentLushaLocation | None = Field(
-        default=None, description="Headquarters location."
-    )
-    main_industry: str | None = Field(
-        default=None, alias="mainIndustry", description="Top-level industry."
-    )
-    naics_codes: list[CompanyEnrichmentLushaNaicsCode] | None = Field(
-        default=None,
-        alias="naicsCodes",
-        description="NAICS classification codes for the company.",
-    )
-    name: str | None = Field(description="Company name.")
-    offices: list[CompanyEnrichmentLushaOffice] | None = Field(
-        default=None, description="Every office location Lusha holds for the company."
-    )
-    popularity_tier: int | None = Field(
-        default=None,
-        alias="popularityTier",
-        description="Lusha's popularity tier for the company, 1 being the most prominent.",
-    )
-    record_id: str | None = Field(
-        default=None,
-        alias="recordId",
-        description="Lusha's internal record id for the company row.",
-    )
-    revenue_range: list[int] | None = Field(
-        default=None,
-        alias="revenueRange",
-        description="Annual revenue band in USD as [min, max].",
-    )
-    sic_codes: list[CompanyEnrichmentLushaSicCode] | None = Field(
-        default=None,
-        alias="sicCodes",
-        description="SIC classification codes for the company.",
-    )
-    specialities: list[str] | None = Field(
-        default=None, description="Specialities the company lists for itself."
-    )
-    sub_industry: str | None = Field(
-        default=None, alias="subIndustry", description="Sub-industry."
-    )
-    website: str | None = Field(default=None, description="Company website URL.")
-    x_url: str | None = Field(
-        default=None, alias="xUrl", description="Company X (Twitter) profile URL."
-    )
-
-
-class CompanyEnrichmentLushaLocation(BaseModel):
-    model_config = ConfigDict(extra="allow", populate_by_name=True)
-
-    city: str | None = Field(default=None, description="City.")
-    continent: str | None = Field(default=None, description="Continent name.")
-    country: str | None = Field(default=None, description="Country name.")
-    country_code: str | None = Field(
-        default=None,
-        alias="countryCode",
-        description="ISO 3166-1 alpha-2 country code.",
-    )
-    full_location: str | None = Field(
-        default=None,
-        alias="fullLocation",
-        description="Location as one display string.",
-    )
-    state: str | None = Field(default=None, description="State or region.")
-    state_code: str | None = Field(
-        default=None, alias="stateCode", description="State or region code."
-    )
-
-
-class CompanyEnrichmentLushaNaicsCode(BaseModel):
-    model_config = ConfigDict(extra="allow")
-
-    code: str | None = Field(description="NAICS code.")
-    description: str | None = Field(
-        default=None, description="What the NAICS code covers."
-    )
-
-
-class CompanyEnrichmentLushaOffice(BaseModel):
-    model_config = ConfigDict(extra="allow", populate_by_name=True)
-
-    city: str | None = Field(default=None, description="City.")
-    continent: str | None = Field(default=None, description="Continent name.")
-    country: str | None = Field(default=None, description="Country name.")
-    country_code: str | None = Field(
-        default=None,
-        alias="countryCode",
-        description="ISO 3166-1 alpha-2 country code.",
-    )
-    full_location: str | None = Field(
-        default=None,
-        alias="fullLocation",
-        description="Location as one display string.",
-    )
-    state: str | None = Field(default=None, description="State or region.")
-    state_code: str | None = Field(
-        default=None, alias="stateCode", description="State or region code."
-    )
-
-
-class CompanyEnrichmentLushaSicCode(BaseModel):
-    model_config = ConfigDict(extra="allow")
-
-    code: str | None = Field(description="SIC code.")
-    description: str | None = Field(
-        default=None, description="What the SIC code covers."
-    )
-
-
 class CompanyEnrichmentPeopledatalabsData(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
 
@@ -2674,26 +2485,6 @@ class CompanyEnrichmentNamespace:
         )
         return parse_run_result(raw, CompanyEnrichmentDatalegionData)
 
-    def lusha(
-        self,
-        *,
-        options: RequestOptions | None = None,
-        **input: Unpack[CompanyEnrichmentLushaInput],
-    ) -> RunResult[CompanyEnrichmentLushaData]:
-        """Company Enrichment - Lusha
-
-        Enrich one company into firmographics, industry classification, headcount,
-        revenue band and social profiles from a domain, a company name, or a Lusha
-        company id.
-
-        Example:
-            res = client.company_enrichment.lusha(domain="posthog.com")
-        """
-        raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
-            "company_enrichment.lusha", dict(input), options
-        )
-        return parse_run_result(raw, CompanyEnrichmentLushaData)
-
     def peopledatalabs(
         self,
         *,
@@ -2900,26 +2691,6 @@ class AsyncCompanyEnrichmentNamespace:
             "company_enrichment.datalegion", dict(input), options
         )
         return parse_run_result(raw, CompanyEnrichmentDatalegionData)
-
-    async def lusha(
-        self,
-        *,
-        options: RequestOptions | None = None,
-        **input: Unpack[CompanyEnrichmentLushaInput],
-    ) -> RunResult[CompanyEnrichmentLushaData]:
-        """Company Enrichment - Lusha
-
-        Enrich one company into firmographics, industry classification, headcount,
-        revenue band and social profiles from a domain, a company name, or a Lusha
-        company id.
-
-        Example:
-            res = client.company_enrichment.lusha(domain="posthog.com")
-        """
-        raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
-            "company_enrichment.lusha", dict(input), options
-        )
-        return parse_run_result(raw, CompanyEnrichmentLushaData)
 
     async def peopledatalabs(
         self,

@@ -1,6 +1,7 @@
 # src/flyshell/native/diskops_read.py
 
 from flyshell import BaseCmd
+from flyshell.descriptors import stderr, stdout
 from flyshell.native import diskops_bridge as bridge
 from flyshell.native.legacy import diskops as legacy
 
@@ -15,7 +16,7 @@ class Cat(BaseCmd):
     options = "Target file"
     aliases = ["read"]
 
-    def execute(self, args: list[str]) -> tuple[int, str]:
+    def execute(self, args: list[str]) -> int:
         show_numbers = ("-n" in args) or ("--number" in args)
         limit = None
         filtered_args = []
@@ -32,13 +33,12 @@ class Cat(BaseCmd):
                     skip_next = True
                     continue
                 else:
-                    return (
-                        1,
-                        f"\nCommand Error: '{token}' requires a positive integer limit.\n",
-                    )
+                    stderr.err(f"'{token}' requires a positive integer limit.\n")
+                    return 1
             filtered_args.append(token)
         if not filtered_args:
-            return (1, "\nCommand Error: Target file not specified.\n")
+            stderr.err("Target file not specified.\n")
+            return 1
         raw_target = " ".join(filtered_args).strip("\"'")
         target_path = Path(raw_target).expanduser().resolve()
         if bridge.has_native_support() and hasattr(bridge._native, "cat"):
@@ -46,7 +46,7 @@ class Cat(BaseCmd):
         else:
             code, content = legacy.lgc_cat(target_path)
         if code != 0:
-            return bridge.translate_error(code, raw_target)
+            return bridge.emit_error(code, raw_target)
         lines = content.splitlines(keepends=True)
         total_lines = len(lines)
         if limit is not None:
@@ -61,7 +61,8 @@ class Cat(BaseCmd):
             else:
                 output_lines.append(clean_line)
         output_lines.append(f"\nEnd of '{target_path.name}'\n")
-        return (0, "\n".join(output_lines))
+        stdout("\n".join(output_lines))
+        return 0
 
 
 class Dir(BaseCmd):
@@ -71,7 +72,7 @@ class Dir(BaseCmd):
     options = None
     aliases = ["ls"]
 
-    def execute(self, args: list[str]) -> tuple[int, str]:
+    def execute(self, args: list[str]) -> int:
         target_str = args[0].strip("\"'") if args else os.getcwd()
         target_path = Path(target_str).expanduser().resolve()
         if bridge.has_native_support() and hasattr(bridge._native, "dir"):
@@ -79,7 +80,7 @@ class Dir(BaseCmd):
         else:
             code, items = legacy.lgc_dir(target_path)
         if code != 0:
-            return bridge.translate_error(code, str(target_path))
+            return bridge.emit_error(code, str(target_path))
         lines = [f"\nDirectory: '{target_path}'"]
         for name, is_dir in items:
             if is_dir:
@@ -87,7 +88,8 @@ class Dir(BaseCmd):
             else:
                 lines.append(f"[FILE] {name}")
         lines.append(f"\nTotal items in directory: {len(items)}\n")
-        return (0, "\n".join(lines))
+        stdout("\n".join(lines))
+        return 0
 
 
 class MkDir(BaseCmd):
@@ -97,11 +99,12 @@ class MkDir(BaseCmd):
     options = "Directory name"
     aliases = ["md"]
 
-    def execute(self, args: list[str]) -> tuple[int, str]:
+    def execute(self, args: list[str]) -> int:
         use_parents = ("-p" in args) or ("--parents" in args)
         path_tokens = [arg for arg in args if arg not in ("-p", "--parents")]
         if not path_tokens:
-            return (1, "\nCommand Error: Directory name not specified.\n")
+            stderr.err("Directory name not specified.\n")
+            return 1
         raw_target = " ".join(path_tokens).strip("\"'")
         target_path = Path(raw_target).expanduser()
         if bridge.has_native_support() and hasattr(bridge._native, "mkdir"):
@@ -110,12 +113,13 @@ class MkDir(BaseCmd):
             code, _ = legacy.lgc_mkdir(target_path, use_parents)
         if code != 0:
             if code == -1 and not use_parents:
-                return (
-                    1,
-                    "\nSystem Error: Parent directory does not exist. Use '-p' or '--parents' to create parent directories.\n",
+                stderr.err(
+                    "Parent directory does not exist. Use '-p' or '--parents' to create parent directories.\n"
                 )
-            return bridge.translate_error(code, raw_target)
-        return (0, f"\nSUCCESS! Created directory '{raw_target}'\n")
+                return 1
+            return bridge.emit_error(code, raw_target)
+        stdout(f"\nSUCCESS! Created directory '{raw_target}'\n")
+        return 0
 
 
 class Touch(BaseCmd):
@@ -124,9 +128,10 @@ class Touch(BaseCmd):
     min_args = 1
     options = "Target file"
 
-    def execute(self, args: list[str]) -> tuple[int, str]:
+    def execute(self, args: list[str]) -> int:
         if not args:
-            return (1, "\nCommand Error: Target file not specified.\n")
+            stderr.err("Target file not specified.\n")
+            return 1
         raw_target = " ".join(args).strip("\"'")
         target_path = Path(raw_target).expanduser().resolve()
         if bridge.has_native_support() and hasattr(bridge._native, "touch"):
@@ -134,5 +139,6 @@ class Touch(BaseCmd):
         else:
             code, _ = legacy.lgc_touch(target_path)
         if code != 0:
-            return bridge.translate_error(code, raw_target)
-        return (0, f"\nSUCCESS! File '{raw_target}' touched successfully.\n")
+            return bridge.emit_error(code, raw_target)
+        stdout(f"\nSUCCESS! File '{raw_target}' touched successfully.\n")
+        return 0

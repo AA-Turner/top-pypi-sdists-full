@@ -32,6 +32,11 @@ class ComputeServerRenewal:
                 pinned to "hold" for the life of every machine and is never exposed to a customer, because it is a different
                 company's decision about a contract between them and us. `false` when the machine has no Zinn® subscription at
                 all, which is the honest answer — nothing will renew it.
+            renew_by_hand (bool): Invoice me. `true` when the subscription still renews (`auto_renew` stays `true`) but
+                nothing stored is charged: **Zinn®** invoices ahead of the renewal date and sends reminders, and the machine is
+                only ended after the invoice goes unpaid. Turning renewal off sets this (`POST
+                /v1/subscriptions/{subscriptionId}/auto-renew` with `false`); it never cancels the machine. `false` when there
+                is no subscription.
             subscription_id (str): The subscription whose switch `auto_renew` reports, to send the customer to `POST
                 /v1/subscriptions/{subscriptionId}/auto-renew`. `""` when the machine was provisioned outside a paid order
                 (staff, comp, migration): there is then no switch to offer, and a client MUST say so rather than render a dead
@@ -59,6 +64,7 @@ class ComputeServerRenewal:
 
     contract_id: str
     auto_renew: bool
+    renew_by_hand: bool
     subscription_id: str
     renews_at: str
     charge_at: str
@@ -71,6 +77,8 @@ class ComputeServerRenewal:
         contract_id = self.contract_id
 
         auto_renew = self.auto_renew
+
+        renew_by_hand = self.renew_by_hand
 
         subscription_id = self.subscription_id
 
@@ -93,6 +101,7 @@ class ComputeServerRenewal:
             {
                 "contract_id": contract_id,
                 "auto_renew": auto_renew,
+                "renew_by_hand": renew_by_hand,
                 "subscription_id": subscription_id,
                 "renews_at": renews_at,
                 "charge_at": charge_at,
@@ -111,6 +120,8 @@ class ComputeServerRenewal:
         contract_id = d.pop("contract_id")
 
         auto_renew = d.pop("auto_renew")
+
+        renew_by_hand = d.pop("renew_by_hand")
 
         subscription_id = d.pop("subscription_id")
 
@@ -134,6 +145,7 @@ class ComputeServerRenewal:
         compute_server_renewal = cls(
             contract_id=contract_id,
             auto_renew=auto_renew,
+            renew_by_hand=renew_by_hand,
             subscription_id=subscription_id,
             renews_at=renews_at,
             charge_at=charge_at,

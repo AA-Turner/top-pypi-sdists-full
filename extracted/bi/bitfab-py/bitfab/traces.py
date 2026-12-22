@@ -728,7 +728,6 @@ def _scenario_payload(
     data: SaveScenarioData | None,
     append_data: ScenarioDataAppend | None,
     actual_outcome: ScenarioActualOutcome | _ActualOutcomeUnset | None,
-    category_ids: list[str] | None = None,
     records: list[ScenarioRecordInput] | None = None,
     sources: ScenarioDataSources | None = None,
 ) -> dict[str, Any]:
@@ -739,7 +738,6 @@ def _scenario_payload(
             trigger,
             data,
             append_data,
-            category_ids,
         ]
         if any(value is not None for value in others) or not isinstance(
             actual_outcome, _ActualOutcomeUnset
@@ -747,7 +745,7 @@ def _scenario_payload(
             raise ValueError(
                 "Pass records on their own, with only sources beside them, not "
                 "with name, description, trigger, data, append_data, "
-                "actual_outcome, or category_ids."
+                "or actual_outcome."
             )
         payload: dict[str, Any] = {"records": records}
         if sources is not None:
@@ -776,12 +774,10 @@ def _scenario_payload(
     payload = {key: value for key, value in fields.items() if value is not None}
     if not isinstance(actual_outcome, _ActualOutcomeUnset):
         payload["actualOutcome"] = actual_outcome
-    if category_ids is not None:
-        payload["categoryIds"] = category_ids
     if not payload:
         raise ValueError(
             "save_scenario needs at least one of name, description, trigger, "
-            "data, append_data, actual_outcome, or category_ids."
+            "data, append_data, or actual_outcome."
         )
     return payload
 
@@ -1065,7 +1061,6 @@ class TracesClient:
         actual_outcome: ScenarioActualOutcome
         | _ActualOutcomeUnset
         | None = _ACTUAL_OUTCOME_UNSET,
-        category_ids: list[str] | None = None,
         records: list[ScenarioRecordInput] | None = None,
         sources: ScenarioDataSources | None = None,
     ) -> Scenario:
@@ -1079,13 +1074,6 @@ class TracesClient:
         ``actual_outcome`` is what one run actually did. Passing it replaces the
         saved value whole, passing ``None`` clears it, and leaving it out keeps
         it. It may be the only field sent.
-
-        ``category_ids`` files the scenario under those categories and replaces
-        its whole set of categories. Leaving it out keeps the saved set, and
-        passing an empty list clears it. It is sent as ``categoryIds``. An id
-        outside the organization raises ``requests.HTTPError`` with a 400
-        naming the missing ids. The returned scenario lists its ``categories``
-        sorted by title.
 
         ``records`` replaces the scenario's records whole. Bitfab looks for
         each record's ``quote``, or failing that its ``text``, in the run's
@@ -1107,7 +1095,6 @@ class TracesClient:
             data,
             append_data,
             actual_outcome,
-            category_ids,
             records,
             sources,
         )

@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: firebird-base
-Version: 2.0.4
+Version: 2.1.0
 Summary: Firebird base modules for Python
 Project-URL: Home, https://github.com/FirebirdSQL/python3-base
 Project-URL: Documentation, https://firebird-base.rtfd.io
@@ -47,7 +47,7 @@ Classifier: Programming Language :: Python :: 3.14
 Classifier: Programming Language :: Python :: 3.15
 Classifier: Topic :: Software Development
 Requires-Python: <4,>=3.11
-Requires-Dist: protobuf~=5.29
+Requires-Dist: protobuf~=7.37
 Description-Content-Type: text/markdown
 
 # firebird-base
@@ -66,7 +66,8 @@ and other applications. The modules can be used independently of the Firebird da
 
 ## Installation
 
-Requires Python `>=3.11,<4`.
+Requires Python `>=3.11,<4`. Starting with 2.1.0, `firebird-base` requires
+`protobuf~=7.37`. Applications that pin protobuf must allow a compatible 7.x release.
 
 ```console
 pip install firebird-base
@@ -80,11 +81,46 @@ For module guides and API details, see the [firebird-base documentation](https:/
 
 ## Agent skill
 
-The [firebird-base skill](skills/firebird-base/SKILL.md) provides guidance for using individual
-modules. Download `firebird-base-<version>-skill.zip` from
-[GitHub releases](https://github.com/FirebirdSQL/python3-base/releases) and extract its
-`firebird-base/` directory into the skill directory used by your coding agent. You can also
-copy or link the `skills/firebird-base` directory from this repository:
+The [firebird-base skill](src/firebird/base/.agents/skills/firebird-base/SKILL.md) provides
+guidance for using individual modules. Starting with 2.1.0, it is included in the Python
+distributions. With the package installed in the current Python environment, use
+
+```console
+python -m firebird.base.skills list
+python -m firebird.base.skills install firebird-base .agents/skills
+```
+
+Use `hatch run python -m firebird.base.skills` or `uv run python -m firebird.base.skills`
+in those project environments. The destination is the parent directory. Add `--replace`
+to replace an existing copied skill. Existing symbolic links are protected.
+
+For a user-level copy on Linux, run
+
+```sh
+python -m firebird.base.skills install firebird-base "$HOME/.codex/skills"
+```
+
+The Windows `cmd` equivalent uses `%USERPROFILE%`.
+
+```bat
+python -m firebird.base.skills install firebird-base "%USERPROFILE%\.codex\skills"
+```
+
+The layout also supports [Library Skills](https://library-skills.io/use/).
+In a uv project that declares and has installed `firebird-base`, run
+
+```console
+uvx library-skills scan --json
+uvx library-skills install --skill firebird-base --yes
+```
+
+Use `--copy` for a physical copy or `--claude` for Claude Code.
+Developers can link directly to the canonical source directory. See the
+[embedded skill guide](https://firebird-base.readthedocs.io/skills/) for registering
+other packages, installing all skills, replacement semantics and source links.
+Refresh copied installations when upgrading the library.
+
+For user-level manual installations, typical locations are
 
 | Agent | User skill directory |
 | --- | --- |

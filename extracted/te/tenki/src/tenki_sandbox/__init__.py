@@ -54,6 +54,7 @@ from .errors import (
     ContainerImageNotReadyError,
     ContainerImageWaitTimeoutError,
     TemplateBuildInProgressError,
+    BaseImageUnavailableError,
     TemplateBuildNotFoundError,
     TemplateBuildWaitCancelledError,
     TemplateRuntimeFailedError,
@@ -155,11 +156,20 @@ from .models import (
     StorageMountSpec,
     StorageSecret,
     WorkspaceUsageLimit,
+    BaseImageDefaults,
+    TemplateBaseImageDefaults,
 )
 from .sandbox import Sandbox
 from .ssh import SSHConn
 from .template_context import LocalContext
-from .template_spec import TemplateSpec
+from .template_spec import (
+    BASE_IMAGE_V1,
+    BASE_IMAGE_V2,
+    SPEC_VERSION,
+    SPEC_VERSION_LUXOR,
+    SPEC_VERSION_SANDBOX,
+    TemplateSpec,
+)
 from .secret_files import RuntimeSecretFile, RuntimeSecretReference
 from .warning import SandboxWarning, SandboxWarningCode, SandboxWarningNotification, WarningHandler
 
@@ -180,6 +190,8 @@ __all__ = [
     "ResilientHostPortTunnel",
     "TunnelTermination",
     "WorkspaceUsageLimit",
+    "BaseImageDefaults",
+    "TemplateBaseImageDefaults",
     "SandboxError",
     "MissingAuthTokenError",
     "InvalidAuthTokenError",
@@ -233,6 +245,7 @@ __all__ = [
     "ContainerImageTooLargeError",
     "ContainerImagePullFailedError",
     "TemplateBuildInProgressError",
+    "BaseImageUnavailableError",
     "TemplateBuildNotFoundError",
     "TemplateBuildWaitCancelledError",
     "TemplateRuntimeFailedError",
@@ -305,6 +318,11 @@ __all__ = [
     "Template",
     "TemplateBuild",
     "TemplateSpec",
+    "BASE_IMAGE_V1",
+    "BASE_IMAGE_V2",
+    "SPEC_VERSION",
+    "SPEC_VERSION_LUXOR",
+    "SPEC_VERSION_SANDBOX",
     "LocalContext",
     "TemplateContextArchive",
     "RuntimeSecretFile",

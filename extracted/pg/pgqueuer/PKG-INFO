@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: pgqueuer
-Version: 2.3.1
+Version: 2.4.0
 Summary: PostgreSQL-backed background job and task queue for Python.
 Author: JeyBee
 License: MIT License
@@ -44,7 +44,7 @@ Requires-Dist: psycopg-pool>=3.2; extra == "psycopg"
 Provides-Extra: logfire
 Requires-Dist: logfire>=3.0.0; extra == "logfire"
 Provides-Extra: sentry
-Requires-Dist: sentry-sdk>=2.0.0; extra == "sentry"
+Requires-Dist: sentry-sdk>=3.0.0; extra == "sentry"
 Provides-Extra: opentelemetry
 Requires-Dist: opentelemetry-api>=1.20.0; extra == "opentelemetry"
 Requires-Dist: opentelemetry-sdk>=1.20.0; extra == "opentelemetry"
@@ -232,7 +232,7 @@ PgQueuer uses [Testcontainers](https://testcontainers.com/?language=python) to s
 
 ```bash
 uv sync --frozen  # install dependencies
-uv run ruff check . && uv run ruff format . --check && uv run lint-imports && uv run mypy . && uv run pytest  # full check suite
+uv run ruff check . && uv run ruff format . --check && uv run lint-imports && uv run mypy . && uv run ty check && uv run pytest  # full check suite
 ```
 
 ## License

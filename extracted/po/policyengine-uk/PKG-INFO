@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: policyengine-uk
-Version: 3.8.8
+Version: 3.12.2
 Summary: PolicyEngine tax and benefit system for the UK.
 Project-URL: Homepage, https://github.com/PolicyEngine/policyengine-uk
 Project-URL: Repository, https://github.com/PolicyEngine/policyengine-uk
@@ -27,7 +27,6 @@ Requires-Dist: pydantic>=2.11.7
 Requires-Dist: tables>=3.10.2
 Provides-Extra: dev
 Requires-Dist: coverage; extra == 'dev'
-Requires-Dist: furo<2023; extra == 'dev'
 Requires-Dist: hatchling; extra == 'dev'
 Requires-Dist: hypothesis; extra == 'dev'
 Requires-Dist: jupyter-book>=2.0.0a0; extra == 'dev'
@@ -36,9 +35,6 @@ Requires-Dist: pytest-xdist; extra == 'dev'
 Requires-Dist: rich; extra == 'dev'
 Requires-Dist: ruff>=0.9.0; extra == 'dev'
 Requires-Dist: setuptools; extra == 'dev'
-Requires-Dist: snowballstemmer<3,>=2; extra == 'dev'
-Requires-Dist: sphinx-argparse<1,>=0.3.2; extra == 'dev'
-Requires-Dist: sphinx-math-dollar<2,>=1.2.1; extra == 'dev'
 Requires-Dist: towncrier>=24.8.0; extra == 'dev'
 Requires-Dist: tqdm; extra == 'dev'
 Description-Content-Type: text/markdown
@@ -81,4 +77,4 @@ The primary maintainer for PolicyEngine UK is Nikhil Woodruff, co-founder and CT
 
 ## Citation
 
-You may cite the source of your analysis as "PolicyEngine UK release #.#.#, author's calculations."
+How to cite: please cite the PolicyEngine JOSS paper — [*policyengine: A Microsimulation Tool for Tax-Benefit Policy Analysis*](https://doi.org/10.21105/joss.11115) (DOI: `10.21105/joss.11115`; see `CITATION.cff` for full BibTeX/CFF metadata) — and specify the PolicyEngine UK release version used in your analysis ("PolicyEngine UK release #.#.#, author's calculations.").

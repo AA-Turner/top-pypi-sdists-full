@@ -119,7 +119,8 @@ def sync_detailed(
     - `renews_on_paypal` — the customer moved this subscription onto a PayPal agreement, and
       PayPal, not us, takes the next payment. Turning our flag off would not stop PayPal
       charging, so we refuse rather than answer `200`. The customer cancels the agreement in
-      PayPal; the subscription then ends at the end of its period.
+      PayPal first; the subscription then stays active on invoice billing (renewal off never
+      means cancel), and a second call here cancels it.
     - `refund_not_offered` — you asked for a refund. Nothing was changed. - `not_applied` — the
     cancellation could not be recorded and nothing was changed. Safe
       to retry.
@@ -186,7 +187,8 @@ def sync(
     - `renews_on_paypal` — the customer moved this subscription onto a PayPal agreement, and
       PayPal, not us, takes the next payment. Turning our flag off would not stop PayPal
       charging, so we refuse rather than answer `200`. The customer cancels the agreement in
-      PayPal; the subscription then ends at the end of its period.
+      PayPal first; the subscription then stays active on invoice billing (renewal off never
+      means cancel), and a second call here cancels it.
     - `refund_not_offered` — you asked for a refund. Nothing was changed. - `not_applied` — the
     cancellation could not be recorded and nothing was changed. Safe
       to retry.
@@ -248,7 +250,8 @@ async def asyncio_detailed(
     - `renews_on_paypal` — the customer moved this subscription onto a PayPal agreement, and
       PayPal, not us, takes the next payment. Turning our flag off would not stop PayPal
       charging, so we refuse rather than answer `200`. The customer cancels the agreement in
-      PayPal; the subscription then ends at the end of its period.
+      PayPal first; the subscription then stays active on invoice billing (renewal off never
+      means cancel), and a second call here cancels it.
     - `refund_not_offered` — you asked for a refund. Nothing was changed. - `not_applied` — the
     cancellation could not be recorded and nothing was changed. Safe
       to retry.
@@ -313,7 +316,8 @@ async def asyncio(
     - `renews_on_paypal` — the customer moved this subscription onto a PayPal agreement, and
       PayPal, not us, takes the next payment. Turning our flag off would not stop PayPal
       charging, so we refuse rather than answer `200`. The customer cancels the agreement in
-      PayPal; the subscription then ends at the end of its period.
+      PayPal first; the subscription then stays active on invoice billing (renewal off never
+      means cancel), and a second call here cancels it.
     - `refund_not_offered` — you asked for a refund. Nothing was changed. - `not_applied` — the
     cancellation could not be recorded and nothing was changed. Safe
       to retry.

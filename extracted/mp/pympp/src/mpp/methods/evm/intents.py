@@ -8,16 +8,17 @@ settles either through an x402 facilitator or a custom ``settle`` hook.
 from __future__ import annotations
 
 import copy
-import heapq
 import inspect
 import json
 import logging
 import re
 import time
+import uuid
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, Literal, TypeAlias, cast
+from urllib.parse import urlsplit, urlunsplit
 
 import rfc8785
 from eth_utils.address import to_checksum_address
@@ -42,18 +43,21 @@ from mpp.methods.evm._eip3009 import (
     recover_authorizer,
     to_source,
 )
-from mpp.store import MemoryStore
-from mpp.x402._server import RouteBinding, is_x402_credential
+from mpp.store import MemoryStore, _is_claimed, _require_atomic, release_claim, try_claim
+from mpp.x402._server import ROUTE_BINDING_EXTENSION, RouteBinding, is_x402_credential
 from mpp.x402._types import (
     EIP3009,
     EXACT_SCHEME,
     X402_VERSION,
     PaymentPayload,
     PaymentRequirements,
+    ResourceInfo,
     X402FormatError,
+    failure_reason,
     parse_eip3009_payload,
 )
 from mpp.x402.facilitator import Facilitator, FacilitatorError
+from mpp.x402.siwx import EXTENSION_KEY as SIWX_EXTENSION
 from mpp.x402.siwx import SiwxOptions
 
 if TYPE_CHECKING:
@@ -72,47 +76,22 @@ class _ClaimCache(MemoryStore):
 
     A claim only has to outlive its authorization's ``validBefore``: after that
     the authorization can't settle on-chain, and ``ChargeIntent`` caps how far in
-    the future that can be. Expired claims are pruned from a heap on write, so
-    memory is bounded by the payment rate times that window. Live claims, pending
-    or settled, are never evicted: at ``max_entries`` the cache refuses new claims
-    (the payment fails without a new challenge) rather than forget a payment and
-    invite a second one. The heap is compacted when rolled-back claims leave
-    stale entries in it.
+    the future that can be. Each claim is a replay marker that expires a minute after
+    it (see :func:`~mpp.store.try_claim`), so memory is bounded by the payment rate
+    times that window. Live claims, pending or settled, are never evicted: at
+    ``max_entries`` the cache refuses new claims (the payment fails without a new
+    challenge) rather than forget a payment and invite a second one.
     """
 
     def __init__(self, max_entries: int = 1_000_000) -> None:
-        super().__init__()
-        self._limit = max_entries
-        self._expires: dict[str, float] = {}
-        self._heap: list[tuple[float, str]] = []
+        super().__init__(max_entries=max_entries)
 
-    def claim_until(self, key: str, valid_before: int) -> None:
-        expires = valid_before + 60
-        self._expires[key] = expires
-        heapq.heappush(self._heap, (expires, key))
-        if len(self._heap) > 2 * len(self._expires) + 1024:
-            self._heap = [(when, name) for name, when in self._expires.items()]
-            heapq.heapify(self._heap)
-
-    def _prune(self, now: float) -> None:
-        while self._heap and self._heap[0][0] <= now:
-            expires, key = heapq.heappop(self._heap)
-            if self._expires.get(key) == expires:
-                del self._expires[key]
-                self._data.pop(key, None)
-
-    async def put_if_absent(self, key: str, value: Any) -> bool:
-        self._prune(time.time())
-        if key in self._data:
-            return False
-        if len(self._data) >= self._limit:
-            raise _ClaimCacheFull("in-process EVM claim cache is full; configure a store")
-        self._data[key] = value
-        return True
-
-    async def delete(self, key: str) -> None:
-        self._expires.pop(key, None)
-        self._data.pop(key, None)
+    def _check_capacity(self, key: str) -> None:
+        try:
+            super()._check_capacity(key)
+        except RuntimeError as error:
+            message = "in-process EVM claim cache is full; configure a store"
+            raise _ClaimCacheFull(message) from error
 
 
 def _fallback_store(option: str = "evm.charge(store=...) or Mpp(store=...)") -> _ClaimCache:
@@ -148,6 +127,7 @@ _SIGNATURE_RE = re.compile(r"0x[0-9a-fA-F]{130}")
 # uint256 values have at most 78 digits; longer strings could not be parsed safely.
 _ATOMIC_RE = re.compile(r"[0-9]{1,78}")
 _MAX_X402_EXTRA_BYTES = 8 * 1024
+_MAX_X402_EXTENSIONS_BYTES = 16 * 1024
 
 _MAX_SAFE_INTEGER = 2**53 - 1
 # Nesting past this would exhaust the recursion limit when the terms are deep-copied.
@@ -379,6 +359,9 @@ class ChargeIntent:
             settlement so concurrent requests can't settle it twice.
         siwx: Optional x402 ``sign-in-with-x`` options: wallets that prove their
             address and that ``grant`` approves get the resource without paying.
+        x402_extensions: x402 extensions declared in every ``PAYMENT-REQUIRED``, such
+            as a Bazaar discovery declaration (``bazaar``). They can't override the
+            ``mppx`` route binding or ``sign-in-with-x``, which are left out.
     """
 
     name = "charge"
@@ -396,6 +379,7 @@ class ChargeIntent:
         max_validity_seconds: int = 3600,
         siwx: SiwxOptions | None = None,
         x402_extra: Mapping[str, Any] | None = None,
+        x402_extensions: Mapping[str, Any] | None = None,
     ) -> None:
         if facilitator is None and settle is None:
             raise ValueError("EVM charge requires a facilitator or a settle hook")
@@ -443,6 +427,41 @@ class ChargeIntent:
                 raise ValueError(
                     f"x402_extra must be at most {_MAX_X402_EXTRA_BYTES} bytes of JSON"
                 )
+        if x402_extensions is not None and not is_mapping(x402_extensions):
+            raise ValueError("x402_extensions must be an object")
+        # Normalize to the JSON the challenge carries, which clients echo in the payment payload.
+        self.x402_extensions: dict[str, Any] = {}
+        if x402_extensions:
+            try:
+                text = json.dumps(dict(x402_extensions), allow_nan=False)
+                _check_x402_extra(x402_extensions, "x402_extensions")
+                declared = json.loads(text)
+                encoded = rfc8785.dumps(declared)
+            except _X402ExtraError:
+                raise
+            except (TypeError, ValueError, RecursionError, rfc8785.CanonicalizationError) as error:
+                raise ValueError("x402_extensions must be canonical JSON (RFC 8785)") from error
+            # PAYMENT-REQUIRED carries it, and the client echoes it in PAYMENT-SIGNATURE, both of
+            # which decoders cap at 64 KiB alongside the offers and the signed authorization.
+            if len(encoded) > _MAX_X402_EXTENSIONS_BYTES:
+                raise ValueError(
+                    f"x402_extensions must be at most {_MAX_X402_EXTENSIONS_BYTES} bytes of JSON"
+                )
+            self.x402_extensions = {
+                key: value
+                for key, value in declared.items()
+                if key not in (ROUTE_BINDING_EXTENSION, SIWX_EXTENSION)
+            }
+            # PAYMENT-REQUIRED decoders require each extension to hold info and schema objects.
+            for key, value in self.x402_extensions.items():
+                if not (
+                    is_mapping(value)
+                    and is_mapping(value.get("info"))
+                    and is_mapping(value.get("schema"))
+                ):
+                    raise ValueError(
+                        f"x402_extensions.{key} must be an object with info and schema objects"
+                    )
 
     # -- request helpers -------------------------------------------------
 
@@ -507,7 +526,7 @@ class ChargeIntent:
         return payload, to_source(address=authorization["from"], chain_id=self._chain_id(request))
 
     def _facilitator_payment(
-        self, payload: Mapping[str, Any], request: dict[str, Any]
+        self, credential: Credential, payload: Mapping[str, Any], request: dict[str, Any]
     ) -> tuple[PaymentPayload, PaymentRequirements]:
         requirements = self.x402_requirements(request)
         payment: PaymentPayload = {
@@ -525,6 +544,27 @@ class ChargeIntent:
                 "signature": payload["signature"],
             },
         }
+        # Facilitators read the client's ``extensions`` and ``resource`` (Bazaar catalogs
+        # resources from them), so forward them as x402 servers do. A SIWX proof and the route
+        # binding are checked here, not by the facilitator, and both carry the request query
+        # string (the SIWX ``uri``, the binding's scope), so they stay here. Copies, so a
+        # facilitator editing what verify got can't change what settle sends.
+        echoed = credential._x402_payment if is_x402_credential(credential) else None
+        if echoed is not None:
+            extensions = echoed.get("extensions")
+            if is_mapping(extensions):
+                forwarded = {
+                    k: copy.deepcopy(v)
+                    for k, v in extensions.items()
+                    if k not in (SIWX_EXTENSION, ROUTE_BINDING_EXTENSION)
+                }
+                if forwarded:
+                    payment["extensions"] = forwarded
+            resource = echoed.get("resource")
+            if is_mapping(resource) and isinstance(resource.get("url"), str):
+                forwarded_resource = _facilitator_resource(resource)
+                if forwarded_resource is not None:
+                    payment["resource"] = forwarded_resource
         return payment, requirements
 
     # -- verification ----------------------------------------------------
@@ -594,22 +634,19 @@ class ChargeIntent:
         # as a replay before the facilitator calls it unpayable; clients treat a 402
         # after a signed authorization as final, so they never pay twice.
         claim = self._claim_key(payload, request)
-        if self._store is not None and await self._store.get(claim) is not None:
+        if self._store is not None and _is_claimed(await self._store.get(claim)):
             raise CredentialReplayedError("EVM authorization has already been used")
 
         if self.settle is None and self.facilitator is not None:
-            payment, requirements = self._facilitator_payment(payload, request)
+            payment, requirements = self._facilitator_payment(credential, payload, request)
             try:
                 verified = await self.facilitator.verify(payment, requirements)
             except FacilitatorError as error:
                 raise InternalPaymentError() from error
             if not verified["isValid"]:
-                reason = (
-                    verified.get("invalidMessage")
-                    or verified.get("invalidReason")
-                    or "EVM facilitator verify failed"
+                raise VerificationFailedError(
+                    failure_reason(verified.get("invalidReason"), "EVM facilitator verify failed")
                 )
-                raise VerificationFailedError(reason)
 
         return Validation(
             credential=credential,
@@ -637,42 +674,29 @@ class ChargeIntent:
         claim_key = self._claim_key(payload, request)
         if self._store is None:
             self._store = _fallback_store()
-        # An authorization can't settle after validBefore, so an explicit in-process
-        # MemoryStore keeps each claim only until then, as the fallback cache does.
-        memory = (
-            self._store
-            if isinstance(self._store, MemoryStore) and not isinstance(self._store, _ClaimCache)
-            else None
-        )
-        expires_at = max(int(payload["validBefore"]), int(time.time())) + 60
+        store = _require_atomic(self._store, "evm.charge")
+        # An authorization can't settle after validBefore, so its claim lapses a minute later.
+        # A claim an earlier release stored ("pending" or the settlement reference) still
+        # counts as claimed.
+        expires = (max(int(payload["validBefore"]), int(time.time())) + 60) * 1000
+        owner = uuid.uuid4().hex
         try:
-            if memory is not None:
-                claimed = await memory.put_if_absent_until(claim_key, "pending", expires_at)
-            else:
-                claimed = await self._store.put_if_absent(claim_key, "pending")
+            claimed = await try_claim(store, claim_key, expires, owner)
         except _ClaimCacheFull as error:
             # Refuse without a new challenge rather than forget a live claim.
             raise InternalPaymentError() from error
         if not claimed:
             raise CredentialReplayedError("EVM authorization has already been used")
-        if isinstance(self._store, _ClaimCache):
-            self._store.claim_until(claim_key, int(payload["validBefore"]))
 
         try:
             reference, extensions = await self._settle(credential, payload, request)
         except (VerificationFailedError, InvalidPayloadError):
             # Nothing settled: let the payer retry with the same authorization.
-            if self._store is not None:
-                await self._store.delete(claim_key)
+            await release_claim(store, claim_key, owner)
             raise
         # Snapshot before the next await so a settler that reuses one mapping across
         # payments can't change this receipt's extensions.
         settled_extensions = _json_extensions(extensions)
-        if memory is not None:
-            # compare_and_set keeps the claim's expiry; put would make it permanent.
-            await memory.compare_and_set(claim_key, "pending", reference)
-        elif self._store is not None:
-            await self._store.put(claim_key, reference)
 
         return Receipt(
             status="success",
@@ -707,7 +731,7 @@ class ChargeIntent:
             return reference, extensions
 
         assert self.facilitator is not None
-        payment, requirements = self._facilitator_payment(payload, request)
+        payment, requirements = self._facilitator_payment(credential, payload, request)
         try:
             settled = await self.facilitator.settle(payment, requirements)
         except FacilitatorError as error:
@@ -720,12 +744,9 @@ class ChargeIntent:
                 raise InternalPaymentError() from FacilitatorError(
                     "facilitator settlement is pending"
                 )
-            reason = (
-                settled.get("errorMessage")
-                or settled.get("errorReason")
-                or "EVM facilitator settlement failed"
+            raise VerificationFailedError(
+                failure_reason(settled.get("errorReason"), "EVM facilitator settlement failed")
             )
-            raise VerificationFailedError(reason)
         if not settled["transaction"]:
             raise InternalPaymentError() from ValueError(
                 "facilitator reported success without a transaction"
@@ -733,11 +754,30 @@ class ChargeIntent:
         return settled["transaction"], settled.get("extensions")
 
 
+def _facilitator_resource(resource: Mapping[str, Any]) -> ResourceInfo | None:
+    """The resource as forwarded to the facilitator: the request URL without its query
+    string or fragment, which identify one request rather than the resource and stay on
+    this server. None for a URL that can't be parsed, which is not forwarded."""
+    url: str = resource["url"]
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return None
+    path = parts.path or ("/" if parts.netloc else "")
+    return cast(
+        "ResourceInfo",
+        {
+            **copy.deepcopy(dict(resource)),
+            "url": urlunsplit((parts.scheme, parts.netloc, path, "", "")),
+        },
+    )
+
+
 class _X402ExtraError(ValueError):
     """``x402_extra`` holds a value a credential could not echo back unchanged."""
 
 
-def _check_x402_extra(value: Any) -> None:
+def _check_x402_extra(value: Any, name: str = "x402_extra") -> None:
     """Refuse non-string keys, which JSON would merge or rename, floats beyond
     2**53, which a JavaScript client echoes as integers the header decoder refuses,
     and nesting deeper than _MAX_X402_EXTRA_DEPTH, which deepcopy cannot copy."""
@@ -747,16 +787,14 @@ def _check_x402_extra(value: Any) -> None:
         children: list[Any]
         if is_mapping(item):
             if not all(isinstance(key, str) for key in item):
-                raise _X402ExtraError("x402_extra object keys must be strings")
+                raise _X402ExtraError(f"{name} object keys must be strings")
             children = list(item.values())
         elif isinstance(item, list | tuple):
             children = list(cast("list[Any] | tuple[Any, ...]", item))
         else:
             if isinstance(item, float) and abs(item) > _MAX_SAFE_INTEGER:
-                raise _X402ExtraError("x402_extra numbers must be at most 2**53 - 1 in magnitude")
+                raise _X402ExtraError(f"{name} numbers must be at most 2**53 - 1 in magnitude")
             continue
         if depth >= _MAX_X402_EXTRA_DEPTH:
-            raise _X402ExtraError(
-                f"x402_extra must nest at most {_MAX_X402_EXTRA_DEPTH} levels deep"
-            )
+            raise _X402ExtraError(f"{name} must nest at most {_MAX_X402_EXTRA_DEPTH} levels deep")
         stack.extend((child, depth + 1) for child in children)

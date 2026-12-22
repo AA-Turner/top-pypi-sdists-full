@@ -19,10 +19,13 @@ class WordPressFleetSiteSiteModeType0:
     Attributes:
         mode (WordPressFleetSiteSiteModeType0Mode):
         since (datetime.datetime):
+        paused (bool): The customer paused the site (`pauseSite`). Shown as "Paused", not "Maintenance"; `since` is when
+            it was paused. Billing continues.
     """
 
     mode: WordPressFleetSiteSiteModeType0Mode
     since: datetime.datetime
+    paused: bool
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -30,12 +33,15 @@ class WordPressFleetSiteSiteModeType0:
 
         since = self.since.isoformat()
 
+        paused = self.paused
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
             {
                 "mode": mode,
                 "since": since,
+                "paused": paused,
             }
         )
 
@@ -48,9 +54,12 @@ class WordPressFleetSiteSiteModeType0:
 
         since = datetime.datetime.fromisoformat(d.pop("since"))
 
+        paused = d.pop("paused")
+
         word_press_fleet_site_site_mode_type_0 = cls(
             mode=mode,
             since=since,
+            paused=paused,
         )
 
         word_press_fleet_site_site_mode_type_0.additional_properties = d

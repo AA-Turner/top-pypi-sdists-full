@@ -30,25 +30,27 @@ pub mod facts;
 mod finish;
 mod imports;
 mod lib_calls;
+mod maps;
 mod report;
 mod segments;
 mod stmts;
+mod ty;
 mod user_calls;
 
 use std::borrow::Cow;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use indexmap::{IndexMap, IndexSet};
-use pyne_ast::walk::walk_statements;
+use pyne_ast::walk::{walk, walk_statements};
 use pyne_ast::{Ast, Kind, NodeId, Unsupported, Value};
 use pynecore_codes::Code;
 
 use crate::node_ids::assign_node_ids;
 use crate::pine_qualifier::{CONST, SERIES};
 use crate::pine_type_rules::{
-    Classes, Enums, FactoryFields, TY_ATTR, UNKNOWN, elements_of, is_tuple, join, render_ty,
-    set_ty, shape_conflict,
+    Classes, Enums, FactoryFields, ImplSig, TY_ATTR, UNCHECKED, UNKNOWN, elements_of, is_tuple,
+    join, render_ty, set_ty, shape_conflict, tuple_of,
 };
 use crate::pine_type_table::{
     Binding, CallSite, ClassSig, ContextKey, ContextResult, DepRecord, Diag, ExportSig, FuncSig,
@@ -57,7 +59,9 @@ use crate::pine_type_table::{
 use crate::steps::security_default::requested_functions;
 use crate::{Context, Error, Host};
 
-use facts::{BranchIndex, BranchPath, Pos, ScopeFacts, nid, unchecked};
+use facts::{BranchIndex, BranchPath, Pos, ScopeFacts, nid, no_fit_check};
+use maps::{HashMap, HashSet, OrderedMap};
+use ty::Ty;
 
 /// How many times a loop body is re-inferred before the types are declared stable
 /// (`_MAX_LOOP_PASSES`).
@@ -72,11 +76,15 @@ type R<T> = Result<T, Unsupported>;
 /// ones and the `global` ones.
 type FreeLists = (Rc<Vec<String>>, Rc<Vec<String>>);
 
+/// A binding's frame and index in it, with the type and the qualifier it had before a
+/// change, `None` where it was not bound.
+type Change = (usize, usize, Option<(String, u8)>);
+
 /// One live lexical scope of the walk (`_Frame`).
 #[derive(Debug, Default)]
 struct Frame {
     scope: String,
-    names: IndexMap<String, Binding>,
+    names: OrderedMap<String, Binding>,
     declared_global: HashSet<String>,
     declared_nonlocal: HashSet<String>,
     declared_series: HashSet<String>,
@@ -127,11 +135,16 @@ struct Engine<'a, 'h> {
     ast: &'a mut Ast,
     host: &'h dyn Host,
     module_path: String,
+    /// Pre-order id of every numbered node, by arena index
+    nids: Vec<Option<i64>>,
     qualify_windows: bool,
+    /// The module's source text, which the range of an import's diagnostic is read
+    /// from (`_source`)
+    source: String,
     // --- the table being built ---
     funcs: IndexMap<String, FuncSig>,
     /// Memo key -> index into `results`; `table.contexts`
-    contexts: IndexMap<ContextKey, usize>,
+    contexts: OrderedMap<ContextKey, usize>,
     results: Vec<ContextResult>,
     calls: Vec<CallSite>,
     diags: Vec<Diag>,
@@ -144,7 +157,9 @@ struct Engine<'a, 'h> {
     frames: Vec<Frame>,
     stack: Vec<usize>,
     lib_aliases: HashSet<String>,
-    lib_names: HashMap<NodeId, Option<String>>,
+    lib_names: HashMap<NodeId, Option<Rc<str>>>,
+    /// Lib overload group -> its implementations, once a call reached it
+    lib_impls: HashMap<String, Rc<Vec<ImplSig>>>,
     imports: IndexMap<String, Import>,
     shadowed: IndexMap<String, Shadowed>,
     import_positions: HashMap<String, HashSet<Pos>>,
@@ -184,27 +199,28 @@ struct Engine<'a, 'h> {
     returns_memo: HashMap<NodeId, Rc<Vec<NodeId>>>,
     called_memo: HashMap<NodeId, Rc<HashSet<String>>>,
     anchors: HashMap<Anchor, ContextKey>,
-    ty: HashMap<i64, String>,
-    pins: HashMap<i64, IndexMap<i64, Option<String>>>,
-    widens: IndexMap<i64, IndexMap<i64, Option<String>>>,
-    widen_nodes: IndexMap<i64, NodeId>,
+    /// Node -> the type this walk gave it, by arena index (`_ty`)
+    ty: Vec<Option<Ty>>,
+    pins: HashMap<i64, OrderedMap<i64, Option<String>>>,
+    widens: OrderedMap<i64, OrderedMap<i64, Option<String>>>,
+    widen_nodes: OrderedMap<i64, NodeId>,
     pin_sink: Vec<Option<usize>>,
     pending: Vec<Vec<(String, NodeId)>>,
     signed: HashSet<String>,
     /// Overload call node id -> the node, for the sites whose disagreeing contexts are
     /// reported (`_pin_reports`)
-    pin_reports: IndexMap<i64, NodeId>,
+    pin_reports: OrderedMap<i64, NodeId>,
     /// Overload call node id -> context id -> whether that context's value dispatch
     /// runs the implementation its pin selects (`_pin_settled`)
     pin_settled: HashMap<i64, HashMap<i64, bool>>,
     /// Overload call node id -> the node and, per context id, how the static types
     /// decide it: None where they name the implementation, else why not (`_undecided`)
-    undecided: IndexMap<i64, (NodeId, IndexMap<i64, Option<Undecided>>)>,
+    undecided: OrderedMap<i64, (NodeId, OrderedMap<i64, Option<Undecided>>)>,
     /// Node ids of the varying sites whose every instance is handed its vector entry
     /// (`_delivered`)
     delivered: HashSet<i64>,
     unvectored: HashSet<i64>,
-    call_ctx: HashMap<i64, IndexMap<i64, i64>>,
+    call_ctx: HashMap<i64, OrderedMap<i64, i64>>,
     callee_key: HashMap<i64, String>,
     module_rebinds: IndexMap<String, Vec<(Pos, BranchPath)>>,
     module_def_positions: HashMap<String, Vec<Pos>>,
@@ -213,12 +229,37 @@ struct Engine<'a, 'h> {
     own_proxies: HashSet<String>,
     branches: BranchIndex,
     loop_stack: Vec<NodeId>,
+    /// What the loops being walked changed, in order
+    changed: Vec<Change>,
     classes: IndexMap<String, String>,
     classes_lookup: Classes,
+    /// `classes_lookup` without the classes of a missing library, `None` when it has
+    /// none: the table's classes (`table.classes`)
+    checked_classes: Option<Classes>,
     /// The class ids among `classes` that are enums (`_enums`)
     enums: Enums,
     class_spellings: HashMap<String, String>,
     type_imports: HashMap<String, String>,
+    /// Dotted module name -> whether an import of it finds a module (`_module_found`)
+    module_found: HashMap<String, bool>,
+    /// Module-level name -> the dotted module that cannot be found behind it, for
+    /// every name an import of a missing library binds and every alias merged over
+    /// one (`_unchecked`). A read of such a name is `UNCHECKED`. A module that is
+    /// found but cannot be used is one too ([`Engine::check_usable`])
+    unchecked: HashMap<String, String>,
+    /// The reports that stand for the `UNCHECKED` names, in report order
+    /// (`_unchecked_reports`)
+    unchecked_reports: Vec<Diag>,
+    /// Source path -> what the lookup at the import answered for it (`_probes`)
+    probes: HashMap<String, Option<Rc<ModuleInterface>>>,
+    /// Source paths of the imported modules that cannot be used (`_refused`)
+    refused: HashSet<String>,
+    /// The module being walked (`_module_tree`)
+    module_tree: Option<NodeId>,
+    /// Names the module reads somewhere, filled in on the first import that is
+    /// reported only where what it binds is used (`_loaded_names`)
+    loaded_names: Option<HashSet<String>>,
+    /// The classes the walk has read, a lib class among them once it is asked for
     class_sigs: HashMap<String, Rc<ClassSig>>,
     class_methods: IndexMap<String, IndexMap<String, NodeId>>,
     /// Class id -> method name -> (its key in `funcs`, the scope the class stands in),
@@ -233,11 +274,12 @@ struct Engine<'a, 'h> {
     sec_writes: HashMap<String, Vec<NodeId>>,
     /// Functions whose every `return` gives a security read: an unpack of their call, like
     /// one of the read itself, may name fewer values than the tuple gives
-    requested: HashSet<String>,
-    q: HashMap<i64, u8>,
+    requested: std::collections::HashSet<String>,
+    /// Node -> the qualifier this walk gave it, by arena index (`_q`)
+    q: Vec<Option<u8>>,
     conds: Vec<u8>,
     call_q: HashMap<i64, u8>,
-    series_len: IndexMap<i64, IndexMap<i64, bool>>,
+    series_len: OrderedMap<i64, OrderedMap<i64, bool>>,
     window_nodes: HashMap<i64, NodeId>,
     /// Node id of a local `x: Series` declaration's target -> context id -> its
     /// history kind in that context (`_local_kinds`)
@@ -247,19 +289,18 @@ struct Engine<'a, 'h> {
 impl<'a, 'h> Engine<'a, 'h> {
     fn new(ast: &'a mut Ast, tree: NodeId, host: &'h dyn Host, module_path: String) -> Self {
         let factory = FactoryFields::new(ast, tree);
+        let nids: Vec<Option<i64>> =
+            (0..ast.len()).map(|index| nid(ast, NodeId(index as u32))).collect();
         let mut bindings = IndexMap::new();
         bindings.insert(String::new(), IndexMap::new());
-        let class_sigs = collect::lib_classes()
-            .iter()
-            .map(|(cid, sig)| (cid.clone(), Rc::new(sig.clone())))
-            .collect();
         Engine {
             ast,
             host,
             module_path,
             qualify_windows: false,
+            source: String::new(),
             funcs: IndexMap::new(),
-            contexts: IndexMap::new(),
+            contexts: OrderedMap::default(),
             results: Vec::new(),
             calls: Vec::new(),
             diags: Vec::new(),
@@ -270,78 +311,89 @@ impl<'a, 'h> Engine<'a, 'h> {
             call_pos: IndexMap::new(),
             frames: vec![Frame::new("")],
             stack: vec![0],
-            lib_aliases: HashSet::new(),
-            lib_names: HashMap::new(),
+            lib_aliases: HashSet::default(),
+            lib_names: HashMap::default(),
+            lib_impls: HashMap::default(),
             imports: IndexMap::new(),
             shadowed: IndexMap::new(),
-            import_positions: HashMap::new(),
-            multi_imports: HashSet::new(),
-            module_paths: HashMap::new(),
-            interfaces: HashMap::new(),
-            annotated_returns: HashMap::new(),
+            import_positions: HashMap::default(),
+            multi_imports: HashSet::default(),
+            module_paths: HashMap::default(),
+            interfaces: HashMap::default(),
+            annotated_returns: HashMap::default(),
             overload_groups: IndexSet::new(),
-            group_returns: HashMap::new(),
-            group_slot: HashMap::new(),
+            group_returns: HashMap::default(),
+            group_slot: HashMap::default(),
             defs: IndexMap::new(),
-            rebound: HashMap::new(),
-            walked: HashSet::new(),
-            generic_impls: HashSet::new(),
-            generic_declared: HashSet::new(),
-            uninstantiated: HashSet::new(),
-            varying: HashSet::new(),
+            rebound: HashMap::default(),
+            walked: HashSet::default(),
+            generic_impls: HashSet::default(),
+            generic_declared: HashSet::default(),
+            uninstantiated: HashSet::default(),
+            varying: HashSet::default(),
             context_stack: vec![0],
             next_context: 1,
-            in_progress: HashSet::new(),
+            in_progress: HashSet::default(),
             unsure_walks: 0,
-            free: HashMap::new(),
-            scope_free_memo: HashMap::new(),
-            facts_memo: HashMap::new(),
-            segment_keys: HashMap::new(),
-            segments_memo: HashMap::new(),
-            returns_memo: HashMap::new(),
-            called_memo: HashMap::new(),
-            anchors: HashMap::new(),
-            ty: HashMap::new(),
-            pins: HashMap::new(),
-            widens: IndexMap::new(),
-            widen_nodes: IndexMap::new(),
+            free: HashMap::default(),
+            scope_free_memo: HashMap::default(),
+            facts_memo: HashMap::default(),
+            segment_keys: HashMap::default(),
+            segments_memo: HashMap::default(),
+            returns_memo: HashMap::default(),
+            called_memo: HashMap::default(),
+            anchors: HashMap::default(),
+            ty: vec![None; nids.len()],
+            pins: HashMap::default(),
+            widens: OrderedMap::default(),
+            widen_nodes: OrderedMap::default(),
             pin_sink: vec![None],
             pending: vec![Vec::new()],
-            signed: HashSet::new(),
-            pin_reports: IndexMap::new(),
-            pin_settled: HashMap::new(),
-            undecided: IndexMap::new(),
-            delivered: HashSet::new(),
-            unvectored: HashSet::new(),
-            call_ctx: HashMap::new(),
-            callee_key: HashMap::new(),
+            signed: HashSet::default(),
+            pin_reports: OrderedMap::default(),
+            pin_settled: HashMap::default(),
+            undecided: OrderedMap::default(),
+            delivered: HashSet::default(),
+            unvectored: HashSet::default(),
+            call_ctx: HashMap::default(),
+            callee_key: HashMap::default(),
             module_rebinds: IndexMap::new(),
-            module_def_positions: HashMap::new(),
-            own_proxies: HashSet::new(),
+            module_def_positions: HashMap::default(),
+            own_proxies: HashSet::default(),
             branches: BranchIndex::default(),
             loop_stack: Vec::new(),
+            changed: Vec::new(),
             classes: IndexMap::new(),
             classes_lookup: Classes::new(),
+            checked_classes: None,
             enums: Enums::new(),
-            class_spellings: HashMap::new(),
-            type_imports: HashMap::new(),
-            class_sigs,
+            class_spellings: HashMap::default(),
+            type_imports: HashMap::default(),
+            module_found: HashMap::default(),
+            unchecked: HashMap::default(),
+            unchecked_reports: Vec::new(),
+            probes: HashMap::default(),
+            refused: HashSet::default(),
+            module_tree: None,
+            loaded_names: None,
+            class_sigs: HashMap::default(),
             class_methods: IndexMap::new(),
             members: IndexMap::new(),
-            shape_diags: HashSet::new(),
-            shape_diags_named: HashSet::new(),
-            factory_fields: HashSet::new(),
+            shape_diags: HashSet::default(),
+            shape_diags_named: HashSet::default(),
+            factory_fields: HashSet::default(),
             factory,
             pins_suppressed: None,
-            bad_calls: HashSet::new(),
-            sec_writes: HashMap::new(),
-            requested: HashSet::new(),
-            q: HashMap::new(),
+            bad_calls: HashSet::default(),
+            sec_writes: HashMap::default(),
+            requested: Default::default(),
+            q: vec![None; nids.len()],
             conds: Vec::new(),
-            call_q: HashMap::new(),
-            series_len: IndexMap::new(),
-            window_nodes: HashMap::new(),
-            local_kinds: HashMap::new(),
+            call_q: HashMap::default(),
+            series_len: OrderedMap::default(),
+            window_nodes: HashMap::default(),
+            local_kinds: HashMap::default(),
+            nids,
         }
     }
 
@@ -352,7 +404,8 @@ impl<'a, 'h> Engine<'a, 'h> {
     }
 
     fn nid(&self, node: NodeId) -> Option<i64> {
-        nid(self.ast, node)
+        // The call sites `stamp_widen_sites` adds after the walk have no id
+        self.nids.get(node.0 as usize).copied().flatten()
     }
 
     fn line(&self, node: NodeId) -> i64 {
@@ -385,6 +438,12 @@ impl<'a, 'h> Engine<'a, 'h> {
             Some(spelled) if !spelled.is_empty() => Ok(spelled),
             _ => self.unparse(node),
         }
+    }
+
+    /// The classes the table holds, which a dependent reads a signature with: a class
+    /// of a missing library is no type it knows.
+    fn checked_lookup(&self) -> &Classes {
+        self.checked_classes.as_ref().unwrap_or(&self.classes_lookup)
     }
 
     fn annotation_type(&self, node: Option<NodeId>) -> R<String> {
@@ -477,6 +536,18 @@ impl<'a, 'h> Engine<'a, 'h> {
         None
     }
 
+    /// The binding a store of `name` writes: in the frame a `global`/`nonlocal`
+    /// declaration sends it to, else in the current frame.
+    fn declared_binding(&self, name: &str) -> Option<&Binding> {
+        let home = self.declared_home(name).unwrap_or_else(|| self.top());
+        self.frames[home].names.get(name)
+    }
+
+    fn declared_binding_mut(&mut self, name: &str) -> Option<&mut Binding> {
+        let home = self.declared_home(name).unwrap_or_else(|| self.top());
+        self.frames[home].names.get_mut(name)
+    }
+
     /// The frame and the binding a name reads (`_lookup`).
     fn lookup_at(&self, name: &str) -> Option<usize> {
         let current = &self.frames[self.top()];
@@ -496,20 +567,39 @@ impl<'a, 'h> Engine<'a, 'h> {
         self.lookup_at(&name).and_then(|frame| self.frames[frame].names.get(name.as_ref()))
     }
 
-    fn lookup_mut(&mut self, name: &str) -> Option<&mut Binding> {
-        let name = self.canonical(name).into_owned();
+    /// The binding a name node reads, as its frame and its index there.
+    fn lookup_node(&self, node: NodeId) -> Option<(usize, usize)> {
+        let name = self.canonical(self.key(node));
         let frame = self.lookup_at(&name)?;
-        self.frames[frame].names.get_mut(&name)
+        Some((frame, self.frames[frame].names.get_index_of(name.as_ref())?))
+    }
+
+    /// Give a binding a type and a qualifier, noting what it had for the loops being
+    /// walked.
+    fn settle(&mut self, frame: usize, index: usize, ty: &str, qual: u8) {
+        let binding = &mut self.frames[frame].names[index];
+        if binding.ty == ty && binding.qual == qual {
+            return;
+        }
+        let before = std::mem::replace(&mut binding.qual, qual);
+        let was = if binding.ty == ty {
+            ty.to_string()
+        } else {
+            std::mem::replace(&mut binding.ty, ty.to_string())
+        };
+        if !self.loop_stack.is_empty() {
+            self.changed.push((frame, index, Some((was, before))));
+        }
     }
 
     /// The key a name node's binding is kept under (`_key`).
-    fn key(&self, node: NodeId) -> String {
+    fn key(&self, node: NodeId) -> &str {
         if let Some(key) = self.segment_keys.get(&node) {
-            return key.clone();
+            return key;
         }
         match self.kind(node) {
-            Kind::Name { id, .. } => id.clone(),
-            _ => String::new(),
+            Kind::Name { id, .. } => id,
+            _ => "",
         }
     }
 
@@ -589,28 +679,31 @@ impl<'a, 'h> Engine<'a, 'h> {
             binding.depth = self.conds.len() as i64;
             binding.persistent = persistent;
             binding.decl = decl;
-            self.frames[home].names.insert(name.to_string(), binding);
+            let (index, _) = self.frames[home].names.insert_full(name.to_string(), binding);
+            if !self.loop_stack.is_empty() {
+                self.changed.push((home, index, None));
+            }
             self.note_na_store(home, name, ty, node);
             return Ok(());
         }
-        let conds = self.conds.clone();
-        let (before, existing_unknown) = {
-            let existing = self.frames[home].names.get_mut(name).expect("bound");
-            existing.series = existing.series || series;
-            existing.persistent = existing.persistent || persistent;
-            if decl.is_some() && decl == existing.decl {
-                existing.qual = existing.qual.max(qual);
-            } else if existing.persistent {
-                existing.qual = SERIES;
-            } else {
-                let depth = usize::try_from(existing.depth).unwrap_or(0);
-                let enclosing = conds.get(depth..).and_then(|rest| rest.iter().max().copied());
-                existing.qual = existing.qual.max(qual).max(enclosing.unwrap_or(CONST));
-            }
-            (existing.ty.clone(), existing.unknown.is_some())
+        let (index, _, existing) = self.frames[home].names.get_full_mut(name).expect("bound");
+        existing.series = existing.series || series;
+        existing.persistent = existing.persistent || persistent;
+        let qual = if decl.is_some() && decl == existing.decl {
+            existing.qual.max(qual)
+        } else if existing.persistent {
+            SERIES
+        } else {
+            let depth = usize::try_from(existing.depth).unwrap_or(0);
+            let enclosing = self.conds.get(depth..).and_then(|rest| rest.iter().max().copied());
+            existing.qual.max(qual).max(enclosing.unwrap_or(CONST))
         };
-        let joined =
-            self.joined(&before, ty, node, &format!("`{}`", segments::plain_name(name)))?;
+        let (before, existing_unknown) = (existing.ty.clone(), existing.unknown.is_some());
+        let joined = if before == ty {
+            before.clone()
+        } else {
+            self.joined(&before, ty, node, &format!("`{}`", segments::plain_name(name)))?
+        };
         let unknown_now = if joined == UNKNOWN && !existing_unknown {
             Some(self.shape_unknown(&before, ty, node).or(unknown).unwrap_or_else(|| {
                 self.unknown("joined-branches", node, segments::plain_name(name))
@@ -618,12 +711,9 @@ impl<'a, 'h> Engine<'a, 'h> {
         } else {
             None
         };
-        {
-            let existing = self.frames[home].names.get_mut(name).expect("bound");
-            existing.ty = joined.clone();
-            if let Some(unknown) = unknown_now {
-                existing.unknown = Some(unknown);
-            }
+        self.settle(home, index, &joined, qual);
+        if let Some(unknown) = unknown_now {
+            self.frames[home].names[index].unknown = Some(unknown);
         }
         self.note_na_store(home, name, ty, node);
         self.settle_na_stores(home, name, &joined)
@@ -635,6 +725,9 @@ impl<'a, 'h> Engine<'a, 'h> {
             return;
         }
         let found = facts::typeless_nas(self.ast, node, ty);
+        if found.is_empty() {
+            return;
+        }
         let stored = self.frames[frame].na_stores.entry(name.to_string()).or_default();
         for (value, path) in found {
             if !stored.iter().any(|(known, _)| *known == value) {
@@ -649,7 +742,9 @@ impl<'a, 'h> Engine<'a, 'h> {
         if !self.stack.contains(&frame) {
             return Ok(());
         }
-        let stored = self.frames[frame].na_stores.get(name).cloned().unwrap_or_default();
+        let Some(stored) = self.frames[frame].na_stores.get(name).cloned() else {
+            return Ok(());
+        };
         for (value, path) in stored {
             let kind = facts::na_widen(&facts::element_at(ty, &path));
             self.record_widen(value, kind)?;
@@ -676,7 +771,7 @@ impl<'a, 'h> Engine<'a, 'h> {
             }
         }
         let mut conflict = shape_conflict(left, right).map(|(a, b)| (a.to_string(), b.to_string()));
-        if conflict.is_none() && joined == UNKNOWN && !unchecked(left) && !unchecked(right) {
+        if conflict.is_none() && joined == UNKNOWN && !no_fit_check(left) && !no_fit_check(right) {
             conflict = Some((left.to_string(), right.to_string()));
         }
         let Some((first, second)) = conflict else { return Ok(joined) };
@@ -766,33 +861,45 @@ impl<'a, 'h> Engine<'a, 'h> {
     // --- the per-node type view ------------------------------------------
 
     /// The type this walk gave a node (`_ty_of`).
-    fn ty_of(&self, node: NodeId) -> String {
-        if let Some(nid) = self.nid(node)
-            && let Some(ty) = self.ty.get(&nid)
-        {
-            return ty.clone();
+    fn ty_of(&self, node: NodeId) -> Ty {
+        match self.walked_ty(node) {
+            Some(ty) => ty.clone(),
+            None => crate::pine_type_rules::get_ty(self.ast, node).into(),
         }
-        crate::pine_type_rules::get_ty(self.ast, node).to_string()
+    }
+
+    /// The type this walk gave a node, when it reached it.
+    fn walked_ty(&self, node: NodeId) -> Option<&Ty> {
+        self.ty.get(node.0 as usize)?.as_ref()
+    }
+
+    /// Record a node's type in this walk; a node without an id takes none.
+    fn set_walked_ty(&mut self, node: NodeId, ty: Ty) {
+        if self.nid(node).is_some() {
+            self.ty[node.0 as usize] = Some(ty);
+        }
     }
 
     /// Record a node's type in this walk and join it into the stamp (`_stamp`).
     fn stamp(&mut self, node: NodeId, ty: &str) {
-        if let Some(nid) = self.nid(node) {
-            self.ty.insert(nid, ty.to_string());
-        }
+        self.set_walked_ty(node, ty.into());
         self.join_stamp(node, ty);
     }
 
     fn join_stamp(&mut self, node: NodeId, ty: &str) {
+        let lost = |ty: &str| ty == UNKNOWN || ty == UNCHECKED;
         let stamped = match self.ast.extra(node, TY_ATTR) {
             Some(Value::Str(existing)) => {
+                if existing == ty && !lost(ty) {
+                    return;
+                }
                 let joined = join(existing, ty);
                 // `_restamped`: two walks whose types have no join leave a node
                 // that is typed in every instance, which one stamp cannot spell
-                if joined == UNKNOWN {
-                    if ty == UNKNOWN {
+                if lost(&joined) {
+                    if lost(ty) {
                         self.varying.remove(&node);
-                    } else if existing != UNKNOWN {
+                    } else if !lost(existing) {
                         self.varying.insert(node);
                     }
                 }
@@ -800,7 +907,7 @@ impl<'a, 'h> Engine<'a, 'h> {
             }
             _ => ty.to_string(),
         };
-        set_ty(self.ast, node, &stamped);
+        self.ast.set_extra(node, TY_ATTR, Value::Str(stamped));
     }
 
     // --- entry point -----------------------------------------------------
@@ -862,6 +969,7 @@ impl<'a, 'h> Engine<'a, 'h> {
         let scan = facts::scan_tree(self.ast, tree)?;
         self.sec_writes = scan.writes;
         self.requested = requested_functions(self.ast, tree);
+        self.module_tree = Some(tree);
         self.collect_imports(&body)?;
         self.collect_classes(tree, &scan.annotations)?;
         self.collect(&body, "")?;
@@ -883,8 +991,65 @@ impl<'a, 'h> Engine<'a, 'h> {
     /// The module scope's bindings, as the table holds them (`table.bindings['']` is
     /// the module frame's own names).
     fn sync_module_bindings(&mut self) {
-        let names = self.frames[0].names.clone();
+        let names = &self.frames[0].names;
+        let names = names.iter().map(|(name, bound)| (name.clone(), bound.clone())).collect();
         self.bindings.insert(String::new(), names);
+    }
+
+    /// Turn every `UNCHECKED` the walk left behind into `UNKNOWN`
+    /// (`_demote_unchecked`), the contexts aside, which [`Engine::finish`] rebuilds.
+    ///
+    /// `UNCHECKED` exists so that a missing library is reported once instead of at
+    /// every use, which the diagnostics are done with by now. The passes that read
+    /// the stamps and the table, and the modules that read the interface built from
+    /// it, treat a value nothing is known about one way, and this is it.
+    fn demote_unchecked(&mut self, tree: NodeId, groups: &mut IndexMap<String, Vec<ImplSig>>) {
+        for node in walk(self.ast, tree) {
+            if let Some(Value::Str(ty)) = self.ast.extra(node, TY_ATTR)
+                && ty.contains(UNCHECKED)
+            {
+                let ty = demoted(ty);
+                set_ty(self.ast, node, &ty);
+            }
+        }
+        for names in self.bindings.values_mut() {
+            for binding in names.values_mut() {
+                if binding.ty == UNCHECKED && binding.unknown.is_none() {
+                    binding.unknown = Some(Unknown {
+                        reason: "missing-library".into(),
+                        line: binding.line,
+                        col: 0,
+                        detail: binding.name.clone(),
+                    });
+                }
+                binding.ty = demoted(&binding.ty);
+            }
+        }
+        for func in self.funcs.values_mut() {
+            func.params = func.params.iter().map(|ty| demoted(ty)).collect();
+            func.ret = demoted(&func.ret);
+        }
+        for call in &mut self.calls {
+            call.ty = demoted(&call.ty);
+        }
+        for sig in self.class_sigs_table.values_mut() {
+            for ty in sig.fields.values_mut() {
+                *ty = demoted(ty);
+            }
+            for export in sig.methods.values_mut().chain(sig.members.values_mut()) {
+                demote_export(export);
+            }
+        }
+        for methods in self.extensions.values_mut() {
+            for export in methods.values_mut() {
+                demote_export(export);
+            }
+        }
+        for impls in groups.values_mut() {
+            for imp in impls {
+                demote_impl(imp);
+            }
+        }
     }
 
     /// Finish the table: the groups, the exportable names, the published methods
@@ -906,11 +1071,31 @@ impl<'a, 'h> Engine<'a, 'h> {
         self.publish_methods()?;
         self.record_imports(&body)?;
         self.sync_module_bindings();
-        let contexts = self
-            .contexts
-            .iter()
-            .map(|(key, &index)| (key.clone(), self.results[index].clone()))
-            .collect();
+        let contexts = if self.unchecked.is_empty() {
+            self.contexts
+                .iter()
+                .map(|(key, &index)| (key.clone(), self.results[index].clone()))
+                .collect()
+        } else {
+            self.demote_unchecked(tree, &mut groups);
+            let mut contexts: IndexMap<ContextKey, ContextResult> = IndexMap::new();
+            for (key, &index) in &self.contexts {
+                let mut result = self.results[index].clone();
+                result.params = result.params.iter().map(|ty| demoted(ty)).collect();
+                result.ret = demoted(&result.ret);
+                let key = ContextKey {
+                    params: key.params.iter().map(|ty| demoted(ty)).collect(),
+                    env: key
+                        .env
+                        .iter()
+                        .map(|(name, ty, qual)| (name.clone(), demoted(ty), *qual))
+                        .collect(),
+                    ..key.clone()
+                };
+                contexts.entry(key).or_insert(result);
+            }
+            contexts
+        };
         Ok(PineTypeTable {
             module_path: self.module_path.clone(),
             bindings: self.bindings,
@@ -920,7 +1105,7 @@ impl<'a, 'h> Engine<'a, 'h> {
             diags: self.diags,
             groups,
             deps: self.deps,
-            classes: self.classes,
+            classes: self.classes.into_iter().filter(|(_, cid)| cid != UNCHECKED).collect(),
             enums: self.enums.into_iter().collect(),
             class_sigs: self.class_sigs_table,
             extensions: self.extensions,
@@ -928,6 +1113,34 @@ impl<'a, 'h> Engine<'a, 'h> {
             exportable,
             call_pos: self.call_pos,
         })
+    }
+}
+
+/// A type with every `UNCHECKED` in it read as `UNKNOWN` (`_demoted`). Only a tuple
+/// holds one inside: every other shape over an `UNCHECKED` is `UNCHECKED` as a whole.
+fn demoted(ty: &str) -> String {
+    if ty == UNCHECKED {
+        return UNKNOWN.to_string();
+    }
+    if ty.contains(UNCHECKED) && is_tuple(ty) {
+        let elements: Vec<String> = elements_of(ty).into_iter().map(demoted).collect();
+        return tuple_of(&elements);
+    }
+    ty.to_string()
+}
+
+/// An implementation's shape with its types demoted (`_demoted_impl`).
+fn demote_impl(imp: &mut ImplSig) {
+    imp.params = imp.params.iter().map(|ty| demoted(ty)).collect();
+    imp.ret = demoted(&imp.ret);
+}
+
+/// A published signature with its types demoted (`_demoted_export`).
+fn demote_export(export: &mut ExportSig) {
+    export.params = export.params.iter().map(|ty| demoted(ty)).collect();
+    export.ret = demoted(&export.ret);
+    for imp in &mut export.impls {
+        demote_impl(imp);
     }
 }
 
@@ -949,6 +1162,7 @@ pub fn run(ast: &mut Ast, module: NodeId, ctx: &Context<'_>) -> Result<NodeId, E
     let result = (|| {
         let mut engine = Engine::new(ast, module, ctx.host, module_path);
         engine.qualify_windows = ctx.user_code;
+        engine.source = ctx.source.clone();
         engine.run(module)?;
         engine.finish(module)
     })();

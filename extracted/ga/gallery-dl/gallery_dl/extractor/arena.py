@@ -9,6 +9,7 @@
 """Extractor for https://are.na/"""
 
 from .common import GalleryExtractor
+from .. import util
 
 
 class ArenaChannelExtractor(GalleryExtractor):
@@ -21,6 +22,8 @@ class ArenaChannelExtractor(GalleryExtractor):
     filename_fmt = "{num:>03}{block[id]:? //}.{extension}"
     archive_fmt = "{channel[id]}/{block[id]}"
     referer = False
+    useragent = util.USERAGENT_GALLERYDL
+    request_interval = (0.5, 1.5)
     pattern = r"(?:https?://)?(?:www\.)?are\.na/[^/?#]+/([^/?#]+)"
     example = "https://are.na/evan-collins-1522646491/cassette-futurism"
 

@@ -16,31 +16,31 @@ alter collation y refresh version;
 drop collation z;
 drop collation if exists w;
 "#), @r#"
-    error: collation `missing` does not exist
+    error: cannot find collation `missing`
       ╭▸ 
     2 │ create table t(a text collate "C", b text collate missing);
       ╰╴                                                  ━━━━━━━
-    error: collation `nope` does not exist
+    error: cannot find collation `nope`
       ╭▸ 
     3 │ create type c as (x text collate nope);
       ╰╴                                 ━━━━
-    error: schema `foo` does not exist
+    error: cannot find schema `foo`
       ╭▸ 
     7 │ select a collate "unicode", b collate foo.bar from t;
       ╰╴                                      ━━━
-    error: collation `bar` does not exist
+    error: cannot find collation `bar`
       ╭▸ 
     7 │ select a collate "unicode", b collate foo.bar from t;
       ╰╴                                          ━━━
-    error: collation `typo` does not exist
+    error: cannot find collation `typo`
       ╭▸ 
     8 │ create collation x from typo;
       ╰╴                        ━━━━
-    error: collation `y` does not exist
+    error: cannot find collation `y`
       ╭▸ 
     9 │ alter collation y refresh version;
       ╰╴                ━
-    error: collation `z` does not exist
+    error: cannot find collation `z`
        ╭▸ 
     10 │ drop collation z;
        ╰╴               ━
@@ -57,7 +57,7 @@ select 'a' collate c, 'b' collate public.d;
 drop collation c, d;
 select 'a' collate c;
 "#), @"
-    error: collation `c` does not exist
+    error: cannot find collation `c`
       ╭▸ 
     7 │ select 'a' collate c;
       ╰╴                   ━
@@ -73,7 +73,7 @@ select 'a' collate c;
 set search_path = s;
 select 'a' collate c;
 "#), @"
-    error: collation `c` does not exist
+    error: cannot find collation `c`
       ╭▸ 
     4 │ select 'a' collate c;
       ╰╴                   ━
@@ -87,7 +87,7 @@ create collation pg_temp.c (locale = 'C');
 select 'a' collate c;
 select 'a' collate pg_temp.c;
 "#), @"
-    error: collation `c` does not exist
+    error: cannot find collation `c`
       ╭▸ 
     3 │ select 'a' collate c;
       ╰╴                   ━
@@ -107,7 +107,7 @@ create collation d (locale = 'C');
 rollback;
 select 'a' collate d;
 "#), @"
-    error: collation `d` does not exist
+    error: cannot find collation `d`
        ╭▸ 
     10 │ select 'a' collate d;
        ╰╴                   ━
@@ -152,7 +152,7 @@ rollback;
 drop collation s.c3;
 drop collation s.c2;
 "), @"
-    error: collation `c` does not exist
+    error: cannot find collation `c`
       ╭▸ 
     7 │ create table t (a text collate c);
       ╰╴                               ━
@@ -160,7 +160,7 @@ drop collation s.c2;
       ╭▸ 
     9 │ alter collation c2 rename to d;
       ╰╴                             ━
-    error: collation `c2` does not exist
+    error: cannot find collation `c2`
        ╭▸ 
     11 │ create table v (a text collate c2);
        ╰╴                               ━━
@@ -168,15 +168,15 @@ drop collation s.c2;
        ╭▸ 
     14 │ alter collation e set schema s;
        ╰╴                             ━
-    error: collation `nope` does not exist
+    error: cannot find collation `nope`
        ╭▸ 
     15 │ alter collation nope rename to x;
        ╰╴                ━━━━
-    error: schema `nope` does not exist
+    error: cannot find schema `nope`
        ╭▸ 
     16 │ alter collation s.c2 set schema nope;
        ╰╴                                ━━━━
-    error: collation `c3` does not exist
+    error: cannot find collation `c3`
        ╭▸ 
     20 │ drop collation s.c3;
        ╰╴                 ━━
@@ -194,11 +194,11 @@ create collation c from "sv-x-icu";
 select a collate "en-x-icu" < b collate "en-x-icu" from t;
 select a collate "en-icu", a collate public."en-x-icu" from t;
 "#), @r#"
-    error: collation `en-icu` does not exist
+    error: cannot find collation `en-icu`
       ╭▸ 
     8 │ select a collate "en-icu", a collate public."en-x-icu" from t;
       ╰╴                 ━━━━━━━━
-    error: collation `en-x-icu` does not exist
+    error: cannot find collation `en-x-icu`
       ╭▸ 
     8 │ select a collate "en-icu", a collate public."en-x-icu" from t;
       ╰╴                                            ━━━━━━━━━━
@@ -236,4 +236,113 @@ create table w (a text collate s.c, b int);
 drop schema s cascade;
 alter table w add column a int;
 "), @"no diagnostics");
+}
+
+#[test]
+fn collate_expr_not_collatable() {
+    assert_snapshot!(check(r#"
+create domain dt as text;
+create table t (a int);
+
+select 1 collate "C";
+
+select (1 + 1) collate "C";
+
+select array[1] collate "C";
+
+select row(1) collate "C";
+
+select now() collate "C";
+
+select a from t group by a collate "C";
+
+select 'a' collate "C";
+
+select array['a'] collate "C";
+
+select null collate "C";
+
+select 'a'::dt collate "C";
+
+select 1::text collate "C" collate "POSIX";
+
+create function f(anyelement) returns anyelement
+  language sql
+  as 'select $1 collate "C"';
+"#), @r#"
+    error: type `int4` does not support collations
+      ╭▸ 
+    5 │ select 1 collate "C";
+      ╰╴         ━━━━━━━━━━━
+    error: type `int4` does not support collations
+      ╭▸ 
+    7 │ select (1 + 1) collate "C";
+      ╰╴               ━━━━━━━━━━━
+    error: type `int4[]` does not support collations
+      ╭▸ 
+    9 │ select array[1] collate "C";
+      ╰╴                ━━━━━━━━━━━
+    error: type `record` does not support collations
+       ╭▸ 
+    11 │ select row(1) collate "C";
+       ╰╴              ━━━━━━━━━━━
+    error: type `timestamptz` does not support collations
+       ╭▸ 
+    13 │ select now() collate "C";
+       ╰╴             ━━━━━━━━━━━
+    error: type `int4` does not support collations
+       ╭▸ 
+    15 │ select a from t group by a collate "C";
+       ╰╴                           ━━━━━━━━━━━
+    "#);
+}
+
+#[test]
+fn collate_on_non_collatable_column_type() {
+    assert_snapshot!(check(r#"
+create table t (b int, c int collate "C");
+
+alter table t alter column b type int8 collate "C";
+
+alter table t add column d int collate "C";
+
+create type comp as (x int collate "C");
+
+alter type comp add attribute y int collate "C";
+
+alter type comp alter attribute x type int8 collate "C";
+
+create domain d as int collate "C";
+
+create table ok (s text collate "C");
+"#), @r#"
+    error: type `int4` does not support collations
+      ╭▸ 
+    2 │ create table t (b int, c int collate "C");
+      ╰╴                             ━━━━━━━━━━━
+    error: type `int8` does not support collations
+      ╭▸ 
+    4 │ alter table t alter column b type int8 collate "C";
+      ╰╴                                       ━━━━━━━━━━━
+    error: type `int4` does not support collations
+      ╭▸ 
+    6 │ alter table t add column d int collate "C";
+      ╰╴                               ━━━━━━━━━━━
+    error: type `int4` does not support collations
+      ╭▸ 
+    8 │ create type comp as (x int collate "C");
+      ╰╴                           ━━━━━━━━━━━
+    error: type `int4` does not support collations
+       ╭▸ 
+    10 │ alter type comp add attribute y int collate "C";
+       ╰╴                                    ━━━━━━━━━━━
+    error: type `int8` does not support collations
+       ╭▸ 
+    12 │ alter type comp alter attribute x type int8 collate "C";
+       ╰╴                                            ━━━━━━━━━━━
+    error: type `int4` does not support collations
+       ╭▸ 
+    14 │ create domain d as int collate "C";
+       ╰╴                       ━━━━━━━━━━━
+    "#);
 }

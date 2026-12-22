@@ -73,6 +73,11 @@ def _parse_response(
 
         return response_403
 
+    if response.status_code == 409:
+        response_409 = Error.from_dict(response.json())
+
+        return response_409
+
     if response.status_code == 422:
         response_422 = Error.from_dict(response.json())
 
@@ -82,6 +87,11 @@ def _parse_response(
         response_429 = Error.from_dict(response.json())
 
         return response_429
+
+    if response.status_code == 503:
+        response_503 = Error.from_dict(response.json())
+
+        return response_503
 
     if client.raise_on_unexpected_status:
         raise errors.UnexpectedStatus(response.status_code, response.content)
@@ -120,6 +130,11 @@ def sync_detailed(
     order (`200`, `replayed: true`) and never charges twice. If the registrar later refuses the name,
     the order is HELD and our team alerted; nothing is refunded or cancelled automatically (staff refund
     as Zinn® credit, never to a card). Domains are not otherwise refundable.
+
+    A `register` order re-checks the name live first, before any order exists: taken → `409`
+    `DOMAIN_UNAVAILABLE`; the registrar could not say → `503` `AVAILABILITY_UNCONFIRMED` (retry); a
+    premium name → `422` `PREMIUM_DOMAIN` (premium names are not sold on this credit-only path). Any
+    other checkout refusal is `409` `CHECKOUT_REFUSED` with its own sentence.
 
     Args:
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
@@ -169,6 +184,11 @@ def sync(
     the order is HELD and our team alerted; nothing is refunded or cancelled automatically (staff refund
     as Zinn® credit, never to a card). Domains are not otherwise refundable.
 
+    A `register` order re-checks the name live first, before any order exists: taken → `409`
+    `DOMAIN_UNAVAILABLE`; the registrar could not say → `503` `AVAILABILITY_UNCONFIRMED` (retry); a
+    premium name → `422` `PREMIUM_DOMAIN` (premium names are not sold on this credit-only path). Any
+    other checkout refusal is `409` `CHECKOUT_REFUSED` with its own sentence.
+
     Args:
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
@@ -211,6 +231,11 @@ async def asyncio_detailed(
     order (`200`, `replayed: true`) and never charges twice. If the registrar later refuses the name,
     the order is HELD and our team alerted; nothing is refunded or cancelled automatically (staff refund
     as Zinn® credit, never to a card). Domains are not otherwise refundable.
+
+    A `register` order re-checks the name live first, before any order exists: taken → `409`
+    `DOMAIN_UNAVAILABLE`; the registrar could not say → `503` `AVAILABILITY_UNCONFIRMED` (retry); a
+    premium name → `422` `PREMIUM_DOMAIN` (premium names are not sold on this credit-only path). Any
+    other checkout refusal is `409` `CHECKOUT_REFUSED` with its own sentence.
 
     Args:
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
@@ -257,6 +282,11 @@ async def asyncio(
     order (`200`, `replayed: true`) and never charges twice. If the registrar later refuses the name,
     the order is HELD and our team alerted; nothing is refunded or cancelled automatically (staff refund
     as Zinn® credit, never to a card). Domains are not otherwise refundable.
+
+    A `register` order re-checks the name live first, before any order exists: taken → `409`
+    `DOMAIN_UNAVAILABLE`; the registrar could not say → `503` `AVAILABILITY_UNCONFIRMED` (retry); a
+    premium name → `422` `PREMIUM_DOMAIN` (premium names are not sold on this credit-only path). Any
+    other checkout refusal is `409` `CHECKOUT_REFUSED` with its own sentence.
 
     Args:
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:

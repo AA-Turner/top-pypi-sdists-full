@@ -40,7 +40,7 @@ class SelectOptionsClient:
         """
         Adds an option to a select or multiselect custom field.
 
-        **Rate limit:** 120 requests per minute
+        **Rate limit:** 180 requests per minute
 
         Parameters
         ----------
@@ -134,7 +134,7 @@ class SelectOptionsClient:
         """
         Updates an option's slug, label, or AI description. Slug changes preserve existing values and migrate persisted filters.
 
-        **Rate limit:** 120 requests per minute
+        **Rate limit:** 180 requests per minute
 
         Parameters
         ----------
@@ -211,7 +211,7 @@ class AsyncSelectOptionsClient:
         """
         Adds an option to a select or multiselect custom field.
 
-        **Rate limit:** 120 requests per minute
+        **Rate limit:** 180 requests per minute
 
         Parameters
         ----------
@@ -323,7 +323,7 @@ class AsyncSelectOptionsClient:
         """
         Updates an option's slug, label, or AI description. Slug changes preserve existing values and migrate persisted filters.
 
-        **Rate limit:** 120 requests per minute
+        **Rate limit:** 180 requests per minute
 
         Parameters
         ----------

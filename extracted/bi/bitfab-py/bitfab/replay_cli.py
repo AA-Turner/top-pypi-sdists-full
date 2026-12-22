@@ -21,6 +21,8 @@ from bitfab.replay_registry import (
     SIGINT_EXIT_CODE,
     ReplayRegistry,
     check_replay_arguments,
+    import_livekit_sessions,
+    parse_known_replay_arguments,
     record_child_command_context,
     registration_for_args,
     run_replay_cli,
@@ -32,6 +34,8 @@ ReplayRunner = Callable[..., ReplayResult]
 CHECK_ARGUMENTS_FLAG = "--check-arguments"
 PRINT_API_KEY_FLAG = "--print-api-key"
 API_KEY_PREFIX = "@@bitfab:api-key "
+LIVEKIT_SESSION_FLAGS = ("--livekit-sessions", "--livekit-project")
+TRACE_IDS_FLAG = "--trace-ids"
 
 USAGE = "Usage: bitfab-run-scenarios --registry <path> <pipeline> [replay options]"
 HELP = f"{USAGE}\nRun bitfab-run-scenarios --registry <path> --help to list replay options.\n{CLOUD_HINT}"
@@ -105,6 +109,55 @@ def run_replay_command(
     return runner(loader(registry_path), replay_args, stdout=stdout, stderr=stderr)
 
 
+def _split_livekit_flags(argv: Sequence[str]) -> tuple[list[str], list[str]]:
+    kept: list[str] = []
+    livekit: list[str] = []
+    index = 0
+    while index < len(argv):
+        name, equals, _ = argv[index].partition("=")
+        if name not in LIVEKIT_SESSION_FLAGS:
+            kept.append(argv[index])
+            index += 1
+            continue
+        width = 1 if equals else 2
+        livekit.extend(argv[index : index + width])
+        index += width
+    return kept, livekit
+
+
+def _with_trace_ids(argv: list[str], trace_ids: list[str]) -> list[str]:
+    for index, token in enumerate(argv):
+        if token == TRACE_IDS_FLAG and index + 1 < len(argv):
+            return [
+                *argv[: index + 1],
+                ",".join([argv[index + 1], *trace_ids]),
+                *argv[index + 2 :],
+            ]
+        if token.startswith(TRACE_IDS_FLAG + "="):
+            return [
+                *argv[:index],
+                ",".join([token, *trace_ids]),
+                *argv[index + 1 :],
+            ]
+    return [*argv, TRACE_IDS_FLAG, ",".join(trace_ids)]
+
+
+def import_livekit_sessions_before_cloud(
+    argv: Sequence[str],
+    *,
+    stderr: TextIO = sys.stderr,
+    loader: RegistryLoader = _load_registry,
+) -> list[str]:
+    kept, livekit = _split_livekit_flags(argv)
+    if not livekit:
+        return list(argv)
+    registry_path, replay_args = _parse_command_args(kept)
+    registry = loader(registry_path)
+    args = parse_known_replay_arguments(registry, [*replay_args, *livekit])
+    trace_ids = import_livekit_sessions(registry, args, stderr)
+    return _with_trace_ids(kept, trace_ids) if trace_ids else kept
+
+
 def print_replay_api_key(
     argv: Sequence[str],
     *,
@@ -127,6 +180,13 @@ def run_replay_main(
     if argv[:1] == [CHECK_ARGUMENTS_FLAG]:
         return _check_arguments(argv[1:], stderr)
     if is_cloud_command(argv):
+        try:
+            argv = import_livekit_sessions_before_cloud(argv, stderr=stderr)
+        except SystemExit as error:
+            return exit_status(error, stderr)
+        except Exception as error:
+            print(_readable_error(error), file=stderr)
+            return 1
         return run_cloud_command(argv)
     if any(value in ("--help", "-h") for value in argv) and "--registry" not in argv:
         print(HELP, file=stdout)

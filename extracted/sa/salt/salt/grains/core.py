@@ -9,6 +9,7 @@ module can be overwritten just by returning dict keys with the same value
 as those returned here
 """
 
+import concurrent.futures
 import datetime
 import hashlib
 import locale
@@ -3012,14 +3013,30 @@ def ip_fqdn():
     ret["ipv6"] = salt.utils.network.ip_addrs6(include_loopback=True)
 
     _fqdn = hostname()["fqdn"]
+    # ``socket.getaddrinfo`` has no Python-level timeout.  On macOS (and
+    # any host whose resolver can't answer for its own hostname) this
+    # blocks for the full OS timeout per address family -- up to ~25s on
+    # macOS when the hostname is a ``.local`` mDNS name.  Wrap each
+    # family's lookup in a bounded thread so a stuck resolver can't stall
+    # grain refresh (which, on the master, happens during ``salt-master``
+    # startup).  See #62168.
+    fqdn_resolution_timeout = 5
     for socket_type, ipv_num in ((socket.AF_INET, "4"), (socket.AF_INET6, "6")):
         key = "fqdn_ip" + ipv_num
         if not ret["ipv" + ipv_num]:
             ret[key] = []
         else:
             start_time = datetime.datetime.now(tz=datetime.timezone.utc)
+            pool = concurrent.futures.ThreadPoolExecutor(max_workers=1)
             try:
-                info = socket.getaddrinfo(_fqdn, None, socket_type)
+                future = pool.submit(socket.getaddrinfo, _fqdn, None, socket_type)
+                try:
+                    info = future.result(timeout=fqdn_resolution_timeout)
+                except concurrent.futures.TimeoutError:
+                    raise OSError(
+                        f"getaddrinfo exceeded {fqdn_resolution_timeout}s"
+                        f" for {_fqdn!r}"
+                    )
                 ret[key] = list({item[4][0] for item in info})
             except (OSError, UnicodeError):
                 timediff = datetime.datetime.now(tz=datetime.timezone.utc) - start_time
@@ -3034,6 +3051,11 @@ def ip_fqdn():
                         ipv_num,
                     )
                 ret[key] = []
+            finally:
+                # Don't wait for a potentially-stuck ``getaddrinfo`` worker
+                # on shutdown -- the system call can't be cancelled, so
+                # block only on the timeout above.
+                pool.shutdown(wait=False, cancel_futures=True)
 
     return ret
 
@@ -3193,7 +3215,19 @@ def pythonversion():
     """
     # Provides:
     #   pythonversion
-    return {"pythonversion": list(sys.version_info)}
+    #   pythonrelease
+    #   pythonrelease_info
+    #
+    # ``pythonversion`` is a list rather than a dotted string, which is
+    # inconsistent with the ``<foo>release`` / ``<foo>release_info`` pair used
+    # by the other version grains (e.g. ``osrelease`` / ``osrelease_info``).
+    # ``pythonrelease`` and ``pythonrelease_info`` follow that convention;
+    # ``pythonversion`` is kept unchanged for backwards compatibility.
+    return {
+        "pythonversion": list(sys.version_info),
+        "pythonrelease": platform.python_version(),
+        "pythonrelease_info": list(sys.version_info),
+    }
 
 
 def pythonpath():

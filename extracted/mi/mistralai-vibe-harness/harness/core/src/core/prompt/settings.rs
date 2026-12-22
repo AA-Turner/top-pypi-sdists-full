@@ -1,7 +1,8 @@
 //! Prompt text Core sends to the model, and the internal override a Runtime may pass.
 //!
 //! Core owns the default text in `default_prompts.json`. A Runtime chooses `prompts.guidance`,
-//! the generic guidance at the start of the system prompt. The rest of `settings.prompts` is
+//! the generic guidance at the start of the system prompt, and may select
+//! `prompts.compaction.in_context` for its summarizer. The rest of `settings.prompts` is
 //! internal and unstable: the Harness team uses it for prompt research, and products do not
 //! set it. An override is a partial document merged over the defaults, so it names only what
 //! it changes.

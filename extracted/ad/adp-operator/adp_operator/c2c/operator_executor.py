@@ -181,13 +181,28 @@ class OperatorExecutor:
         return self._enqueue(message, send_event, connection)
 
     def call(self, message: dict[str, Any], send_event, connection: Optional[socket.socket] = None) -> bool:
-        task = RunMessage(
-            message=message,
-            send_event=send_event,
-            connection=connection,
-            run_handler=self.run_handler,
-        )
-        return self._enqueue_task(task)
+        if self._stop_event.is_set():
+            send_event({
+                "type": "call_error",
+                "status": "error",
+                "request_id": message.get("request_id"),
+                "error": "服务已停止",
+            })
+            return False
+        send_event({
+            "type": "call_accepted",
+            "status": "accepted",
+            "request_id": message.get("request_id"),
+            "method": message.get("method"),
+        })
+
+        def cancelled() -> bool:
+            return self._stop_event.is_set() or (
+                connection is not None and connection_closed(connection)
+            )
+
+        self._execute(message, send_event, cancelled=cancelled)
+        return not cancelled()
 
     def _enqueue(self, message, send_event, connection) -> bool:
         task = RunMessage(
@@ -403,7 +418,10 @@ class OperatorExecutor:
 
             if message.get("type") == "call":
                 self._execute_call(
-                    message, send_event, operator_class=operator_class
+                    message,
+                    send_event,
+                    operator_class=operator_class,
+                    cancelled=cancelled,
                 )
                 return
 
@@ -500,7 +518,12 @@ class OperatorExecutor:
                 detach_socket_log_handler(handler, loggers)
 
     def _execute_call(
-        self, message: dict[str, Any], send_event, *, operator_class=None
+        self,
+        message: dict[str, Any],
+        send_event,
+        *,
+        operator_class=None,
+        cancelled=lambda: False,
     ) -> None:
         operator_class = operator_class or self.operator_class
         method_name = message.get("method")
@@ -529,7 +552,9 @@ class OperatorExecutor:
             **correlation,
         })
         if c2c_context is not None:
-            with c2c_context.execution(message["session_id"]):
+            with c2c_context.execution(
+                message["session_id"], cancelled=cancelled
+            ):
                 result = getattr(operator, method_name)(*args, **kwargs)
         else:
             result = getattr(operator, method_name)(*args, **kwargs)

@@ -9,6 +9,7 @@ from collections import OrderedDict
 import pytest
 
 import salt.modules.schedule as schedule
+import salt.utils.yaml
 from salt.utils.event import SaltEvent
 from tests.support.mock import MagicMock, call, mock_open, patch
 
@@ -338,7 +339,22 @@ def test_add():
                 ) == {"comment": comm1, "changes": changes1, "result": True}
 
                 _call = call(
-                    b"schedule:\n  job3: {function: test.ping, seconds: 3600, maxrunning: 1, name: job3, enabled: true,\n    jid_include: true}\n"
+                    salt.utils.yaml.safe_dump(
+                        {
+                            "schedule": {
+                                "job3": OrderedDict(
+                                    [
+                                        ("function", "test.ping"),
+                                        ("seconds", 3600),
+                                        ("maxrunning", 1),
+                                        ("name", "job3"),
+                                        ("enabled", True),
+                                        ("jid_include", True),
+                                    ],
+                                ),
+                            },
+                        }
+                    ).encode()
                 )
                 write_calls = fopen_mock.filehandles[schedule_config_file][
                     1
@@ -1027,6 +1043,46 @@ def test_job_status():
             "function": "salt",
             "seconds": 3600,
         }
+
+
+def test_show_next_fire_time():
+    """
+    Test show_next_fire_time returns the time reported by the minion
+    """
+    patch_schedule_salt = patch.dict(
+        schedule.__salt__, {"event.fire": MagicMock(return_value=True)}
+    )
+    patch_schedule_get_event = patch.object(
+        SaltEvent,
+        "get_event",
+        return_value={"complete": True, "next_fire_time": "2021-11-01T13:36:57"},
+    )
+    patch_schedule_connect_pub = patch.object(
+        SaltEvent, "connect_pub", return_value=True
+    )
+    with patch_schedule_salt, patch_schedule_get_event, patch_schedule_connect_pub:
+        ret = schedule.show_next_fire_time("job1")
+    assert ret == {"result": True, "next_fire_time": "2021-11-01T13:36:57"}
+
+
+@pytest.mark.parametrize("fire_result", [True, False])
+def test_show_next_fire_time_no_minion_response(fire_result):
+    """
+    Test show_next_fire_time returns a clean failure, not an exception, when
+    the minion does not answer (event not fired, or the reply timed out)
+    """
+    patch_schedule_salt = patch.dict(
+        schedule.__salt__, {"event.fire": MagicMock(return_value=fire_result)}
+    )
+    patch_schedule_get_event = patch.object(SaltEvent, "get_event", return_value=None)
+    patch_schedule_connect_pub = patch.object(
+        SaltEvent, "connect_pub", return_value=True
+    )
+    with patch_schedule_salt, patch_schedule_get_event, patch_schedule_connect_pub:
+        ret = schedule.show_next_fire_time("job1")
+    assert ret["result"] is False
+    assert "next_fire_time" not in ret
+    assert "next fire time not available" in ret["comment"]
 
 
 # 'purge' function tests: 1

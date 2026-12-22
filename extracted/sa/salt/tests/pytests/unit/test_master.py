@@ -4,10 +4,13 @@ import collections
 import os
 import pathlib
 import stat
+import tempfile
 import threading
 import time
 
 import pytest
+import zmq
+from pytestshellutils.utils import ports
 
 import salt.channel.client
 import salt.config
@@ -15,11 +18,12 @@ import salt.crypt
 import salt.exceptions
 import salt.master
 import salt.serializers.msgpack
+import salt.transport.zeromq
 import salt.utils.cache
 import salt.utils.files
 import salt.utils.platform
 import salt.utils.stringutils
-from tests.support.mock import AsyncMock, MagicMock, patch
+from tests.support.mock import AsyncMock, MagicMock, call, patch
 from tests.support.runtests import RUNTIME_VARS
 
 try:
@@ -1188,10 +1192,8 @@ def test_run_func(maintenance):
     ), patch(
         "salt.utils.verify.check_max_open_files", mocked_check_max_open_files
     ):
-        try:
+        with pytest.raises(RuntimeError, match=r"^Time passes$"):
             maintenance.run()
-        except RuntimeError as exc:
-            assert str(exc) == "Time passes"
         assert mocked_time._calls == [60] * 4
         assert mocked__post_fork_init.call_times == [0]
         assert mocked_clean_old_jobs.call_times == [0, 120, 180]
@@ -1590,10 +1592,142 @@ async def test_register_resources_updates_resource_index_when_minion_data_cache_
     try:
         load = {"id": "minion-2", "resources": {"dummy": ["m2-dummy2"]}}
         with patch(
-            "salt.utils.minions.update_resource_index", return_value=(1, 0)
+            "salt.utils.minions.update_resource_index_chunk", return_value=(1, 0)
         ) as ur:
             await aes_funcs._register_resources(load)
-        ur.assert_called_once_with(opts, "minion-2", {"dummy": ["m2-dummy2"]})
+        ur.assert_called_once_with(
+            opts,
+            "minion-2",
+            {"dummy": ["m2-dummy2"]},
+            True,
+            chunk_scope="__all__",
+            chunk_index=None,
+        )
+    finally:
+        aes_funcs.destroy()
+        salt.utils.resource_registry.reset_registry()
+
+
+async def test_register_resources_multi_chunk_persists_all_chunks(
+    master_opts, tmp_path
+):
+    """
+    Regression: 3-chunk register per-type (chunks 1+2 non-final, chunk 3
+    final) must persist ALL chunks' SRNs on the master.  The pre-fix
+    bug prune-cascaded chunks 1 & 2 at chunk 2 & 3's receipt because
+    every chunk's receipt was running the diff-against-previous
+    delete pass against the registry's just-written chunk-N-1 state.
+
+    This drives the master-side chunk-aggregation gate end-to-end:
+    AESFuncs._register_resources -> update_resource_index_chunk ->
+    ResourceRegistry.register_minion_chunk.
+    """
+    import salt.utils.resource_registry
+
+    salt.utils.resource_registry.reset_registry()
+    opts = master_opts.copy()
+    opts["cachedir"] = str(tmp_path)
+    opts["minion_data_cache"] = False
+    opts.setdefault("resource_index_primary_capacity", 4096)
+    opts.setdefault("resource_index_primary_slot_size", 128)
+
+    aes_funcs = salt.master.AESFuncs(opts)
+    try:
+        chunks = [
+            {"resources": {"dummy": ["d1", "d2"]}, "chunk_final": False},
+            {"resources": {"dummy": ["d3", "d4"]}, "chunk_final": False},
+            {"resources": {"dummy": ["d5"]}, "chunk_final": True},
+        ]
+        for idx, chunk in enumerate(chunks):
+            load = {
+                "id": "minion-X",
+                "resources": chunk["resources"],
+                "chunk_rtype": "dummy",
+                "chunk_index": idx,
+                "chunk_final": chunk["chunk_final"],
+            }
+            await aes_funcs._register_resources(load)
+
+        # ALL 5 SRNs must be present after chunk 3.
+        registry = salt.utils.resource_registry.get_registry(opts)
+        got = sorted(registry.get_resources_for_minion("minion-X").get("dummy", []))
+        assert got == ["d1", "d2", "d3", "d4", "d5"], (
+            f"multi-chunk register persisted {len(got)} entries; expected 5. "
+            "Mid-stream prune cascade is back."
+        )
+    finally:
+        aes_funcs.destroy()
+        salt.utils.resource_registry.reset_registry()
+
+
+async def test_register_resources_chunk_final_triggers_stale_prune(
+    master_opts, tmp_path
+):
+    """
+    Terminal chunk prunes SRNs no longer in the window.  Non-terminal
+    chunks must NOT prune.
+    """
+    import salt.utils.resource_registry
+
+    salt.utils.resource_registry.reset_registry()
+    opts = master_opts.copy()
+    opts["cachedir"] = str(tmp_path)
+    opts["minion_data_cache"] = False
+    opts.setdefault("resource_index_primary_capacity", 4096)
+    opts.setdefault("resource_index_primary_slot_size", 128)
+
+    aes_funcs = salt.master.AESFuncs(opts)
+    try:
+        # Prime the registry with 3 SRNs via a single terminal chunk.
+        await aes_funcs._register_resources(
+            {
+                "id": "minion-Y",
+                "resources": {"dummy": ["old1", "old2", "old3"]},
+                "chunk_rtype": "dummy",
+                "chunk_index": 0,
+                "chunk_final": True,
+            }
+        )
+        registry = salt.utils.resource_registry.get_registry(opts)
+        assert sorted(
+            registry.get_resources_for_minion("minion-Y").get("dummy", [])
+        ) == ["old1", "old2", "old3"]
+
+        # Re-register with a 2-chunk window ending in a single new SRN.
+        await aes_funcs._register_resources(
+            {
+                "id": "minion-Y",
+                "resources": {"dummy": ["new1"]},
+                "chunk_rtype": "dummy",
+                "chunk_index": 0,
+                "chunk_final": False,
+            }
+        )
+        # Non-terminal chunk did NOT prune: old1-3 still present.
+        mid = sorted(registry.get_resources_for_minion("minion-Y").get("dummy", []))
+        assert set(mid) >= {
+            "old1",
+            "old2",
+            "old3",
+            "new1",
+        }, f"non-terminal chunk pruned: {mid}"
+
+        await aes_funcs._register_resources(
+            {
+                "id": "minion-Y",
+                "resources": {"dummy": ["new2"]},
+                "chunk_rtype": "dummy",
+                "chunk_index": 1,
+                "chunk_final": True,
+            }
+        )
+        # Terminal chunk now prunes everything not in the window
+        # (old1/2/3) and keeps new1/new2.
+        final = sorted(registry.get_resources_for_minion("minion-Y").get("dummy", []))
+        assert final == [
+            "new1",
+            "new2",
+        ], f"terminal chunk did not prune stale SRNs: {final}"
     finally:
         aes_funcs.destroy()
         salt.utils.resource_registry.reset_registry()
@@ -1632,8 +1766,7 @@ async def test_register_resources_persists_resource_grains_to_cache(
                 "dummy:m2-d2": {"k": "v2", "resource_id": "m2-d2"},
             },
         }
-        with patch("salt.utils.minions.update_resource_index", return_value=(2, 0)):
-            await aes_funcs._register_resources(load)
+        await aes_funcs._register_resources(load)
         cache = aes_funcs.masterapi.cache
         stored_keys = sorted(cache.list("resource_grains") or [])
         assert stored_keys == ["dummy:m2-d1", "dummy:m2-d2"]
@@ -1690,54 +1823,54 @@ async def test_register_resources_flushes_dropped_resource_grain_entry(
         remaining = sorted(cache.list("resource_grains") or [])
         assert remaining == ["dummy:m2-d1"]
         # And the surviving entry must reflect the most recent payload.
-        assert cache.fetch("resource_grains", "dummy:m2-d1") == {"k": "v1-updated"}
+        # The master-side register path normalizes ``resource_id`` into the
+        # grain dict from the bank-key id portion (see
+        # ``__register_resources_sync``), so the stored dict carries it.
+        assert cache.fetch("resource_grains", "dummy:m2-d1") == {
+            "k": "v1-updated",
+            "resource_id": "m2-d1",
+        }
     finally:
         aes_funcs.destroy()
         salt.utils.resource_registry.reset_registry()
 
 
-async def test_register_resources_does_not_flush_srn_owned_by_other_minion(
+async def test_duplicate_registration_preserves_current_owners_grains(
     master_opts, tmp_path
 ):
-    """
-    Two minions managing different SRNs must not stomp on each other's
-    ``resource_grains`` entries during re-registration. When minion-A drops
-    a SRN that minion-B owns (rare but possible if the registry was
-    re-keyed), the flush must skip it.
-    """
     import salt.utils.resource_registry
 
     aes_funcs, opts = _make_aes_funcs_for_resource_grains(master_opts, tmp_path)
+
+    def registration(owner):
+        return {
+            "id": f"minion-{owner}",
+            "resources": {"dummy": ["shared"]},
+            "resource_grains": {"dummy:shared": {"who": owner}},
+        }
+
+    async def release(owner):
+        await aes_funcs._register_resources(
+            {"id": f"minion-{owner}", "resources": {}, "resource_grains": {}}
+        )
+
     try:
-        # minion-A registers dummy:shared.
-        await aes_funcs._register_resources(
-            {
-                "id": "minion-A",
-                "resources": {"dummy": ["shared"]},
-                "resource_grains": {"dummy:shared": {"who": "A"}},
-            }
-        )
-        # minion-B claims dummy:shared (registry overwrites the SRN's owner).
-        await aes_funcs._register_resources(
-            {
-                "id": "minion-B",
-                "resources": {"dummy": ["shared"]},
-                "resource_grains": {"dummy:shared": {"who": "B"}},
-            }
-        )
+        await aes_funcs._register_resources(registration("A"))
+        await aes_funcs._register_resources(registration("B"))
         cache = aes_funcs.masterapi.cache
-        assert cache.fetch("resource_grains", "dummy:shared") == {"who": "B"}
-        # minion-A re-registers with no resources. Its flush walk would
-        # consider dummy:shared "stale"; the owner check (registry says B
-        # owns it) must prevent the flush.
-        await aes_funcs._register_resources(
-            {
-                "id": "minion-A",
-                "resources": {},
-                "resource_grains": {},
-            }
-        )
-        assert cache.fetch("resource_grains", "dummy:shared") == {"who": "B"}
+        assert cache.fetch("resource_grains", "dummy:shared") == {
+            "who": "A",
+            "resource_id": "shared",
+        }
+
+        await release("A")
+        await aes_funcs._register_resources(registration("B"))
+        await release("A")
+
+        assert cache.fetch("resource_grains", "dummy:shared") == {
+            "who": "B",
+            "resource_id": "shared",
+        }
     finally:
         aes_funcs.destroy()
         salt.utils.resource_registry.reset_registry()
@@ -1775,7 +1908,12 @@ async def test_register_resources_resource_grains_visible_across_aes_funcs_insta
     aes_funcs_b = salt.master.AESFuncs(opts)
     try:
         cache_b = aes_funcs_b.masterapi.cache
-        assert cache_b.fetch("resource_grains", "dummy:m2-d1") == {"env": "prod"}
+        # ``resource_id`` is injected by the register path from the bank
+        # key's id portion.
+        assert cache_b.fetch("resource_grains", "dummy:m2-d1") == {
+            "env": "prod",
+            "resource_id": "m2-d1",
+        }
     finally:
         aes_funcs_b.destroy()
         salt.utils.resource_registry.reset_registry()
@@ -1809,7 +1947,9 @@ async def test_register_resources_fires_minion_data_cache_event(master_opts, tmp
             "resources": {"dummy": ["m2-d1"]},
             "resource_grains": {"dummy:m2-d1": {"k": "v1"}},
         }
-        with patch("salt.utils.minions.update_resource_index", return_value=(1, 0)):
+        with patch(
+            "salt.utils.minions.update_resource_index_chunk", return_value=(1, 0)
+        ):
             await aes_funcs._register_resources(load)
         # ``_pillar`` fires ``minion/refresh/<id>`` for grain refreshes (see
         # the analogous ``tagify(load["id"], "refresh", "minion")`` call);
@@ -1847,7 +1987,9 @@ async def test_register_resources_does_not_fire_event_when_events_disabled(
             "resources": {"dummy": ["m2-d1"]},
             "resource_grains": {"dummy:m2-d1": {"k": "v1"}},
         }
-        with patch("salt.utils.minions.update_resource_index", return_value=(1, 0)):
+        with patch(
+            "salt.utils.minions.update_resource_index_chunk", return_value=(1, 0)
+        ):
             await aes_funcs._register_resources(load)
         aes_funcs.event.fire_event.assert_not_called()
         aes_funcs.event.fire_event_async.assert_not_called()
@@ -1879,6 +2021,67 @@ async def test_collect__auth_to_master_stats():
         assert mworker.stats["_auth"]["mean"] < 0.04
         handle_aes_mock.assert_not_called()
         handle_clear_mock.assert_not_called()
+
+
+@pytest.mark.parametrize("ipc_mode", ["ipc", "tcp"])
+def test_legacy_mworker_reaches_zmq_device(master_opts, ipc_mode):
+    """
+    With ``worker_pools_enabled: False``, an MWorker must connect to the
+    socket that the legacy ``zmq_device`` binds, on real zmq sockets.
+
+    Regression test for https://github.com/saltstack/salt/issues/69912
+    """
+    with tempfile.TemporaryDirectory(dir="/tmp") as sock_dir:
+        master_opts.update(
+            {
+                "worker_pools_enabled": False,
+                "worker_pools": {"default": {"worker_count": 1, "commands": ["*"]}},
+                "interface": "127.0.0.1",
+                "ret_port": ports.get_unused_localhost_port(),
+                "ipc_mode": ipc_mode,
+                "tcp_master_workers": ports.get_unused_localhost_port(),
+                "sock_dir": sock_dir,
+            }
+        )
+        transport = salt.transport.zeromq.RequestServer(master_opts)
+
+        async def handler(payload):
+            return payload
+
+        class Channel:
+            # Forwards like ReqServerChannel.post_fork, minus the master keys.
+            def post_fork(self, _payload_handler, io_loop, **kwargs):
+                transport.post_fork(handler, io_loop, **kwargs)
+
+        mworker = salt.master.MWorker(master_opts, {}, {}, [Channel()])
+        assert mworker.pool_name == "default"
+        replies = []
+
+        def round_trip(_device, _clients, workers):
+            # Stands in for the QUEUE loop: one request through the bound socket.
+            workers.setsockopt(zmq.SNDTIMEO, 3000)
+            try:
+                workers.send_multipart([b"", transport.encode_payload("ping")])
+                if workers.poll(3000):
+                    replies.append(workers.recv_multipart()[-1])
+            except zmq.Again:
+                pass
+            finally:
+                mworker.io_loop.call_soon_threadsafe(mworker.io_loop.stop)
+            raise KeyboardInterrupt
+
+        server = salt.transport.zeromq.RequestServer(master_opts)
+        worker_thread = threading.Thread(target=mworker._MWorker__bind, daemon=True)
+        with patch("salt.master.ClearFuncs"), patch("salt.master.AESFuncs"), patch(
+            "salt.transport.zeromq.zmq.device", side_effect=round_trip
+        ), patch.object(server, "_RequestServer__setup_signals"):
+            worker_thread.start()
+            server.zmq_device()
+            worker_thread.join(10)
+        transport.close()
+
+    assert not worker_thread.is_alive()
+    assert [transport.decode_payload(reply) for reply in replies] == ["ping"]
 
 
 # ---------------------------------------------------------------------------
@@ -1958,8 +2161,8 @@ async def test_auth_funcs_rejects_invalid_id(auth_funcs):
         "id": "../escape",
         "pub": "stub",
         "nonce": "n",
-        "enc_algo": salt.crypt.OAEP_SHA1,
-        "sig_algo": salt.crypt.PKCS1v15_SHA1,
+        "enc_algo": auth_funcs.opts["encryption_algorithm"],
+        "sig_algo": auth_funcs.opts["signing_algorithm"],
     }
     ret = await auth_funcs._auth(load, sign_messages=False, version=2)
     assert ret == {"enc": "clear", "load": {"ret": False}}
@@ -1986,8 +2189,8 @@ async def test_auth_funcs_rejects_when_max_minions_full(auth_funcs):
         "id": "newcomer",
         "pub": "stub",
         "nonce": "n",
-        "enc_algo": salt.crypt.OAEP_SHA1,
-        "sig_algo": salt.crypt.PKCS1v15_SHA1,
+        "enc_algo": auth_funcs.opts["encryption_algorithm"],
+        "sig_algo": auth_funcs.opts["signing_algorithm"],
     }
     ret = await auth_funcs._auth(load, sign_messages=False, version=2)
     assert ret == {"enc": "clear", "load": {"ret": "full"}}
@@ -2014,8 +2217,8 @@ async def test_auth_funcs_rejected_key_state(auth_funcs):
         "id": "rejected-minion",
         "pub": "incoming-pub",
         "nonce": "n",
-        "enc_algo": salt.crypt.OAEP_SHA1,
-        "sig_algo": salt.crypt.PKCS1v15_SHA1,
+        "enc_algo": auth_funcs.opts["encryption_algorithm"],
+        "sig_algo": auth_funcs.opts["signing_algorithm"],
     }
     ret = await auth_funcs._auth(load, sign_messages=False, version=2)
     assert ret == {"enc": "clear", "load": {"ret": False}}
@@ -2040,8 +2243,8 @@ async def test_auth_funcs_pending_when_new_minion(auth_funcs):
         "id": "fresh-minion",
         "pub": "fresh-pub",
         "nonce": "n",
-        "enc_algo": salt.crypt.OAEP_SHA1,
-        "sig_algo": salt.crypt.PKCS1v15_SHA1,
+        "enc_algo": auth_funcs.opts["encryption_algorithm"],
+        "sig_algo": auth_funcs.opts["signing_algorithm"],
     }
     ret = await auth_funcs._auth(load, sign_messages=False, version=2)
     assert ret == {"enc": "clear", "load": {"ret": True}}
@@ -2108,9 +2311,16 @@ def test_register_resources_concurrent_workers_no_data_loss(master_opts, tmp_pat
         assert not errs, errs
         cache = aes_a.masterapi.cache
         # Both entries must survive: neither worker's flush walk should
-        # have wiped the other's entry.
-        assert cache.fetch("resource_grains", "dummy:rA") == {"who": "A"}
-        assert cache.fetch("resource_grains", "dummy:rB") == {"who": "B"}
+        # have wiped the other's entry. ``resource_id`` is injected by
+        # the register path from the bank key's id portion.
+        assert cache.fetch("resource_grains", "dummy:rA") == {
+            "who": "A",
+            "resource_id": "rA",
+        }
+        assert cache.fetch("resource_grains", "dummy:rB") == {
+            "who": "B",
+            "resource_id": "rB",
+        }
     finally:
         aes_a.destroy()
         aes_b.destroy()
@@ -2973,9 +3183,13 @@ async def test_pillar_async_dispatch_through_handle_aes(master_opts):
     assert args[0] == {"Minion data cache refresh": "minion-async"}
     # Sync-only cache and fileserver helpers were still invoked (offloaded via
     # ``run_in_executor``).
-    aes_funcs.masterapi.cache.store.assert_called_once_with(
-        "grains", "minion-async", {"os": "Debian", "id": "minion-async"}
+    aes_funcs.masterapi.cache.store.assert_has_calls(
+        [
+            call("grains", "minion-async", {"os": "Debian", "id": "minion-async"}),
+            call("pillar", "minion-async", compile_ret),
+        ]
     )
+    assert aes_funcs.masterapi.cache.store.call_count == 2
     aes_funcs.fs_.update_opts.assert_called_once_with()
 
 
@@ -3028,7 +3242,13 @@ async def test_pillar_async_skips_fire_event_when_events_disabled(master_opts):
     with patch("salt.pillar.get_async_pillar", mocks["get_async_pillar"]):
         await worker._handle_aes(load)
 
-    aes_funcs.masterapi.cache.store.assert_called_once()
+    aes_funcs.masterapi.cache.store.assert_has_calls(
+        [
+            call("grains", "minion-quiet", {"id": "minion-quiet"}),
+            call("pillar", "minion-quiet", {}),
+        ]
+    )
+    assert aes_funcs.masterapi.cache.store.call_count == 2
     assert aes_funcs.event.fire_event_async.await_count == 0
 
 
@@ -3399,7 +3619,6 @@ async def test_pub_ret_returns_empty_when_auth_id_mismatch(
 # ---------------------------------------------------------------------------
 
 
-import asyncio  # noqa: E402
 import inspect  # noqa: E402
 
 
@@ -3645,7 +3864,7 @@ async def test_register_resources_offloads_sync_body_to_executor(master_opts, tm
         load = {"id": "minion-x", "resources": {"dummy": ["r1"]}}
         loop = asyncio.get_running_loop()
         with patch(
-            "salt.utils.minions.update_resource_index", return_value=(1, 0)
+            "salt.utils.minions.update_resource_index_chunk", return_value=(1, 0)
         ), patch.object(loop, "run_in_executor", wraps=loop.run_in_executor) as rie:
             ret = await aes._register_resources(load)
         assert ret is True
@@ -3690,7 +3909,9 @@ async def test_register_resources_uses_fire_event_async_not_sync(master_opts, tm
             "resources": {"dummy": ["r1"]},
             "resource_grains": {"dummy:r1": {"k": "v"}},
         }
-        with patch("salt.utils.minions.update_resource_index", return_value=(1, 0)):
+        with patch(
+            "salt.utils.minions.update_resource_index_chunk", return_value=(1, 0)
+        ):
             await aes._register_resources(load)
         aes.event.fire_event_async.assert_called_once_with(
             {"Resource cache refresh": "minion-x"},
@@ -4049,8 +4270,8 @@ async def test_auth_funcs_max_minions_full_fires_event_async(auth_funcs):
         "id": "newcomer",
         "pub": "stub",
         "nonce": "n",
-        "enc_algo": salt.crypt.OAEP_SHA1,
-        "sig_algo": salt.crypt.PKCS1v15_SHA1,
+        "enc_algo": auth_funcs.opts["encryption_algorithm"],
+        "sig_algo": auth_funcs.opts["signing_algorithm"],
     }
     ret = await auth_funcs._auth(load, sign_messages=False, version=2)
     assert ret == {"enc": "clear", "load": {"ret": "full"}}
@@ -4081,8 +4302,8 @@ async def test_auth_funcs_offloads_ckminions_connected_ids_to_executor(auth_func
         "id": "newcomer",
         "pub": "stub",
         "nonce": "n",
-        "enc_algo": salt.crypt.OAEP_SHA1,
-        "sig_algo": salt.crypt.PKCS1v15_SHA1,
+        "enc_algo": auth_funcs.opts["encryption_algorithm"],
+        "sig_algo": auth_funcs.opts["signing_algorithm"],
     }
     with patch.object(loop, "run_in_executor", side_effect=spy):
         await auth_funcs._auth(load, sign_messages=False, version=2)
@@ -4114,8 +4335,8 @@ async def test_auth_funcs_pending_fires_event_async(auth_funcs):
         "id": "fresh-minion",
         "pub": "fresh-pub",
         "nonce": "n",
-        "enc_algo": salt.crypt.OAEP_SHA1,
-        "sig_algo": salt.crypt.PKCS1v15_SHA1,
+        "enc_algo": auth_funcs.opts["encryption_algorithm"],
+        "sig_algo": auth_funcs.opts["signing_algorithm"],
     }
     ret = await auth_funcs._auth(load, sign_messages=False, version=2)
     assert ret == {"enc": "clear", "load": {"ret": True}}

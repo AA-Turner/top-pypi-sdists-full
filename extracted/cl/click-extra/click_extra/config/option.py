@@ -48,7 +48,6 @@ from click import (
     get_current_context,
 )
 from click.core import ParameterSource
-from click.parser import _split_opt
 
 from .. import context
 from .._utils import (
@@ -63,6 +62,7 @@ from ..logging import LogLevel, requested_level
 from ..param_tools import (
     PARAM_PATH_SEP,
     ParamStructure,
+    _split_opt,
     canonical_param_name,
     require_sibling_param,
     resolve_flag_value,
@@ -180,7 +180,7 @@ class Sentinel(Enum):
     def __repr__(self) -> str:
         return f"{self.__class__.__name__}.{self.name}"
 
-    def __reduce_ex__(self, protocol: object) -> tuple[Any, ...]:
+    def __reduce_ex__(self, protocol: object) -> tuple[Any, ...]:  # ty: ignore[lost-keyword-for-regular-parameter]
         """Pickle a member by its name: its bare `object()` value would unpickle as a
         new object, which matches no member.
         """
@@ -926,7 +926,7 @@ class ConfigOption(ConfigDiscovery, ExtraOption, ParamStructure):
                 )
 
     @cached_property
-    def excluded_params(self) -> frozenset[str]:  # type: ignore[override]
+    def excluded_params(self) -> frozenset[str]:
         """Generates the default list of fully-qualified IDs to exclude.
 
         ```{danger}
@@ -961,7 +961,9 @@ class ConfigOption(ConfigDiscovery, ExtraOption, ParamStructure):
 
         Returns a single pattern string.
         """
-        patterns = dict.fromkeys(flatten(self.file_format_patterns.values()))
+        patterns: dict[str, None] = dict.fromkeys(
+            flatten(self.file_format_patterns.values())
+        )
         return ",".join(patterns)
 
     @cached_property
@@ -1088,8 +1090,8 @@ class ConfigOption(ConfigDiscovery, ExtraOption, ParamStructure):
         help screen reports what that install can really parse. The complete pattern
         of any CLI stays available in the output of `--params`.
 
-        The trailing separator marks the value as a folder, since it is a search base
-        and not a location the option accepts back.
+        The trailing separator marks the value as a folder, which is a search base:
+        `--config` accepts it back and searches it with the same file patterns.
         """
         show = self.show_file_patterns
         if show is None:
@@ -1216,6 +1218,22 @@ class ConfigOption(ConfigDiscovery, ExtraOption, ParamStructure):
 
             yield location, conf
 
+    def _formats_of(self, filename: str) -> tuple[ConfigFormat, ...]:
+        """The formats whose file patterns match `filename`, in priority order.
+
+        {meth}`~click_extra.config.discovery.ConfigDiscovery.search_and_read_file`
+        asks it before it reads a local file, so a file that no format matches is
+        never read.
+        """
+        # Deferred import: keeps wcmatch off the startup path of every CLI.
+        from wcmatch import fnmatch
+
+        return tuple(
+            fmt
+            for fmt, patterns in self.file_format_patterns.items()
+            if fnmatch.fnmatch(filename, patterns, flags=self.file_pattern_flags)
+        )
+
     def _parse_one_conf(
         self,
         location: Path | str,
@@ -1245,11 +1263,8 @@ class ConfigOption(ConfigDiscovery, ExtraOption, ParamStructure):
         format, or no parse attempt produces a non-empty structure:
         `empty_formats` then names the formats that parse it to an empty one.
         """
-        # Deferred imports: keep urllib and wcmatch off the startup path of every
-        # CLI.
+        # Deferred import: keeps urllib off the startup path of every CLI.
         from urllib.parse import urlsplit
-
-        from wcmatch import fnmatch
 
         # A file parsed from its path carries an empty placeholder as content,
         # which says nothing about the file itself: its size decides.
@@ -1269,11 +1284,7 @@ class ConfigOption(ConfigDiscovery, ExtraOption, ParamStructure):
             filename = PurePosixPath(urlsplit(location).path).name
 
         # Match file with formats.
-        matching_formats = tuple(
-            fmt
-            for fmt, patterns in self.file_format_patterns.items()
-            if fnmatch.fnmatch(filename, patterns, flags=self.file_pattern_flags)
-        )
+        matching_formats = self._formats_of(filename)
 
         # Type a download from the media type its server advertised, and try
         # that format first. Iterating the mapping yields the formats the option
@@ -1906,8 +1917,6 @@ class ConfigOption(ConfigDiscovery, ExtraOption, ParamStructure):
         if isinstance(path_pattern, Path):
             # Normalize the path without checking for its existence.
             path_pattern = str(path_pattern.resolve(strict=False))
-        # NO_CONFIG was handled above with an early return. Help mypy see that.
-        assert isinstance(path_pattern, str)
         message = f"Load configuration matching {path_pattern}"
         if explicit_conf and not silenced:
             echo(message, err=True)

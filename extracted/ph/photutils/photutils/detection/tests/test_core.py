@@ -9,12 +9,14 @@ from functools import cached_property
 
 import numpy as np
 import pytest
+from astropy.utils.masked import Masked
 from numpy.testing import assert_array_equal
 
-from photutils.detection import DAOStarFinder
+from photutils.detection import DAOStarFinder, IRAFStarFinder, StarFinder
 from photutils.detection.core import (_DEPR_DEFAULT, StarFinderCatalogBase,
                                       _StarFinderKernel, _validate_n_brightest)
 from photutils.utils.exceptions import PhotutilsDeprecationWarning
+from photutils.utils.tests.thread_test_helpers import check_concurrent_deepcopy
 
 
 class TestStarFinderKernel:
@@ -26,7 +28,7 @@ class TestStarFinderKernel:
         """
         Test that fwhm=0 raises a ValueError.
         """
-        match = 'fwhm must be positive'
+        match = 'fwhm must be a finite positive number'
         with pytest.raises(ValueError, match=match):
             _StarFinderKernel(fwhm=0)
 
@@ -34,9 +36,26 @@ class TestStarFinderKernel:
         """
         Test that a negative fwhm raises a ValueError.
         """
-        match = 'fwhm must be positive'
+        match = 'fwhm must be a finite positive number'
         with pytest.raises(ValueError, match=match):
             _StarFinderKernel(fwhm=-1)
+
+    @pytest.mark.parametrize('fwhm', [np.nan, np.inf])
+    def test_fwhm_nonfinite(self, fwhm):
+        """
+        Test that a nonfinite fwhm raises a ValueError.
+        """
+        match = 'fwhm must be a finite positive number'
+        with pytest.raises(ValueError, match=match):
+            _StarFinderKernel(fwhm=fwhm)
+
+    def test_fwhm_bool(self):
+        """
+        Test that a bool fwhm raises a TypeError.
+        """
+        match = 'fwhm must be a real number'
+        with pytest.raises(TypeError, match=match):
+            _StarFinderKernel(fwhm=True)
 
     def test_fwhm_nonscalar(self):
         """
@@ -116,7 +135,7 @@ class TestStarFinderKernel:
         """
         Test that invalid ratio values raise ValueError.
         """
-        match = 'ratio must be > 0 and <= 1.0'
+        match = r'ratio must be a number in the range \(0, 1\]'
         with pytest.raises(ValueError, match=match):
             _StarFinderKernel(fwhm=3.0, ratio=ratio)
 
@@ -125,7 +144,7 @@ class TestStarFinderKernel:
         """
         Test that nonpositive sigma_radius raises ValueError.
         """
-        match = 'sigma_radius must be positive'
+        match = 'sigma_radius must be a finite positive number'
         with pytest.raises(ValueError, match=match):
             _StarFinderKernel(fwhm=3.0, sigma_radius=sigma_radius)
 
@@ -135,30 +154,22 @@ class TestValidateNBrightest:
     Parametrized tests for the _validate_n_brightest function.
     """
 
-    @pytest.mark.parametrize('n_brightest', [-1, -0.5, -100])
-    def test_n_brightest_negative(self, n_brightest):
+    @pytest.mark.parametrize('n_brightest', [-1, -100, 0])
+    def test_n_brightest_not_positive(self, n_brightest):
         """
-        Test that negative n_brightest values raise ValueError.
+        Test that nonpositive n_brightest values raise ValueError.
         """
-        match = 'n_brightest must be > 0'
+        match = 'n_brightest must be a positive integer'
         with pytest.raises(ValueError, match=match):
             _validate_n_brightest(n_brightest)
 
-    def test_n_brightest_zero(self):
-        """
-        Test that n_brightest=0 raises ValueError.
-        """
-        match = 'n_brightest must be > 0'
-        with pytest.raises(ValueError, match=match):
-            _validate_n_brightest(0)
-
-    @pytest.mark.parametrize('n_brightest', [3.1, 2.5, 1.9])
+    @pytest.mark.parametrize('n_brightest', [3.1, 2.5, 1.9, 2.0, -0.5])
     def test_n_brightest_not_integer(self, n_brightest):
         """
-        Test that noninteger n_brightest values raise ValueError.
+        Test that noninteger n_brightest values raise TypeError.
         """
         match = 'n_brightest must be an integer'
-        with pytest.raises(ValueError, match=match):
+        with pytest.raises(TypeError, match=match):
             _validate_n_brightest(n_brightest)
 
     @pytest.mark.parametrize('n_brightest', [1, 5, 100])
@@ -174,7 +185,7 @@ class TestValidateNBrightest:
         """
         assert _validate_n_brightest(None) is None
 
-    @pytest.mark.parametrize('n_brightest', [True, False])
+    @pytest.mark.parametrize('n_brightest', [True, False, np.True_])
     def test_n_brightest_bool(self, n_brightest):
         """
         Test that boolean n_brightest values raise TypeError.
@@ -223,7 +234,7 @@ def fixture_make_catalog(minimal_catalog_cls):
     Factory fixture for minimal catalogs with common single-source
     (11x11 image) and three-source (21x21 image) layouts.
     """
-    def _make(n_sources=1, **kwargs):
+    def _make(*, n_sources=1, **kwargs):
         kernel = np.ones((3, 3))
         if n_sources == 1:
             data = np.zeros((11, 11))
@@ -254,16 +265,18 @@ class TestStarFinderCatalogBase:
                     'cutout_shape', 'default_columns')
         assert cat._get_init_attributes() == expected
 
-    def test_cached_properties_class_cache(self, make_catalog):
+    def test_cached_properties_class_attribute(self, make_catalog):
         """
-        Test that _cached_properties is cached on the class and shared
-        across instances.
+        Test that _cached_properties is a class attribute that is set
+        when the class is created, including for subclasses.
         """
-        cat1 = make_catalog()
-        cat2 = make_catalog()
-        result1 = cat1._cached_properties
-        result2 = cat2._cached_properties
-        assert result1 is result2
+        cat = make_catalog()
+        names = StarFinderCatalogBase._cached_properties
+        assert 'flux' in names
+        assert 'x_centroid' not in names
+        assert '_cached_properties' not in cat.__dict__
+        assert cat._cached_properties == tuple(sorted(
+            (*names, 'x_centroid', 'y_centroid')))
 
     def test_to_table_missing_default_columns(self, make_catalog):
         """
@@ -654,12 +667,11 @@ class TestThreadSafety:
 
     def test_concurrent_cached_properties_introspection(self):
         """
-        Test concurrent first access of the class-level
-        _cached_properties introspection cache on a fresh class.
+        Test concurrent access of _cached_properties on instances of a
+        fresh class.
 
-        The lazy class-level cache is written without a lock. The race
-        is benign because the computed list is identical for every
-        thread.
+        The names are found when the class is created, so the threads
+        only read them.
         """
         cls = _make_minimal_catalog_class()
         data = np.zeros((11, 11))
@@ -680,6 +692,19 @@ class TestThreadSafety:
 
         assert all(result == results[0] for result in results)
         assert 'flux' in results[0]
+
+    def test_concurrent_deepcopy(self):
+        """
+        Regression test that a shared star-finder catalog can be deep
+        copied while other threads compute its cached properties.
+        """
+        cls = _make_minimal_catalog_class()
+        data = np.zeros((21, 21))
+        data[5, 5] = 10.0
+        data[15, 12] = 8.0
+        kernel = np.ones((3, 3))
+        xypos = np.array([[5, 5], [12, 15]])
+        check_concurrent_deepcopy(lambda: cls(data, xypos, kernel))
 
 
 class TestStarFinderBaseCall:
@@ -719,3 +744,60 @@ def test_deprecated_default():
     result = '<deprecated>'
     assert repr(default) == result
     assert str(default) == result
+
+
+@pytest.fixture(name='star_finder', params=['dao', 'iraf', 'star'])
+def fixture_star_finder(request, kernel):
+    """
+    Fixture that provides each star finder class.
+    """
+    if request.param == 'dao':
+        return DAOStarFinder(threshold=1.0, fwhm=1.5)
+    if request.param == 'iraf':
+        return IRAFStarFinder(threshold=1.0, fwhm=1.5)
+    return StarFinder(1.0, kernel)
+
+
+def test_masked_nan_no_warning(data, star_finder):
+    """
+    Test that masked NaN values do not emit a warning.
+
+    The NaN values spread to unmasked pixels of the convolved data,
+    which must not make find_peaks warn.
+    """
+    data = data.copy()
+    data[50, 40:60] = np.nan
+    tbl = star_finder(data, mask=np.isnan(data))
+    assert len(tbl) > 0
+
+
+class TestMaskedArrayInput:
+    """
+    Tests for star finders with a MaskedArray input.
+    """
+
+    def test_masked_array(self, data, star_finder):
+        """
+        Test that the mask of a MaskedArray input is used.
+        """
+        mask = np.zeros(data.shape, dtype=bool)
+        mask[0:50, :] = True
+        tbl0 = star_finder(data, mask=mask)
+        tbl1 = star_finder(np.ma.MaskedArray(data, mask=mask))
+        assert len(tbl1) < len(star_finder(data))
+        assert_array_equal(tbl1, tbl0)
+
+    @pytest.mark.parametrize('masked_cls', [np.ma.MaskedArray, Masked])
+    def test_masked_array_combined_mask(self, data, star_finder, masked_cls):
+        """
+        Test that the mask of a masked array input is combined with the
+        input mask.
+        """
+        mask1 = np.zeros(data.shape, dtype=bool)
+        mask1[0:30, :] = True
+        mask2 = np.zeros(data.shape, dtype=bool)
+        mask2[60:, :] = True
+        tbl0 = star_finder(data, mask=mask1 | mask2)
+        tbl1 = star_finder.find_stars(masked_cls(data, mask=mask1),
+                                      mask=mask2)
+        assert_array_equal(tbl1, tbl0)

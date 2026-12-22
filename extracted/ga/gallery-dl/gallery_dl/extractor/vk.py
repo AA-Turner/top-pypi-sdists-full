@@ -89,13 +89,20 @@ class VkExtractor(Extractor):
             text.nameext_from_url(url, photo)
             yield Message.Url, url, photo
 
-    def _pagination(self, photos_id):
+    def _pagination(self, photos_id, desc=True):
         url = self.root + "/al_photos.php"
+
         headers = {
             "X-Requested-With": "XMLHttpRequest",
             "Origin"          : self.root,
-            "Referer"         : self.root + "/" + photos_id,
+            "Referer"         : f"{self.root}/{photos_id}",
         }
+
+        if order := self.config("order"):
+            o = order[0]
+            if (desc if o == "a" else not desc if o == "d" else o == "r"):
+                photos_id += "/rev"
+
         data = {
             "act"      : "show",
             "al"       : "1",
@@ -197,7 +204,7 @@ class VkAlbumExtractor(VkExtractor):
 
     def photos(self):
         _, user_id, album_id = self.groups
-        return self._pagination(f"album{user_id}_{album_id}")
+        return self._pagination(f"album{user_id}_{album_id}", desc=False)
 
     def metadata(self):
         _, user_id, album_id = self.groups

@@ -381,14 +381,18 @@ def resolve_environment(
     A cause named together with a CARLA field *settings* sets that renders
     it (``time_of_day`` with ``sun_altitude_angle`` or ``sun_azimuth_angle``,
     ``cloud_cover`` with ``cloudiness``, ``fog_visibility_range_m`` with
-    ``fog_density``) can say otherwise.  Both are kept -- what reads the cause
-    (the visibility, the cloud cover and fog visibility the run records, any
-    rule that reads it) follows the cause, CARLA renders the field, and the
+    ``fog_density``, ``rainfall_rate_mm_h`` with ``precipitation``,
+    ``precipitation_deposits`` or ``wetness``, ``wind_speed_kmh`` with
+    ``wind_intensity``) can say otherwise.  Both are kept -- what reads the cause
+    (the visibility, the cloud cover, fog visibility, rainfall rate and wind
+    speed the run records, any rule that reads it) follows the cause, CARLA
+    renders the field (and the grip follows the water set), and the
     ``time_of_day`` probe reads the sun -- and where the field is more than
     0.01 outside the range the rules give it at the causes named and the
     fields set (never a value they worked out; a quantity on the way that is
-    neither is spanned over its own range, #3918), a warning names the two
-    (#2748); rules that give no range there leave it uncompared.  An ODD-sampled
+    neither is spanned over its own range, #3918, as is another field
+    rendering the same cause, #3976), a warning names the two (#2748);
+    rules that give no range there leave it uncompared.  An ODD-sampled
     case's fields are drawn from the rules, so within it.
 
     Raises:
@@ -415,11 +419,18 @@ def resolve_environment(
 
 
 #: The causes a config can name with a CARLA field that renders them, and
-#: those fields (#2748).
+#: those fields (#2748): the rain's falling drops and the water it leaves on
+#: the road, which the grip follows, and the wind's intensity too (#3974).
+#: A field is compared where the rules read the cause on the way to it.
+#: The fields of one cause leave each other out of their comparison
+#: (#3976), even under rules where one does not follow the cause: the
+#: range only widens, so no false warning, though a disagreement can pass.
 _RENDERED_BY: dict[str, tuple[str, ...]] = {
     "time_of_day": ("sun_altitude_angle", "sun_azimuth_angle"),
     "cloud_cover": ("cloudiness",),
     "fog_visibility_range_m": ("fog_density",),
+    "rainfall_rate_mm_h": ("precipitation", "precipitation_deposits", "wetness"),
+    "wind_speed_kmh": ("wind_intensity",),
 }
 
 #: What follows a named cause besides CARLA's rendering of it, for the
@@ -433,6 +444,13 @@ _FOLLOWS_CAUSE: dict[str, str] = {
     "fog_visibility_range_m": (
         "how far drivers see, the ODD's fog_visibility_range_m probe and any "
         "rule that reads the fog visibility"
+    ),
+    "rainfall_rate_mm_h": (
+        "how far drivers see, the ODD's rainfall_rate_mm_h probe and any rule "
+        "that reads the rainfall rate"
+    ),
+    "wind_speed_kmh": (
+        "the ODD's wind_speed_kmh probe and any rule that reads the wind speed"
     ),
 }
 
@@ -608,7 +626,9 @@ def _warn_contradictions(rules: Rules, settings: Mapping[str, Any]) -> None:
     at what *settings* gives of what it follows from -- the causes named and
     the fields set, never a value the rules worked out
     (:func:`resolve_environment`); a quantity on the way that is neither is
-    spanned over its own range (:func:`_reach`).  A field the rules work out
+    spanned over its own range (:func:`_reach`), and so is another field
+    rendering the same cause, which is compared with the cause itself
+    (#3976).  A field the rules work out
     follows the cause, and one drawn from them (an ODD-sampled case's
     effects) is within its range, so neither is warned of (#2748)."""
     known: dict[str, Any] = {}
@@ -623,6 +643,7 @@ def _warn_contradictions(rules: Rules, settings: Mapping[str, Any]) -> None:
         if named is None:
             continue
         outside: list[str] = []
+        group = {CARLA_QUANTITIES[f] for f in fields}
         for field in fields:
             if settings.get(field) is None:
                 continue
@@ -631,10 +652,16 @@ def _warn_contradictions(rules: Rules, settings: Mapping[str, Any]) -> None:
             # values (a custom file's fewer labels) leave the field as set,
             # as _work_out_seen does, and never fail the run.
             try:
-                if CAUSE_SETTINGS[key] not in rules.inputs(quantity):
-                    continue
                 follows = sorted(_ancestors(rules, quantity))
-                inputs = {k: known[k] for k in follows if k in known}
+                if CAUSE_SETTINGS[key] not in follows:
+                    continue
+                # A field that follows the cause through another field of
+                # its group (the wetness through the precipitation) is
+                # compared at the cause, that field spanned: a set one may
+                # itself disagree with the cause, and is named for it on its
+                # own, so only what disagrees with the cause is named
+                # (#3976).
+                inputs = {k: known[k] for k in follows if k in known and k not in group}
                 # A quantity on the way neither named nor set is spanned
                 # over its own range, not held at its median (#3918).
                 light = None if "time_of_day" in known else _sun_light(settings)
@@ -678,7 +705,11 @@ def _warn_contradictions(rules: Rules, settings: Mapping[str, Any]) -> None:
             cloudiness = float(settings["cloudiness"])
             rendered = f"cloudiness {cloudiness:g} ({cloud_cover_level(cloudiness)!r})"
         else:
-            rendered = f"fog_density {float(settings['fog_density']):g}"
+            rendered = ", ".join(
+                f"{f} {float(settings[f]):g}"
+                for f in fields
+                if settings.get(f) is not None
+            )
         logger.warning(
             "environment names %s %r but sets %s: %s follow the named %r, while "
             "CARLA renders %s",

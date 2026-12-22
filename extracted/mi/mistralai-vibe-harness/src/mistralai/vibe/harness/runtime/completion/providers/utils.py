@@ -32,6 +32,7 @@ from ...http import parse_retry_after
 from ...logging import get_logger
 from .._httpx import httpx2
 from ..first_output import active_stream_guard
+from ..image_refusal import classify_image_refusal
 from ..models import (
     ABORTED_REPLY_REASON,
     PROVIDER_STATUS_KINDS,
@@ -65,7 +66,7 @@ from ..retry import (
 from ..retry_notices import active_retry_notices, retry_notice
 from ..sleep import SleepEpoch, active_sleep_epoch, retry_backoff_seconds
 from ..structured_output import response_format_output_type
-from .stream_normalization import PROVIDER_CALL_ID_META_KEYS
+from .stream_normalization import PROVIDER_CALL_META_KEYS
 
 logger = get_logger(__name__)
 
@@ -433,10 +434,10 @@ def wire_tool_call_id(call_id: str, ids: Mapping[str, str]) -> str:
     return ids.get(call_id, call_id)
 
 
-def require_no_tool_call_continuation(provider: str, part: CompletionAssistantToolCallPart) -> None:
-    """Reject tool-call metadata other than the IDs providers gave the call."""
+def require_only_provider_call_meta(provider: str, part: CompletionAssistantToolCallPart) -> None:
+    """Reject tool-call metadata other than what providers keep on the call for themselves."""
 
-    if part.meta is not None and not part.meta.keys() <= PROVIDER_CALL_ID_META_KEYS:
+    if part.meta is not None and not part.meta.keys() <= PROVIDER_CALL_META_KEYS:
         raise UnsupportedCompletionRequestError(
             f"{provider} cannot replay tool-call continuation metadata"
         )
@@ -485,7 +486,7 @@ def assistant_message_segments(
             segments.append(part)
             continue
         if isinstance(part, CompletionAssistantToolCallPart):
-            require_no_tool_call_continuation(provider, part)
+            require_only_provider_call_meta(provider, part)
             segments.append(part)
             continue
         if isinstance(part, CompletionAudioContentPart):
@@ -654,10 +655,13 @@ def completion_error_from_provider_error(
     error: ProviderError,
     *,
     model: str,
+    route_origin: str | None = None,
 ) -> CompletionError | StreamStalledError:
     """Convert one expected provider failure to the Runtime completion error contract.
 
-    A read timeout in an open stream is a stall, which the host retries once.
+    A read timeout in an open stream is a stall, which the host retries once. An HTTP 400, 413
+    or 422 also carries what it says about the request's images, for the logs; `route_origin`
+    is the scheme, host and port the request went to.
     """
     if isinstance(error, READ_TIMEOUT_ERRORS):
         return read_timeout_stall()
@@ -680,6 +684,7 @@ def completion_error_from_provider_error(
                 if isinstance(error, ProviderStreamError) and error.reason is not None
                 else None
             ),
+            image_refusal=classify_image_refusal(status_code, body, route_origin=route_origin),
         ),
         usage=error.usage if isinstance(error, ProviderStreamError) else None,
     )

@@ -393,6 +393,15 @@ class PatreonCollectionExtractor(PatreonExtractor):
         campaign_id = text.extr(
             collection["thumbnail"]["url"], "/campaign/", "/")
 
+        if not campaign_id and collection.get("post_ids"):
+            # On failure to extract campaign ID from thumbnail,
+            # extract it from one of the posts in the collection
+            post_id = collection["post_ids"][0]
+            data = self.request_json(
+                f"{self.root}/api/posts/{post_id}?fields[post]=id")
+            campaign_id = \
+                data["data"]["relationships"]["campaign"]["data"]["id"]
+
         url = self._build_url("posts", "collection_order", (
             # patreon returns '400 Bad Request' without campaign_id filter
             f"&filter[campaign_id]={campaign_id}"

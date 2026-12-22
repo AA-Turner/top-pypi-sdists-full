@@ -94,13 +94,9 @@ class ContentOffsetMixin(SphinxDirective):
         Named after docutils' `abs_line_offset()`, whose convention it
         follows.
         """
-        # Both attributes reach mypy as Any, since the [tool.mypy] overrides
-        # skip following `sphinx.*`. Restate the contract docutils declares.
-        content_offset: int = self.content_offset
         if not self.is_myst_syntax:
-            return content_offset
-        lineno: int = self.lineno
-        return lineno + content_offset
+            return self.content_offset
+        return self.lineno + self.content_offset
 
 
 def directive_source(directive: SphinxDirective) -> tuple[str, str]:
@@ -149,7 +145,9 @@ def parse_into_section(
 
     Nested directives inside *lines* execute during this pass and share the
     directive's runner namespace. Returns the parsed children, ready to be
-    returned from the directive's `run()`.
+    returned from the directive's `run()`. When *lines* open a section, the
+    children go in the document instead, and the list is empty: see the second
+    note below.
 
     ```{note}
     A generated line has no source line of its own, so each is labelled with
@@ -162,20 +160,43 @@ def parse_into_section(
     of the *file* when they are left to default; `myst-parser` drops them and
     re-renders the joined text against the offset alone.
     ```
+
+    ```{note}
+    `myst-parser` files the section of each generated heading under the open
+    section of the level above it, which belongs to the page, while what comes
+    before the first heading stays in the container. Returned as they are,
+    that content would land after the last generated section: the summary
+    table of `click:tree` at the bottom of the reference, and the anchor of its
+    root help block below the last command. So that content goes in front of
+    the first new section, in the section that holds it, and nothing is
+    returned: each new section stays at the level its heading asked for.
+    ```
     """
     section = nodes.section()
+    document = directive.state.document
+    known = {id(node) for node in document.findall(nodes.section)}
     source_file, _ = directive.get_source_info()
     offset = directive.abs_content_offset
     directive.state.nested_parse(
         StringList(
             lines,
             source_file,
-            items=[(source_file, offset + index) for index in range(len(lines))],
+            items=[(source_file, offset + index) for index in range(len(lines))],  # ty: ignore[invalid-argument-type]
         ),
         offset - directive.lineno if directive.is_myst_syntax else offset,
         section,
     )
-    return section.children
+    # The traversal visits a section before the sections it holds, so the first
+    # new one is the outermost.
+    first = next(
+        (node for node in document.findall(nodes.section) if id(node) not in known),
+        None,
+    )
+    parent = None if first is None else first.parent
+    if first is None or parent is None:
+        return section.children
+    parent.insert(parent.index(first), section.children)
+    return []
 
 
 def make_cleanup(attr: str) -> Callable[[Sphinx, nodes.document], None]:
@@ -206,7 +227,7 @@ class StatelessDomain(Domain):
     cross-references, no shared state to merge.
     """
 
-    def merge_domaindata(self, docnames: list[str], otherdata: dict) -> None:
+    def merge_domaindata(self, docnames: list[str], otherdata: dict) -> None:  # ty: ignore[incompatible-method-override]
         """No-op: stateless, safe to run in parallel."""
 
     def resolve_any_xref(

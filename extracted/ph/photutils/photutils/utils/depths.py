@@ -12,12 +12,15 @@ from astropy.utils.exceptions import AstropyUserWarning
 from scipy.ndimage import binary_dilation
 
 from photutils.utils._coords import apply_separation
-from photutils.utils._deprecation import (deprecated_getattr,
+from photutils.utils._deprecation import (deprecated_attribute,
+                                          deprecated_getattr,
                                           deprecated_renamed_argument)
-from photutils.utils._parameters import (SigmaClipSentinelDefault,
-                                         create_default_sigmaclip)
+from photutils.utils._misc import split_masked_array
+from photutils.utils._parameters import SigmaClipSentinelDefault
 from photutils.utils._progress_bars import add_progress_bar
-from photutils.utils._repr import make_repr
+from photutils.utils._repr import make_repr, make_str
+from photutils.utils._validation import (validate_int, validate_number,
+                                         validate_sigma_clip)
 from photutils.utils.footprints import circular_footprint
 
 __all__ = ['ImageDepth']
@@ -85,12 +88,21 @@ class ImageDepth:
             The ``overlap_maxiters`` keyword is deprecated and will be
             removed in version 4.0.
 
-    seed : int, optional
-        A seed to initialize the `numpy.random.BitGenerator`. If `None`,
-        then fresh, unpredictable entropy will be pulled from the OS.
-        Each call to the object creates a fresh generator initialized
-        with ``seed``, so all calls with the same ``seed`` generate
-        identical results.
+    rng : `None`, int, or `numpy.random.Generator`, optional
+        The random number generator, or the seed used to create one.
+        An int (e.g., ``rng=0``) seeds a new `numpy.random.Generator`,
+        so the same int always gives the same results. If `None`,
+        the generator is seeded with fresh entropy from the
+        operating system, so the results differ every time. A
+        `numpy.random.Generator` is used as is, so repeated calls
+        continue its random stream. Any other input accepted by
+        `numpy.random.default_rng` (e.g., a sequence of ints or a
+        `numpy.random.SeedSequence`) is also allowed. Each call to the
+        object seeds a new generator from an int, so every call gives
+        the same results.
+
+        .. deprecated:: 3.2
+            The ``seed`` keyword is deprecated. Use ``rng`` instead.
 
     zeropoint : float, optional
         The zeropoint used to calculate the magnitude limit from the
@@ -107,6 +119,11 @@ class ImageDepth:
         The default is a `~astropy.stats.SigmaClip` instance with
         ``sigma=3.0`` and ``maxiters=10``. If `None` then no sigma
         clipping will be performed.
+
+        .. deprecated:: 3.2
+           A callable that is not a `~astropy.stats.SigmaClip`
+           instance is deprecated and will raise a ``TypeError`` in
+           version 4.0.
 
     progress_bar : bool, optional
         Whether to display a progress bar. The progress bar requires
@@ -135,6 +152,10 @@ class ImageDepth:
     mag_limits : 1D `~numpy.ndarray`
         An array of the magnitude limits for each iteration.
 
+    seed : `None`, int, or `numpy.random.Generator`
+        .. deprecated:: 3.2
+            Use ``rng`` instead.
+
     Notes
     -----
     The image depth is calculated by placing random circular apertures
@@ -156,6 +177,34 @@ class ImageDepth:
     randomly-generated set of circular apertures. The returned flux
     limit is the average of these flux limits.
 
+    The precision of the flux limit depends mainly on the total number
+    of apertures, ``n_apertures * n_iters``, and not on how it is
+    divided between the two parameters. For Gaussian noise and
+    independent apertures, the fractional uncertainty of a standard
+    deviation measured from :math:`N` apertures is about
+    :math:`1 / \sqrt{2 N}`. However, every iteration samples the same
+    blank regions, so the apertures are no longer independent once
+    the total greatly exceeds the number of nonoverlapping apertures
+    that fit in those regions. Beyond that point, increasing
+    ``n_apertures`` or ``n_iters`` reduces only the scatter between
+    results computed with different seeds. It does not improve the
+    estimate of the underlying noise, which is limited by the blank
+    area of the image.
+
+    Overlapping apertures do not bias the flux limit. They are
+    correlated, so each adds less information than a nonoverlapping
+    aperture, but this matters only when ``n_apertures`` approaches
+    the number of nonoverlapping apertures that fit in the blank
+    regions. When ``overlap`` is `False`, the blank area limits the
+    number of apertures per iteration, and ``n_iters`` is the only way
+    to increase the total.
+
+    Sigma clipping slightly lowers the standard deviation even for
+    Gaussian noise, and this bias increases when ``n_apertures`` is
+    small. Averaging over more iterations does not reduce it, so use
+    at least several hundred apertures per iteration and increase
+    ``n_iters`` to add more samples.
+
     The magnitude limit is calculated from the flux limit using the
     input ``zeropoint`` keyword as:
 
@@ -164,15 +213,19 @@ class ImageDepth:
         m_{\mathrm{lim}} = -2.5 \log_{10} f_{\mathrm{lim}}
             + \mathrm{zeropoint}
 
-    Instances are safe to call concurrently from multiple threads.
-    Each call uses only local state, including a fresh random
-    generator initialized with ``seed``. The result attributes
-    (``apertures``, ``n_apertures_used``, ``fluxes``, ``flux_limits``,
-    and ``mag_limits``) reflect the most recently completed call.
+    Instances are safe to call concurrently from multiple threads. Each
+    call uses only local state, including a fresh random generator
+    initialized with ``rng``. A `numpy.random.Generator` input is the
+    exception, because all calls draw from it. The results of concurrent
+    calls then depend on the order in which the threads draw from it,
+    so use an integer ``rng`` for reproducible concurrent calls. The
+    result attributes (``apertures``, ``n_apertures_used``, ``fluxes``,
+    ``flux_limits``, and ``mag_limits``) reflect the most recently
+    completed call.
 
     A `ValueError` is raised if no unmasked pixels remain after dilating
-    the mask and masking the border, or if ``n_apertures`` exceeds the
-    number of unmasked pixels. A warning is issued if fewer than
+    the mask and masking the border, or if ``n_apertures`` exceeds
+    the number of unmasked pixels. A warning is issued if fewer than
     ``n_apertures`` nonoverlapping apertures could be placed, or if any
     flux limit is zero.
 
@@ -180,11 +233,13 @@ class ImageDepth:
     --------
     >>> import numpy as np
     >>> from astropy.convolution import convolve
-    >>> from photutils.datasets import make_100gaussians_image
+    >>> from photutils.psf import CircularGaussianPRF
+    >>> from photutils.simulation import make_galaxy_image, make_gaussian_noise
     >>> from photutils.segmentation import SourceFinder, make_2dgaussian_kernel
     >>> from photutils.utils import ImageDepth
-    >>> bkg = 5.0
-    >>> data = make_100gaussians_image() - bkg
+    >>> psf_model = CircularGaussianPRF(fwhm=2.5)
+    >>> data, _ = make_galaxy_image((300, 500), psf_model, 100, rng=0)
+    >>> data += make_gaussian_noise(data.shape, sigma=2.0, rng=1)
     >>> kernel = make_2dgaussian_kernel(3.0, size=5)
     >>> convolved_data = convolve(data, kernel)
     >>> n_pixels = 10
@@ -195,11 +250,11 @@ class ImageDepth:
     >>> radius = 4
     >>> depth = ImageDepth(radius, n_sigma=5.0, n_apertures=500,
     ...                    n_iters=2, mask_pad=5, overlap=False,
-    ...                    seed=123, zeropoint=23.9,
+    ...                    rng=123, zeropoint=23.9,
     ...                    progress_bar=False)
     >>> limits = depth(data, mask)
     >>> print(np.array(limits))
-    [68.7403149  19.30697121]
+    [66.32634469 19.34578484]
 
     .. plot::
         :include-source:
@@ -209,12 +264,14 @@ class ImageDepth:
         import matplotlib.pyplot as plt
         from astropy.convolution import convolve
         from astropy.visualization import simple_norm
-        from photutils.datasets import make_100gaussians_image
+        from photutils.psf import CircularGaussianPRF
+        from photutils.simulation import make_galaxy_image, make_gaussian_noise
         from photutils.segmentation import SourceFinder, make_2dgaussian_kernel
         from photutils.utils import ImageDepth
 
-        bkg = 5.0
-        data = make_100gaussians_image() - bkg
+        psf_model = CircularGaussianPRF(fwhm=2.5)
+        data, _ = make_galaxy_image((300, 500), psf_model, 100, rng=0)
+        data += make_gaussian_noise(data.shape, sigma=2.0, rng=1)
         kernel = make_2dgaussian_kernel(3.0, size=5)
         convolved_data = convolve(data, kernel)
         n_pixels = 10
@@ -225,7 +282,7 @@ class ImageDepth:
         radius = 4
         depth = ImageDepth(radius, n_sigma=5.0, n_apertures=500,
                            n_iters=2, mask_pad=5, overlap=False,
-                           seed=123, zeropoint=23.9,
+                           rng=123, zeropoint=23.9,
                            progress_bar=False)
         limits = depth(data, mask)
 
@@ -242,45 +299,36 @@ class ImageDepth:
         fig.tight_layout()
     """
 
-    @deprecated_renamed_argument('nsigma', 'n_sigma', '3.0', until='4.0')
-    @deprecated_renamed_argument('napers', 'n_apertures', '3.0', until='4.0')
-    @deprecated_renamed_argument('niters', 'n_iters', '3.0', until='4.0')
-    @deprecated_renamed_argument('overlap_maxiters', None, '3.1',
-                                 until='4.0')
+    _repr_params = ('aper_radius', 'n_sigma', 'mask_pad', 'n_apertures',
+                    'n_iters', 'overlap', 'rng', 'zeropoint', 'sigma_clip',
+                    'progress_bar')
+
+    @deprecated_renamed_argument(
+        ['nsigma', 'napers', 'niters', 'overlap_maxiters', 'seed'],
+        ['n_sigma', 'n_apertures', 'n_iters', None, 'rng'],
+        ['3.0', '3.0', '3.0', '3.1', '3.2'], until='4.0')
     def __init__(self, aper_radius, *, n_sigma=5.0, mask_pad=0,
                  n_apertures=1000, n_iters=10, overlap=True,
-                 overlap_maxiters=100, seed=None, zeropoint=0.0,
+                 overlap_maxiters=100, rng=None, zeropoint=0.0,
                  sigma_clip=SIGMA_CLIP, progress_bar=True):
 
-        if aper_radius <= 0:
-            msg = 'aper_radius must be > 0'
-            raise ValueError(msg)
-        if mask_pad < 0:
-            msg = 'mask_pad must be >= 0'
-            raise ValueError(msg)
-        if n_apertures < 1:
-            msg = 'n_apertures must be >= 1'
-            raise ValueError(msg)
-        if n_iters < 1:
-            msg = 'n_iters must be >= 1'
-            raise ValueError(msg)
+        validate_number(aper_radius, 'aper_radius')
+        validate_number(n_sigma, 'n_sigma')
+        validate_number(mask_pad, 'mask_pad', allow_zero=True)
 
         self.aper_radius = aper_radius
         self.n_sigma = n_sigma
         self.mask_pad = mask_pad
-        self.n_apertures = n_apertures
-        self.n_iters = n_iters
+        self.n_apertures = validate_int(n_apertures, 'n_apertures')
+        self.n_iters = validate_int(n_iters, 'n_iters')
         self.overlap = overlap
         self.overlap_maxiters = overlap_maxiters  # remove in 4.0
-        self.seed = seed
+        self.rng = rng
         self.zeropoint = zeropoint
-        if sigma_clip is SIGMA_CLIP:
-            sigma_clip = create_default_sigmaclip(sigma=SIGMA_CLIP.sigma,
-                                                  maxiters=SIGMA_CLIP.maxiters)
-        if sigma_clip is not None and not callable(sigma_clip):
-            msg = 'sigma_clip must be a callable (e.g., SigmaClip) or None'
-            raise TypeError(msg)
-        self.sigma_clip = sigma_clip
+        # The stack level skips the frame of the
+        # deprecated_renamed_argument decorator.
+        self.sigma_clip = validate_sigma_clip(sigma_clip, warn_callable=True,
+                                              stacklevel=4)
         self.progress_bar = progress_bar
 
         self.dilate_radius = int(np.ceil(self.aper_radius + self.mask_pad))
@@ -293,10 +341,13 @@ class ImageDepth:
         self.mag_limits = np.array([])
 
     def __repr__(self):
-        params = ('aper_radius', 'n_sigma', 'mask_pad', 'n_apertures',
-                  'n_iters', 'overlap', 'seed', 'zeropoint', 'sigma_clip',
-                  'progress_bar')
-        return make_repr(self, params)
+        return make_repr(self, self._repr_params)
+
+    def __str__(self):
+        return make_str(self, self._repr_params)
+
+    # Remove in 4.0
+    seed = deprecated_attribute('seed', 'rng', '3.2', until='4.0')
 
     # Remove in 4.0
     def __getattr__(self, name):
@@ -310,9 +361,12 @@ class ImageDepth:
 
         Parameters
         ----------
-        data : 2D `~numpy.ndarray` or `~astropy.units.Quantity`
+        data : 2D `~numpy.ndarray`, `~numpy.ma.MaskedArray`, \
+                `~astropy.utils.masked.Masked`, or `~astropy.units.Quantity`
             The 2D array, which should be in flux units (not surface
-            brightness units).
+            brightness units). If ``data`` is a `~numpy.ma.MaskedArray`
+            or an `~astropy.utils.masked.Masked` array, its mask is
+            combined with the input ``mask``.
 
         mask : 2D bool `~numpy.ndarray`
             A 2D mask array with the same shape as ``data`` where
@@ -331,9 +385,10 @@ class ImageDepth:
             The magnitude limit, calculated from the flux limit and the
             input ``zeropoint``.
         """
-        # Prevent circular import
+        # Avoid a circular import with photutils.aperture
         from photutils.aperture import AperturePhotometry, CircularAperture
 
+        data, mask = split_masked_array(data, mask)
         if mask is None or not np.any(mask):
             all_xycoords = self._make_all_coords_no_mask(data.shape)
         else:
@@ -358,14 +413,15 @@ class ImageDepth:
 
         # Use a fresh, local random generator so that calls use no
         # shared mutable state and are safe to run concurrently from
-        # multiple threads. With a fixed seed, every call produces
-        # identical results.
-        rng = np.random.default_rng(self.seed)
+        # multiple threads. With a fixed integer rng, every call
+        # produces identical results.
+        rng = np.random.default_rng(self.rng)
 
-        # Use a local copy of the SigmaClip instance because SigmaClip
-        # stores internal state on the instance during calls, so a
-        # shared instance is not safe to call concurrently from multiple
-        # threads.
+        # Use a local copy of the SigmaClip instance because, in astropy
+        # versions before 8.1, SigmaClip stores internal state on the
+        # instance during calls, so a shared instance is not safe to
+        # call concurrently from multiple threads. The copy can be
+        # removed when astropy >= 8.1 is required.
         sigma_clip = copy(self.sigma_clip)
 
         apertures = []
@@ -380,8 +436,8 @@ class ImageDepth:
                 xycoords = self._make_coords(all_xycoords,
                                              n_apertures * 10, rng=rng)
                 min_separation = self.aper_radius * 2.0
-                xycoords = apply_separation(xycoords, min_separation)
-                xycoords = xycoords[0:self.n_apertures]
+                xycoords = apply_separation(xycoords, min_separation,
+                                            max_coords=self.n_apertures)
 
             apers = CircularAperture(xycoords, r=self.aper_radius)
             apertures.append(apers)
@@ -447,6 +503,7 @@ class ImageDepth:
         ----------
         data : 2D bool `~numpy.ndarray`
             The boolean array.
+
         axis : int
             The axis (0 or 1) that is collapsed. The returned slice is
             for the other axis.
@@ -531,10 +588,7 @@ class ImageDepth:
         mask : 2D bool `~numpy.ndarray`
             Dilated boolean mask array.
         """
-        mask = np.asarray(mask, dtype=bool).copy()
-        if np.any(mask):
-            mask = binary_dilation(mask, structure=self.dilate_footprint)
-
+        mask = binary_dilation(mask, structure=self.dilate_footprint)
         return self._mask_border(mask)
 
     def _make_all_coords_no_mask(self, shape):

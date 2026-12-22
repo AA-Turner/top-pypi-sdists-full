@@ -31,7 +31,7 @@ class BooruExtractor(BaseExtractor):
             if url_key.__class__ is list:
                 self._file_url = self._file_url_list
                 self._file_url_keys = url_key
-            else:
+            elif url_key != "file_url":
                 self._file_url = operator.itemgetter(url_key)
 
         for post in self.posts():

@@ -5,6 +5,9 @@ from typing import Any, TypeVar
 
 from attrs import define as _attrs_define
 
+from ..models.site_php_extension_availability import SitePhpExtensionAvailability
+from ..types import UNSET, Unset
+
 T = TypeVar("T", bound="SitePhpExtension")
 
 
@@ -24,6 +27,10 @@ class SitePhpExtension:
         why (str): One sentence on what it is for.
         expiry_note (str): Set when PHP is removing the extension — `imap` is unbundled from 8.4. A toggle that says why
             it is going beats one that silently disappears at the next bump.
+        availability (SitePhpExtensionAvailability | Unset): Set only on a server whose PHP build fixes its extensions
+            (a customer's own server running the repo `lsphp`): `server_build` = the build has it, on for every site;
+            `not_in_server_build` = the build lacks it. Both come with `locked: true`, so the panel never offers a switch
+            the server cannot honour. Empty on shared hosting, where a Tier 2 extension is the site's own choice.
     """
 
     name: str
@@ -33,6 +40,7 @@ class SitePhpExtension:
     locked: bool
     why: str
     expiry_note: str
+    availability: SitePhpExtensionAvailability | Unset = UNSET
 
     def to_dict(self) -> dict[str, Any]:
         name = self.name
@@ -49,6 +57,10 @@ class SitePhpExtension:
 
         expiry_note = self.expiry_note
 
+        availability: str | Unset = UNSET
+        if not isinstance(self.availability, Unset):
+            availability = self.availability.value
+
         field_dict: dict[str, Any] = {}
 
         field_dict.update(
@@ -62,6 +74,8 @@ class SitePhpExtension:
                 "expiry_note": expiry_note,
             }
         )
+        if availability is not UNSET:
+            field_dict["availability"] = availability
 
         return field_dict
 
@@ -82,6 +96,13 @@ class SitePhpExtension:
 
         expiry_note = d.pop("expiry_note")
 
+        _availability = d.pop("availability", UNSET)
+        availability: SitePhpExtensionAvailability | Unset
+        if isinstance(_availability, Unset):
+            availability = UNSET
+        else:
+            availability = SitePhpExtensionAvailability(_availability)
+
         site_php_extension = cls(
             name=name,
             tier=tier,
@@ -90,6 +111,7 @@ class SitePhpExtension:
             locked=locked,
             why=why,
             expiry_note=expiry_note,
+            availability=availability,
         )
 
         return site_php_extension

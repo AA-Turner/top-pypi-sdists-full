@@ -38,6 +38,7 @@ from cayu._validation import (
 from cayu._validation import (
     require_durable_clean_nonblank as require_clean_nonblank,
 )
+from cayu.budgets._price_book_identity import price_book_for_identity
 from cayu.budgets.billing import (
     UNRESOLVED_BILLING_IDENTITY,
     BillingIdentity,
@@ -49,6 +50,7 @@ from cayu.budgets.billing import (
     copy_billing_identity,
 )
 from cayu.budgets.pricing import (
+    _CALLS_PER_THOUSAND,
     CostLineItem,
     ModelPrice,
     PriceBook,
@@ -1136,7 +1138,12 @@ class BudgetWindow(BaseModel):
 
 
 class BudgetReservation(BaseModel):
-    """Conservative per-model-step reservation configured by the app."""
+    """Conservative per-model-step reservation configured by the app.
+
+    ``max_web_search_calls`` holds a provider's own hosted searches, at the price
+    book's search price. A book without a search price for the model can't price
+    such a reservation, so the step is refused.
+    """
 
     model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
 
@@ -1144,6 +1151,13 @@ class BudgetReservation(BaseModel):
     max_output_tokens: StrictInt = Field(ge=0, le=MAX_DURABLE_JSON_INTEGER)
     max_cache_read_input_tokens: StrictInt = Field(default=0, ge=0, le=MAX_DURABLE_JSON_INTEGER)
     max_cache_write_input_tokens: StrictInt = Field(default=0, ge=0, le=MAX_DURABLE_JSON_INTEGER)
+    # Left out when zero, so a limit without searches keeps its stored form and identity.
+    max_web_search_calls: StrictInt = Field(
+        default=0,
+        ge=0,
+        le=MAX_DURABLE_JSON_INTEGER,
+        exclude_if=lambda value: value == 0,
+    )
 
     @model_validator(mode="after")
     def validate_nonzero_reservation(self) -> BudgetReservation:
@@ -1152,9 +1166,10 @@ class BudgetReservation(BaseModel):
             + self.max_output_tokens
             + self.max_cache_read_input_tokens
             + self.max_cache_write_input_tokens
+            + self.max_web_search_calls
             <= 0
         ):
-            raise ValueError("Budget reservation must reserve at least one token.")
+            raise ValueError("Budget reservation must reserve at least one token or search.")
         return self
 
 
@@ -1264,9 +1279,11 @@ class BudgetLimit(BaseModel):
 
 
 _BUDGET_LIMIT_FIELDS = set(BudgetLimit.model_fields)
+#: The identity namespace of an application's ``BudgetPolicy`` limits.
+_APP_POLICY_NAMESPACE = "app_policy"
 # Validated budget limits and their definition digests, by a hash of the limit's
-# JSON form; see _budget_limit_definition_digest.
-_DEFINITION_DIGESTS: OrderedDict[str, tuple[str, BudgetLimit]] = OrderedDict()
+# JSON form and how its book counts; see _budget_limit_definition_digest.
+_DEFINITION_DIGESTS: OrderedDict[tuple[str, int | None], tuple[str, BudgetLimit]] = OrderedDict()
 _DEFINITION_DIGESTS_LOCK = Lock()
 _DEFINITION_DIGESTS_MAX = 64
 # Validated price books by a hash of their JSON form; see _detached_price_book.
@@ -1300,6 +1317,13 @@ def _detached_price_book(value: object) -> object:
 
     if type(value) is not PriceBook:
         return revalidate_model_input(value, PriceBook)
+    detached = _detached_price_book_value(value)
+    # Equal books share one template, also when only one of them is the bundled one.
+    detached._own_prices = value._own_prices
+    return detached
+
+
+def _detached_price_book_value(value: PriceBook) -> PriceBook:
     try:
         key = sha256(value.model_dump_json(warnings=False).encode()).hexdigest()
     except Exception:
@@ -1358,7 +1382,7 @@ class _EffectiveBudgetLimit(BudgetLimit):
     def validate_runtime_identity(self) -> _EffectiveBudgetLimit:
         if self.identity_occurrence >= self.identity_occurrences:
             raise ValueError("Budget limit identity occurrence is outside its duplicate set.")
-        definition_digest = _budget_limit_definition_digest(self)
+        definition_digest = _budget_limit_definition_digest(self, namespace=self.identity_namespace)
         if definition_digest != self.identity_definition_sha256:
             raise ValueError("Budget limit identity does not match its configured definition.")
         expected_id = _budget_limit_id_from_material(
@@ -3154,6 +3178,7 @@ def copy_budget_reservation(reservation: BudgetReservation) -> BudgetReservation
         max_output_tokens=reservation.max_output_tokens,
         max_cache_read_input_tokens=reservation.max_cache_read_input_tokens,
         max_cache_write_input_tokens=reservation.max_cache_write_input_tokens,
+        max_web_search_calls=reservation.max_web_search_calls,
     )
 
 
@@ -3652,8 +3677,13 @@ def budget_check_from_totals(
     model: str | None = None,
     billing_identity_state: BillingIdentityState = UNRESOLVED_BILLING_IDENTITY,
     effective_at: datetime | None = None,
+    pricing: PriceBook | None = None,
 ) -> BudgetCheck:
-    """Evaluate exact store totals without retaining historical pricing line items."""
+    """Evaluate exact store totals without retaining historical pricing line items.
+
+    ``pricing`` replaces the limit's own prices for the next step, when the totals were
+    priced with more than those.
+    """
     if type(limit) not in {BudgetLimit, _EffectiveBudgetLimit}:
         raise TypeError("limit must be a BudgetLimit.")
     limit = _ensure_effective_budget_limit(limit, identity_namespace="app_policy")
@@ -3680,6 +3710,7 @@ def budget_check_from_totals(
                 model,
                 billing_identity_state=billing_identity_state,
                 effective_at=effective_at,
+                pricing=pricing,
             )
         )
         is not None
@@ -3786,6 +3817,14 @@ def _copy_effective_budget_limit(limit: _EffectiveBudgetLimit) -> _EffectiveBudg
     )
 
 
+def _budget_limit_with_pricing(limit: BudgetLimit, pricing: PriceBook) -> BudgetLimit:
+    """``limit``'s definition as a plain limit priced with ``pricing``."""
+
+    fields = _copy_budget_limit_fields(limit)
+    fields["pricing"] = pricing
+    return BudgetLimit(**fields)
+
+
 def _copy_budget_limit_fields(limit: BudgetLimit) -> dict[str, Any]:
     return {
         "scope": limit.scope,
@@ -3823,7 +3862,7 @@ def _effective_budget_limits(
             if type(limit) is _EffectiveBudgetLimit
             else _copy_budget_limit(limit)
         )
-        definition_digest = _budget_limit_definition_digest(copied_limit)
+        definition_digest = _budget_limit_definition_digest(copied_limit, namespace=namespace)
         definition_counts[definition_digest] = definition_counts.get(definition_digest, 0) + 1
         prepared.append((copied_limit, definition_digest))
 
@@ -3860,18 +3899,26 @@ def _effective_budget_limits(
     return tuple(effective)
 
 
-def _budget_limit_definition_digest(limit: BudgetLimit) -> str:
-    """Hash budget semantics independently of Decimal input spelling."""
+def _budget_limit_definition_digest(limit: BudgetLimit, *, namespace: str) -> str:
+    """Hash budget semantics independently of Decimal input spelling.
 
+    An application's policy is built again from code by every release, so the bundled
+    price book counts there as that book, not as the prices in it. Any other limit
+    keeps the exact book its run or operation recorded.
+    """
+
+    bundled_by_name = namespace == _APP_POLICY_NAMESPACE
     # Recomputing the digest revalidates and walks the whole price book, and a
     # model step copies its limits many times. A limit equal to one validated
     # earlier has that one's digest.
     try:
-        key = sha256(
+        content = sha256(
             limit.model_dump_json(include=_BUDGET_LIMIT_FIELDS, warnings=False).encode()
         ).hexdigest()
     except Exception:
-        return _computed_budget_limit_definition_digest(limit)[0]
+        return _computed_budget_limit_definition_digest(limit, bundled_by_name=bundled_by_name)[0]
+    # The same prices count differently in a book built on the bundled one.
+    key = (content, limit.pricing._own_prices if bundled_by_name else None)
     with _DEFINITION_DIGESTS_LOCK:
         cached = _DEFINITION_DIGESTS.get(key)
         if cached is not None:
@@ -3881,7 +3928,9 @@ def _budget_limit_definition_digest(limit: BudgetLimit) -> str:
         for name in _BUDGET_LIMIT_FIELDS
     ):
         return cached[0]
-    digest, configured = _computed_budget_limit_definition_digest(limit)
+    digest, configured = _computed_budget_limit_definition_digest(
+        limit, bundled_by_name=bundled_by_name
+    )
     with _DEFINITION_DIGESTS_LOCK:
         _DEFINITION_DIGESTS[key] = (digest, configured)
         while len(_DEFINITION_DIGESTS) > _DEFINITION_DIGESTS_MAX:
@@ -3889,10 +3938,17 @@ def _budget_limit_definition_digest(limit: BudgetLimit) -> str:
     return digest
 
 
-def _computed_budget_limit_definition_digest(limit: BudgetLimit) -> tuple[str, BudgetLimit]:
+def _computed_budget_limit_definition_digest(
+    limit: BudgetLimit, *, bundled_by_name: bool
+) -> tuple[str, BudgetLimit]:
     configured = BudgetLimit(**_copy_budget_limit_fields(limit))
-    python_value = configured.model_dump(mode="python")
-    json_value = configured.model_dump(mode="json")
+    identified = (
+        configured.model_copy(update={"pricing": price_book_for_identity(configured.pricing)})
+        if bundled_by_name
+        else configured
+    )
+    python_value = identified.model_dump(mode="python")
+    json_value = identified.model_dump(mode="json")
     semantic_value = _semantic_budget_identity_value(python_value, json_value)
     digest = sha256(canonical_durable_json_bytes(semantic_value, "budget_limit")).hexdigest()
     return digest, configured
@@ -4008,14 +4064,18 @@ def _budget_preflight_error(
     *,
     billing_identity_state: BillingIdentityState,
     effective_at: datetime | None,
+    pricing: PriceBook | None = None,
 ) -> str | None:
     return _budget_pricing_preflight_error(
-        pricing=limit.pricing,
+        pricing=limit.pricing if pricing is None else pricing,
         currency=limit.currency,
         provider_name=provider_name,
         model=model,
         billing_identity_state=billing_identity_state,
         effective_at=effective_at,
+        web_search_calls=(
+            0 if limit.reservation is None else limit.reservation.max_web_search_calls
+        ),
     )
 
 
@@ -4027,6 +4087,7 @@ def _budget_pricing_preflight_error(
     model: str | None,
     billing_identity_state: BillingIdentityState,
     effective_at: datetime | None,
+    web_search_calls: int = 0,
 ) -> str | None:
     billing_identity = billing_identity_value(billing_identity_state)
     reference = (
@@ -4084,6 +4145,11 @@ def _budget_pricing_preflight_error(
                 "Budget cannot be verified because "
                 f"{provider_name}/{model} pricing currency {price.currency} "
                 f"does not match requested {currency}."
+            )
+        if web_search_calls and price.web_search_per_thousand is None:
+            return (
+                "Budget cannot be verified because "
+                f"{provider_name}/{model}: no hosted web-search price."
             )
     return None
 
@@ -4430,7 +4496,12 @@ class _BudgetActualCost(NamedTuple):
     line_item: CostLineItem
 
 
-def budget_actual_cost_for_event(*, limit: BudgetLimit, event: Event) -> _BudgetActualCost:
+def budget_actual_cost_for_event(
+    *, limit: BudgetLimit, event: Event, pricing: PriceBook | None = None
+) -> _BudgetActualCost:
+    """What ``event`` cost against ``limit``, at ``pricing`` when given (the book its
+    reservation was priced with) and else at the limit's own."""
+
     if type(limit) not in {BudgetLimit, _EffectiveBudgetLimit}:
         raise TypeError("limit must be a BudgetLimit.")
     if type(event) is not Event:
@@ -4438,7 +4509,7 @@ def budget_actual_cost_for_event(*, limit: BudgetLimit, event: Event) -> _Budget
     summary = estimate_session_cost(
         session_id=_budget_summary_id(limit),
         events=[event],
-        pricing=limit.pricing,
+        pricing=limit.pricing if pricing is None else pricing,
         currency=limit.currency,
     )
     if summary.unpriced_model_steps + summary.unpriced_auxiliary_attempts > 0:
@@ -4500,10 +4571,13 @@ def _budget_reservation_amount(
     model: str,
     effective_at: datetime,
     billing_identity: BillingIdentity | None = None,
+    allowance: BudgetReservation | None = None,
 ) -> Decimal:
-    if limit.reservation is None:
+    """Price one worst case by the limit's book: ``allowance``, or the limit's own reservation."""
+
+    reservation = limit.reservation if allowance is None else allowance
+    if reservation is None:
         raise ValueError("Budget limit does not define a reservation policy.")
-    reservation = limit.reservation
     reserved_input_tokens = (
         reservation.max_input_tokens
         + reservation.max_cache_read_input_tokens
@@ -4556,6 +4630,7 @@ def _budget_reservation_amount(
             + _token_cost(reservation.max_output_tokens, price.output_per_million)
             + _token_cost(reservation.max_cache_read_input_tokens, cache_read_price)
             + _token_cost(reservation.max_cache_write_input_tokens, cache_write_price)
+            + _web_search_cost(reservation.max_web_search_calls, price.web_search_per_thousand)
         )
     return max(amounts)
 
@@ -4568,6 +4643,14 @@ def _budget_pricing_contexts(
     if billing_identity is None:
         return (None,)
     return billing_identity.pricing_contexts or (None,)
+
+
+def _web_search_cost(calls: int, price_per_thousand: Decimal | None) -> Decimal:
+    if not calls:
+        return Decimal("0")
+    if price_per_thousand is None:
+        raise ValueError("Budget reservation cannot price hosted web searches for this model.")
+    return Decimal(calls) * price_per_thousand / _CALLS_PER_THOUSAND
 
 
 def _token_cost(tokens: int, price_per_million: Decimal) -> Decimal:

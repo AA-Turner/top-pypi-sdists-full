@@ -33,7 +33,7 @@ class SlaTimes(UniversalBaseModel):
     The elapsed time in seconds, counting only time the issue spent in states that count toward this SLA. May be less than the time between the SLA's start and `time`.
     """
 
-    time: typing.Optional[dt.datetime] = pydantic.Field(default=None)
+    time: typing.Optional[dt.datetime] = pydantic.Field(...)
     """
     The time it was reached, if any.
     """

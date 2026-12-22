@@ -4,7 +4,6 @@ Classes for a segmentation image and a single segment within a
 segmentation image.
 """
 
-import inspect
 import warnings
 from collections import defaultdict
 from copy import copy, deepcopy
@@ -12,15 +11,21 @@ from functools import cached_property
 
 import numpy as np
 from astropy.utils.exceptions import AstropyUserWarning
+from astropy.utils.masked import Masked
 from scipy.ndimage import find_objects, grey_dilation
 
 from photutils.aperture import BoundingBox
 from photutils.aperture.region_converters import _shapely_polygon_to_region
 from photutils.segmentation._label_stats import label_stats
 from photutils.utils._deprecation import (deprecated_getattr,
-                                          deprecated_positional_kwargs)
+                                          deprecated_positional_kwargs,
+                                          deprecated_renamed_argument)
+from photutils.utils._misc import deepcopy_instance, get_cached_property_names
 from photutils.utils._optional_deps import HAS_RASTERIO, HAS_SHAPELY
-from photutils.utils._parameters import as_pair
+from photutils.utils._repr import Placeholder, make_repr, make_str
+from photutils.utils._validation import (as_pair, validate_array, validate_int,
+                                         validate_mask, validate_number,
+                                         validate_origin)
 from photutils.utils.colormaps import make_random_cmap
 
 __all__ = ['Segment', 'SegmentationImage']
@@ -392,19 +397,13 @@ class SegmentationImage:
             segm._deblend_label_map = deblend_label_map
         return segm
 
-    def __str__(self):
-        cls_name = f'<{self.__class__.__module__}.{self.__class__.__name__}>'
-
-        params = ['shape', 'n_labels']
-        cls_info = [(param, getattr(self, param)) for param in params]
-        cls_info.append(('labels', self.labels))
-        with np.printoptions(threshold=25, edgeitems=5):
-            fmt = [f'{key}: {val}' for key, val in cls_info]
-
-        return f'{cls_name}\n' + '\n'.join(fmt)
-
     def __repr__(self):
-        return self.__str__()
+        return make_repr(self, ('shape', 'n_labels'), brackets=True)
+
+    def __str__(self):
+        labels = np.array2string(self.labels, threshold=25, edgeitems=5)
+        return make_str(self, ('shape', 'n_labels', 'labels'),
+                        overrides={'labels': Placeholder(labels)})
 
     # Remove in 4.0
     def __getattr__(self, name):
@@ -442,12 +441,26 @@ class SegmentationImage:
             raise AttributeError(msg)
         super().__setattr__(name, value)
 
-    def __array__(self):
+    # NumPy calls `obj.__array__(dtype)` positionally with
+    # `np.asarray(obj, dtype=int)`, so dtype must remain a positional
+    # argument.
+    def __array__(self, dtype=None, *, copy=None):
         """
         Array representation of the segmentation array (e.g., for
         matplotlib).
+
+        Parameters
+        ----------
+        dtype : `~numpy.dtype`, optional
+            The data type of the output array. If `None`, then the
+            data type of the segmentation array is used.
+
+        copy : bool, optional
+            If `True`, then a copy of the segmentation array is
+            returned. If `None`, then a copy is returned only if
+            ``dtype`` requires one.
         """
-        return self._data
+        return np.array(self._data, dtype=dtype, copy=copy)
 
     @cached_property
     def segments(self):
@@ -562,25 +575,12 @@ class SegmentationImage:
         """
         return self._data
 
-    @property
-    def _cached_properties(self):
-        """
-        A list of all class cached properties (even in superclasses).
-
-        The result is cached on the class to avoid repeated
-        introspection via `inspect.getmembers`.
-        """
-        cls = self.__class__
-        attr = '_cached_properties_cache'
-        # Subclasses get their own cached-property list
-        if attr not in cls.__dict__:
-            def is_cached_property(obj):
-                return isinstance(obj, cached_property)
-
-            setattr(cls, attr,
-                    [i[0] for i in inspect.getmembers(
-                        cls, predicate=is_cached_property)])
-        return getattr(cls, attr)
+    def __init_subclass__(cls, **kwargs):
+        super().__init_subclass__(**kwargs)
+        # The cached-property names are found once, when the class is
+        # created, so the class is never modified while other threads
+        # may read it
+        cls._cached_properties = get_cached_property_names(cls)
 
     def _reset_cached_properties(self):
         for key in self._cached_properties:
@@ -657,8 +657,8 @@ class SegmentationImage:
         if not isinstance(value, np.ndarray):
             msg = 'Input data must be a numpy array'
             raise TypeError(msg)
-        if isinstance(value, np.ma.MaskedArray):
-            msg = 'Input data must not be a numpy masked array'
+        if isinstance(value, (np.ma.MaskedArray, Masked)):
+            msg = 'Input data must not be a masked array'
             raise TypeError(msg)
         if not np.issubdtype(value.dtype, np.integer):
             msg = 'data must have integer type'
@@ -931,6 +931,7 @@ class SegmentationImage:
         if slc is None:
             return None
 
+        # rasterio and shapely are optional dependencies
         from rasterio.features import shapes
         from rasterio.transform import Affine
         from shapely import MultiPolygon
@@ -1082,6 +1083,10 @@ class SegmentationImage:
         """
         return deepcopy(self)
 
+    def __deepcopy__(self, memo):
+        # Other threads may add cached properties while the copy runs
+        return deepcopy_instance(self, memo)
+
     def check_label(self, label):
         """
         Check that the input label is a valid label number within the
@@ -1133,7 +1138,7 @@ class SegmentationImage:
             raise ValueError(msg)
 
     def _make_cmap(self, n_colors, *, background_color='#000000ff',
-                   seed=None):
+                   rng=None):
         """
         Define a matplotlib colormap consisting of (random) muted
         colors.
@@ -1154,11 +1159,16 @@ class SegmentationImage:
             when plotting the segmentation image. The default color is
             black with alpha=1.0 ('#000000ff').
 
-        seed : int, optional
-            A seed to initialize the `numpy.random.BitGenerator`. If
-            `None`, then fresh, unpredictable entropy will be pulled
-            from the OS. Separate function calls with the same ``seed``
-            will generate the same colormap.
+        rng : `None`, int, or `numpy.random.Generator`, optional
+            The random number generator, or the seed used to
+            create one. An int (e.g., ``rng=0``) seeds a new
+            `numpy.random.Generator`, so the same int always gives the
+            same results. If `None`, the generator is seeded with fresh
+            entropy from the operating system, so the results differ
+            every time. A `numpy.random.Generator` is used as is, so
+            repeated calls continue its random stream. Any other input
+            accepted by `numpy.random.default_rng` (e.g., a sequence of
+            ints or a `numpy.random.SeedSequence`) is also allowed.
 
         Returns
         -------
@@ -1169,17 +1179,20 @@ class SegmentationImage:
         if self.n_labels == 0:
             return None
 
+        # matplotlib is an optional dependency
         from matplotlib import colors
 
-        cmap = make_random_cmap(n_colors=n_colors, seed=seed)
+        cmap = make_random_cmap(n_colors=n_colors, rng=rng)
 
         if background_color is not None:
             cmap.colors[0] = colors.to_rgba(background_color)
 
         return cmap
 
-    @deprecated_positional_kwargs(since='3.0', until='4.0')
-    def make_cmap(self, background_color='#000000ff', seed=None):
+    @deprecated_renamed_argument('seed', 'rng', '3.2', until='4.0')
+    @deprecated_positional_kwargs(since='3.0', until='4.0',
+                                  stacklevel=3)
+    def make_cmap(self, background_color='#000000ff', rng=None):
         """
         Define a matplotlib colormap consisting of (random) muted
         colors.
@@ -1198,11 +1211,20 @@ class SegmentationImage:
             black with alpha=1.0 ('#000000ff'). If `None`, the first
             color of the random colormap is kept.
 
-        seed : int, optional
-            A seed to initialize the `numpy.random.BitGenerator`. If
-            `None`, then fresh, unpredictable entropy will be pulled
-            from the OS. Separate function calls with the same ``seed``
-            will generate the same colormap.
+        rng : `None`, int, or `numpy.random.Generator`, optional
+            The random number generator, or the seed used to
+            create one. An int (e.g., ``rng=0``) seeds a new
+            `numpy.random.Generator`, so the same int always gives the
+            same results. If `None`, the generator is seeded with fresh
+            entropy from the operating system, so the results differ
+            every time. A `numpy.random.Generator` is used as is, so
+            repeated calls continue its random stream. Any other input
+            accepted by `numpy.random.default_rng` (e.g., a sequence of
+            ints or a `numpy.random.SeedSequence`) is also allowed.
+
+            .. deprecated:: 3.2
+                The ``seed`` keyword is deprecated. Use ``rng``
+                instead.
 
         Returns
         -------
@@ -1212,22 +1234,33 @@ class SegmentationImage:
         """
         return self._make_cmap(self.max_label + 1,
                                background_color=background_color,
-                               seed=seed)
+                               rng=rng)
 
-    @deprecated_positional_kwargs(since='3.0', until='4.0')
-    def reset_cmap(self, seed=None):
+    @deprecated_renamed_argument('seed', 'rng', '3.2', until='4.0')
+    @deprecated_positional_kwargs(since='3.0', until='4.0',
+                                  stacklevel=3)
+    def reset_cmap(self, rng=None):
         """
         Reset the colormap (`cmap` attribute) to a new random colormap.
 
         Parameters
         ----------
-        seed : int, optional
-            A seed to initialize the `numpy.random.BitGenerator`. If
-            `None`, then fresh, unpredictable entropy will be pulled
-            from the OS. Separate function calls with the same ``seed``
-            will generate the same colormap.
+        rng : `None`, int, or `numpy.random.Generator`, optional
+            The random number generator, or the seed used to
+            create one. An int (e.g., ``rng=0``) seeds a new
+            `numpy.random.Generator`, so the same int always gives the
+            same results. If `None`, the generator is seeded with fresh
+            entropy from the operating system, so the results differ
+            every time. A `numpy.random.Generator` is used as is, so
+            repeated calls continue its random stream. Any other input
+            accepted by `numpy.random.default_rng` (e.g., a sequence of
+            ints or a `numpy.random.SeedSequence`) is also allowed.
+
+            .. deprecated:: 3.2
+                The ``seed`` keyword is deprecated. Use ``rng``
+                instead.
         """
-        self.cmap = self.make_cmap(background_color='#000000ff', seed=seed)
+        self.cmap = self.make_cmap(background_color='#000000ff', rng=rng)
 
     @cached_property
     def cmap(self):
@@ -1237,7 +1270,7 @@ class SegmentationImage:
         This is useful for plotting the segmentation array. It is `None`
         if the segmentation image has no labels.
         """
-        return self.make_cmap(background_color='#000000ff', seed=0)
+        return self.make_cmap(background_color='#000000ff', rng=0)
 
     @deprecated_positional_kwargs(since='3.0', until='4.0')
     def reassign_label(self, label, new_label, relabel=False):
@@ -1410,16 +1443,8 @@ class SegmentationImage:
 
         # The new label is zero or a label value that the dtype of the
         # segmentation array can hold
-        valid = np.ndim(new_label) == 0
-        if valid:
-            try:
-                valid = int(new_label) == new_label
-            except (TypeError, ValueError, OverflowError):
-                valid = False
-        if not valid or new_label < 0:
-            msg = 'new_label must be a nonnegative integer'
-            raise ValueError(msg)
-        new_label = int(new_label)
+        new_label = validate_int(new_label, 'new_label',
+                                 minimum=0)
         if new_label > np.iinfo(self.data.dtype).max:
             msg = (f'new_label {new_label} cannot be represented in the '
                    f'dtype of the segmentation array ({self.data.dtype})')
@@ -1498,9 +1523,7 @@ class SegmentationImage:
             warnings.warn(msg, AstropyUserWarning)
             return
 
-        if start_label <= 0:
-            msg = 'start_label must be > 0'
-            raise ValueError(msg)
+        start_label = validate_int(start_label, 'start_label')
 
         if ((self.labels[0] == start_label)
                 and (self.labels[-1] - self.labels[0] + 1) == self.n_labels):
@@ -1757,8 +1780,9 @@ class SegmentationImage:
         self.check_labels(labels)
         self.reassign_labels(labels, new_label=0, relabel=relabel)
 
-    @deprecated_positional_kwargs(since='3.0', until='4.0')
-    def remove_border_labels(self, border_width, partial_overlap=True,
+    @deprecated_renamed_argument('border_width', 'border', '3.2', until='4.0')
+    @deprecated_positional_kwargs(since='3.0', until='4.0', stacklevel=3)
+    def remove_border_labels(self, border, partial_overlap=True,
                              relabel=False):
         """
         Remove labeled segments near the array border.
@@ -1767,10 +1791,10 @@ class SegmentationImage:
 
         Parameters
         ----------
-        border_width : int
-            The width of the border region in pixels. It must be
-            positive and smaller than half the array size in any
-            dimension.
+        border : int
+            The size of the border region in pixels on each side of the
+            array. It must be positive and smaller than half the array
+            size in any dimension.
 
         partial_overlap : bool, optional
             If this is set to `True` (the default), a segment that
@@ -1794,7 +1818,7 @@ class SegmentationImage:
         ...                  [7, 7, 0, 5, 5, 5],
         ...                  [7, 7, 0, 0, 5, 5]])
         >>> segm = SegmentationImage(data)
-        >>> segm.remove_border_labels(border_width=1)
+        >>> segm.remove_border_labels(border=1)
         >>> segm.data
         array([[0, 0, 0, 0, 0, 0],
                [0, 0, 0, 0, 0, 0],
@@ -1810,8 +1834,7 @@ class SegmentationImage:
         ...                  [7, 7, 0, 5, 5, 5],
         ...                  [7, 7, 0, 0, 5, 5]])
         >>> segm = SegmentationImage(data)
-        >>> segm.remove_border_labels(border_width=1,
-        ...                           partial_overlap=False)
+        >>> segm.remove_border_labels(border=1, partial_overlap=False)
         >>> segm.data
         array([[0, 0, 0, 0, 0, 0],
                [0, 0, 0, 0, 0, 0],
@@ -1820,19 +1843,17 @@ class SegmentationImage:
                [7, 7, 0, 5, 5, 5],
                [7, 7, 0, 0, 5, 5]])
         """
-        if border_width <= 0:
-            msg = 'border_width must be a positive integer'
-            raise ValueError(msg)
-        if border_width >= min(self.shape) / 2:
-            msg = ('border_width must be smaller than half the array size '
+        border = validate_int(border, 'border')
+        if border >= min(self.shape) / 2:
+            msg = ('border must be smaller than half the array size '
                    'in any dimension')
             raise ValueError(msg)
 
         border_mask = np.zeros(self.shape, dtype=bool)
         for i in range(border_mask.ndim):
             border_mask = border_mask.swapaxes(0, i)
-            border_mask[:border_width] = True
-            border_mask[-border_width:] = True
+            border_mask[:border] = True
+            border_mask[-border:] = True
             border_mask = border_mask.swapaxes(0, i)
 
         self.remove_masked_labels(border_mask,
@@ -1900,9 +1921,11 @@ class SegmentationImage:
                [7, 7, 0, 5, 5, 5],
                [7, 7, 0, 0, 5, 5]])
         """
-        mask = np.asarray(mask, dtype=bool)
-        if mask.shape != self.shape:
-            msg = 'mask must have the same shape as the segmentation array'
+        mask = validate_array(validate_mask(mask), 'mask', ndim=None,
+                              shape=self.shape,
+                              ref_name='the segmentation array')
+        if mask is None:
+            msg = 'mask must not be None'
             raise ValueError(msg)
         remove_labels = _get_labels(self.data[mask])
         if not partial_overlap:
@@ -2004,7 +2027,7 @@ class SegmentationImage:
             if size is None:
                 return mask
 
-            size = as_pair('size', size, check_odd=False)
+            size = as_pair('size', size, minimum=1)
             footprint = np.ones(size, dtype=bool)
         footprint = footprint.astype(bool)
 
@@ -2015,6 +2038,9 @@ class SegmentationImage:
             # for binary inputs (equivalent to a 2D maximum filter).
             return grey_dilation(mask, footprint=footprint)
 
+        # scipy.signal is slow to import, so it is imported only when needed
+        from scipy.signal import fftconvolve
+
         # Binary dilation is very slow, especially for large
         # footprints. The following is a faster implementation
         # using fast Fourier transforms (FFTs) that gives identical
@@ -2022,10 +2048,6 @@ class SegmentationImage:
         # "Dilation and Erosion of Gray Images with Spherical
         # Masks", J. Kukal, D. Majerova, A. Prochazka (Jan 2007).
         # https://www.researchgate.net/publication/238778666_DILATION_AND_EROSION_OF_GRAY_IMAGES_WITH_SPHERICAL_MASKS
-        # scipy.signal is slow to import, so it is imported only when
-        # needed.
-        from scipy.signal import fftconvolve
-
         return fftconvolve(mask, footprint, 'same') > 0.5
 
     @cached_property
@@ -2053,6 +2075,7 @@ class SegmentationImage:
         the origin, which is not compatible with the pixel coordinates
         used in Photutils.
         """
+        # rasterio is an optional dependency
         from rasterio.features import shapes
         from rasterio.transform import Affine
 
@@ -2119,6 +2142,7 @@ class SegmentationImage:
         of the ``labels`` attribute. A `ValueError` is raised if the
         label values cannot be represented as 32-bit integers.
         """
+        # shapely is an optional dependency
         from shapely import MultiPolygon
         from shapely.geometry import shape
 
@@ -2129,7 +2153,7 @@ class SegmentationImage:
                 raise ValueError(msg)
             if len(geo_polys) == 1:
                 polygons.append(shape(geo_polys[0]))
-            elif len(geo_polys) > 1:
+            else:  # len(geo_polys) > 1
                 # Merge multiple polygons for the same label
                 polys = [shape(poly) for poly in geo_polys]
                 polygons.append(MultiPolygon(polys))
@@ -2209,6 +2233,7 @@ class SegmentationImage:
         Helper function to process a single Shapely ring (exterior or
         interior) into vertices and Matplotlib path codes.
         """
+        # matplotlib is an optional dependency
         from matplotlib import path
 
         coords = np.array(ring.coords)
@@ -2232,11 +2257,13 @@ class SegmentationImage:
             The Shapely geometry to convert to a PathPatch.
 
         origin : array_like, optional
-            The ``(x, y)`` position of the origin of the displayed
-            image. It is subtracted from the scaled polygon vertices.
+            The ``(x, y)`` pixel position of the ``(0, 0)`` pixel of the
+            displayed image, in the pixel frame scaled by ``scale``. It
+            is subtracted from the scaled polygon vertices.
 
         scale : float, optional
-            The scale factor applied to the polygon vertices.
+            The scale factor applied to the polygon vertices. It must be
+            a positive finite number.
 
         **kwargs : dict, optional
             Any keyword arguments accepted by
@@ -2248,6 +2275,7 @@ class SegmentationImage:
             A Matplotlib PathPatch representing the geometry, or `None`
             if the geometry is empty.
         """
+        # matplotlib is an optional dependency
         from matplotlib import path
         from matplotlib.patches import PathPatch
 
@@ -2294,12 +2322,23 @@ class SegmentationImage:
         Parameters
         ----------
         origin : array_like, optional
-            The ``(x, y)`` position of the origin of the displayed
-            image. This effectively translates the position of the
-            polygons.
+            The ``(x, y)`` pixel position of the ``(0, 0)`` pixel of the
+            displayed image, in the pixel frame of the segmentation
+            image scaled by ``scale``. The polygon vertices are scaled
+            and then shifted by ``-origin``, which is useful when the
+            displayed image is a cutout of a larger image. For a slice
+            ``data[y0:y1, x0:x1]`` of the segmentation image, use
+            ``(scale * x0, scale * y0)``. For a
+            `~photutils.utils.CutoutImage`, use its ``xyorigin``
+            attribute multiplied by ``scale``. For an
+            `~astropy.nddata.Cutout2D`, use its ``origin_original``
+            attribute minus its ``origin_cutout`` attribute, multiplied
+            by ``scale``. It must contain two finite real numbers, which
+            do not need to be integers.
 
         scale : float, optional
-            The scale factor applied to the polygon vertices.
+            The scale factor applied to the polygon vertices. It must be
+            a positive finite number.
 
         **kwargs : dict, optional
             Any keyword arguments accepted by
@@ -2309,8 +2348,19 @@ class SegmentationImage:
         -------
         patches : list of `~matplotlib.patches.PathPatch`
             A list of matplotlib patches for the source segments.
+
+        Raises
+        ------
+        ValueError
+            If ``scale`` is not a positive finite number, or if
+            ``origin`` does not contain exactly two finite values.
+
+        TypeError
+            If ``scale`` is not a real number, or if ``origin``
+            does not contain real numbers.
         """
-        origin = np.array(origin)
+        scale = validate_number(scale, 'scale')
+        origin = validate_origin(origin)
         patch_kwargs = {'edgecolor': 'white', 'facecolor': 'none'}
         patch_kwargs.update(kwargs)
 
@@ -2331,12 +2381,23 @@ class SegmentationImage:
             The label number.
 
         origin : array_like, optional
-            The ``(x, y)`` position of the origin of the displayed
-            image. This effectively translates the position of the
-            polygon.
+            The ``(x, y)`` pixel position of the ``(0, 0)`` pixel of the
+            displayed image, in the pixel frame of the segmentation
+            image scaled by ``scale``. The polygon vertices are scaled
+            and then shifted by ``-origin``, which is useful when the
+            displayed image is a cutout of a larger image. For a slice
+            ``data[y0:y1, x0:x1]`` of the segmentation image, use
+            ``(scale * x0, scale * y0)``. For a
+            `~photutils.utils.CutoutImage`, use its ``xyorigin``
+            attribute multiplied by ``scale``. For an
+            `~astropy.nddata.Cutout2D`, use its ``origin_original``
+            attribute minus its ``origin_cutout`` attribute, multiplied
+            by ``scale``. It must contain two finite real numbers, which
+            do not need to be integers.
 
         scale : float, optional
-            The scale factor applied to the polygon vertices.
+            The scale factor applied to the polygon vertices. It must be
+            a positive finite number.
 
         **kwargs : dict, optional
             Any keyword arguments accepted by
@@ -2352,10 +2413,13 @@ class SegmentationImage:
         Raises
         ------
         TypeError
-            If ``label`` is not a scalar.
+            If ``label`` is not a scalar, if ``scale`` is not a real
+            number, or if ``origin`` does not contain real numbers.
 
         ValueError
-            If ``label`` is invalid.
+            If ``label`` is invalid, if ``scale`` is not a positive
+            finite number, or if ``origin`` does not contain exactly two
+            finite values.
         """
         if np.ndim(label) != 0:
             msg = 'label must be a scalar value'
@@ -2376,12 +2440,23 @@ class SegmentationImage:
             The label number(s).
 
         origin : array_like, optional
-            The ``(x, y)`` position of the origin of the displayed
-            image. This effectively translates the position of the
-            polygons.
+            The ``(x, y)`` pixel position of the ``(0, 0)`` pixel of the
+            displayed image, in the pixel frame of the segmentation
+            image scaled by ``scale``. The polygon vertices are scaled
+            and then shifted by ``-origin``, which is useful when the
+            displayed image is a cutout of a larger image. For a slice
+            ``data[y0:y1, x0:x1]`` of the segmentation image, use
+            ``(scale * x0, scale * y0)``. For a
+            `~photutils.utils.CutoutImage`, use its ``xyorigin``
+            attribute multiplied by ``scale``. For an
+            `~astropy.nddata.Cutout2D`, use its ``origin_original``
+            attribute minus its ``origin_cutout`` attribute, multiplied
+            by ``scale``. It must contain two finite real numbers, which
+            do not need to be integers.
 
         scale : float, optional
-            The scale factor applied to the polygon vertices.
+            The scale factor applied to the polygon vertices. It must be
+            a positive finite number.
 
         **kwargs : dict, optional
             Any keyword arguments accepted by
@@ -2397,11 +2472,18 @@ class SegmentationImage:
         Raises
         ------
         ValueError
-            If any input ``labels`` are invalid.
+            If any input ``labels`` are invalid, if ``scale`` is not a
+            positive finite number, or if ``origin`` does not contain
+            exactly two finite values.
+
+        TypeError
+            If ``scale`` is not a real number, or if ``origin``
+            does not contain real numbers.
         """
+        scale = validate_number(scale, 'scale')
         labels = np.atleast_1d(labels)
         self.check_labels(labels)
-        origin = np.array(origin)
+        origin = validate_origin(origin)
         patch_kwargs = {'edgecolor': 'white', 'facecolor': 'none'}
         patch_kwargs.update(kwargs)
         patches = []
@@ -2430,11 +2512,23 @@ class SegmentationImage:
             current `~matplotlib.axes.Axes` instance is used.
 
         origin : array_like, optional
-            The ``(x, y)`` position of the origin of the displayed
-            image.
+            The ``(x, y)`` pixel position of the ``(0, 0)`` pixel of the
+            displayed image, in the pixel frame of the segmentation
+            image scaled by ``scale``. The polygon vertices are scaled
+            and then shifted by ``-origin``, which is useful when the
+            displayed image is a cutout of a larger image. For a slice
+            ``data[y0:y1, x0:x1]`` of the segmentation image, use
+            ``(scale * x0, scale * y0)``. For a
+            `~photutils.utils.CutoutImage`, use its ``xyorigin``
+            attribute multiplied by ``scale``. For an
+            `~astropy.nddata.Cutout2D`, use its ``origin_original``
+            attribute minus its ``origin_cutout`` attribute, multiplied
+            by ``scale``. It must contain two finite real numbers, which
+            do not need to be integers.
 
         scale : float, optional
-            The scale factor applied to the polygon vertices.
+            The scale factor applied to the polygon vertices. It must be
+            a positive finite number.
 
         labels : int, array_like (1D, int), optional
             The label number(s) whose polygons are to be plotted. If
@@ -2450,6 +2544,17 @@ class SegmentationImage:
             A list of the matplotlib patches that were added to the
             axes. The patches can be used, for example, when adding a
             plot legend.
+
+        Raises
+        ------
+        ValueError
+            If any input ``labels`` are invalid, if ``scale`` is not a
+            positive finite number, or if ``origin`` does not contain
+            exactly two finite values.
+
+        TypeError
+            If ``scale`` is not a real number, or if ``origin``
+            does not contain real numbers.
 
         Examples
         --------
@@ -2469,9 +2574,10 @@ class SegmentationImage:
             segm.imshow(figsize=(5, 5))
             segm.plot_patches(edgecolor='white', lw=2)
         """
-        import matplotlib.pyplot as plt
-
         if ax is None:
+            # matplotlib is an optional dependency
+            import matplotlib.pyplot as plt
+
             ax = plt.gca()
 
         patches = self.to_patches(origin=origin, scale=scale, **kwargs)
@@ -2548,6 +2654,7 @@ class SegmentationImage:
         'label' key. This can be used to identify the label of the
         region.
         """
+        # regions is an optional dependency
         from regions import Regions
 
         visual_kwargs = kwargs or None
@@ -2725,14 +2832,11 @@ class SegmentationImage:
         {1: array([1, 3])}
         """
         if not isinstance(other, SegmentationImage):
-            msg = ('The other segmentation image must be a '
-                   'SegmentationImage instance')
+            msg = 'other must be a SegmentationImage instance'
             raise TypeError(msg)
 
-        if other.shape != self.shape:
-            msg = ('The other segmentation image must have the same '
-                   'shape as this one')
-            raise ValueError(msg)
+        validate_array(other.data, 'other', ndim=None, shape=self.shape,
+                       ref_name='this segmentation image')
 
         mask = self._data > 0
         parents = self._data[mask]
@@ -2840,6 +2944,7 @@ class SegmentationImage:
             im = segm.imshow(ax=ax)
             fig.colorbar(im, ax=ax)
         """
+        # matplotlib is an optional dependency
         import matplotlib.pyplot as plt
 
         if ax is None:
@@ -2938,6 +3043,7 @@ class SegmentationImage:
             fig, ax = plt.subplots()
             im, cbar_info = segm.imshow_map(ax=ax)
         """
+        # matplotlib is an optional dependency
         import matplotlib.pyplot as plt
         from matplotlib.colors import ListedColormap
 
@@ -2976,6 +3082,11 @@ class SegmentationImage:
             warnings.warn(msg, AstropyUserWarning)
 
         return im, cbar_info
+
+
+# Subclasses get their names from __init_subclass__
+SegmentationImage._cached_properties = get_cached_property_names(
+    SegmentationImage)
 
 
 class Segment:
@@ -3024,18 +3135,11 @@ class Segment:
         self.area = area
         self.polygon = polygon
 
-    def __str__(self):
-        cls_name = f'<{self.__class__.__module__}.{self.__class__.__name__}>'
-
-        params = ['label', 'slices', 'area']
-        cls_info = [(param, getattr(self, param)) for param in params]
-
-        fmt = [f'{key}: {val}' for key, val in cls_info]
-
-        return f'{cls_name}\n' + '\n'.join(fmt)
-
     def __repr__(self):
-        return self.__str__()
+        return make_repr(self, ('label', 'area'), brackets=True)
+
+    def __str__(self):
+        return make_str(self, ('label', 'slices', 'area'))
 
     # Remove in 4.0
     def __getattr__(self, name):
@@ -3048,12 +3152,26 @@ class Segment:
             return self.polygon._repr_svg_()
         return None
 
-    def __array__(self):
+    # NumPy calls `obj.__array__(dtype)` positionally with
+    # `np.asarray(obj, dtype=int)`, so dtype must remain a positional
+    # argument.
+    def __array__(self, dtype=None, *, copy=None):
         """
         Array representation of the labeled region (e.g., for
         matplotlib).
+
+        Parameters
+        ----------
+        dtype : `~numpy.dtype`, optional
+            The data type of the output array. If `None`, then the
+            data type of the segment cutout array is used.
+
+        copy : bool, optional
+            If `True`, then a copy of the segment cutout array is
+            returned. If `None`, then a copy is returned only if
+            ``dtype`` requires one.
         """
-        return self.data
+        return np.array(self.data, dtype=dtype, copy=copy)
 
     @cached_property
     def data(self):
@@ -3114,9 +3232,8 @@ class Segment:
         result : 2D `~numpy.ndarray` or `~numpy.ma.MaskedArray`
             The cutout array.
         """
-        if data.shape != self._segment_data_shape:
-            msg = 'data must have the same shape as the segmentation array'
-            raise ValueError(msg)
+        validate_array(data, 'data', shape=self._segment_data_shape,
+                       ref_name='the segmentation array')
 
         if masked_array:
             mask = (self._segment_data_cutout != self.label)

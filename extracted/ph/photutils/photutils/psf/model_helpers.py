@@ -15,8 +15,10 @@ from astropy.utils.decorators import deprecated
 from scipy.integrate import dblquad, trapezoid
 from scipy.interpolate import make_interp_spline
 
+from photutils.psf.gridded_models import GriddedPSFModel
+from photutils.psf.image_models import ImagePSF
 from photutils.utils._deprecation import deprecated_positional_kwargs
-from photutils.utils._parameters import as_pair
+from photutils.utils._validation import as_pair
 from photutils.utils.exceptions import PhotutilsDeprecationWarning
 
 __all__ = ['grid_from_epsfs', 'make_epsf_from_psf', 'make_psf_model']
@@ -357,7 +359,10 @@ def _shift_model_param(model, param_name, *, shift=2):
 
 
 @deprecated_positional_kwargs(since='3.0', until='4.0')
-@deprecated(since='3.0', alternative='`GriddedPSFModel`',
+@deprecated(since='3.0',
+            message=('grid_from_epsfs was deprecated in version 3.0 and '
+                     'will be removed in version 4.0. Use GriddedPSFModel '
+                     'instead.'),
             warning_type=PhotutilsDeprecationWarning)
 def grid_from_epsfs(epsfs, grid_xypos=None, meta=None):  # pragma: no cover
     """
@@ -387,10 +392,12 @@ def grid_from_epsfs(epsfs, grid_xypos=None, meta=None):  # pragma: no cover
     ----------
     epsfs : list of `photutils.psf.ImagePSF`
         A list of ImagePSF models representing the individual PSFs.
+
     grid_xypos : list, optional
         A list of fiducial points (x_0, y_0) for each PSF. If not
         provided, the x_0 and y_0 of each input ePSF will be considered
         the fiducial point for that PSF. Default is None.
+
     meta : dict, optional
         Additional metadata for the GriddedPSFModel. Note that, if
         they exist in the supplied ``meta``, any values under the keys
@@ -403,9 +410,6 @@ def grid_from_epsfs(epsfs, grid_xypos=None, meta=None):  # pragma: no cover
     model : `photutils.psf.GriddedPSFModel`
         The gridded PSF model created from the input ePSFs.
     """
-    # Prevent circular imports
-    from photutils.psf import GriddedPSFModel, ImagePSF
-
     # Optional, to store fiducial from input if `grid_xypos` is None
     x_0s = []
     y_0s = []
@@ -733,7 +737,7 @@ def make_epsf_from_psf(data, *, oversampling, midpoints=False):
     if not np.all(np.isfinite(data)):
         msg = 'All elements of data must be finite'
         raise ValueError(msg)
-    oversampling = as_pair('oversampling', oversampling, lower_bound=(0, 0))
+    oversampling = as_pair('oversampling', oversampling, minimum=1)
 
     # Integrate a stack one image at a time. The spline coefficients
     # of the whole stack would use several times the memory of data.

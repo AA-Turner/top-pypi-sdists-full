@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: invisible_playwright
-Version: 0.64.1
+Version: 77.65.0
 Summary: Playwright wrapper for a patched Firefox with deterministic stealth profile.
 Project-URL: Homepage, https://github.com/oss-invisible/playwright
 Project-URL: Repository, https://github.com/oss-invisible/playwright
@@ -24,7 +24,7 @@ Classifier: Topic :: Software Development :: Testing
 Classifier: Typing :: Typed
 Requires-Python: >=3.11
 Requires-Dist: greenlet<4.0.0,>=3.1.1
-Requires-Dist: invisible-core==74.88.0
+Requires-Dist: invisible-core==77.91.0
 Requires-Dist: psutil>=5.9
 Requires-Dist: pyee<14,>=13
 Provides-Extra: dev
@@ -32,6 +32,7 @@ Requires-Dist: aioquic>=1.2; extra == 'dev'
 Requires-Dist: build>=1; extra == 'dev'
 Requires-Dist: cryptography>=41; extra == 'dev'
 Requires-Dist: h2<5,>=4; extra == 'dev'
+Requires-Dist: hyperframe<6.2,>=6.1; extra == 'dev'
 Requires-Dist: playwright==1.61.0; extra == 'dev'
 Requires-Dist: pytest-timeout>=2; extra == 'dev'
 Requires-Dist: pytest-xdist>=3; extra == 'dev'
@@ -110,6 +111,12 @@ uv run invisible-playwright fetch      # one-time download, sha256-verified: 262
 Supported platforms: **Windows x86_64**, **Linux x86_64**. Linux arm64 is no longer supported from firefox-56 (firefox-55 is the last engine built for it).
 
 Then save one of the examples below as `main.py` in `my-project` and run it with `uv run main.py`.
+
+### Version numbers
+
+A version is `<engine>.<package number>.<correction>`. The first number is the engine the package drives: `77.x` drives `firefox-77`, and so does
+every other `invisible-*` package that starts with 77. The second number is the package's own and grows with each release, so it does not start
+again from zero when the engine changes. To stay on one engine, ask for `invisible-playwright>=77,<78`.
 
 ---
 

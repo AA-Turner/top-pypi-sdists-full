@@ -83,6 +83,7 @@ _EXPECTED_TOOL_FAILURE_CODES = {
     "tool_execution_unavailable",
     # The sandbox could not carry the operation, or its helper failed: it may have run.
     "process_transport_error",
+    "incompatible_process_server",
     # Process server failed to start or accept a connection before running the operation.
     "process_server_connect_timeout",
     "process_server_shutting_down",

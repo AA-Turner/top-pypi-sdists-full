@@ -18,7 +18,6 @@ from requests.structures import CaseInsensitiveDict
 from bitfab import patch_points, service_calls, transports, whole_objects
 from bitfab.client_patching import PatchingFinder
 from bitfab.patch_points import PatchPoint
-from bitfab.sandbox import current_session
 from bitfab.slack_sandbox import (
     DEFAULT_API_URL,
     FROM_TRACE_MODES,
@@ -76,16 +75,12 @@ _lock = threading.Lock()
 
 
 def _slack_sandbox() -> Any:
-    session = current_session()
+    session = service_calls.active_session() if service_calls.sandboxing() else None
     return session.find_named(SLACK_SANDBOX_NAME) if session is not None else None
 
 
 def slack_sandbox_on() -> bool:
-    if _slack_sandbox() is not None:
-        return True
-    if service_calls.replaying_without_context():
-        raise service_calls.held_back_without_context("A Slack call")
-    return False
+    return service_calls.sandbox_on(SLACK_SANDBOX_NAME)
 
 
 def _is_file_download(host: str | None, path: str, http_method: str) -> bool:
@@ -145,7 +140,7 @@ def _bearer(headers: Any) -> str | None:
 def run_slack_call(
     method: str, params: dict[str, Any], access: SlackCallAccess
 ) -> dict[str, Any]:
-    session = current_session()
+    session = service_calls.active_session()
     client = getattr(session, "client", None)
     if client is None:
         raise service_calls.refuse(

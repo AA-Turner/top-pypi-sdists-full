@@ -7,15 +7,17 @@ import base64
 import logging
 import re
 import xml.etree.ElementTree as ET
-
-from pytz import utc
+from datetime import UTC
+from pathlib import Path
+from typing import Any
 
 from asyncua import ua
+from asyncua.ua.ua_binary import Primitives1
 
 from .ua_utils import string_to_val
 
 
-def ua_type_to_python(val, uatype_as_str):
+def ua_type_to_python(val: str, uatype_as_str: str) -> Any:
     """
     Converts a string value to a python value according to ua_utils.
     """
@@ -29,7 +31,7 @@ def ua_type_to_python(val, uatype_as_str):
     raise ValueError
 
 
-def _to_bool(val):
+def _to_bool(val: str) -> bool:
     """
     Easy access to boolean conversion.
     """
@@ -37,89 +39,93 @@ def _to_bool(val):
 
 
 class NodeData:
-    def __init__(self):
-        self.nodetype = None
-        self.nodeid = None
-        self.browsename = None
-        self.displayname = None
-        self.symname = None  # FIXME: this param is never used, why?
-        self.parent = None
-        self.parentlink = None
-        self.desc = ""
-        self.typedef = None
-        self.refs = []
+    executable: bool
+
+    def __init__(self) -> None:
+        self.nodetype: str | None = None
+        self.nodeid: str | ua.NodeId | None = None
+        self.browsename: str | ua.QualifiedName | None = None
+        self.displayname: str | None = None
+        self.symname: str | None = None  # FIXME: this param is never used, why?
+        self.parent: str | ua.NodeId | None = None
+        self.parentlink: str | ua.NodeId | None = None
+        self.desc: str | None = ""
+        self.typedef: str | ua.NodeId | None = None
+        self.refs: list[RefStruct] = []
         self.nodeclass = None
         self.eventnotifier = 0
 
         # variable
-        self.datatype = None
+        self.datatype: str | ua.NodeId | None = None
         self.rank = -1  # check default value
-        self.value = None
-        self.valuetype = None
-        self.dimensions = None
-        self.accesslevel = None
-        self.useraccesslevel = None
-        self.minsample = None
+        self.value: Any = None
+        self.valuetype: str | None = None
+        self.dimensions: list[int] | None = None
+        self.accesslevel: int | None = None
+        self.useraccesslevel: int | None = None
+        self.minsample: float | None = None
         self.historizing = False
 
         # referencetype
-        self.inversename = ""
+        self.inversename: str | None = ""
         self.abstract = False
         self.symmetric = False
 
         # datatype
-        self.definitions = []
+        self.definitions: list[Field] = []
         self.struct_type = ""
 
-    def __str__(self):
+    def __str__(self) -> str:
         return f"NodeData(nodeid:{self.nodeid})"
 
     __repr__ = __str__
 
 
 class Field:
-    def __init__(self, data):
-        self.datatype = data.get("DataType", "i=24")  # Default is BaseDataType
+    displayname: str | None
+
+    def __init__(self, data: ET.Element) -> None:
+        self.datatype: str | ua.NodeId = data.get("DataType", "i=24")  # Default is BaseDataType
         self.name = data.get("Name")
         self.dname = data.get("DisplayName", "")
         self.optional = bool(data.get("IsOptional", False))
         self.valuerank = int(data.get("ValueRank", -1))
         self.arraydim = data.get("ArrayDimensions", None)  # FIXME: check type
         self.value = int(data.get("Value", 0))
-        self.desc = data.get("Description", "")
+        self.desc: str | None = data.get("Description", "")
         self.max_str_len = int(data.get("MaxStringLength", 0))
 
 
 class RefStruct:
-    def __init__(self):
-        self.reftype = None
+    def __init__(self) -> None:
+        self.reftype: str | ua.NodeId | None = None
         self.forward = True
-        self.target = None
+        self.target: str | ua.NodeId | None = None
 
-    def __str__(self):
+    def __str__(self) -> str:
         return f"RefStruct({self.reftype, self.forward, self.target})"
 
     __repr__ = __str__
 
 
 class ExtObj:
-    def __init__(self):
-        self.typeid = None
-        self.objname = None
+    def __init__(self) -> None:
+        self.typeid: str | None = None
+        self.objname: str | None = None
         self.bodytype = None
-        self.body = {}
+        self.body: list[tuple[str, Any]] = []
 
-    def __str__(self):
+    def __str__(self) -> str:
         return f"ExtObj({self.objname}, {self.body})"
 
     __repr__ = __str__
 
 
 class XMLParser:
-    def __init__(self):
+    def __init__(self) -> None:
         self.logger = logging.getLogger(__name__)
         self._retag = re.compile(r"(\{.*\})(.*)")
-        self.root = None
+        self.root: ET.Element | None = None
         self.ns = {
             "base": "http://opcfoundation.org/UA/2011/03/UANodeSet.xsd",
             "uax": "http://opcfoundation.org/UA/2008/02/Types.xsd",
@@ -127,57 +133,75 @@ class XMLParser:
             "xsi": "http://www.w3.org/2001/XMLSchema-instance",
         }
 
-    async def parse(self, xmlpath=None, xmlstring=None):
-        if xmlstring:
-            self.root = ET.fromstring(xmlstring)
-        else:
-            tree = await asyncio.get_running_loop().run_in_executor(None, ET.parse, xmlpath)
-            self.root = tree.getroot()
+    async def parse(self, xmlpath: str | Path) -> None:
+        tree = await asyncio.get_running_loop().run_in_executor(None, ET.parse, xmlpath)
+        self.root = tree.getroot()
 
-    def parse_sync(self, xmlpath=None, xmlstring=None):
-        if xmlstring:
-            self.root = ET.fromstring(xmlstring)
-        else:
-            tree = ET.parse(xmlpath)
-            self.root = tree.getroot()
+    def parse_string(self, xml: str) -> None:
+        self.root = ET.fromstring(xml)
 
-    def get_used_namespaces(self):
+    def parse_sync(self, xmlpath: str | Path) -> None:
+        self.root = ET.parse(xmlpath).getroot()
+
+    def _get_root(self) -> ET.Element:
+        if self.root is None:
+            raise RuntimeError("No XML parsed yet, call parse, parse_string or parse_sync first")
+        return self.root
+
+    def _tag_name(self, tag: str) -> str:
+        match = self._retag.match(tag)
+        if match is None:
+            raise ValueError(f"XML element {tag!r} has no namespace")
+        return match.group(2)
+
+    def _text(self, el: ET.Element) -> str:
+        if el.text is None:
+            raise ValueError(f"XML element {el.tag!r} is empty")
+        return el.text
+
+    def _first_child(self, el: ET.Element) -> ET.Element:
+        child = el.find("*")
+        if child is None:
+            raise ValueError(f"XML element {el.tag!r} has no child element")
+        return child
+
+    def get_used_namespaces(self) -> list[str]:
         """
         Return the used namespace uris in this import file
         """
         namespaces_uris = []
-        for child in self.root:
-            tag = self._retag.match(child.tag).groups()[1]
+        for child in self._get_root():
+            tag = self._tag_name(child.tag)
             if tag == "NamespaceUris":
-                namespaces_uris = [ns_element.text for ns_element in child]
+                namespaces_uris = [self._text(ns_element) for ns_element in child]
                 break
         return namespaces_uris
 
-    def get_aliases(self) -> dict:
+    def get_aliases(self) -> dict[str, str]:
         """
         Return the used node aliases in this import file
         """
         aliases = {}
-        for child in self.root:
-            tag = self._retag.match(child.tag).groups()[1]
+        for child in self._get_root():
+            tag = self._tag_name(child.tag)
             if tag == "Aliases":
                 for el in child:
-                    aliases[el.attrib["Alias"]] = el.text
+                    aliases[el.attrib["Alias"]] = self._text(el)
                 break
         return aliases
 
-    def get_node_datas(self):
+    def get_node_datas(self, include_design_tool_only: bool = False) -> list[NodeData]:
         nodes = []
-        for child in self.root:
-            tag = self._retag.match(child.tag).groups()[1]
+        for child in self._get_root():
+            tag = self._tag_name(child.tag)
             if tag in ["Aliases", "NamespaceUris", "Extensions", "Models"]:  # these XML tags don't contain nodes
                 continue
-            if _to_bool(child.attrib.get("DesignToolOnly", "false")):
+            if not include_design_tool_only and _to_bool(child.attrib.get("DesignToolOnly", "false")):
                 continue
             nodes.append(self._parse_node(tag, child))
         return nodes
 
-    def _parse_node(self, nodetype, child):
+    def _parse_node(self, nodetype: str, child: ET.Element) -> NodeData:
         """
         Parse a XML node and create a NodeData object.
         """
@@ -186,12 +210,12 @@ class XMLParser:
         for key, val in child.attrib.items():
             self._set_attr(key, val, obj)
         self.logger.debug("Parsing node: %s %s", obj.nodeid, obj.browsename)
-        obj.displayname = obj.browsename  # give a default value to display name
+        obj.displayname = child.attrib.get("BrowseName")  # give a default value to display name
         for el in child:
             self._parse_attr(el, obj)
         return obj
 
-    def _set_attr(self, key, val, obj):
+    def _set_attr(self, key: str, val: str, obj: NodeData) -> None:
         if key == "NodeId":
             obj.nodeid = val
         elif key == "BrowseName":
@@ -225,8 +249,8 @@ class XMLParser:
         else:
             self.logger.info("Attribute not implemented: %s:%s", key, val)
 
-    def _parse_attr(self, el, obj):
-        tag = self._retag.match(el.tag).groups()[1]
+    def _parse_attr(self, el: ET.Element, obj: NodeData) -> None:
+        tag = self._tag_name(el.tag)
 
         if tag == "DisplayName":
             obj.displayname = el.text
@@ -243,8 +267,8 @@ class XMLParser:
                 obj.struct_type = "IsUnion"
             elif el.attrib.get("IsOptional", False):
                 obj.struct_type = "IsOptional"
-            for field in el:
-                field = self._parse_field(field)
+            for field_el in el:
+                field = self._parse_field(field_el)
                 obj.definitions.append(field)
         elif tag == "Documentation" or tag == "Category":
             # Only for documentation
@@ -252,39 +276,49 @@ class XMLParser:
         else:
             self.logger.info("Not implemented tag: %s", el)
 
-    def _parse_field(self, el):
+    def _parse_field(self, el: ET.Element) -> Field:
         field = Field(el)
         for child in el:
-            self._parse_attr(child, field)
+            self._parse_field_attr(child, field)
         return field
 
-    def _parse_contained_value(self, el, obj):
+    def _parse_field_attr(self, el: ET.Element, field: Field) -> None:
+        tag = self._tag_name(el.tag)
+        if tag == "DisplayName":
+            field.displayname = el.text
+        elif tag == "Description":
+            field.desc = el.text
+        else:
+            self.logger.info("Not implemented field tag: %s", el)
+
+    def _parse_contained_value(self, el: ET.Element, obj: NodeData) -> None:
         """
         Parse the child of el as a constant.
         """
         val_el = el.find(".//")  # should be only one child
         self._parse_value(val_el, obj)
 
-    def _parse_value(self, val_el, obj):
+    def _parse_value(self, val_el: ET.Element | None, obj: NodeData) -> None:
         """
         Parse the node val_el as a constant.
         """
-        if val_el is not None and (val_el.text is not None or len(val_el)):
-            ntag = self._retag.match(val_el.tag).groups()[1]
-        else:
-            ntag = "Null"
+        if val_el is None or (val_el.text is None and not len(val_el)):
+            obj.valuetype = "Null"
+            obj.value = None
+            return
 
+        ntag = self._tag_name(val_el.tag)
         obj.valuetype = ntag
         if ntag == "Null":
             obj.value = None
-        elif hasattr(ua.ua_binary.Primitives1, ntag):
+        elif hasattr(Primitives1, ntag):
             # Elementary types have their parsing directly relying on ua_type_to_python.
-            obj.value = ua_type_to_python(val_el.text, ntag)
+            obj.value = ua_type_to_python(self._text(val_el), ntag)
         elif ntag == "DateTime":
-            obj.value = ua_type_to_python(val_el.text, ntag)
+            obj.value = ua_type_to_python(self._text(val_el), ntag)
             # According to specs, DateTime should be either UTC or with a timezone.
             if obj.value.tzinfo is None or obj.value.tzinfo.utcoffset(obj.value) is None:
-                utc.localize(obj.value)  # FIXME Forcing to UTC if unaware, maybe should raise?
+                obj.value = obj.value.replace(tzinfo=UTC)
         elif ntag == "ByteString":
             if val_el.text is None:
                 mytext = b""
@@ -294,14 +328,14 @@ class XMLParser:
             obj.value = mytext
         elif ntag == "String" or ntag == "XmlElement":
             # String and XMLElement are identical only type is different
-            mytext = val_el.text
-            if mytext is None:
+            text = val_el.text
+            if text is None:
                 # Support importing null strings.
-                mytext = ""
+                text = ""
             if ntag == "XmlElement":
-                obj.value = ua.XmlElement(mytext)
+                obj.value = ua.XmlElement(text)
             else:
-                obj.value = mytext
+                obj.value = text
         elif ntag == "Guid":
             self._parse_contained_value(val_el, obj)
             # Override parsed string type to guid.
@@ -313,9 +347,7 @@ class XMLParser:
         elif ntag == "ExpandedNodeId":
             id_el = val_el.find("uax:Identifier", self.ns)
             if id_el is not None:
-                obj.value = ua.NodeId.from_string(id_el.text)
-                if not isinstance(obj.value, ua.ExpandedNodeId):
-                    obj.value = ua.ExpandedNodeId(obj.value.Identifier, obj.value.NamespaceIndex)
+                obj.value = ua.ExpandedNodeId.from_string(self._text(id_el))
         elif ntag == "ExtensionObject":
             obj.value = self._parse_ext_obj(val_el)
         elif ntag == "LocalizedText":
@@ -326,7 +358,7 @@ class XMLParser:
             obj.value = self._parse_list_of_extension_object(val_el)
         elif ntag == "StatusCode":
             code_el = val_el.find("uax:Code", self.ns)
-            val = code_el.text if code_el is not None else "0"
+            val = self._text(code_el) if code_el is not None else "0"
             obj.value = ua.StatusCode(string_to_val(val, ua.VariantType.UInt32))
         elif ntag == "QualifiedName":
             obj.value = self._parse_qualifed_name(val_el)
@@ -343,11 +375,11 @@ class XMLParser:
             # DataValue, Variant, DiagnosticInfo.
             self.logger.warning("Parsing value of type '%s' not implemented", ntag)
 
-    def _get_text(self, el):
+    def _get_text(self, el: ET.Element) -> str:
         txtlist = [txt.strip() for txt in el.itertext()]
         return "".join(txtlist)
 
-    def _parse_list_of_localized_text(self, el):
+    def _parse_list_of_localized_text(self, el: ET.Element) -> list[dict[str, Any]]:
         value = []
         for localized_text in el:
             mylist = self._parse_body(localized_text)
@@ -359,7 +391,7 @@ class XMLParser:
             value.append(item)
         return value
 
-    def _parse_list_of_extension_object(self, el):
+    def _parse_list_of_extension_object(self, el: ET.Element) -> list[ExtObj]:
         """
         Parse an uax:ListOfExtensionObject Value
         Return a list of ExtObj
@@ -370,25 +402,26 @@ class XMLParser:
             value.append(ext_obj)
         return value
 
-    def _parse_ext_obj(self, el):
+    def _parse_ext_obj(self, el: ET.Element) -> ExtObj:
         ext = ExtObj()
         for extension_object_part in el:
-            ntag = self._retag.match(extension_object_part.tag).groups()[1]
+            ntag = self._tag_name(extension_object_part.tag)
             if ntag == "TypeId":
-                ntag = self._retag.match(extension_object_part.find("*").tag).groups()[1]
+                ntag = self._tag_name(self._first_child(extension_object_part).tag)
                 ext.typeid = self._get_text(extension_object_part)
             elif ntag == "Body":
-                ext.objname = self._retag.match(extension_object_part.find("*").tag).groups()[1]
+                ext.objname = self._tag_name(self._first_child(extension_object_part).tag)
                 ext.body = self._parse_body(extension_object_part)
             else:
                 self.logger.warning("Unknown ntag: %s", ntag)
         return ext
 
-    def _parse_body(self, el):
+    def _parse_body(self, el: ET.Element) -> list[tuple[str, Any]]:
         body = []
         for body_item in el:
-            otag = self._retag.match(body_item.tag).groups()[1]
+            otag = self._tag_name(body_item.tag)
             childs = [i for i in body_item]
+            val: str | list[tuple[str, Any]]
             if not childs:
                 val = self._get_text(body_item)
             else:
@@ -397,7 +430,7 @@ class XMLParser:
                 body.append((otag, val))
         return body
 
-    def _parse_qualifed_name(self, el):
+    def _parse_qualifed_name(self, el: ET.Element) -> ua.QualifiedName:
         name = None
         ns = 0
         nval = el.find("uax:Name", self.ns)
@@ -405,11 +438,11 @@ class XMLParser:
             name = nval.text
         nsval = el.find("uax:NamespaceIndex", self.ns)
         if nsval is not None:
-            ns = string_to_val(nsval.text, ua.VariantType.UInt16)
+            ns = string_to_val(self._text(nsval), ua.VariantType.UInt16)
         v = ua.QualifiedName(name, ns)
         return v
 
-    def _parse_refs(self, el, obj):
+    def _parse_refs(self, el: ET.Element, obj: NodeData) -> None:
         parent, parentlink = obj.parent, None
 
         for ref in el:
@@ -434,38 +467,24 @@ class XMLParser:
         if not obj.parent:
             self.logger.info("Could not find parent for node '%s'", obj.nodeid)
 
-    @staticmethod
-    def list_required_models(xmlpath, xmlstring):
-        """
-        Try getting required XML Models, before parsing NodeSet
-        """
-        if xmlpath:
-            tree = ET.parse(xmlpath)
-        else:
-            tree = ET.fromstring(xmlstring)
-        required_models = []
-
-        for child in tree.iter():
-            if child.tag.endswith("RequiredModel"):
-                # check if ModelUri X, in Version Y from time Z was already imported
-                required_models.append(child.attrib)
-        return required_models
+    def list_required_models(self) -> list[dict[str, str]]:
+        return [child.attrib for child in self._get_root().iter() if child.tag.endswith("RequiredModel")]
 
     def get_nodeset_namespaces(self) -> list[tuple[str, ua.String, ua.DateTime]]:
         """
         Get all namespaces that are registered with version and date_time
         """
         ns = []
-        for model in self.root.findall("base:Models/base:Model", self.ns):
+        for model in self._get_root().findall("base:Models/base:Model", self.ns):
             uri = model.attrib.get("ModelUri")
             if uri is not None:
                 version = model.attrib.get("Version", "")
-                date_time = model.attrib.get("PublicationDate")
-                if date_time is None:
+                publication_date = model.attrib.get("PublicationDate")
+                if publication_date is None:
                     date_time = ua.DateTime(1, 1, 1)
-                elif date_time is not None and date_time[-1] == "Z":
-                    date_time = ua.DateTime.strptime(date_time, "%Y-%m-%dT%H:%M:%SZ")
+                elif publication_date[-1] == "Z":
+                    date_time = ua.DateTime.strptime(publication_date, "%Y-%m-%dT%H:%M:%SZ")
                 else:
-                    date_time = ua.DateTime.strptime(date_time, "%Y-%m-%dT%H:%M:%S%z")
+                    date_time = ua.DateTime.strptime(publication_date, "%Y-%m-%dT%H:%M:%S%z")
                 ns.append((uri, version, date_time))
         return ns

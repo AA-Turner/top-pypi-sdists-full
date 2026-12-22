@@ -37,7 +37,7 @@ class TeamsClient:
         Returns all teams for the organization, each with how it assigns issues and its recurring
         assignment schedule if it has one.
 
-        **Rate limit:** 300 requests per minute
+        **Rate limit:** 600 requests per minute
 
         Parameters
         ----------
@@ -74,7 +74,7 @@ class TeamsClient:
         Creates a new team with a name and optional member list. Optionally sets how the team
         assigns issues and creates its recurring assignment schedule in the same call.
 
-        **Rate limit:** 30 requests per minute
+        **Rate limit:** 45 requests per minute
 
         Parameters
         ----------
@@ -121,7 +121,7 @@ class TeamsClient:
         Returns a single team by ID, with how it assigns issues and its recurring assignment
         schedule if it has one.
 
-        **Rate limit:** 300 requests per minute
+        **Rate limit:** 600 requests per minute
 
         Parameters
         ----------
@@ -200,7 +200,7 @@ class TeamsClient:
         schedule. Only provided fields are modified; supplying schedule.blocks replaces the whole
         rotation, and omitting it leaves the rotation unchanged.
 
-        **Rate limit:** 120 requests per minute
+        **Rate limit:** 180 requests per minute
 
         Parameters
         ----------
@@ -267,7 +267,7 @@ class AsyncTeamsClient:
         Returns all teams for the organization, each with how it assigns issues and its recurring
         assignment schedule if it has one.
 
-        **Rate limit:** 300 requests per minute
+        **Rate limit:** 600 requests per minute
 
         Parameters
         ----------
@@ -312,7 +312,7 @@ class AsyncTeamsClient:
         Creates a new team with a name and optional member list. Optionally sets how the team
         assigns issues and creates its recurring assignment schedule in the same call.
 
-        **Rate limit:** 30 requests per minute
+        **Rate limit:** 45 requests per minute
 
         Parameters
         ----------
@@ -367,7 +367,7 @@ class AsyncTeamsClient:
         Returns a single team by ID, with how it assigns issues and its recurring assignment
         schedule if it has one.
 
-        **Rate limit:** 300 requests per minute
+        **Rate limit:** 600 requests per minute
 
         Parameters
         ----------
@@ -464,7 +464,7 @@ class AsyncTeamsClient:
         schedule. Only provided fields are modified; supplying schedule.blocks replaces the whole
         rotation, and omitting it leaves the rotation unchanged.
 
-        **Rate limit:** 120 requests per minute
+        **Rate limit:** 180 requests per minute
 
         Parameters
         ----------

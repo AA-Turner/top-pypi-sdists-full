@@ -296,7 +296,11 @@ class FlickrAPI(oauth.OAuth1API):
 
     @property
     def API_KEY(self):
-        return self.extractor.cache(self._extract_apikey, _key=None, _exp=3600)
+        api_key, cookies = self.extractor.cache(
+            self._extract_apikey, _key=None, _exp=3600)
+        for cookie in cookies:
+            self.extractor.cookies.set_cookie(cookie)
+        return api_key
 
     def __init__(self, extractor):
         oauth.OAuth1API.__init__(self, extractor)
@@ -505,8 +509,10 @@ class FlickrAPI(oauth.OAuth1API):
     def _extract_apikey(self):
         extr = self.extractor
         extr.log.info("Retrieving public API key")
-        page = extr.request(extr.root + "/photos/").text
-        return text.extr(page, '.flickr.api.site_key = "', '"')
+        response = extr.request(extr.root + "/photos/")
+        api_key = text.extr(response.text, '.flickr.api.site_key = "', '"')
+        cookies = [c for c in response.cookies]
+        return (api_key, cookies)
 
     def _extract_format(self, photo):
         photo["description"] = photo["description"]["_content"].strip()

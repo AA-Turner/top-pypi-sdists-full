@@ -270,6 +270,22 @@ def test_failed_snapshot_leaves_no_partial_patch_behind(tmp_path: Path) -> None:
     assert list((tmp_path / "coding" / "snapshots" / "session-snapshot-failure").iterdir()) == []
 
 
+@pytest.mark.skipif(sys.platform == "win32" or os.geteuid() == 0, reason="needs a folder its owner cannot change")
+def test_failed_scratch_cleanup_keeps_the_modes_it_found(tmp_path: Path) -> None:
+    locked = tmp_path / "scratch" / "locked"
+    locked.mkdir(parents=True)
+    kept = locked / "object"
+    kept.write_text("data", encoding="utf-8")
+    kept.chmod(0o444)
+    locked.chmod(0o500)
+    try:
+        workspace_module._remove_scratch(tmp_path / "scratch")
+
+        assert stat.S_IMODE(kept.stat().st_mode) == 0o644
+    finally:
+        locked.chmod(0o700)
+
+
 def test_apply_preflights_and_saves_recovery_patch(tmp_path: Path) -> None:
     repo = repository(tmp_path)
     manager = WorkspaceManager(tmp_path / "coding")
@@ -546,6 +562,7 @@ def test_git_runner_enables_long_paths_only_on_windows(
         return subprocess.CompletedProcess(argv, 0, stdout="", stderr="")
 
     monkeypatch.setattr(workspace_module.sys, "platform", platform)
+    monkeypatch.setattr(shutil, "which", lambda _name: "git")
     monkeypatch.setattr(subprocess, "run", record)
 
     GitRunner().run(tmp_path, "status")
@@ -1067,3 +1084,58 @@ def test_an_author_only_environment_is_still_a_missing_identity(monkeypatch: pyt
         WorkspaceManager(tmp_path / "coding").check_git_identity(str(repo))
 
     assert raised.value.missing == ["user.name", "user.email"]
+
+
+
+@pytest.mark.parametrize(("env_key", "relative"), [
+    ("ProgramFiles", "Git/cmd/git.exe"),
+    ("ProgramFiles(x86)", "Git/cmd/git.exe"),
+    ("LOCALAPPDATA", "Programs/Git/cmd/git.exe"),
+])
+def test_windows_finds_git_installed_after_the_server_started(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, env_key: str, relative: str,
+) -> None:
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(workspace_module, "sys", SimpleNamespace(platform="win32"))
+    monkeypatch.setattr(shutil, "which", lambda _name: None)
+    for key in ("ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv(env_key, str(tmp_path))
+    monkeypatch.setenv("PATH", "/stale")
+    assert workspace_module._git_executable() == "git"
+    assert os.environ["PATH"] == "/stale"
+
+    executable = tmp_path / relative
+    executable.parent.mkdir(parents=True)
+    executable.touch()
+
+    # Plain "git" calls and later child processes find it through PATH.
+    assert workspace_module._git_executable() == "git"
+    assert os.environ["PATH"] == os.pathsep.join([str(executable.parent), "/stale"])
+    # Once Git is on PATH, nothing is added again.
+    monkeypatch.setattr(shutil, "which", lambda _name: str(executable))
+    assert workspace_module._git_executable() == "git"
+    assert os.environ["PATH"] == os.pathsep.join([str(executable.parent), "/stale"])
+
+
+def test_git_installation_fallback_is_windows_only_and_ignores_relative_locations(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(shutil, "which", lambda _name: None)
+    executable = tmp_path / "Git/cmd/git.exe"
+    executable.parent.mkdir(parents=True)
+    executable.touch()
+    monkeypatch.setenv("ProgramFiles", str(tmp_path))
+    monkeypatch.setenv("PATH", "/stale")
+    monkeypatch.setattr(workspace_module, "sys", SimpleNamespace(platform="darwin"))
+    assert workspace_module._git_executable() == "git"
+    monkeypatch.setattr(workspace_module, "sys", SimpleNamespace(platform="win32"))
+    monkeypatch.setenv("ProgramFiles", ".")
+    monkeypatch.delenv("ProgramFiles(x86)", raising=False)
+    monkeypatch.delenv("LOCALAPPDATA", raising=False)
+    monkeypatch.chdir(tmp_path)
+    assert workspace_module._git_executable() == "git"
+    assert os.environ["PATH"] == "/stale"

@@ -31,8 +31,7 @@ class TopfapsExtractor(Extractor):
         if not token:
             return None
         try:
-            token = token[-17:15:-1]  # token[::-1][16:-16]
-            url = util.b64decode(token + "==")
+            url = util.b64decode(token[-17:15:-1])  # token[::-1][16:-16]
         except Exception:
             return None
         return url if url.startswith("http") else None

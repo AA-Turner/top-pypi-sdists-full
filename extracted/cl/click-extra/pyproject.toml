@@ -4,7 +4,7 @@ requires = ["uv-build>=0.8"]
 
 [project]
 name = "click-extra"
-version = "10.5.0"
+version = "10.6.0"
 description = "🌈 Drop-in replacement for Click to make user-friendly and colorful CLI"
 readme = "readme.md"
 keywords = [
@@ -106,7 +106,7 @@ yaml = ["pyyaml>=6.0.3"]
 [project.urls]
 Changelog = "https://github.com/kdeldycke/click-extra/blob/main/changelog.md"
 Documentation = "https://kdeldycke.github.io/click-extra/"
-Download = "https://github.com/kdeldycke/click-extra/releases/tag/v10.5.0"
+Download = "https://github.com/kdeldycke/click-extra/releases/tag/v10.6.0"
 Funding = "https://github.com/sponsors/kdeldycke"
 Homepage = "https://github.com/kdeldycke/click-extra"
 Issues = "https://github.com/kdeldycke/click-extra/issues"
@@ -310,32 +310,11 @@ check-file = false
 extend-glob = ["*.cast"]
 check-file = false
 
-[tool.mypy]
-check_untyped_defs = true
-warn_redundant_casts = true
-warn_unused_ignores = true
-warn_return_any = true
-warn_unreachable = true
-pretty = true
-warn_unused_configs = true
+[tool.ty.rules]
+unsound-return = "error"
 
-[[tool.mypy.overrides]]
-module = [
-    "hjson",
-    "pymdownx",
-    "pymdownx.*",
-    "sphinxcontrib.mermaid",
-]
-ignore_missing_imports = true
-
-[[tool.mypy.overrides]]
-module = ["profiling.*"]
-ignore_missing_imports = true
-
-[[tool.mypy.overrides]]
-module = ["sphinx.*"]
-ignore_missing_imports = true
-follow_imports = "skip"
+[tool.ty.analysis]
+allowed-unresolved-imports = ["profiling.**"]
 
 [tool.pytest]
 addopts = [
@@ -363,7 +342,7 @@ fail_under = 70
 precision = 2
 
 [tool.bumpversion]
-current_version = "10.5.0"
+current_version = "10.6.0"
 parse = '(?P<major>\d+)\.(?P<minor>\d+)\.(?P<patch>\d+)(\.dev(?P<dev>\d+))?'
 serialize = [
     "{major}.{minor}.{patch}.dev{dev}",
@@ -391,6 +370,7 @@ replace = 'version = "{new_version}"'
 
 [[tool.bumpversion.files]]
 filename = "./pyproject.toml"
+ignore_missing_version = true
 search = "releases/tag/v{current_version}"
 replace = "releases/tag/v{new_version}"
 
@@ -459,13 +439,13 @@ exclude = [
     'bitdefender\.com',
     '^https://(www\.)?medium\.com(/.*)?$',
     '^https://www\.npmjs\.com/package/.*$',
+    '^https://crates\.io/crates/.*$',
+    '^https://www\.gnu\.org/.*$',
     'githubstatus\.com',
     '^https://claude\.ai/.*$',
     "^https://github.com/.+/blob/.+#L[0-9]+",
-    '^https://crates\.io/crates/.*$',
     "^https://no-color.org.*$",
     "^https://openclipart.org.*$",
-    '^https://www\.gnu\.org/.*$',
     '^https://invisible-island\.net/xterm/ctlseqs/ctlseqs\.html#.*$',
     "theme.md#(dark|dracula|light|manpage|monokai|nord|solarized-dark)$",
 ]
@@ -638,18 +618,10 @@ click-version = "main"
 cloup-version = "master"
 state = "unstable"
 
-[tool.repomatic.workflow-pins]
-ignore = ["quart"]
-
-[tool.repomatic.workflow.paths]
+[tool.repomatic.workflow.extend-paths]
 "tests.yaml" = [
-    "click_extra/**",
     "docs/**",
-    "tests/**",
-    "pyproject.toml",
     "readme.md",
-    "uv.lock",
-    ".github/workflows/tests.yaml",
 ]
 
 [tool.click-extra.test-suite]

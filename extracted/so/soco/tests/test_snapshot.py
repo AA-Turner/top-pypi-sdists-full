@@ -2,8 +2,10 @@
 
 from unittest.mock import MagicMock, PropertyMock, call, patch
 
+import pytest
+
 from soco.data_structures import DidlMusicTrack, DidlResource
-from soco.exceptions import SoCoSlaveException
+from soco.exceptions import SoCoSlaveException, SoCoUPnPException
 from soco.snapshot import Snapshot
 
 QUEUE_URI = "x-rincon-queue:RINCON_000XXX1400#0"
@@ -153,3 +155,142 @@ def test_restore_sets_cross_fade_when_saved(moco):
     """cross_fade is restored when it was saved during the snapshot."""
     cross_fade_mock = restore_queue_position(moco, cross_fade=True)
     cross_fade_mock.assert_called_once_with(True)
+
+
+def upnp_error(code):
+    """Create a SoCoUPnPException with the given UPnP error code."""
+    return SoCoUPnPException("UPnP Error %s" % code, code, "<error/>")
+
+
+def restore_while_playing(moco, pause_error=None, stop_error=None):
+    """Run the coordinator restore with the speaker reporting PLAYING.
+
+    The snapshot holds nothing to reinstate, so only the initial pause (or
+    stop) is exercised.
+    """
+    snap = Snapshot(moco)
+    snap.media_uri = ""
+    with patch.object(
+        moco,
+        "get_current_transport_info",
+        return_value={"current_transport_state": "PLAYING"},
+    ):
+        with patch.object(moco, "pause", side_effect=pause_error) as pause:
+            with patch.object(moco, "stop", side_effect=stop_error) as stop:
+                snap._restore_coordinator()
+    return pause, stop
+
+
+def test_restore_pauses_when_playing(moco):
+    """A playing speaker is paused, not stopped, before restoring."""
+    pause, stop = restore_while_playing(moco)
+    pause.assert_called_once_with()
+    stop.assert_not_called()
+
+
+def test_restore_stops_when_pause_not_available(moco):
+    """UPnP error 701 from pause() falls back to stop() (#584)."""
+    pause, stop = restore_while_playing(moco, pause_error=upnp_error("701"))
+    pause.assert_called_once_with()
+    stop.assert_called_once_with()
+
+
+def test_restore_ignores_701_from_stop_after_pause(moco):
+    """If stop() is not available either, the restore carries on."""
+    _, stop = restore_while_playing(
+        moco, pause_error=upnp_error("701"), stop_error=upnp_error("701")
+    )
+    stop.assert_called_once_with()
+
+
+@pytest.mark.parametrize(
+    "pause_error, stop_error",
+    [(upnp_error("501"), None), (upnp_error("701"), upnp_error("501"))],
+)
+def test_restore_raises_other_upnp_errors(moco, pause_error, stop_error):
+    """UPnP errors other than 701 are still raised."""
+    with pytest.raises(SoCoUPnPException) as excinfo:
+        restore_while_playing(moco, pause_error=pause_error, stop_error=stop_error)
+    assert excinfo.value.error_code == "501"
+
+
+VLI_URI = "x-sonos-vli:RINCON_000XXX1400:2,spotify:abcdef"
+CLOUD_QUEUE_URI = "x-rincon-queue:RINCON_000XXX1400#6"
+ALERT_URI = "x-rincon-mp3radio://example.com/alert.mp3"
+
+
+def snapshot_playing(moco, uri):
+    """Snapshot a playing coordinator whose current source is ``uri``."""
+    moco.avTransport.GetMediaInfo.return_value = {
+        "CurrentURI": uri,
+        "CurrentURIMetaData": "<meta/>",
+    }
+    with patch.object(
+        moco,
+        "get_current_transport_info",
+        return_value={"current_transport_state": "PLAYING"},
+    ):
+        snap = Snapshot(moco)
+        snap.snapshot()
+    return snap
+
+
+def restore_with_current_uri(moco, snap, uri):
+    """Restore ``snap`` with the speaker's current source set to ``uri``.
+
+    Returns the mocks for play, play_uri and stop.
+    """
+    moco.avTransport.GetMediaInfo.return_value = {
+        "CurrentURI": uri,
+        "CurrentURIMetaData": "",
+    }
+    with patch.object(
+        moco,
+        "get_current_transport_info",
+        return_value={"current_transport_state": "STOPPED"},
+    ), patch.object(moco, "play") as play, patch.object(
+        moco, "play_uri"
+    ) as play_uri, patch.object(
+        moco, "stop"
+    ) as stop:
+        snap.restore()
+    return play, play_uri, stop
+
+
+def test_snapshot_flags_external_source(moco):
+    """An x-sonos-vli source (e.g. Spotify Connect) is flagged as external."""
+    snap = snapshot_playing(moco, VLI_URI)
+    assert snap.is_playing_external_source
+    assert not snap.is_playing_cloud_queue
+    assert not snap.is_playing_queue
+
+
+@pytest.mark.parametrize("uri", [VLI_URI, CLOUD_QUEUE_URI])
+def test_restore_unrestorable_source_replaced(moco, uri):
+    """If an alert replaced a source that can't be reinstated, restoring
+    neither passes its URI to play_uri (UPnP error 402, #761) nor plays
+    again, which would repeat the alert."""
+    snap = snapshot_playing(moco, uri)
+    play, play_uri, _ = restore_with_current_uri(moco, snap, ALERT_URI)
+    play_uri.assert_not_called()
+    play.assert_not_called()
+
+
+@pytest.mark.parametrize("uri", [VLI_URI, CLOUD_QUEUE_URI])
+def test_restore_unrestorable_source_still_selected(moco, uri):
+    """If a source that can't be reinstated is still selected, it is
+    resumed."""
+    snap = snapshot_playing(moco, uri)
+    play, play_uri, _ = restore_with_current_uri(moco, snap, uri)
+    play_uri.assert_not_called()
+    play.assert_called_once_with()
+
+
+def test_restore_stream_still_reinstated_and_played(moco):
+    """An ordinary stream is still reinstated with play_uri and played."""
+    snap = snapshot_playing(moco, "x-rincon-mp3radio://example.com/radio.mp3")
+    play, play_uri, _ = restore_with_current_uri(moco, snap, ALERT_URI)
+    play_uri.assert_called_once_with(
+        "x-rincon-mp3radio://example.com/radio.mp3", "<meta/>", start=False
+    )
+    play.assert_called_once_with()

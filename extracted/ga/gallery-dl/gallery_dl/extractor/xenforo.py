@@ -110,6 +110,16 @@ class XenforoExtractor(BaseExtractor):
                     name, _, id = url[url.rfind("/", 0, -1):].strip(
                         "/").rpartition(".")
                     data["id"] = id = text.parse_int(id)
+                    direct = None
+                    if not id:
+                        direct = text.nameext_from_url(text.unescape(url))
+                        if not direct["extension"] or \
+                                direct["extension"].isdecimal():
+                            direct = None
+                    if direct:
+                        data.update(direct)
+                        data["id"] = id = text.parse_int(
+                            data["filename"].partition("-")[0])
                     if id:
                         if id == id_last:
                             id_last = None
@@ -121,7 +131,7 @@ class XenforoExtractor(BaseExtractor):
                         text.nameext_from_name(alt, data)
                         if not data["extension"]:
                             data["extension"] = name.rpartition("-")[2]
-                    else:
+                    elif not direct:
                         data["filename"], _, data["extension"] = \
                             name.rpartition("-")
                     data["num"] += 1
@@ -247,7 +257,7 @@ class XenforoExtractor(BaseExtractor):
         with self.request_page(url) as response:
             if pnum is None and not response.history:
                 self._require_auth()
-            url = response.url
+            url = response.url.partition("?")[0]
             if url[-1] == "/":
                 pnum = 1
             else:
@@ -279,7 +289,7 @@ class XenforoExtractor(BaseExtractor):
         return content
 
     def _b64decode(self, value):
-        return util.b64decode(value.replace("-", "+").replace("_", "/") + "==")
+        return util.b64decode(value.replace("-", "+").replace("_", "/"))
 
     def _extract_error(self, html):
         if msg := (text.extr(html, "blockMessage--error", "</") or
@@ -333,7 +343,7 @@ class XenforoExtractor(BaseExtractor):
             section = part["name"]
 
         self.kwdict["thread"] = thread = self._parse_author(main["author"], {
-            "id"   : url[url.rfind(".")+1:-1],
+            "id"   : url[url.rfind("/", 0, -1)+1:-1].rpartition(".")[2],
             "url"  : url,
             "title": main["headline"],
             "date" : self.parse_datetime_iso(main["datePublished"]),
@@ -531,6 +541,10 @@ BASE_PATTERN = XenforoExtractor.update({
         "root": "https://www.blacktowhite.net",
         "pattern": r"(?:www\.)?blacktowhite\.net",
     },
+    "xamvn": {
+        "root": None,
+        "pattern": r"(?:www\.)?xamvn\.(?:help|lat|lifestyle|team|work)",
+    },
     "thefappeningforum": {
         "root": "https://thefappeningblog.com/forum",
         "pattern": r"(?:www\.)?thefappeningblog\.com/forum",
@@ -548,7 +562,7 @@ BASE_PATTERN = XenforoExtractor.update({
 
 class XenforoPostExtractor(XenforoExtractor):
     subcategory = "post"
-    pattern = (BASE_PATTERN + r"(/(?:index\.php\?)?th(?:reads?|ema)"
+    pattern = (BASE_PATTERN + r"(/(?:index\.php\?)?th(?:read[sz]?|ema)"
                r"/[^/?#]+/(?:page-\d+)?#?post-|/posts/)(\d+)")
     example = "https://simpcity.cr/threads/TITLE.12345/post-54321"
 
@@ -569,7 +583,7 @@ class XenforoPostExtractor(XenforoExtractor):
 
 class XenforoThreadExtractor(XenforoExtractor):
     subcategory = "thread"
-    pattern = (BASE_PATTERN + r"(/(?:index\.php\?)?th(?:reads?|ema)"
+    pattern = (BASE_PATTERN + r"(/(?:index\.php\?)?th(?:read[sz]?|ema)"
                r"/(?:[^/?#]+\.)?\d+)(?:/page-(\d+))?")
     example = "https://simpcity.cr/threads/TITLE.12345/"
 
@@ -609,7 +623,7 @@ class XenforoForumExtractor(XenforoExtractor):
 
     def items(self):
         extract_threads = text.re(
-            r'(/(?:index\.php\?)?th(?:reads?|ema)/[^"]+)'
+            r'(/(?:index\.php\?)?th(?:read[sz]?|ema)/[^"]+)'
             r'"[^>]+data-xf-init=').findall
 
         data = {"_extractor": XenforoThreadExtractor}

@@ -27,13 +27,16 @@ from numpy.testing import assert_allclose
 
 from photutils.aperture import (CircularAnnulus, CircularAperture,
                                 EllipticalAnnulus, EllipticalAperture,
-                                RectangularAnnulus, RectangularAperture,
-                                SkyCircularAnnulus, SkyCircularAperture,
-                                SkyEllipticalAnnulus, SkyEllipticalAperture,
-                                SkyRectangularAnnulus, SkyRectangularAperture)
-from photutils.datasets import make_gwcs
+                                PillAnnulus, PillAperture, RectangularAnnulus,
+                                RectangularAperture, SkyCircularAnnulus,
+                                SkyCircularAperture, SkyEllipticalAnnulus,
+                                SkyEllipticalAperture, SkyPillAnnulus,
+                                SkyPillAperture, SkyRectangularAnnulus,
+                                SkyRectangularAperture)
+from photutils.simulation import make_gwcs
 from photutils.utils._optional_deps import HAS_GWCS
-from photutils.utils.tests.wcs_test_helpers import CountingWCS
+from photutils.utils.tests.wcs_test_helpers import (INVALID_WCS_PARAMS,
+                                                    SIP_WCS_PARAM, CountingWCS)
 
 # Module constants
 CENTER = SkyCoord(100 * u.deg, 30 * u.deg)
@@ -64,6 +67,23 @@ _APERTURE_CASES = [
      'pix_cls': RectangularAperture,
      'pix_kw': {'w': 4, 'h': 2, 'theta': 45 * u.deg},
      'size_attrs': ('w', 'h'),
+     'has_angle': True},
+    {'id': 'pill',
+     'sky_cls': SkyPillAperture,
+     'sky_kw': {'length': 3 * u.arcsec, 'width': 2 * u.arcsec,
+                'theta': 30 * u.deg},
+     'pix_cls': PillAperture,
+     'pix_kw': {'length': 6, 'width': 2, 'theta': 45 * u.deg},
+     'size_attrs': ('length', 'width'),
+     'has_angle': True},
+    {'id': 'pill_annulus',
+     'sky_cls': SkyPillAnnulus,
+     'sky_kw': {'length_in': 3 * u.arcsec, 'length_out': 4 * u.arcsec,
+                'width_in': 1 * u.arcsec, 'theta': 30 * u.deg},
+     'pix_cls': PillAnnulus,
+     'pix_kw': {'length_in': 6, 'length_out': 8, 'width_in': 2,
+                'theta': 45 * u.deg},
+     'size_attrs': ('length_in', 'length_out', 'width_in'),
      'has_angle': True},
     {'id': 'ellipse_annulus',
      'sky_cls': SkyEllipticalAnnulus,
@@ -249,6 +269,18 @@ def galactic_wcs():
     wcs.wcs.ctype = ['GLON-TAN', 'GLAT-TAN']
 
     return wcs
+
+
+@pytest.fixture
+def wcs(request):
+    """
+    The WCS fixture named by an indirect ``wcs`` parameter.
+
+    The named fixture is resolved here, during setup on the main
+    thread, because ``request.getfixturevalue`` is not thread-safe
+    inside a test body run by pytest-run-parallel.
+    """
+    return request.getfixturevalue(request.param)
 
 
 @pytest.fixture
@@ -458,7 +490,7 @@ class TestGWCSRoundTrip:
 
     @pytest.mark.parametrize('case', APERTURE_CASES)
     def test_sky_pixel_sky(self, case):
-        wcs = make_gwcs((100, 100))
+        wcs = make_gwcs((100, 100), position_angle=60 * u.deg)
         center = wcs.pixel_to_world(50, 50)
         sky = case['sky_cls'](center, **case['sky_kw'])
         sky_rt = sky.to_pixel(wcs).to_sky(wcs)
@@ -472,7 +504,7 @@ class TestGWCSRoundTrip:
 
     @pytest.mark.parametrize('case', APERTURE_CASES)
     def test_pixel_sky_pixel(self, case):
-        wcs = make_gwcs((100, 100))
+        wcs = make_gwcs((100, 100), position_angle=60 * u.deg)
         pix = case['pix_cls']((50, 50), **case['pix_kw'])
         pix_rt = pix.to_sky(wcs).to_pixel(wcs)
         assert_allclose(pix_rt.positions, pix.positions, rtol=1e-5)
@@ -549,6 +581,34 @@ class TestSkyPixelAngleConvention:
         pix = sky.to_pixel(simple_wcs)
         diff = _angle_diff_deg(pix.theta, 180 * u.deg)
         assert abs(diff) < 2e-5
+
+
+class TestPillLongAxisDirection:
+    """
+    The long axis of a sky pill is North-South at ``theta=0`` and
+    East-West at ``theta=90 deg``. On a north-up WCS this is the image
+    y axis and x axis, respectively.
+    """
+
+    @pytest.mark.parametrize(('theta_deg', 'expected_deg'),
+                             [(0, 90), (90, 0)])
+    def test_sky_to_pixel(self, simple_wcs, theta_deg, expected_deg):
+        sky = SkyPillAperture(CENTER, length=3 * u.arcsec,
+                              width=2 * u.arcsec, theta=theta_deg * u.deg)
+        pix = sky.to_pixel(simple_wcs)
+        diff = _angle_diff_deg(pix.theta, expected_deg * u.deg)
+        assert abs((diff + 90) % 180 - 90) < 2e-5
+        assert_allclose(pix.length, 30.0, rtol=1e-6)
+        assert_allclose(pix.width, 20.0, rtol=1e-6)
+
+    @pytest.mark.parametrize(('theta_deg', 'expected_deg'),
+                             [(90, 0), (0, 90)])
+    def test_pixel_to_sky(self, simple_wcs, theta_deg, expected_deg):
+        pix = PillAperture(PIX_CENTER, length=6.0, width=2.0,
+                           theta=theta_deg * u.deg)
+        sky = pix.to_sky(simple_wcs)
+        diff = _angle_diff_deg(sky.theta, expected_deg * u.deg)
+        assert abs((diff + 90) % 180 - 90) < 2e-5
 
 
 class TestShearedWCSRoundTrip:
@@ -712,7 +772,7 @@ def _make_nonsquare_wcs():
     return wcs
 
 
-def _pixel_ellipse_boundary(aperture, n_points=90):
+def _pixel_ellipse_boundary(aperture, *, n_points=90):
     """
     Return the (x, y) pixel coordinates of points on the boundary of a
     single-position elliptical pixel aperture.
@@ -727,6 +787,86 @@ def _pixel_ellipse_boundary(aperture, n_points=90):
     x = x0 + xe * np.cos(theta) - ye * np.sin(theta)
     y = y0 + xe * np.sin(theta) + ye * np.cos(theta)
     return x, y
+
+
+class TestPillEqualLengthAndWidth:
+    """
+    A pill with equal length and width converts to a valid pill for any
+    WCS, including one with unequal pixel scales.
+    """
+
+    @staticmethod
+    def _check(wcs):
+        pix = PillAperture(PIX_CENTER, length=4.0, width=4.0, theta=0.5)
+        sky = pix.to_sky(wcs)
+        assert sky.length >= sky.width
+        back = sky.to_pixel(wcs)
+        assert back.length >= back.width
+
+    @pytest.mark.parametrize('wcs', ['simple_wcs', 'rotated_wcs',
+                                     'sheared_wcs', 'strongly_sheared_wcs',
+                                     'sip_wcs', 'flipped_wcs',
+                                     'galactic_wcs', 'swapped_wcs'],
+                             indirect=True)
+    def test_fixture_wcs(self, wcs):
+        self._check(wcs)
+
+    def test_unequal_pixel_scales(self):
+        self._check(_make_nonsquare_wcs())
+
+
+class TestPillAnnulusConversion:
+    """
+    A pill annulus converts through its inner pill and scales its
+    thickness by the ratio of the converted inner width to the inner
+    width.
+    """
+
+    @pytest.mark.parametrize('wcs', ['simple_wcs', 'rotated_wcs',
+                                     'sheared_wcs', 'strongly_sheared_wcs',
+                                     'sip_wcs', 'flipped_wcs',
+                                     'galactic_wcs', 'swapped_wcs'],
+                             indirect=True)
+    def test_pill_annulus_matches_inner_pill(self, wcs):
+        annulus = PillAnnulus(PIX_CENTER, length_in=6.0, length_out=8.0,
+                              width_in=2.0, theta=0.5)
+        inner = PillAperture(PIX_CENTER, length=6.0, width=2.0, theta=0.5)
+        sky_annulus = annulus.to_sky(wcs)
+        sky_inner = inner.to_sky(wcs)
+        assert_quantity_allclose(sky_annulus.length_in, sky_inner.length)
+        assert_quantity_allclose(sky_annulus.width_in, sky_inner.width)
+        assert_quantity_allclose(sky_annulus.theta, sky_inner.theta)
+        assert_quantity_allclose(
+            sky_annulus.length_out - sky_annulus.length_in,
+            (8.0 - 6.0) * sky_inner.width / 2.0)
+
+    @pytest.mark.parametrize('wcs', ['simple_wcs', 'rotated_wcs',
+                                     'sheared_wcs', 'strongly_sheared_wcs',
+                                     'sip_wcs', 'flipped_wcs',
+                                     'galactic_wcs', 'swapped_wcs'],
+                             indirect=True)
+    def test_pill_annulus_circular_ring_stays_valid(self, wcs):
+        pix = PillAnnulus(PIX_CENTER, length_in=4.0, length_out=6.0,
+                          width_in=4.0, theta=0.5)
+        sky = pix.to_sky(wcs)
+        back = sky.to_pixel(wcs)
+        for aper in (sky, back):
+            assert 0 < aper.width_in < aper.width_out
+            assert aper.width_in <= aper.length_in
+            assert aper.width_out <= aper.length_out
+            assert aper.length_in < aper.length_out
+
+    def test_unequal_pixel_scales(self):
+        wcs = _make_nonsquare_wcs()
+        pix = PillAnnulus(PIX_CENTER, length_in=4.0, length_out=6.0,
+                          width_in=4.0, theta=0.5)
+        sky = pix.to_sky(wcs)
+        back = sky.to_pixel(wcs)
+        for aper in (sky, back):
+            assert 0 < aper.width_in < aper.width_out
+            assert aper.width_in <= aper.length_in
+            assert aper.width_out <= aper.length_out
+            assert aper.length_in < aper.length_out
 
 
 class TestCircleAsEllipse:
@@ -804,11 +944,10 @@ class TestCircleAsEllipse:
         assert_allclose(aper.a, aper.b, rtol=1e-8)
         assert_allclose(aper.a, circle.r, rtol=1e-8)
 
-    @pytest.mark.parametrize('wcs_name', ['sheared_wcs', 'sip_wcs'])
-    def test_pixel_ellipse_traces_sky_circle(self, wcs_name, request):
+    @pytest.mark.parametrize('wcs', ['sheared_wcs', 'sip_wcs'], indirect=True)
+    def test_pixel_ellipse_traces_sky_circle(self, wcs):
         # Every point on the pixel ellipse boundary must lie at the
         # circle radius from the center on the sky.
-        wcs = request.getfixturevalue(wcs_name)
         radius = 2 * u.arcsec
         sky = SkyCircularAperture(CENTER, r=radius)
         aper = sky.to_pixel(wcs, as_ellipse=True)
@@ -873,6 +1012,15 @@ _SKY_APERTURE_CASES = [
                                         h=1 * u.arcsec,
                                         theta=30 * u.deg), {},
                  id='rectangle'),
+    pytest.param(SkyPillAperture(CENTER, length=3 * u.arcsec,
+                                 width=2 * u.arcsec,
+                                 theta=30 * u.deg), {},
+                 id='pill'),
+    pytest.param(SkyPillAnnulus(CENTER, length_in=3 * u.arcsec,
+                                length_out=4 * u.arcsec,
+                                width_in=1 * u.arcsec,
+                                theta=30 * u.deg), {},
+                 id='pill_annulus'),
     pytest.param(SkyRectangularAnnulus(CENTER, w_in=1 * u.arcsec,
                                        w_out=2 * u.arcsec,
                                        h_out=1 * u.arcsec,
@@ -893,6 +1041,11 @@ _PIXEL_APERTURE_CASES = [
                  id='ellipse_annulus'),
     pytest.param(RectangularAperture(PIX_CENTER, w=5.0, h=3.0, theta=0.5),
                  id='rectangle'),
+    pytest.param(PillAperture(PIX_CENTER, length=5.0, width=3.0, theta=0.5),
+                 id='pill'),
+    pytest.param(PillAnnulus(PIX_CENTER, length_in=6.0, length_out=8.0,
+                             width_in=2.0, theta=0.5),
+                 id='pill_annulus'),
     pytest.param(RectangularAnnulus(PIX_CENTER, w_in=3.0, w_out=5.0,
                                     h_out=3.0, theta=0.5),
                  id='rectangle_annulus'),
@@ -917,6 +1070,12 @@ def strongly_sheared_wcs():
     return wcs
 
 
+# The inner-shape tests compare WCS transforms at rtol=1e-12, which
+# a shared SIP WCS does not meet when used from several threads before
+# astropy 8.1 (see SIP_WCS_PARAM)
+_INNER_SHAPE_WCS = ['sheared_wcs', SIP_WCS_PARAM, 'strongly_sheared_wcs']
+
+
 class TestAnnulusInnerShape:
     """
     Tests the conversion of an annulus whose inner shape has a different
@@ -928,10 +1087,8 @@ class TestAnnulusInnerShape:
     conversion recovers the input.
     """
 
-    @pytest.mark.parametrize('wcs_name', ['sheared_wcs', 'sip_wcs',
-                                          'strongly_sheared_wcs'])
-    def test_elliptical_pixel_to_sky(self, wcs_name, request):
-        wcs = request.getfixturevalue(wcs_name)
+    @pytest.mark.parametrize('wcs', _INNER_SHAPE_WCS, indirect=True)
+    def test_elliptical_pixel_to_sky(self, wcs):
         theta = 45 * u.deg
         annulus = EllipticalAnnulus(PIX_CENTER, a_in=2, a_out=4, b_out=2,
                                     b_in=1.5, theta=theta)
@@ -945,10 +1102,8 @@ class TestAnnulusInnerShape:
         assert_quantity_allclose(sky.theta, sky_outer.theta,
                                  atol=1e-10 * u.deg)
 
-    @pytest.mark.parametrize('wcs_name', ['sheared_wcs', 'sip_wcs',
-                                          'strongly_sheared_wcs'])
-    def test_elliptical_sky_to_pixel(self, wcs_name, request):
-        wcs = request.getfixturevalue(wcs_name)
+    @pytest.mark.parametrize('wcs', _INNER_SHAPE_WCS, indirect=True)
+    def test_elliptical_sky_to_pixel(self, wcs):
         theta = 30 * u.deg
         annulus = SkyEllipticalAnnulus(CENTER, a_in=1 * u.arcsec,
                                        a_out=2 * u.arcsec,
@@ -965,10 +1120,8 @@ class TestAnnulusInnerShape:
         assert_quantity_allclose(pix.theta, pix_outer.theta,
                                  atol=1e-10 * u.deg)
 
-    @pytest.mark.parametrize('wcs_name', ['sheared_wcs', 'sip_wcs',
-                                          'strongly_sheared_wcs'])
-    def test_rectangular_pixel_to_sky(self, wcs_name, request):
-        wcs = request.getfixturevalue(wcs_name)
+    @pytest.mark.parametrize('wcs', _INNER_SHAPE_WCS, indirect=True)
+    def test_rectangular_pixel_to_sky(self, wcs):
         theta = 45 * u.deg
         annulus = RectangularAnnulus(PIX_CENTER, w_in=2, w_out=4, h_out=2,
                                      h_in=1.5, theta=theta)
@@ -982,10 +1135,8 @@ class TestAnnulusInnerShape:
         assert_quantity_allclose(sky.theta, sky_outer.theta,
                                  atol=1e-10 * u.deg)
 
-    @pytest.mark.parametrize('wcs_name', ['sheared_wcs', 'sip_wcs',
-                                          'strongly_sheared_wcs'])
-    def test_rectangular_sky_to_pixel(self, wcs_name, request):
-        wcs = request.getfixturevalue(wcs_name)
+    @pytest.mark.parametrize('wcs', _INNER_SHAPE_WCS, indirect=True)
+    def test_rectangular_sky_to_pixel(self, wcs):
         theta = 30 * u.deg
         annulus = SkyRectangularAnnulus(CENTER, w_in=1 * u.arcsec,
                                         w_out=2 * u.arcsec,
@@ -1057,30 +1208,48 @@ class TestSingleWCSEvaluation:
     """
 
     @pytest.mark.parametrize(('aperture', 'kwargs'), _SKY_APERTURE_CASES)
-    @pytest.mark.parametrize('wcs_name', ['simple_wcs', 'sip_wcs'])
-    def test_sky_to_pixel(self, aperture, kwargs, wcs_name, request):
-        real_wcs = request.getfixturevalue(wcs_name)
-        expected = aperture.to_pixel(real_wcs, **kwargs)
-        wcs = CountingWCS(real_wcs)
-        result = aperture.to_pixel(wcs, **kwargs)
-        assert wcs.n_world_to_pixel == 1
-        assert wcs.n_pixel_to_world_values == 1
-        assert wcs.n_pixel_to_world == 0
+    @pytest.mark.parametrize('wcs', ['simple_wcs', 'sip_wcs'], indirect=True)
+    def test_sky_to_pixel(self, aperture, kwargs, wcs):
+        expected = aperture.to_pixel(wcs, **kwargs)
+        counting_wcs = CountingWCS(wcs)
+        result = aperture.to_pixel(counting_wcs, **kwargs)
+        assert counting_wcs.n_world_to_pixel == 1
+        assert counting_wcs.n_pixel_to_world_values == 1
+        assert counting_wcs.n_pixel_to_world == 0
         assert type(result) is type(expected)
         assert_allclose(result.positions, expected.positions, atol=1e-8)
 
     @pytest.mark.parametrize('aperture', _PIXEL_APERTURE_CASES)
-    @pytest.mark.parametrize('wcs_name', ['simple_wcs', 'sip_wcs'])
-    def test_pixel_to_sky(self, aperture, wcs_name, request):
-        real_wcs = request.getfixturevalue(wcs_name)
-        expected = aperture.to_sky(real_wcs)
-        wcs = CountingWCS(real_wcs)
-        result = aperture.to_sky(wcs)
-        assert wcs.n_world_to_pixel == 0
-        assert wcs.n_pixel_to_world == 1
-        assert wcs.n_pixel_to_world_values == 1
+    @pytest.mark.parametrize('wcs', ['simple_wcs', 'sip_wcs'], indirect=True)
+    def test_pixel_to_sky(self, aperture, wcs):
+        expected = aperture.to_sky(wcs)
+        counting_wcs = CountingWCS(wcs)
+        result = aperture.to_sky(counting_wcs)
+        assert counting_wcs.n_world_to_pixel == 0
+        assert counting_wcs.n_pixel_to_world == 1
+        assert counting_wcs.n_pixel_to_world_values == 1
         assert type(result) is type(expected)
         assert result.positions.separation(expected.positions).arcsec < 1e-9
+
+
+class TestInvalidWCS:
+    """
+    Tests that each conversion rejects an invalid WCS.
+    """
+
+    @pytest.mark.parametrize(('aperture', 'kwargs'), _SKY_APERTURE_CASES)
+    @pytest.mark.parametrize(('bad_wcs', 'error', 'match'),
+                             INVALID_WCS_PARAMS, indirect=['bad_wcs'])
+    def test_sky_to_pixel(self, aperture, kwargs, bad_wcs, error, match):
+        with pytest.raises(error, match=match):
+            aperture.to_pixel(bad_wcs, **kwargs)
+
+    @pytest.mark.parametrize('aperture', _PIXEL_APERTURE_CASES)
+    @pytest.mark.parametrize(('bad_wcs', 'error', 'match'),
+                             INVALID_WCS_PARAMS, indirect=['bad_wcs'])
+    def test_pixel_to_sky(self, aperture, bad_wcs, error, match):
+        with pytest.raises(error, match=match):
+            aperture.to_sky(bad_wcs)
 
 
 def _expected_pixel_theta(wcs, position, theta):
@@ -1118,13 +1287,11 @@ class TestPositionFrameDiffersFromWCSFrame:
     between that frame and the WCS frame.
     """
 
-    @pytest.mark.parametrize(('position', 'wcs_name'),
-                             _frame_mismatch_params())
+    @pytest.mark.parametrize(('position', 'wcs'),
+                             _frame_mismatch_params(), indirect=['wcs'])
     @pytest.mark.parametrize('case', DIRECTED_CASES)
     @pytest.mark.parametrize('theta_deg', ANGLES_DEG)
-    def test_sky_to_pixel_theta(self, position, wcs_name, case, theta_deg,
-                                request):
-        wcs = request.getfixturevalue(wcs_name)
+    def test_sky_to_pixel_theta(self, position, wcs, case, theta_deg):
         theta = theta_deg * u.deg
         sky = case['sky_cls'](position, **{**case['sky_kw'], 'theta': theta})
         pix = sky.to_pixel(wcs)

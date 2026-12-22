@@ -409,15 +409,7 @@ def _log_tool_exception(
     """
 
     try:
-        source_redactor = redactor.with_python_repr_forms()
-        # Group tracebacks prefix every line of a leaf's message with ``|``,
-        # which splits a multiline secret apart. Mask whole secrets first,
-        # then any line of a multiline secret that is still visible.
-        line_redactor = redactor.with_line_forms()
-
-        def mask(text: str) -> str:
-            return line_redactor.redact_text(source_redactor.redact_text(text))
-
+        mask = redactor.diagnostic_mask()
         try:
             rendered = mask("".join(traceback_module.format_exception(exception))).rstrip()
         except BaseException:
@@ -787,8 +779,19 @@ async def _run_tool(
                 # Knowledge the tool reads or writes is pinned to its session's labels
                 # (a scope's `session_label_keys`), with or without a member binding, and
                 # narrowed to its agent's knowledge scope.
-                if inference_scope is not None:
-                    async with inference_scope.lifetime():
+                failure: Exception | None = None
+                try:
+                    if inference_scope is not None:
+                        async with inference_scope.lifetime():
+                            with tool_invocation_lifetime(ctx, run_time_stops_at=run_time_stops_at):
+                                async with model_data_access():
+                                    with (
+                                        session_knowledge_labels(ctx.session_labels),
+                                        agent_knowledge_scope(ctx.agent_knowledge_scope),
+                                        phase_scope("execution"),
+                                    ):
+                                        result = await tool.run(ctx, arguments)
+                    else:
                         with tool_invocation_lifetime(ctx, run_time_stops_at=run_time_stops_at):
                             async with model_data_access():
                                 with (
@@ -796,15 +799,17 @@ async def _run_tool(
                                     agent_knowledge_scope(ctx.agent_knowledge_scope),
                                     phase_scope("execution"),
                                 ):
-                                    return await tool.run(ctx, arguments)
-                with tool_invocation_lifetime(ctx, run_time_stops_at=run_time_stops_at):
-                    async with model_data_access():
-                        with (
-                            session_knowledge_labels(ctx.session_labels),
-                            agent_knowledge_scope(ctx.agent_knowledge_scope),
-                            phase_scope("execution"),
-                        ):
-                            return await tool.run(ctx, arguments)
+                                    result = await tool.run(ctx, arguments)
+                except Exception as raised:
+                    failure = raised
+                # Whether the body took the knowledge store without recording what it
+                # showed, written once the body's scopes are closed and outside its error,
+                # so a failed write carries nothing the tool raised. A cancelled body showed
+                # nothing and records nothing.
+                await ctx._record_knowledge_reads()
+                if failure is not None:
+                    raise failure
+                return result
             if registered_schema is None:
                 raise IsolatedToolPreDispatchFailure("registered_schema_missing")
             if registered_execution_contract is None:

@@ -918,8 +918,6 @@ class SimulationJob(DownloadJob):
         kwdict["extension"] = self.pathfmt.extension_map(ext, ext)
         if self.sleep is not None:
             self.extractor.sleep(self.sleep(), "download")
-        if self.archive is not None and self._archive_write_skip:
-            self.archive.add(kwdict)
         self.out.skip(self.pathfmt.build_filename(kwdict))
 
     def handle_directory(self, kwdict):
@@ -1123,11 +1121,13 @@ class DataJob(Job):
         except exception.StopExtraction:
             pass
         except Exception as exc:
-            self.exception = exc
-            self.data.append((-1, {
+            msg = (-1, {
                 "error"  : exc.__class__.__name__,
                 "message": str(exc),
-            }))
+            })
+            self.out(msg)
+            self.exception = exc
+            self.data.append(msg)
         except BaseException:
             pass
 

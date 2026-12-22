@@ -27,8 +27,12 @@
 #include <openssl/evp.h>
 #include <openssl/hmac.h>
 #include <XrdCl/XrdClDefaultEnv.hh>
+#include <XrdCl/XrdClEnv.hh>
 #include <XrdCl/XrdClLog.hh>
+#include <XrdCl/XrdClXRootDResponses.hh>
 
+#include <algorithm>
+#include <sstream>
 #include <fcntl.h>
 
 XrdVERSIONINFO(XrdClGetPlugIn, XrdClGetPlugIn)
@@ -39,10 +43,13 @@ std::shared_mutex Factory::m_bucket_auth_map_mutex;
 bool Factory::m_initialized = false;
 XrdCl::Log *Factory::m_log{nullptr};
 std::once_flag Factory::m_init_once;
+std::once_flag Factory::m_config_once;
 std::string Factory::m_endpoint = "";
 std::string Factory::m_service = "s3";
 std::string Factory::m_region = "";
 std::string Factory::m_url_style = "path";
+XrdCl::Env::PluginConfigs Factory::m_plugin_configs;
+std::mutex Factory::m_plugin_config_mutex;
 std::string Factory::m_mkdir_sentinel;
 Factory::Credentials Factory::m_default_creds;
 std::unordered_map<std::string, Factory::Credentials> Factory::m_bucket_location_map;
@@ -94,8 +101,15 @@ Factory::Factory() {
         if (!env) {
             return;
         }
-        InitS3Config();
         m_initialized = true;
+    });
+}
+
+void
+Factory::ApplyConfig() {
+    std::call_once(m_config_once, [] {
+        std::lock_guard lock(m_plugin_config_mutex);
+        InitS3Config();
     });
 }
 
@@ -172,34 +186,23 @@ Factory::CanonicalizeQueryString(const std::string &url) {
 XrdCl::FilePlugIn *
 Factory::CreateFile(const std::string & /*url*/) {
     if (!m_initialized) {return nullptr;}
+    ApplyConfig();
     return new File(m_log);
 }
 
 XrdCl::FileSystemPlugIn *
 Factory::CreateFileSystem(const std::string & url) {
     if (!m_initialized) {return nullptr;}
+    ApplyConfig();
     return new Filesystem(url, m_log);
 }
 
 namespace {
 
-void SetDefault(XrdCl::Env *env, const std::string &optName, const std::string &envName, std::string &location, const std::string &def) {
-    std::string val;
-    if (!env->GetString(optName, val) || val.empty()) {
-        env->PutString(optName, "");
-        env->ImportString(optName, envName);
-    }
-    if (env->GetString(optName, val) && !val.empty()) {
-        location = val;
-    } else {
-        location = def;
-    }
-}
-
 // Trim the left side of a string_view for space
 std::string_view ltrim_view(const std::string_view input_view) {
     for (size_t idx = 0; idx < input_view.size(); idx++) {
-        if (!isspace(input_view[idx])) {
+        if (!isspace(static_cast<unsigned char>(input_view[idx]))) {
             return input_view.substr(idx);
         }
     }
@@ -352,17 +355,27 @@ Factory::ExtractHostname(const std::string_view url) {
 }
 
 void
+Factory::SetPluginConfig(const std::map<std::string, std::string> &config)
+{
+    // Several files can load the library. Keep them apart, in the order
+    // of the plug-in manager: a file can name a setting in several ways,
+    // and the first file which gives the setting decides it.
+    std::lock_guard lock(m_plugin_config_mutex);
+    m_plugin_configs.push_back(config);
+}
+
+void
 Factory::InitS3Config()
 {
     auto env = XrdCl::DefaultEnv::GetEnv();
-    SetDefault(env, "XrdClS3MkdirSentinel", "XRDCLS3_MKDIRSENTINEL", m_mkdir_sentinel, ".xrdcls3.dirsentinel");
-    SetDefault(env, "XrdClS3Endpoint", "XRDCLS3_ENDPOINT", m_endpoint, "");
-    SetDefault(env, "XrdClS3UrlStyle", "XRDCLS3_URLSTYLE", m_url_style, "path");
-    SetDefault(env, "XrdClS3Region", "XRDCLS3_REGION", m_region, "");
+    env->ResolveString("XrdClS3MkdirSentinel", "XRDCLS3_MKDIRSENTINEL", &m_plugin_configs, m_mkdir_sentinel, ".xrdcls3.dirsentinel");
+    env->ResolveString("XrdClS3Endpoint", "XRDCLS3_ENDPOINT", &m_plugin_configs, m_endpoint, "");
+    env->ResolveString("XrdClS3UrlStyle", "XRDCLS3_URLSTYLE", &m_plugin_configs, m_url_style, "path");
+    env->ResolveString("XrdClS3Region", "XRDCLS3_REGION", &m_plugin_configs, m_region, "");
     std::string access_key;
-    SetDefault(env, "XrdClS3AccessKeyLocation", "XRDCLS3_ACCESSKEYLOCATION", access_key, "");
+    env->ResolveString("XrdClS3AccessKeyLocation", "XRDCLS3_ACCESSKEYLOCATION", &m_plugin_configs, access_key, "");
     std::string secret_key;
-    SetDefault(env, "XrdClS3SecretKeyLocation", "XRDCLS3_SECRETKEYLOCATION", secret_key, "");
+    env->ResolveString("XrdClS3SecretKeyLocation", "XRDCLS3_SECRETKEYLOCATION", &m_plugin_configs, secret_key, "");
     if (!access_key.empty() && !secret_key.empty()) {
         m_default_creds = {access_key, secret_key};
     } else if (access_key.empty() && secret_key.empty()) {
@@ -375,25 +388,28 @@ Factory::InitS3Config()
 
     // Parse the per-bucket configuration of credentials.
     std::string bucket_configs;
-    SetDefault(env, "XrdClS3BucketConfigs", "XRDCLS3_BUCKETCONFIGS", bucket_configs, "");
+    env->ResolveString("XrdClS3BucketConfigs", "XRDCLS3_BUCKETCONFIGS", &m_plugin_configs, bucket_configs, "");
     if (!bucket_configs.empty()) {
+        // The names are separated by commas or white space. A line of a
+        // plug-in file cannot contain a newline.
+        std::replace(bucket_configs.begin(), bucket_configs.end(), ',', ' ');
         std::stringstream ss(bucket_configs);
         std::string config_name;
-        while (std::getline(ss, config_name)) {
+        while (ss >> config_name) {
             auto name = TrimView(config_name);
             auto bucket_name_key = std::string("XrdClS3") + std::string(name) + "BucketName";
             std::string bucket_name_val;
-            if (!env->GetString(bucket_name_key, bucket_name_val) || bucket_name_val.empty()) {
+            if (!env->ResolveString(bucket_name_key, "", &m_plugin_configs, bucket_name_val, "") || bucket_name_val.empty()) {
                 m_log->Warning(kLogXrdClS3, "Per-bucket config includes entry '%s' but XrdClS3%sBucketName is not set", std::string(name).c_str(), std::string(name).c_str());
                 continue;
             }
             auto access_key_location_key = std::string("XrdClS3") + std::string(name) + "AccessKeyLocation";
             std::string access_key_location_val;
-            auto has_access_key = env->GetString(access_key_location_key, access_key_location_val) && !access_key_location_val.empty();
+            auto has_access_key = env->ResolveString(access_key_location_key, "", &m_plugin_configs, access_key_location_val, "") && !access_key_location_val.empty();
 
             auto secret_key_location_key = std::string("XrdClS3") + std::string(name) + "SecretKeyLocation";
             std::string secret_key_location_val;
-            auto has_secret_key = env->GetString(secret_key_location_key, secret_key_location_val) && !secret_key_location_val.empty();
+            auto has_secret_key = env->ResolveString(secret_key_location_key, "", &m_plugin_configs, secret_key_location_val, "") && !secret_key_location_val.empty();
 
             if (has_access_key && has_secret_key) {
                 m_bucket_location_map[bucket_name_val] = {access_key_location_val, secret_key_location_val};
@@ -409,11 +425,14 @@ Factory::InitS3Config()
     }
 }
 
-bool
-Factory::GenerateHttpUrl(const std::string &s3_url, std::string &https_url, std::string *obj_result, std::string &err_msg) {
+XrdCl::XRootDStatus
+Factory::GenerateHttpUrl(const std::string &s3_url,
+                         std::string &https_url,
+                         std::string *obj_result)
+{
     if (s3_url.substr(0, 5) != "s3://") {
-        err_msg = "Provided URL does not start with s3://";
-        return false;
+        return XrdCl::XRootDStatus(XrdCl::stError, XrdCl::errInvalidAddr, 0,
+                                   "Provided URL does not start with s3://");
     }
     auto loc = s3_url.find('/', 5);
     auto bucket = s3_url.substr(5, loc - 5);
@@ -428,8 +447,8 @@ Factory::GenerateHttpUrl(const std::string &s3_url, std::string &https_url, std:
     if ((bucket == m_endpoint) || m_endpoint.empty()) {
         endpoint = bucket;
         if (loc == std::string::npos) {
-            err_msg = "Provided S3 URL does not contain a bucket in path";
-            return false;
+            return XrdCl::XRootDStatus(XrdCl::stError, XrdCl::errInvalidAddr, 0,
+                                       "Provided S3 URL does not contain a bucket in path");
         }
         auto old_loc = loc + 1;
         loc = s3_url.find('/', old_loc);
@@ -440,8 +459,8 @@ Factory::GenerateHttpUrl(const std::string &s3_url, std::string &https_url, std:
                 bucket.erase(query);
             }
             if (bucket.empty()) {
-                err_msg = "Provided S3 URL does not contain a bucket in path";
-                return false;
+                return XrdCl::XRootDStatus(XrdCl::stError, XrdCl::errInvalidAddr, 0,
+                                           "Provided S3 URL does not contain a bucket in path");
             }
         } else {
             bucket = s3_url.substr(old_loc, loc - old_loc);
@@ -476,18 +495,20 @@ Factory::GenerateHttpUrl(const std::string &s3_url, std::string &https_url, std:
         *obj_result = obj;
     }
     if (m_url_style == "virtual" || m_url_style.empty()) {
-        https_url = "https://" + bucket + "." + m_region + "." + endpoint + (obj_result ? "" : ("/" + obj));
-        return true;
+        // Without a region, the host is <bucket>.<endpoint>
+        const std::string region = m_region.empty() ? "" : m_region + ".";
+        https_url = "https://" + bucket + "." + region + endpoint + (obj_result ? "" : ("/" + obj));
+        return XrdCl::XRootDStatus();
     } else if (m_url_style == "path") {
         if (!m_region.empty()) {
             https_url = "https://" + m_region + "." + endpoint + "/" + bucket + (obj_result ? "" : ("/" + obj));
         } else {
             https_url = "https://" + endpoint + "/" + bucket + (obj_result ? "" : ("/" + obj));
         }
-        return true;
+        return XrdCl::XRootDStatus();
     } else {
-        err_msg = "Server configuration has invalid setting for URL style";
-        return false;
+        return XrdCl::XRootDStatus(XrdCl::stError, XrdCl::errConfig, 0,
+                                   "Invalid S3 URL style '" + m_url_style + "'; expected 'path' or 'virtual'");
     }
 }
 
@@ -710,6 +731,23 @@ Factory::GetBucketFromHttpsUrl(const std::string &url) {
         if (hostname.empty()) {
             return {};
         }
+        if (m_endpoint.empty()) {
+            // GenerateHttpUrl takes the host of the S3 URL as the endpoint,
+            // thus the host is <bucket>.[<region>.]<host of the S3 URL>.
+            // Without a region, the end of the bucket is not known: take the
+            // first label, thus a bucket with a dot in its name is not found.
+            if (!m_region.empty()) {
+                auto loc = hostname.find("." + m_region + ".");
+                if (loc != std::string::npos) {
+                    return std::string(hostname.substr(0, loc));
+                }
+            }
+            auto loc = hostname.find('.');
+            if (loc == std::string::npos) {
+                return {};
+            }
+            return std::string(hostname.substr(0, loc));
+        }
         auto test_endpoint = "." + m_endpoint;
         if (!m_region.empty()) test_endpoint = "." + m_region + test_endpoint;
         auto loc = hostname.rfind(test_endpoint);
@@ -855,8 +893,8 @@ Factory::PathEncode(const std::string_view url) {
 std::string_view
 Factory::TrimView(const std::string_view input_view) {
     auto view = ltrim_view(input_view);
-    for (size_t idx = 0; idx < input_view.size(); idx++) {
-        if (!isspace(view[view.size() - 1 - idx])) {
+    for (size_t idx = 0; idx < view.size(); idx++) {
+        if (!isspace(static_cast<unsigned char>(view[view.size() - 1 - idx]))) {
             return view.substr(0, view.size() - idx);
         }
     }
@@ -865,8 +903,12 @@ Factory::TrimView(const std::string_view input_view) {
 
 extern "C"
 {
-    XrdEXPORT void *XrdClGetPlugIn(const void*)
+    XrdEXPORT void *XrdClGetPlugIn(const void *arg)
     {
+        if (arg) {
+            auto config = static_cast<const std::map<std::string, std::string> *>(arg);
+            Factory::SetPluginConfig(*config);
+        }
         return static_cast<void*>(new Factory());
     }
 }

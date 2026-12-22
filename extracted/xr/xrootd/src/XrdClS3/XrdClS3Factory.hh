@@ -21,8 +21,10 @@
 #ifndef XRDCLS3_S3FACTORY_HH
 #define XRDCLS3_S3FACTORY_HH
 
+#include <XrdCl/XrdClEnv.hh>
 #include <XrdCl/XrdClPlugInInterface.hh>
 
+#include <map>
 #include <mutex>
 #include <shared_mutex>
 #include <string>
@@ -49,7 +51,10 @@ public:
     //
     // If "obj_result" is not nullptr, then it will be set to the object/key and the resulting HTTPS URL
     // will not include the key name.
-    static bool GenerateHttpUrl(const std::string &s3_url, std::string &https_url, std::string *obj_result, std::string &err_msg);
+    // On failure, returns an error status with a descriptive message.
+    static XrdCl::XRootDStatus GenerateHttpUrl(const std::string &s3_url,
+                                               std::string &https_url,
+                                               std::string *obj_result);
 
     // Convenience function to extract the hostname from a URL.
     static std::string_view ExtractHostname(const std::string_view url);
@@ -97,6 +102,20 @@ public:
         std::unique_lock lock(m_bucket_auth_map_mutex);
         m_bucket_auth_map.clear();
     }
+    // Forget the key files of the buckets and the default key files, and
+    // the keys in the cache
+    static void ResetCredentials() {
+        std::unique_lock lock(m_bucket_auth_map_mutex);
+        m_bucket_auth_map.clear();
+        m_bucket_location_map.clear();
+        m_default_creds = {};
+    }
+
+    // Add the settings of a plug-in file in client.plugins.d. When several
+    // files load the library, the first file which gives a setting decides
+    // it. The settings are read once, when the first file or filesystem is
+    // made.
+    static void SetPluginConfig(const std::map<std::string, std::string> &config);
 
 private:
 
@@ -104,18 +123,25 @@ private:
     // settings
     static void InitS3Config();
 
+    // Read the settings once, after the plug-in manager gave all the
+    // plug-in files
+    static void ApplyConfig();
+
     // Helper function to canonicalize the query string for V4 signing.
     static std::string CanonicalizeQueryString(const std::string &url);
 
     static bool m_initialized;
     static XrdCl::Log *m_log;
     static std::once_flag m_init_once;
+    static std::once_flag m_config_once;
 
     // Endpoint for the S3 service we will use
     static std::string m_endpoint;
     static std::string m_service;
     static std::string m_region;
     static std::string m_url_style;
+    static XrdCl::Env::PluginConfigs m_plugin_configs;
+    static std::mutex m_plugin_config_mutex;
 
     // S3 doesn't have the concept of "directories"; if a given name
     // (some/path) has an object containing it as a prefix

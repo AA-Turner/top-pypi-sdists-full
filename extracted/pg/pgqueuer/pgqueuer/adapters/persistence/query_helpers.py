@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Generator, Mapping, Sequence
+from collections.abc import Generator, Mapping
 from dataclasses import dataclass
 from datetime import timedelta
 from typing import TypeVar
@@ -33,7 +33,7 @@ def normalize_enqueue_params(
     entrypoint: str | list[str],
     payload: EnqueuePayload | list[bytes | None],
     priority: int | list[int],
-    execute_after: timedelta | None | list[timedelta | None] = None,
+    execute_after: timedelta | list[timedelta | None] | None = None,
     dedupe_key: str | list[str | None] | None = None,
     headers: dict[str, str] | list[dict[str, str] | None] | None = None,
 ) -> NormedEnqueueParam:
@@ -51,13 +51,15 @@ def normalize_enqueue_params(
     )
 
     normed_execute_after = (
-        [x or timedelta(seconds=0) for x in execute_after]
-        if isinstance(execute_after, Sequence)
-        else [execute_after or timedelta(seconds=0)]
+        [execute_after or timedelta(seconds=0)]
+        if isinstance(execute_after, timedelta)
+        else [x or timedelta(seconds=0) for x in execute_after]
     )
 
     dedupe_key = [None] * len(normed_entrypoint) if dedupe_key is None else dedupe_key
-    normed_dedupe_key = dedupe_key if isinstance(dedupe_key, list) else [dedupe_key]
+    normed_dedupe_key: list[str | None] = (
+        dedupe_key if isinstance(dedupe_key, list) else [dedupe_key]
+    )
 
     normed_headers: list[Mapping[str, object] | None] = (
         [None] * len(normed_entrypoint)

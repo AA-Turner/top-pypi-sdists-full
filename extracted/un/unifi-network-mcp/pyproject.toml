@@ -17,7 +17,9 @@ dependencies = [
     # Reporting a write cut off at its hold budget requires Shared 0.6.49.
     # One refusal code and fan-out counts on every surface, console-named log lines, and refusals that never connect require Shared 0.6.58.
     # Resources read from the console their URI names (console_resource) require Shared 0.6.59.
-    "unifi-mcp-shared>=0.6.59,<0.7",
+    # The read, change and disrupt dispatchers require Shared 0.7.0.
+    # Answering the deprecated tool names with more than one console requires Shared 0.7.1.
+    "unifi-mcp-shared>=0.7.1,<0.8",
     # Network managers in unifi-core import aiounifi; the [network] extra
     # declares the compatibility floor for library consumers. This deployable
     # app also pins the auth client exactly so one MCP release always resolves
@@ -65,7 +67,7 @@ dependencies = [
     # Creating a static DNS record enabled when `enabled` is left out requires Core 0.4.114.
     # Shared 0.6.59 (resources read from the console their URI names) requires Core 0.4.126.
     # Saving and comparing firewall snapshots requires Core 0.4.129.
-    "unifi-core[network]>=0.4.133,<0.5",
+    "unifi-core[network]>=0.4.134,<0.5",
     "aiounifi==95",
     "mcp[cli]>=2.2.0,<3",
     # Published wheels do not consume uv.lock; keep MCP transitive security

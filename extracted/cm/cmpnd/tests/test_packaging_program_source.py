@@ -34,9 +34,9 @@ class _Source(str):
     files: ProgramFiles
 
 
-def generate_program_source(module) -> _Source:
+def generate_program_source(module, *, routes=()) -> _Source:
     """The generated Python a test reads: ``program.py``, then ``entrypoint.py``."""
-    files = generate_program_files(module)
+    files = generate_program_files(module, routes=routes)
     source = _Source(files.program + "\n" + files.entrypoint)
     source.files = files
     return source
@@ -69,6 +69,71 @@ def _dep_get_wikipedia_page(title: str) -> str:
     """Fetch a Wikipedia page using local fetcher."""
     url = f"https://en.wikipedia.org/wiki/{title}"
     return _dep_fetch_page(url)
+
+
+_PREFIX = "query: "
+
+
+def _lookup(term: str = "abc") -> list[str] | cp.Error:
+    return _dep_wikipedia_search(_PREFIX + term)
+
+
+class _RenderReply(dspy.Signature):
+    page: typing.Annotated[str, Durable] = dspy.OutputField()
+
+
+class _Render(dspy.Module):
+    def forward(self, text: str) -> _RenderReply:
+        return dspy.Prediction(page=text)
+
+    def ask(self, question: str) -> str:
+        return _dep_search_urls(question)[0]
+
+
+def test_generated_routes_bind_only_the_declared_handlers_on_the_rebuilt_module():
+    module = _Render()
+    routes = [cp.Route.get("/lookup", _lookup), cp.Route.post("/ask", module.ask), cp.Route.post("/page", module)]
+    rebuilt = _exec_program(generate_program_source(module, routes=routes))
+    lookup, ask, page = rebuilt._cmpnd_routes
+    assert [route._manifest() for route in rebuilt._cmpnd_routes] == [route._manifest() for route in routes]
+    assert lookup.handler() == ["https://example.com/search?q=query%3A%20abc"]
+    assert ask.handler.__self__ is rebuilt
+    assert ask.handler(question="hello") == "https://example.com/search?q=hello"
+    assert page.handler is rebuilt
+    assert page._manifest()["durable"] == ["page"]
+    assert page._manifest()["inputs"] == ["text"]
+    assert rebuilt(text="ordinary").page == "ordinary"
+
+
+def test_generated_route_includes_local_helper_and_its_constant():
+    prefix = "Hello "
+    renderer = _Render()
+
+    def format_name(name):
+        return prefix + name
+
+    def greet(name: str) -> str:
+        return renderer(text=format_name(name)).page
+
+    rebuilt = _exec_program(generate_program_source(renderer, routes=[cp.Route.get("/", greet)]))
+    assert rebuilt._cmpnd_routes[0].handler(name="reader") == "Hello reader"
+
+
+def test_generated_routes_share_a_helper_under_its_alias():
+    def helper(value):
+        return value + 1
+
+    alias = helper
+
+    def once(value: int) -> int:
+        return alias(value)
+
+    def twice(value: int) -> int:
+        return alias(alias(value))
+
+    routes = [cp.Route.get("/once", once), cp.Route.get("/twice", twice)]
+    rebuilt = _exec_program(generate_program_source(_Render(), routes=routes))
+    assert [route.handler(value=3) for route in rebuilt._cmpnd_routes] == [4, 5]
 
 
 # ---------------------------------------------------------------------------

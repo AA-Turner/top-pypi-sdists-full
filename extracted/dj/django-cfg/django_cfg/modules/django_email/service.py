@@ -34,6 +34,7 @@ from ...apps.system.mailer.services.delivery_log import (
 from ...core.backends.mail_privacy import REDACTED_SUBJECT
 from ...core.backends.mailers import default_backend_path, default_mailer_config
 from ...core.site import Site, site_for
+from ...core.utils.background import in_rq_job, own_connections
 from ..base import BaseCfgModule
 
 logger = logging.getLogger("django_cfg.email")
@@ -147,7 +148,7 @@ class DjangoEmailService(BaseCfgModule):
 
     def _send_in_background(self, func, *args, **kwargs):
         """
-        Execute a function in a background thread to avoid blocking.
+        Execute a function in a background thread to avoid blocking; inside an RQ job, in place.
 
         Runs **inline** under a test runner. A thread that outlives the test
         writing to the database races the runner's transaction rollback, which
@@ -182,17 +183,22 @@ class DjangoEmailService(BaseCfgModule):
                     _SEND_THREADS.discard(threading.current_thread())
                     _SEND_COMPLETED.notify_all()
 
-        thread = threading.Thread(target=_wrapper, daemon=True, name="django-cfg-email")
+        if in_rq_job():
+            # A job's process ends without waiting for any thread: the letter would be lost with it.
+            _wrapper()
+            return
+
+        thread = threading.Thread(target=own_connections(_wrapper), daemon=False, name="django-cfg-email")
         # A waiter must see the attempt even while the OS thread is starting.
         with _SEND_COMPLETED:
             _SEND_THREADS.add(thread)
         try:
             thread.start()
-        except Exception:
+        except RuntimeError:  # the interpreter is shutting down and starts no more threads
             with _SEND_COMPLETED:
                 _SEND_THREADS.discard(thread)
                 _SEND_COMPLETED.notify_all()
-            raise
+            _wrapper()
 
     def _handle_email_sending(self, email_func, *args, fail_silently=False, **kwargs):
         """
@@ -274,6 +280,28 @@ class DjangoEmailService(BaseCfgModule):
             if not fail_silently:
                 raise
             return 0
+
+    def send_now(
+        self, subject: str, message: str, recipient_list: List[str], reply_to: Optional[List[str]] = None, log_key: str = "",
+        headers: Optional[Dict[str, str]] = None,
+    ) -> None:
+        """Send a plain letter in the caller's thread and return only once the mail server took it; raises otherwise.
+
+        The other methods hand over to a thread and answer True at once: with them nobody can fall back or record a
+        failure. Do not call it on the request path.
+        """
+        row_ids = _open_send(log_key, recipient_list, subject, "")
+        try:
+            sent = EmailMessage(
+                subject=subject, body=message, from_email=self._get_formatted_from_email(None), to=recipient_list,
+                reply_to=reply_to or self._get_reply_to(), headers=dict(headers or {}),
+            ).send()
+            if not sent:
+                raise RuntimeError("the mail backend sent nothing (every recipient suppressed?)")
+        except Exception as exc:
+            _close_send(row_ids, "failed", f"{type(exc).__name__}: {exc}"[:500])
+            raise
+        _close_send(row_ids, "sent", "")
 
     def send_simple(
         self,

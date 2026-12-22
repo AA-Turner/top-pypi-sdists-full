@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: galois
-Version: 0.5.0
+Version: 0.5.1
 Summary: A performant NumPy extension for Galois fields and their applications
 Author-email: Matt Hostetter <matthostetter@gmail.com>
 License: MIT

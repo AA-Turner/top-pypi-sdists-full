@@ -45,15 +45,15 @@ class MyhentaigalleryGalleryExtractor(MyhentaigalleryBase, GalleryExtractor):
         return {
             "title"     : text.unescape(title),
             "gallery_id": text.parse_int(self.gallery_id),
-            "tags"      : split(extr("        Categories:", "</div>")),
-            "artist"    : split(extr("        Artists:"   , "</div>")),
-            "group"     : split(extr("        Groups:"    , "</div>")),
-            "parodies"  : split(extr("        Parodies:"  , "</div>")),
+            "tags"      : split(extr(">Categories:", "</div>")),
+            "artist"    : split(extr(">Artists:"   , "</div>")),
+            "group"     : split(extr(">Groups:"    , "</div>")),
+            "parodies"  : split(extr(">Parodies:"  , "</div>")),
         }
 
     def images(self, page):
         return [
-            (text.unescape(text.extr(url, 'src="', '"')).replace(
+            (text.unescape(text.rextr(url, 'src="', '"')).replace(
                 "/thumbnail/", "/original/"), None)
             for url in text.extract_iter(page, 'class="comic-thumb"', '</div>')
         ]
@@ -78,7 +78,7 @@ class MyhentaigalleryTagExtractor(MyhentaigalleryBase, Extractor):
             page = self.request(url).text
 
             for inner in text.extract_iter(
-                    page, '<div class="comic-inner">', "<div"):
+                    page, '<div class="comic-inner">', "</"):
                 yield root + text.extr(inner, 'href="', '"')
 
             try:

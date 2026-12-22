@@ -38,7 +38,7 @@ class RawThemesClient:
         """
         Returns a theme's editable files, including current draft and published content.
 
-        **Rate limit:** 300 requests per minute
+        **Rate limit:** 600 requests per minute
 
         Parameters
         ----------
@@ -157,7 +157,7 @@ class RawThemesClient:
         """
         Replaces one or more complete theme files in a single atomic draft update. Use the publish endpoint to make the changes live.
 
-        **Rate limit:** 120 requests per minute
+        **Rate limit:** 180 requests per minute
 
         Parameters
         ----------
@@ -405,7 +405,7 @@ class AsyncRawThemesClient:
         """
         Returns a theme's editable files, including current draft and published content.
 
-        **Rate limit:** 300 requests per minute
+        **Rate limit:** 600 requests per minute
 
         Parameters
         ----------
@@ -524,7 +524,7 @@ class AsyncRawThemesClient:
         """
         Replaces one or more complete theme files in a single atomic draft update. Use the publish endpoint to make the changes live.
 
-        **Rate limit:** 120 requests per minute
+        **Rate limit:** 180 requests per minute
 
         Parameters
         ----------

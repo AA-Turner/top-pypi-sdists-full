@@ -9,6 +9,7 @@ import pytest
 from astropy.nddata import CCDData, NDData
 from astropy.stats import SigmaClip, biweight_location, biweight_scale
 from astropy.utils.exceptions import AstropyUserWarning
+from astropy.utils.masked import Masked
 from numpy.testing import assert_allclose, assert_equal
 
 from photutils.background import (Background2D, BiweightLocationBackground,
@@ -317,8 +318,12 @@ class TestBackground2D:
         integer.
         """
         match = 'n_threads must be a positive integer'
-        for n_threads in (0, -1, 2.5, True):
+        for n_threads in (0, -1):
             with pytest.raises(ValueError, match=match):
+                Background2D(test_data, (25, 25), n_threads=n_threads)
+        match = 'n_threads must be an integer'
+        for n_threads in (2.0, 2.5, True, np.True_):
+            with pytest.raises(TypeError, match=match):
                 Background2D(test_data, (25, 25), n_threads=n_threads)
 
     def test_no_sigma_clipping(self, test_data):
@@ -362,6 +367,25 @@ class TestBackground2D:
         assert_allclose(bkg.background_mesh, [[1.5]])
         assert_allclose(bkg.background, np.full(data.shape, 1.5))
         assert np.issubdtype(bkg.background.dtype, np.floating)
+
+    def test_excluded_boxes_flip(self):
+        """
+        Test that flipping the image flips the meshes when excluded
+        boxes are interpolated from equidistant neighboring boxes.
+        """
+        rng = np.random.default_rng(0)
+        data = rng.normal(10.0, 2.0, (150, 150))
+        mask = np.zeros(data.shape, dtype=bool)
+        box_mask = rng.random((15, 15)) < 0.3
+        mask[np.kron(box_mask, np.ones((10, 10), dtype=bool))] = True
+
+        bkg = Background2D(data, 10, mask=mask)
+        bkg_flip = Background2D(data[:, ::-1], 10, mask=mask[:, ::-1])
+        assert np.any(mask)
+        assert_allclose(bkg_flip.background_mesh[:, ::-1],
+                        bkg.background_mesh, rtol=1e-12)
+        assert_allclose(bkg_flip.background_rms_mesh[:, ::-1],
+                        bkg.background_rms_mesh, rtol=1e-12)
 
     def test_resizing(self):
         """
@@ -424,6 +448,75 @@ class TestBackground2D:
         assert_allclose(bkg2.background_mesh, 1.0)
         assert np.all(bkg2.background_rms_mesh == 0.0)
 
+    @pytest.mark.parametrize(('data_unit', 'fill_value', 'expected'), [
+        (u.Jy, 5000.0 * u.mJy, 5.0),
+        (u.Jy, 5.0 * u.Jy, 5.0),
+        (u.Jy, np.float32(5.0), 5.0),
+        (u.Jy, np.nan * u.Jy, np.nan),
+        (None, 5.0 * u.one, 5.0),
+    ])
+    def test_fill_value_quantity(self, test_data, data_unit, fill_value,
+                                 expected):
+        """
+        Test that a Quantity fill_value is converted to the units of the
+        data.
+        """
+        mask = np.zeros(test_data.shape, dtype=bool)
+        mask[:50, :50] = True
+        data = test_data if data_unit is None else test_data * data_unit
+        bkg = Background2D(data, (25, 25), coverage_mask=mask,
+                           fill_value=fill_value)
+        if isinstance(fill_value, u.Quantity):
+            assert bkg.fill_value is fill_value
+        else:
+            assert bkg.fill_value == fill_value
+            assert type(bkg.fill_value) is float
+
+        background = bkg.background
+        background_rms = bkg.background_rms
+        if data_unit is not None:
+            background = background.to_value(data_unit)
+            background_rms = background_rms.to_value(data_unit)
+        assert_equal(background[:50, :50], expected)
+        assert_equal(background_rms[:50, :50], expected)
+
+    def test_fill_value_set_after_init(self, test_data):
+        """
+        Test that a fill_value assigned after the class is created is
+        used (and converted to the data units) for the output maps.
+        """
+        mask = np.zeros(test_data.shape, dtype=bool)
+        mask[:50, :50] = True
+        bkg = Background2D(test_data * u.Jy, (25, 25), coverage_mask=mask)
+        bkg.fill_value = 3000.0 * u.mJy
+        assert_equal(bkg.background[:50, :50].to_value(u.Jy), 3.0)
+        assert_equal(bkg.background_rms[:50, :50].to_value(u.Jy), 3.0)
+
+        bkg = Background2D(test_data * u.Jy, (25, 25), coverage_mask=mask)
+        bkg.fill_value = 'a'
+        match = 'fill_value must be a real number or a scalar Quantity'
+        with pytest.raises(TypeError, match=match):
+            _ = bkg.background
+
+    @pytest.mark.parametrize(('data_unit', 'fill_value'), [
+        (u.Jy, 5.0 * u.m),
+        (None, 5.0 * u.Jy),
+    ])
+    def test_fill_value_incompatible_units(self, test_data, data_unit,
+                                           fill_value):
+        data = test_data if data_unit is None else test_data * data_unit
+        match = ('fill_value must have units that can be converted to the '
+                 'data units')
+        with pytest.raises(ValueError, match=match):
+            Background2D(data, (25, 25), fill_value=fill_value)
+
+    @pytest.mark.parametrize('fill_value', ['a', [1.0, 2.0], None,
+                                            [1.0, 2.0] * u.Jy])
+    def test_fill_value_invalid_type(self, test_data, fill_value):
+        match = 'fill_value must be a real number or a scalar Quantity'
+        with pytest.raises(TypeError, match=match):
+            Background2D(test_data * u.Jy, (25, 25), fill_value=fill_value)
+
     @pytest.mark.parametrize('fill_value', [0.0, np.nan, -1.0])
     def test_coverage_mask(self, fill_value, test_data):
         """
@@ -459,7 +552,7 @@ class TestBackground2D:
         """
         data = test_data.copy()
         data[0, 0:50] = np.nan
-        match = r'Input data contains nonfinite \(NaN or infinity\) values'
+        match = 'Input data contains nonfinite values'
         with pytest.warns(AstropyUserWarning, match=match):
             bkg = Background2D(data, (25, 25), filter_size=(1, 1))
         assert_allclose(bkg.background, test_data, rtol=1e-5)
@@ -563,7 +656,7 @@ class TestBackground2D:
         """
         data = np.copy(test_data)
         data[0:50, 0:50] = np.nan
-        match = r'Input data contains nonfinite \(NaN or infinity\) values'
+        match = 'Input data contains nonfinite values'
         with pytest.warns(AstropyUserWarning, match=match):
             bkg = Background2D(data, (25, 25), filter_size=(1, 1),
                                exclude_percentile=100.0)
@@ -576,7 +669,7 @@ class TestBackground2D:
 
         data[:] = np.nan
         data[0, 0] = 1.0
-        match1 = r'Input data contains nonfinite \(NaN or infinity\) values'
+        match1 = 'Input data contains nonfinite values'
         match2 = r'All boxes contain .* unmasked or finite pixels'
         ctx1 = pytest.warns(AstropyUserWarning, match=match1)
         ctx2 = pytest.raises(ValueError, match=match2)
@@ -633,6 +726,25 @@ class TestBackground2D:
             Background2D(data, (10, 10), filter_size=(1, 1),
                          sigma_clip=None, mask=mask,
                          exclude_percentile=10.0)
+
+    def test_exclude_percentile_boundary_rounding(self):
+        """
+        Test that a box with exactly exclude_percentile percent masked
+        pixels is included for every integer percentage.
+
+        For a 100-pixel box, ``(1 - p / 100) * 100`` rounds slightly
+        above the exact number of unmasked pixels for some ``p`` (e.g.,
+        41), which would exclude the box.
+        """
+        data = np.ones((10, 10))
+        for percent in range(1, 100):
+            mask = np.zeros(data.size, dtype=bool)
+            mask[:percent] = True
+            bkg = Background2D(data, (10, 10), filter_size=(1, 1),
+                               sigma_clip=None,
+                               mask=mask.reshape(data.shape),
+                               exclude_percentile=float(percent))
+            assert bkg.n_pixels_mesh[0, 0] == 100 - percent
 
     def test_filter_threshold(self, test_data, bkg_mesh):
         """
@@ -703,16 +815,100 @@ class TestBackground2D:
         with pytest.raises(ValueError, match=match):
             Background2D(test_data, (5, 5), filter_size=(3, 3, 3))
 
+    def test_invalid_filter_threshold(self, test_data):
+        """
+        Test that an error is raised if filter_threshold is NaN or not a
+        real number.
+        """
+        match = 'filter_threshold must not be NaN'
+        with pytest.raises(ValueError, match=match):
+            Background2D(test_data, (25, 25), filter_threshold=np.nan)
+
+        match = 'filter_threshold must be a real number or a scalar Quantity'
+        for value in ('a', [1.0, 2.0], [1.0, 2.0] * u.dimensionless_unscaled):
+            with pytest.raises(TypeError, match=match):
+                Background2D(test_data, (25, 25), filter_threshold=value)
+
+        match = 'filter_threshold must not be NaN'
+        with pytest.raises(ValueError, match=match):
+            Background2D(test_data * u.Jy, (25, 25),
+                         filter_threshold=np.nan * u.Jy)
+
+        bkg = Background2D(test_data, (25, 25), filter_threshold=-np.inf)
+        assert bkg.filter_threshold == -np.inf
+
+        for value in (1, np.float32(1.5), np.array(2.0)):
+            bkg = Background2D(test_data, (25, 25), filter_threshold=value)
+            assert bkg.filter_threshold == value
+            assert type(bkg.filter_threshold) is float
+
+    def test_filter_threshold_quantity(self, test_data):
+        """
+        Test that a Quantity filter_threshold is converted to the units
+        of the data.
+        """
+        data = np.copy(test_data)
+        data[25:50, 50:75] = 10.0
+        kwargs = {'box_size': (25, 25), 'filter_size': (3, 3)}
+        expected = Background2D(data, filter_threshold=9.0, **kwargs)
+        assert expected.background_mesh[1, 2] < 10.0
+
+        bkg = Background2D(data * u.Jy, filter_threshold=9.0 * u.Jy, **kwargs)
+        assert bkg.filter_threshold == 9.0 * u.Jy
+        assert_allclose(bkg.background_mesh.to_value(u.Jy),
+                        expected.background_mesh)
+
+        bkg = Background2D(data * u.Jy, filter_threshold=9000.0 * u.mJy,
+                           **kwargs)
+        assert_allclose(bkg.background_mesh.to_value(u.Jy),
+                        expected.background_mesh)
+
+        # A plain number is in the units of the data
+        bkg = Background2D(data * u.Jy, filter_threshold=np.float32(9.0),
+                           **kwargs)
+        assert type(bkg.filter_threshold) is float
+        assert_allclose(bkg.background_mesh.to_value(u.Jy),
+                        expected.background_mesh)
+
+        # A dimensionless Quantity is valid for data without units
+        bkg = Background2D(data, filter_threshold=9.0 * u.one, **kwargs)
+        assert_allclose(bkg.background_mesh, expected.background_mesh)
+
+        # The threshold is converted, so 9 mJy is below every box
+        bkg = Background2D(data * u.Jy, filter_threshold=9.0 * u.mJy,
+                           **kwargs)
+        unfiltered = Background2D(data, **kwargs)
+        assert_allclose(bkg.background_mesh.to_value(u.Jy),
+                        unfiltered.background_mesh)
+
+    @pytest.mark.parametrize(('data_unit', 'threshold'), [
+        (u.Jy, 9.0 * u.m),
+        (None, 9.0 * u.Jy),
+    ])
+    def test_filter_threshold_incompatible_units(self, test_data, data_unit,
+                                                 threshold):
+        data = test_data if data_unit is None else test_data * data_unit
+        match = ('filter_threshold must have units that can be converted '
+                 'to the data units')
+        with pytest.raises(ValueError, match=match):
+            Background2D(data, (25, 25), filter_threshold=threshold)
+
     def test_invalid_exclude_percentile(self, test_data):
         """
         Test that an error is raised if exclude_percentile is outside the
         range [0, 100].
         """
-        match = 'exclude_percentile must be between 0 and 100'
-        with pytest.raises(ValueError, match=match):
-            Background2D(test_data, (5, 5), exclude_percentile=-1)
+        match = r'exclude_percentile must be a number in the range \[0, 100\]'
+        for exclude_percentile in (-1, np.nan):
+            with pytest.raises(ValueError, match=match):
+                Background2D(test_data, (5, 5),
+                             exclude_percentile=exclude_percentile)
+        match = r'exclude_percentile must be a number in the range \[0, 100\]'
         with pytest.raises(ValueError, match=match):
             Background2D(test_data, (5, 5), exclude_percentile=101)
+        match = 'exclude_percentile must be a real number'
+        with pytest.raises(TypeError, match=match):
+            Background2D(test_data, (5, 5), exclude_percentile=True)
 
     def test_mask_nomask(self, test_data):
         """
@@ -732,7 +928,7 @@ class TestBackground2D:
         Test that an error is raised if the mask has an invalid shape or
         number of dimensions.
         """
-        match = 'data and mask must have the same shape'
+        match = 'mask must have the same shape as data'
         with pytest.raises(ValueError, match=match):
             Background2D(test_data, (25, 25), filter_size=(1, 1),
                          mask=np.zeros((2, 2), dtype=bool))
@@ -747,7 +943,7 @@ class TestBackground2D:
         Test that an error is raised if the coverage_mask has an invalid
         shape or number of dimensions.
         """
-        match = 'data and coverage_mask must have the same shape'
+        match = 'coverage_mask must have the same shape as data'
         with pytest.raises(ValueError, match=match):
             Background2D(test_data, (25, 25), filter_size=(1, 1),
                          coverage_mask=np.zeros((2, 2), dtype=bool))
@@ -769,6 +965,43 @@ class TestBackground2D:
         with pytest.raises(TypeError, match=match):
             Background2D(test_data, (25, 25), **{name: mask})
 
+    @pytest.mark.parametrize('nddata_class', [NDData, CCDData])
+    def test_nddata_mask(self, nddata_class):
+        """
+        Test that the mask of NDData input is respected and combined
+        with the input mask.
+        """
+        data_values = np.ones((100, 100))
+        data_values[0:25, 0:25] = 1e6
+        data_values[25:50, 25:50] = 1e6
+        data_mask = np.zeros(data_values.shape, dtype=bool)
+        data_mask[0:25, 0:25] = True
+        kwargs = {'unit': u.ct} if nddata_class is CCDData else {}
+        data = nddata_class(data_values, mask=data_mask, **kwargs)
+
+        mask = np.zeros(data_values.shape, dtype=bool)
+        mask[25:50, 25:50] = True
+        bkg = Background2D(data, (25, 25), filter_size=(1, 1), mask=mask)
+        assert_allclose(np.asarray(bkg.background_mesh), 1.0)
+        assert bkg.n_pixels_mesh[0, 0] == 0
+        assert bkg.n_pixels_mesh[1, 1] == 0
+
+        # NDData without a mask
+        data = nddata_class(np.ones((100, 100)), **kwargs)
+        bkg = Background2D(data, (25, 25), filter_size=(1, 1))
+        assert bkg.n_pixels_mesh[0, 0] == 625
+
+    @pytest.mark.parametrize('dtype', [int, float])
+    def test_nddata_non_bool_mask(self, dtype):
+        """
+        Test that a nonboolean mask of NDData input raises an error.
+        """
+        data = NDData(np.ones((100, 100)),
+                      mask=np.zeros((100, 100), dtype=dtype))
+        match = 'mask must be a boolean array'
+        with pytest.raises(TypeError, match=match):
+            Background2D(data, (25, 25))
+
     @pytest.mark.skipif(not HAS_MATPLOTLIB, reason='matplotlib is required')
     def test_plot_meshes(self, test_data):
         """
@@ -779,6 +1012,22 @@ class TestBackground2D:
         """
         bkg = Background2D(test_data, (25, 25))
         bkg.plot_meshes(outlines=True)
+
+    @pytest.mark.skipif(not HAS_MATPLOTLIB, reason='matplotlib is required')
+    def test_plot_meshes_input_ax_no_outlines(self, test_data):
+        """
+        Test the plot_meshes method with an input axes and no box
+        outlines.
+        """
+        # matplotlib is an optional dependency
+        import matplotlib.pyplot as plt
+
+        bkg = Background2D(test_data, (25, 25))
+        fig, ax = plt.subplots()
+        bkg.plot_meshes(ax=ax, outlines=False)
+        assert len(ax.collections) == 1
+        assert not ax.patches
+        plt.close(fig)
 
     def test_repr(self):
         """
@@ -801,6 +1050,11 @@ class TestBackground2D:
         assert cls_repr.startswith(f'{bkg.__class__.__name__}')
         assert 'coverage_mask' in cls_repr
 
+        bkg = Background2D(data * u.Jy, (74, 99), mask=mask)
+        expected = ('Background2D(data=<array; shape=(300, 500), unit=Jy>, '
+                    'box_size=[74, 99], mask=<array; shape=(300, 500)>,')
+        assert repr(bkg).startswith(expected)
+
     def test_str(self):
         """
         Test the __str__ method.
@@ -808,9 +1062,7 @@ class TestBackground2D:
         data = np.ones((300, 500))
         bkg = Background2D(data, (74, 99))
         cls_str = str(bkg)
-        cls_name = bkg.__class__.__name__
-        cls_name = f'{bkg.__class__.__module__}.{cls_name}'
-        assert cls_str.startswith(f'<{cls_name}>')
+        assert cls_str.startswith('<photutils.background.Background2D>')
 
     def test_masks(self):
         """
@@ -840,7 +1092,7 @@ class TestBackground2D:
         arr2 = arr.copy()
         arr2[mask] = np.nan
         arr3 = arr2.copy()
-        match = r'Input data contains nonfinite \(NaN or infinity\) values'
+        match = 'Input data contains nonfinite values'
         with pytest.warns(AstropyUserWarning, match=match):
             bkg2 = Background2D(arr2, box_size, mask=None,
                                 exclude_percentile=exclude_percentile,
@@ -877,7 +1129,7 @@ class TestBackground2D:
         """
         Test that the interpolator keyword is deprecated.
         """
-        match = 'BkgZoomInterpolator is deprecated'
+        match = 'BkgZoomInterpolator was deprecated in version 3.0'
         with pytest.warns(PhotutilsDeprecationWarning, match=match):
             interp = BkgZoomInterpolator()
 
@@ -886,9 +1138,17 @@ class TestBackground2D:
             bkg = Background2D(test_data, (25, 25), interpolator=interp)
 
         assert_allclose(bkg.background, test_data)
+        expected = ('interpolator=BkgZoomInterpolator(order=3, '
+                    "mode='reflect', cval=0.0, clip=True))")
+        assert repr(bkg).endswith(expected)
 
         bkg = Background2D(test_data, (25, 25))  # Should not raise
         assert_allclose(bkg.background, test_data)
+
+        # The default interpolator is not shown because the keyword is
+        # deprecated.
+        assert 'interpolator' not in repr(bkg)
+        assert 'interpolator' not in str(bkg)
 
     def test_background_box_size_one(self, test_data):
         """
@@ -1062,7 +1322,7 @@ def test_deprecations(test_data):
         assert bkg.npixels_map.shape == data.shape
 
 
-def _make_sigma_clip_biweight(cenfunc='biweight', stdfunc='biweight',
+def _make_sigma_clip_biweight(*, cenfunc='biweight', stdfunc='biweight',
                               **kwargs):
     """
     Create a SigmaClip instance using the 'biweight' cenfunc/stdfunc
@@ -1070,10 +1330,10 @@ def _make_sigma_clip_biweight(cenfunc='biweight', stdfunc='biweight',
     support these options.
     """
 
-    def nanbiloc(data, axis=None):
+    def nanbiloc(data, *, axis=None):
         return biweight_location(data, axis=axis, ignore_nan=True)
 
-    def nanbiscale(data, axis=None):
+    def nanbiscale(data, *, axis=None):
         return biweight_scale(data, axis=axis, ignore_nan=True)
 
     try:
@@ -1312,15 +1572,41 @@ class TestFastBoxStatistics:
         assert spec.rms_kind == 'std'
         assert spec.do_clip
 
+    def test_invalid_sigma_clip(self, test_data):
+        """
+        Test that a sigma_clip that is not a SigmaClip instance raises
+        an error if it is not callable.
+        """
+        match = 'sigma_clip must be an astropy SigmaClip instance or None'
+        with pytest.raises(TypeError, match=match):
+            Background2D(test_data, (25, 25), sigma_clip=3.0)
+
+    def test_callable_sigma_clip_deprecated(self, test_data):
+        """
+        Test that a callable sigma_clip that is not a SigmaClip instance
+        is deprecated but still used.
+        """
+
+        class NoClip:
+            def __call__(self, data, **_kwargs):
+                return np.asarray(data)
+
+        match = ('A callable that is not a SigmaClip instance is '
+                 'deprecated')
+        with pytest.warns(PhotutilsDeprecationWarning, match=match) as record:
+            bkg = Background2D(test_data, (25, 25), sigma_clip=NoClip())
+        assert record[0].filename == __file__
+        assert bkg._box_stats_spec is None
+        assert np.all(np.isfinite(bkg.background_mesh))
+
+        bkg2 = Background2D(test_data, (25, 25), sigma_clip=None)
+        assert_allclose(bkg.background, bkg2.background)
+
     def test_unsupported_inputs_fall_back(self, test_data):
         """
         Test that unsupported sigma_clip and estimator inputs fall back
         to the generic path and still produce finite results.
         """
-
-        class UnknownClip:
-            def __call__(self, data, **_kwargs):
-                return np.asarray(data)
 
         class MySExtractorBackground(SExtractorBackground):
             pass
@@ -1331,18 +1617,20 @@ class TestFastBoxStatistics:
         def rms_func(data, *, axis=None):
             return np.nanstd(data, axis=axis)
 
+        # An array M must have the shape of the box grid
+        m_array = np.ones((4, 4))
+
         unsupported = [
-            {'sigma_clip': UnknownClip()},
             {'sigma_clip': SigmaClip(cenfunc=np.nanmedian)},
             {'sigma_clip': SigmaClip(stdfunc=np.nanstd)},
             {'sigma_clip': SigmaClip(grow=1.0)},
             {'bkg_estimator': MySExtractorBackground()},
             {'bkg_estimator': bkg_func},
             {'bkg_estimator':
-                BiweightLocationBackground(M=np.array([1.0]))},
+                BiweightLocationBackground(M=m_array)},
             {'bkg_rms_estimator': rms_func},
             {'bkg_rms_estimator':
-                BiweightScaleBackgroundRMS(M=np.array([1.0]))},
+                BiweightScaleBackgroundRMS(M=m_array)},
         ]
         for kwargs in unsupported:
             bkg = Background2D(test_data, (25, 25), **kwargs)
@@ -1419,7 +1707,8 @@ class TestFastBoxStatistics:
         assert_equal(bkg1.background_rms_mesh, bkg2.background_rms_mesh)
         assert_equal(bkg1.n_pixels_mesh, bkg2.n_pixels_mesh)
 
-    def test_masked_array_data_mask(self):
+    @pytest.mark.parametrize('masked_cls', [np.ma.MaskedArray, Masked])
+    def test_masked_array_data_mask(self, masked_cls):
         """
         Test that the mask of masked-array input data is respected
         and combined with the input mask.
@@ -1429,7 +1718,7 @@ class TestFastBoxStatistics:
         data_values[25:50, 25:50] = 1e6
         data_mask = np.zeros(data_values.shape, dtype=bool)
         data_mask[0:25, 0:25] = True
-        data_ma = np.ma.MaskedArray(data_values, mask=data_mask)
+        data_ma = masked_cls(data_values, mask=data_mask)
 
         # Without an input mask, the data mask alone is used
         mask = np.zeros(data_values.shape, dtype=bool)
@@ -1439,11 +1728,39 @@ class TestFastBoxStatistics:
         assert_allclose(bkg.background_mesh, 1.0)
         assert bkg.n_pixels_mesh[0, 0] == 0
         assert bkg.n_pixels_mesh[1, 1] == 0
+        assert ', mask=<array; shape=(100, 100)>,' in repr(bkg)
 
-        # A masked array with no masked values (nomask)
-        data_nomask = np.ma.MaskedArray(np.ones((100, 100)))
-        bkg = Background2D(data_nomask, (25, 25), filter_size=(1, 1))
+    @pytest.mark.parametrize('masked_cls', [np.ma.MaskedArray, Masked])
+    @pytest.mark.parametrize('empty_mask', [False, True])
+    def test_masked_array_no_masked_values(self, masked_cls, empty_mask):
+        """
+        Test that masked-array input data with no masked values, created
+        without a mask or with an all-False mask, has no mask.
+        """
+        kwargs = {}
+        if empty_mask:
+            kwargs['mask'] = np.zeros((100, 100), dtype=bool)
+        data = masked_cls(np.ones((100, 100)), **kwargs)
+        bkg = Background2D(data, (25, 25), filter_size=(1, 1))
         assert_allclose(bkg.background_mesh, 1.0)
+        assert ', mask=None,' in repr(bkg)
+
+    def test_masked_quantity(self, test_data):
+        """
+        Test that a masked Quantity input gives the same background as
+        the equivalent Quantity and mask inputs.
+        """
+        data = test_data.copy()
+        mask = np.zeros(data.shape, dtype=bool)
+        mask[0:20, 0:30] = True
+        data[mask] = 1.0e6
+        data <<= u.Jy
+        bkg0 = Background2D(data, (25, 25), filter_size=(1, 1), mask=mask)
+        bkg1 = Background2D(Masked(data, mask=mask), (25, 25),
+                            filter_size=(1, 1))
+        assert bkg1.background.unit == u.Jy
+        assert_allclose(bkg1.background, bkg0.background)
+        assert_allclose(bkg1.background_rms, bkg0.background_rms)
 
 
 @pytest.mark.parametrize('dtype', [np.float32, np.float64])

@@ -2,13 +2,16 @@
 
 from collections.abc import Mapping
 from dataclasses import dataclass
+from typing import Literal
 
 from pydantic import JsonValue
 
 from ...app_server.session.models.configuration import AgentConfig, PartialAgentConfig
 from ...core import protocol as core_protocol
+from ...core._native import ContextDoesNotFitError, InvalidConfigurationError
 from ..completion.config import parse_completion_config, response_format_provider
 from ..completion.extensions import completion_config_keys
+from ..completion.profile.types import ProfileError
 from .programs import DEFAULT_PROGRAM_EXECUTION_POLICY
 
 BASH_DEFAULT_TIMEOUT_SECONDS = 120
@@ -116,6 +119,7 @@ class CompactionModelFacts:
     """What it reads, or ``None`` when it reads what the agent model reads."""
     window: core_protocol.CompactionModelWindow
     """Its window, which sizes the summary requests."""
+    instruction_bundle: str | None = None
     max_images: int | None = None
     """The most images one of its requests holds, or ``None`` for the agent model's limit."""
 
@@ -125,6 +129,7 @@ def build_default_harness_settings(
     compaction: core_protocol.CompactionPolicy,
     model_facts: core_protocol.ModelFacts,
     compaction_model: CompactionModelFacts | None = None,
+    in_context: str | None = None,
     turn: core_protocol.TurnSettings | None = None,
     command_environment: core_protocol.CommandEnvironment | None = None,
     large_output: core_protocol.LargeOutputPolicy | None = None,
@@ -134,8 +139,11 @@ def build_default_harness_settings(
     skills: bool = True,
     programmatic: bool = True,
     programmatic_sleep: bool = True,
+    sessions: bool = False,
 ) -> core_protocol.HarnessSettings:
     """Build complete Core settings from portable Runtime defaults.
+
+    ``sessions`` offers the experimental ``tools.sessions`` (it needs ``programmatic``).
 
     ``bash_timeout`` is what the Host runs bash commands with; ``None`` is
     ``BASH_TIMEOUT``. ``compaction_model`` holds the facts of a separate compaction
@@ -143,6 +151,7 @@ def build_default_harness_settings(
     """
 
     return core_protocol.HarnessSettings(
+        route_instruction=in_context,
         turn=turn or core_protocol.TurnSettings(),
         context=core_protocol.ContextSettings(
             compaction=compaction,
@@ -184,6 +193,11 @@ def build_default_harness_settings(
             large_output=large_output or core_protocol.DisabledLargeOutputPolicy(),
             bash_timeout=bash_timeout or BASH_TIMEOUT,
             permissions=permissions,
+            sessions=(
+                core_protocol.EnabledRuntimeToolFeature()
+                if sessions
+                else core_protocol.DisabledRuntimeToolFeature()
+            ),
         ),
     )
 
@@ -207,8 +221,12 @@ WRITABLE_COMPLETION_KEYS = frozenset(
 sampling and reasoning settings, and its limits. The provider keys
 (`_PROVIDER_COMPLETION_KEYS`) change only as a provider move (`moves_provider`); any other
 key (retries, timeouts) is refused as `completion.<key>`."""
-_PROVIDER_COMPLETION_KEYS = frozenset({"type", "base_url", "api_key_env_var"})
-"""The `completion` keys that name the provider: its type, endpoint and credential variable.
+_PROVIDER_COMPLETION_KEYS = frozenset(
+    {"type", "base_url", "api_key_env_var", "access_token_env_var", "project_id", "region"}
+)
+"""The `completion` keys that name the provider: its type, endpoint and credential variable
+(`access_token_env_var` on Vertex AI), and a cloud's project and region (Vertex AI, Amazon
+Bedrock), which name its endpoint too.
 A `config/write` that changes them moves the Session to that provider (`moves_provider`):
 between Turns only, and with the compaction model, which must name the same provider."""
 WRITABLE_CONFIG_FIELDS = frozenset(
@@ -284,7 +302,8 @@ def refused_config_fields(
 
 def moves_provider(current: Mapping[str, object], written: Mapping[str, object]) -> bool:
     """Whether the `completion` `written` names another provider than `current` does: another
-    type, endpoint or credential variable, as written (a key left out reads as null).
+    type, endpoint, credential variable, or cloud project or region, as written (a key left out
+    reads as null).
 
     `config/write`'s rule (`refused_config_fields`) and the Runtime's check that no Turn runs
     when the move commits both read it, so they cannot disagree."""
@@ -336,6 +355,23 @@ def immutable_config_message(refused: tuple[str, ...]) -> str:
             "the policy it started with"
         )
     return f"Local Session configuration cannot change immutable field(s): {', '.join(refused)}"
+
+
+def config_refusal_code(
+    error: Exception,
+) -> Literal["context_does_not_fit", "invalid_config"] | None:
+    """The `SessionConfigRejectedCode` of a configuration that the Session cannot run, or None for
+    another failure.
+
+    `context_does_not_fit`: the Session's context cannot move to the new model.
+    `invalid_config`: a model setting that the profile refuses, or a Core configuration error,
+    which names the Core setting it concerns.
+    """
+    if isinstance(error, ContextDoesNotFitError):
+        return "context_does_not_fit"
+    if isinstance(error, ProfileError | InvalidConfigurationError):
+        return "invalid_config"
+    return None
 
 
 def merge_config_patch(current: AgentConfig, patch: PartialAgentConfig) -> AgentConfig:
@@ -489,6 +525,7 @@ __all__ = [
     "DeclaredBashMaxTimeout",
     "bash_timeout",
     "build_default_harness_settings",
+    "config_refusal_code",
     "declared_bash_max_timeout",
     "immutable_config_message",
     "merge_config_patch",

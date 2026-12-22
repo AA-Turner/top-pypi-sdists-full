@@ -204,7 +204,7 @@ class PeopleSearchFullenrichInput(TypedDict, total=False):
     offset: NotRequired[int]
     """Rows to skip. FullEnrich caps offset at 10000; past that, page with cursor. Minimum: 0. Default: 0."""
     pages: NotRequired[int]
-    """Omit for one page at the standard per-page price with nextCursor when available. Send pages: 1 for one final page without nextCursor. This unlocks first-page-only sources, full failover, more capacity and any lower single-page price. Send pages: 2 through 10 with a wallet balance to fetch up to that many pages in one final call without nextCursor. The call stops when results end. You pay only for billable pages returned, at the applicable per-page price including any multi-page discount. Range: 1 to 10."""
+    """Omit for one page at the standard per-page price with nextCursor when available. Send pages: 1 for one final page without nextCursor. This unlocks first-page-only sources, full failover, more capacity and any lower single-page price. Send pages: 2 through 10 with a wallet balance to fetch up to that many pages in one final call without nextCursor. The call stops when results end. You pay only for billable pages returned, at the applicable per-page price including any multi-page discount. Note: pages cannot be combined with cursor, paginationToken, page > 1, requireCursor: true or requireFields containing nextCursor. To continue from a nextCursor, omit pages. Range: 1 to 10."""
     pastCompanyDomains: NotRequired[list[dict[str, Any]]]
     """Filter by the domain of a past employer. Each entry is an object taking a `value` string and an optional `exact_match` boolean, e.g. [{"value": "stripe.com", "exact_match": true}]. A bare string is rejected."""
     pastCompanyNames: NotRequired[list[dict[str, Any]]]
@@ -223,29 +223,6 @@ class PeopleSearchFullenrichInput(TypedDict, total=False):
     """Filter by person name. Each entry is an object taking a `value` string and an optional `exact_match` boolean, e.g. [{"value": "stripe.com", "exact_match": true}]. A bare string is rejected."""
     personSkills: NotRequired[list[dict[str, Any]]]
     """Filter by a skill the person lists. Each entry is an object taking a `value` string and an optional `exact_match` boolean, e.g. [{"value": "stripe.com", "exact_match": true}]. A bare string is rejected."""
-    preferLatencyUnderMs: NotRequired[int]
-    """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
-    preferQuality: NotRequired[Literal["best_value", "best_quality"]]
-    """Optional; omit it and routing is unchanged, with the cheapest source serving. Choose `best_value` to prefer the source with the lowest price per quality-weighted benchmark score, or `best_quality` to prefer the source with the highest published benchmark score, which may choose a dearer source even for a small score difference. This can raise your price: when a dearer source scores better, you are quoted and charged its price. Sources without a current benchmark are tried last, and the request is never refused for lacking one. Cannot be combined with `preferLatencyUnderMs`. Has no effect on an API without a benchmark, and on a paginated walk applies to the first page only: later pages stay with the source that page chose, at the price it was quoted."""
-    source: NotRequired[list[str]]
-    """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is skipped and another source serves, or, with `allowFallbacks` false, the request is refused with no charge. On a paginated walk, later pages must include the source that served page one, or omit `source`, unless no listed source is serving right now."""
-
-
-class PeopleSearchLushaInput(TypedDict, total=False):
-    """Input for People Search - Lusha."""
-
-    allowFallbacks: NotRequired[bool]
-    """Optional, default true. We recommend leaving it out. Setting it to false is experimental (its behavior may change) and ties the request to the sources listed in `source`: only they may serve, the request is refused with no charge if none of them can, and no other source rescues it when they fail. To control cost, set `max_cost_usd` instead: the REST query parameter or MCP `run_api` argument, on requests paid from your AnyAPI wallet. When true, the listed sources are tried first and any other source may serve after them, at the normal price. Default: true."""
-    excludeDnc: NotRequired[bool]
-    """Exclude contacts whose phone numbers are all marked do-not-call."""
-    filters: Required[dict[str, Any]]
-    """Prospecting filters. Two keys are accepted, contacts and companies, and each takes an include and an exclude object. contacts.include and contacts.exclude accept departments, seniority, locations, existing_data_points and signals; companies.include and companies.exclude accept names, locations, sizes, revenues, technologies, intentTopics, mainIndustriesIds, subIndustriesIds, naicsCodes and sicCodes. Locations are objects such as {"country": "United States"}; sizes and revenues are ranges such as {"min": 200, "max": 500}. Example: {"companies": {"include": {"names": ["PostHog"]}}, "contacts": {"include": {"departments": ["Engineering & Technical"]}}}."""
-    ignoreSources: NotRequired[list[str]]
-    """Optional. Source ids to skip for this request, taken from this endpoint's `lanes[].source.id`. The cheapest remaining source serves. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the remaining sources. An id that does not serve this endpoint, or that is also in `source`, is rejected as invalid input with no charge; skipping every source is rejected the same way."""
-    includePartialContact: NotRequired[bool]
-    """Include contacts Lusha holds only partial information for. Defaults to true upstream."""
-    pages: NotRequired[dict[str, Any]]
-    """Which page of results to return. Lusha charges one flat price per page whatever its size."""
     preferLatencyUnderMs: NotRequired[int]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
     preferQuality: NotRequired[Literal["best_value", "best_quality"]]
@@ -2363,156 +2340,6 @@ class PeopleSearchFullenrichLanguage(BaseModel):
     )
 
 
-class PeopleSearchLushaData(BaseModel):
-    model_config = ConfigDict(populate_by_name=True)
-
-    current_page: int | None = Field(
-        default=None,
-        alias="currentPage",
-        description="Zero-based page number this response holds.",
-    )
-    page_length: int | None = Field(
-        default=None, alias="pageLength", description="Contacts returned on this page."
-    )
-    people: list[PeopleSearchLushaPeople] = Field(
-        description="Contacts on this page. Email addresses and phone numbers are not included here; reveal them with Person Enrichment - Lusha."
-    )
-    total_results: int | None = Field(
-        default=None,
-        alias="totalResults",
-        description="Total contacts matching the filters across all pages.",
-    )
-
-
-class PeopleSearchLushaPeople(BaseModel):
-    model_config = ConfigDict(extra="allow", populate_by_name=True)
-
-    available: PeopleSearchLushaAvailable | None = Field(
-        default=None,
-        description="What Lusha holds for this contact and would return on reveal. Every flag is a boolean; privateEmail can also come back as a redaction marker.",
-    )
-    company_description: str | None = Field(
-        default=None, alias="companyDescription", description="Employer description."
-    )
-    company_domain: str | None = Field(
-        default=None,
-        alias="companyDomain",
-        description="Fully qualified host for the employer's website.",
-    )
-    company_id: str | None = Field(
-        default=None,
-        alias="companyId",
-        description="Lusha's own company identifier for the employer.",
-    )
-    company_name: str | None = Field(
-        default=None, alias="companyName", description="Employer name."
-    )
-    contact_id: str | None = Field(
-        default=None,
-        alias="contactId",
-        description="Lusha's contact identifier for this search row.",
-    )
-    full_name: str | None = Field(alias="fullName", description="Person's full name.")
-    image: str | None = Field(default=None, description="Employer logo URL.")
-    is_shown: bool | None = Field(
-        default=None,
-        alias="isShown",
-        description="True when this contact has already been revealed on the Lusha account.",
-    )
-    job_title: str | None = Field(
-        default=None, alias="jobTitle", description="Current job title."
-    )
-    person_id: str | None = Field(
-        default=None, alias="personId", description="Lusha's own person identifier."
-    )
-
-
-class PeopleSearchLushaAvailable(BaseModel):
-    model_config = ConfigDict(extra="allow", populate_by_name=True)
-
-    company_city: bool | None = Field(
-        default=None, alias="companyCity", description="Employer city is available."
-    )
-    company_country: bool | None = Field(
-        default=None,
-        alias="companyCountry",
-        description="Employer country is available.",
-    )
-    company_employees_count: bool | None = Field(
-        default=None,
-        alias="companyEmployeesCount",
-        description="Employer headcount is available.",
-    )
-    company_funding: bool | None = Field(
-        default=None,
-        alias="companyFunding",
-        description="Employer funding data is available.",
-    )
-    company_intent: bool | None = Field(
-        default=None,
-        alias="companyIntent",
-        description="Employer buying-intent data is available.",
-    )
-    company_main_industry: bool | None = Field(
-        default=None,
-        alias="companyMainIndustry",
-        description="Employer top-level industry is available.",
-    )
-    company_revenue: bool | None = Field(
-        default=None,
-        alias="companyRevenue",
-        description="Employer revenue is available.",
-    )
-    company_sub_industry: bool | None = Field(
-        default=None,
-        alias="companySubIndustry",
-        description="Employer sub-industry is available.",
-    )
-    company_technologies: bool | None = Field(
-        default=None,
-        alias="companyTechnologies",
-        description="Employer technology stack is available.",
-    )
-    contact_location: bool | None = Field(
-        default=None,
-        alias="contactLocation",
-        description="The person's location is available.",
-    )
-    department: bool | None = Field(
-        default=None, description="A department is available."
-    )
-    direct_phone: bool | None = Field(
-        default=None, alias="directPhone", description="A direct dial is available."
-    )
-    emails: bool | None = Field(
-        default=None, description="Any email address is available."
-    )
-    mobile_phone: bool | None = Field(
-        default=None, alias="mobilePhone", description="A mobile number is available."
-    )
-    phones: bool | None = Field(
-        default=None, description="Any phone number is available."
-    )
-    private_email: Any | None = Field(
-        default=None,
-        alias="privateEmail",
-        description="A personal email address is available. Lusha redacts this flag on some plans, in which case it is a string marker rather than a boolean.",
-    )
-    seniority: bool | None = Field(
-        default=None, description="A seniority band is available."
-    )
-    social_link: bool | None = Field(
-        default=None,
-        alias="socialLink",
-        description="A social profile link is available.",
-    )
-    work_email: bool | None = Field(
-        default=None,
-        alias="workEmail",
-        description="A work email address is available.",
-    )
-
-
 class PeopleSearchPeopledatalabsData(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
@@ -3854,26 +3681,6 @@ class PeopleSearchNamespace:
             options=options,
         )
 
-    def lusha(
-        self,
-        *,
-        options: RequestOptions | None = None,
-        **input: Unpack[PeopleSearchLushaInput],
-    ) -> RunResult[PeopleSearchLushaData]:
-        """People Search - Lusha
-
-        Prospect Lusha's contact database by department, seniority, job title,
-        location, company size, industry and technology. One flat price per page;
-        reveal a contact's email and phone with Person Enrichment - Lusha.
-
-        Example:
-            res = client.people_search.lusha(filters={"companies": {"include": {"names": ["PostHog"]}}, "contacts": {"include": {"departments": ["Engineering & Technical"]}}}, pages={"page": 0, "size": 10})
-        """
-        raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
-            "people_search.lusha", dict(input), options
-        )
-        return parse_run_result(raw, PeopleSearchLushaData)
-
     def peopledatalabs(
         self,
         *,
@@ -4099,26 +3906,6 @@ class AsyncPeopleSearchNamespace:
             bare=False,
             options=options,
         )
-
-    async def lusha(
-        self,
-        *,
-        options: RequestOptions | None = None,
-        **input: Unpack[PeopleSearchLushaInput],
-    ) -> RunResult[PeopleSearchLushaData]:
-        """People Search - Lusha
-
-        Prospect Lusha's contact database by department, seniority, job title,
-        location, company size, industry and technology. One flat price per page;
-        reveal a contact's email and phone with Person Enrichment - Lusha.
-
-        Example:
-            res = client.people_search.lusha(filters={"companies": {"include": {"names": ["PostHog"]}}, "contacts": {"include": {"departments": ["Engineering & Technical"]}}}, pages={"page": 0, "size": 10})
-        """
-        raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
-            "people_search.lusha", dict(input), options
-        )
-        return parse_run_result(raw, PeopleSearchLushaData)
 
     async def peopledatalabs(
         self,

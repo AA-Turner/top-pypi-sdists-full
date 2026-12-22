@@ -11,11 +11,27 @@ from astropy.table import QTable, Table
 from numpy.testing import assert_allclose, assert_equal
 
 from photutils.detection import DAOStarFinder
-from photutils.psf import CircularGaussianPRF
+from photutils.psf import CircularGaussianPRF, GaussianPRF, ImagePSF
 from photutils.psf._components import (PSFDataProcessor, PSFFitter,
                                        PSFResultsAssembler, _get_flat_model,
                                        _ModelImageMaker)
 from photutils.psf.photometry import _PSFParameterMapper
+
+
+def central_difference(model, x, y, params, *, step=1e-5):
+    """
+    Calculate the central finite-difference derivatives of a model with
+    respect to each of its parameters.
+    """
+    derivs = []
+    for i in range(len(params)):
+        params_plus = np.array(params, dtype=float)
+        params_minus = params_plus.copy()
+        params_plus[i] += step
+        params_minus[i] -= step
+        derivs.append((model.evaluate(x, y, *params_plus)
+                       - model.evaluate(x, y, *params_minus)) / (2 * step))
+    return derivs
 
 
 @pytest.fixture(name='basic_data')
@@ -93,48 +109,6 @@ class TestPSFDataProcessor:
         assert processor.data_unit is None
         assert processor.finder_results is None
         assert processor._cached_offsets is None
-
-    def test_validate_array_valid_input(self, param_mapper):
-        """
-        Test validate_array with valid inputs.
-        """
-        processor = PSFDataProcessor(param_mapper, (7, 7))
-
-        # Test valid 2D array
-        data = np.ones((10, 10))
-        result = processor.validate_array(data, 'data')
-        assert_equal(result, data)
-
-        # Test None input
-        result = processor.validate_array(None, 'mask')
-        assert result is None
-
-        # Test np.ma.nomask
-        result = processor.validate_array(np.ma.nomask, 'mask')
-        assert result is None
-
-    def test_validate_array_invalid_input(self, param_mapper):
-        """
-        Test validate_array with invalid inputs.
-        """
-        processor = PSFDataProcessor(param_mapper, (7, 7))
-
-        # Test 1D array
-        match = 'data must be a 2D array'
-        with pytest.raises(ValueError, match=match):
-            processor.validate_array(np.ones(10), 'data')
-
-        # Test 3D array
-        match = 'error must be a 2D array'
-        with pytest.raises(ValueError, match=match):
-            processor.validate_array(np.ones((5, 5, 5)), 'error')
-
-        # Test shape mismatch
-        data = np.ones((10, 10))
-        error = np.ones((5, 5))
-        match_str = 'data and error must have the same shape'
-        with pytest.raises(ValueError, match=match_str):
-            processor.validate_array(error, 'error', data_shape=data.shape)
 
     def test_normalize_init_units_no_units(self, param_mapper):
         """
@@ -308,7 +282,8 @@ class TestPSFDataProcessor:
         data, _, mask = basic_data
         processor = PSFDataProcessor(param_mapper, (7, 7))
 
-        result = processor.find_sources_if_needed(data, mask, init_params)
+        result = processor.find_sources_if_needed(data, mask,
+                                                  init_params.copy())
 
         assert result is not None
         assert 'id' in result.colnames
@@ -396,6 +371,22 @@ class TestPSFFitter:
         model = fitter.make_psf_model(sources)
 
         assert model.name == 1
+        assert model.x_0.value == 10.0
+        assert model.y_0.value == 15.0
+        assert model.flux.value == 100.0
+
+    def test_make_psf_model_single_source_no_id(self, psf_model,
+                                                param_mapper):
+        """
+        Test make_psf_model with a single source and no id column.
+        """
+        fitter = PSFFitter(psf_model, param_mapper)
+        sources = Table({'x_init': [10.0], 'y_init': [15.0],
+                         'flux_init': [100.0]})
+
+        model = fitter.make_psf_model(sources)
+
+        assert model.name == psf_model.name
         assert model.x_0.value == 10.0
         assert model.y_0.value == 15.0
         assert model.flux.value == 100.0
@@ -503,6 +494,116 @@ class TestPSFFitter:
         assert flat_model.fwhm_0.bounds == psf_model.fwhm.bounds
         assert flat_model.fwhm_1.bounds == psf_model.fwhm.bounds
 
+    @pytest.mark.parametrize('n_sources', [2, 3])
+    @pytest.mark.parametrize('model_type', ['gaussian', 'image'])
+    def test_flat_model_fit_deriv(self, n_sources, model_type):
+        """
+        Test that the analytic Jacobian of a flat model matches a
+        central finite difference of its evaluate method, in the
+        order of the flat parameter names.
+        """
+        if model_type == 'gaussian':
+            psf_model = GaussianPRF(x_fwhm=2.0, y_fwhm=4.0, theta=30.0)
+        else:
+            yy, xx = np.mgrid[:21, :21]
+            psf_data = np.exp(-((xx - 10.0)**2 + (yy - 10.0)**2) / 8.0)
+            psf_model = ImagePSF(psf_data / psf_data.sum())
+
+        sources = Table({
+            'id': [1, 2, 3],
+            'x_init': [10.3, 13.1, 11.7],
+            'y_init': [11.2, 12.6, 8.4],
+            'flux_init': [100.0, 250.0, 60.0],
+        })[:n_sources]
+        model = _get_flat_model(sources, psf_model,
+                                _PSFParameterMapper(psf_model))
+
+        yy, xx = np.mgrid[4:18, 5:20]
+        xx = xx.ravel().astype(float)
+        yy = yy.ravel().astype(float)
+        params = model.parameters
+        derivs = model.fit_deriv(xx, yy, *params)
+
+        n_base_params = len(psf_model.param_names)
+        assert len(derivs) == len(model.param_names)
+        assert len(derivs) == n_sources * n_base_params
+        expected = central_difference(model, xx, yy, params)
+        for name, deriv, expected_deriv in zip(model.param_names, derivs,
+                                               expected, strict=True):
+            assert deriv.shape == xx.shape
+            assert np.any(deriv != 0), name
+            # The tolerance is set by the roundoff and truncation errors
+            # of the finite difference
+            assert_allclose(deriv, expected_deriv, rtol=1e-6, atol=1e-7,
+                            err_msg=name)
+
+    def test_flat_model_fit_deriv_fixed_params(self):
+        """
+        Test that the fitter uses the analytic Jacobian of a flat model
+        with fixed parameters, keeping only the columns of the free
+        parameters.
+        """
+        psf_model = CircularGaussianPRF(flux=1, fwhm=2.7)
+        psf_model.x_0.fixed = True
+        assert psf_model.fwhm.fixed
+
+        sources = Table({
+            'id': [1, 2],
+            'x_init': [10.0, 13.0],
+            'y_init': [11.4, 12.2],
+            'flux_init': [90.0, 270.0],
+        })
+        model = _get_flat_model(sources, psf_model,
+                                _PSFParameterMapper(psf_model))
+        free = np.array([not model.fixed[name]
+                         for name in model.param_names])
+        assert_equal(free, [True, False, True, False] * 2)
+
+        yy, xx = np.mgrid[4:18, 5:20]
+        xx = xx.ravel().astype(float)
+        yy = yy.ravel().astype(float)
+        true_params = [100.0, 10.0, 11.0, 2.7, 250.0, 13.0, 12.5, 2.7]
+        data = model.evaluate(xx, yy, *true_params)
+
+        fitter = TRFLSQFitter()
+        fit_model = fitter(model, xx, yy, data)
+        assert_allclose(fit_model.parameters, true_params, rtol=1e-6)
+
+        # The Jacobian of the fitter at the solution has one column
+        # for each free parameter, in the order of the flat parameter
+        # names
+        derivs = np.array(fit_model.fit_deriv(xx, yy,
+                                              *fit_model.parameters))
+        jac = fitter.fit_info.jac
+        assert jac.shape == (xx.size, np.count_nonzero(free))
+        assert_allclose(jac, derivs[free].T, rtol=1e-12, atol=1e-12)
+
+    @pytest.mark.parametrize(('attr', 'value'), [('fit_deriv', None),
+                                                 ('col_fit_deriv', False)])
+    def test_flat_model_no_fit_deriv(self, psf_model, param_mapper, attr,
+                                     value):
+        """
+        Test that a flat model has no analytic Jacobian if the base
+        PSF model has none, or if the base PSF model does not return
+        its derivatives one parameter at a time.
+        """
+        setattr(psf_model, attr, value)
+        sources = Table({
+            'id': [1, 2],
+            'x_init': [10.0, 13.0],
+            'y_init': [11.4, 12.2],
+            'flux_init': [90.0, 270.0],
+        })
+        model = _get_flat_model(sources, psf_model, param_mapper)
+        assert model.fit_deriv is None
+
+        # The fitter then uses a finite-difference Jacobian
+        yy, xx = np.mgrid[4:18, 5:20]
+        true_params = [100.0, 10.3, 11.0, 2.7, 250.0, 13.2, 12.5, 2.7]
+        data = model.evaluate(xx, yy, *true_params)
+        fit_model = TRFLSQFitter()(model, xx, yy, data)
+        assert_allclose(fit_model.parameters, true_params, rtol=1e-5)
+
     def test_make_psf_model_with_xy_bounds(self, psf_model, param_mapper):
         """
         Test make_psf_model with xy bounds.
@@ -583,6 +684,24 @@ class TestPSFResultsAssembler:
                                        fitted_models_table, None, None,
                                        init_params)
         assert_equal(flags, [32, 0])
+
+    def test_create_fit_results_no_valid_mask(self, param_mapper):
+        """
+        Test that create_fit_results keeps every fitted value when
+        valid_mask is None.
+        """
+        assembler = PSFResultsAssembler(param_mapper, (7, 7))
+        fit_model_all_params = QTable({'id': [1, 2], 'x_0': [11.0, 30.0],
+                                       'y_0': [10.0, 31.0],
+                                       'flux': [100.0, 200.0]})
+        fit_param_errs = np.full((2, 3), 0.1)
+
+        fit_table = assembler.create_fit_results(
+            fit_model_all_params, fit_param_errs, None, None)
+        assert_equal(fit_table['x_fit'], [11.0, 30.0])
+        assert_equal(fit_table['y_fit'], [10.0, 31.0])
+        assert_equal(fit_table['flux_fit'], [100.0, 200.0])
+        assert_equal(fit_table['flux_err'], [0.1, 0.1])
 
     def test_get_fit_error_indices_all_converged(self, param_mapper):
         """
@@ -753,8 +872,8 @@ class TestModelImageMaker:
 
     def test_local_bkg_nonfinite(self, psf_model):
         """
-        Test that nonfinite local background values are treated as
-        zero.
+        Test that nonfinite local background values are not
+        included.
         """
         params = QTable({'x_0': [8.0, 17.0], 'y_0': [8.0, 17.0],
                          'flux': [100.0, 50.0]})

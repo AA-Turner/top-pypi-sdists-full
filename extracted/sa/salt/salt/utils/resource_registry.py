@@ -9,7 +9,7 @@ the set of resources a minion owns.
 Architecture (Strategy 1 of ``mmap-compaction-design.md`` §"Secondaries"):
 
 * **Primary index** (``by_id``) is a :class:`~salt.utils.mmap_cache.MmapCache`
-  file on disk keyed by composite SRN (``"type:id"``) with a small JSON
+  file on disk keyed by composite ``"<type>:<id>"`` with a small JSON
   payload (``{"m": <minion_id>, "t": <resource_type>}``). Reads and writes
   are O(1) linear-probing hash lookups; compaction uses sorted placement
   (``pack_sorted``) and completes in ~1 s for 1M entries.
@@ -49,9 +49,9 @@ that backs grain-based targeting of resources (``salt -G``, ``salt -P``,
 Schema:
 
 * **Bank name**: ``"resource_grains"``.
-* **Key**: composite SRN of the form ``"<resource_type>:<resource_id>"`` —
-  same shape produced by :func:`resource_index_srn_key` and used by the
-  primary mmap index. Composite keying lets two resources share a bare id
+* **Key**: composite ``"<resource_type>:<resource_id>"`` — same shape
+  produced by :func:`resource_index_srn_key` and used by the primary mmap
+  index. Composite keying lets two resources share a bare id
   across types without colliding (e.g. ``"dummy:web-01"`` and
   ``"ssh:web-01"`` are distinct entries).
 * **Value**: the per-resource grain dict returned by
@@ -64,8 +64,9 @@ Lifecycle:
 * **Write**: master ``_register_resources`` handler stores entries on every
   registration (intra-process visibility immediate, cross-process via the
   filesystem-backed cache).
-* **Flush**: when a minion re-registers with a smaller resource set, SRNs
-  that disappear from the payload are flushed *only if* the registry shows
+* **Flush**: when a minion re-registers with a smaller resource set,
+  composite keys that disappear from the payload are flushed *only if* the
+  registry shows
   they're no longer owned by anyone. Multi-minion safe by design.
 * **Match**: :meth:`salt.utils.minions.CkMinions._augment_grain_match_with_resource_grains`
   walks the bank for every grain/grain-pcre check and appends matched bare
@@ -96,7 +97,16 @@ log = logging.getLogger(__name__)
 
 RESOURCE_BANK = "resources"
 
-#: Cache bank holding per-resource grain dicts indexed by composite SRN
+#: Logical data_type name used by the cluster routing table to ring-shard
+#: resource-registry writes.  Not a ``salt.cache.Cache`` bank -- the
+#: resource registry bypasses that facade -- this name is only the key
+#: operators pass to ``salt-run cluster.ring_create`` /
+#: ``cluster.route_set`` to turn on 1-of-N routing for the register fan-out.
+#: Consulted by :func:`salt.cache._cluster_replicator.fire_resource_register_write`
+#: via :func:`salt.cluster.ring_membership.get_ring`.
+RESOURCE_INDEX_RING_NAME = "resource_index"
+
+#: Cache bank holding per-resource grain dicts indexed by composite
 #: ``"<type>:<id>"``. Populated by the master's ``_register_resources``
 #: handler from the load shipped by
 #: :meth:`salt.minion.Minion._collect_resource_grains`. Consumed by
@@ -138,6 +148,18 @@ DEFAULT_COMPACT_TOMBSTONE_RATIO = 0.2  # deleted / occupied
 #: rate is a first-order performance concern on hot write paths.
 DEFAULT_COMPACT_MIN_INTERVAL = 30.0
 
+#: Default TTL (seconds) for an entry in the chunked-register pending window
+#: before it is evicted as stale.  Protects against a minion that ships
+#: chunks ``0..k`` and then crashes before ``chunk_final=True``: without
+#: eviction the per-minion pending set accumulates indefinitely, pinning
+#: SRNs in process memory.  The TTL window starts at first-chunk arrival
+#: and refreshes on every subsequent chunk for the same ``(minion_id,
+#: chunk_scope)`` pair, so an active-but-slow register never evicts its
+#: own window.  Configurable via ``cluster_resource_register_pending_ttl``
+#: in master opts.  Default of 5 minutes is comfortably larger than the
+#: observed 200K-register window (~5 min on a clustered deployment).
+DEFAULT_PENDING_REGISTERS_TTL = 300.0
+
 #: Persisted schema version for the in-cache fallback dict (legacy path).
 RESOURCE_INDEX_SCHEMA_VERSION = 2
 
@@ -151,13 +173,14 @@ def parse_srn(expression):
     """
     Parse a ``T@`` pattern into its ``type`` and ``id`` components.
 
-    A full Salt Resource Name (SRN) has the form ``<type>:<id>``. A bare
+    A full composite resource key has the form ``<type>:<id>``. A bare
     expression contains only a type with no colon.
 
     ``parse_srn("vcf_host")``          -> ``{"type": "vcf_host", "id": None}``
     ``parse_srn("vcf_host:esxi-01")``  -> ``{"type": "vcf_host", "id": "esxi-01"}``
 
-    :param str expression: A bare resource type or a full SRN.
+    :param str expression: A bare resource type or a full ``<type>:<id>``
+                           composite resource key.
     :rtype: dict
     """
     if not expression or not isinstance(expression, str):
@@ -387,29 +410,47 @@ class _ResourceIndexStore:
     # Primary: bulk / write-path
     # ------------------------------------------------------------------
 
-    def put_many(self, entries):
-        """
-        Insert many ``(srn_key, minion_id, resource_type)`` tuples.
+    def claim_many(self, minion_id, entries):
+        """Claim new SRNs and keep the existing owner when a claim conflicts."""
+        accepted = set()
 
-        Used by :meth:`ResourceRegistry.register_minion` after it has diff'd
-        the incoming resource set against the previous one for this minion.
-        Each put acquires its own file lock; for very large inputs prefer
-        :meth:`compact` feeding :meth:`~MmapCache.atomic_rebuild`.
-        """
-        ok = True
-        for srn_key, minion_id, rtype in entries:
-            if not self.put(srn_key, minion_id, rtype):
-                ok = False
-        return ok
+        def should_put(srn, current):
+            row = _decode_by_id_value(current)
+            if row and row["minion"] != minion_id:
+                log.warning(
+                    "Resource ID conflict for %s: minion %s already owns it; "
+                    "rejecting registration from %s",
+                    srn,
+                    row["minion"],
+                    minion_id,
+                )
+                return False
+            accepted.add(srn)
+            return True
 
-    def delete_many(self, srn_keys):
-        """
-        Tombstone many primary entries. Idempotent: absent keys are
-        silently ignored.
-        """
-        for k in srn_keys:
-            self.delete(k)
-        return True
+        if entries:
+            values = [
+                (srn, _encode_by_id_value(minion_id, rtype)) for srn, rtype in entries
+            ]
+            self._primary.put_many(values, should_put=should_put)
+            self._invalidate_version_cache()
+            self._touch_primary_mtime()
+        return accepted
+
+    def delete_many(self, srn_keys, minion_id):
+        """Remove stale SRNs that still belong to the releasing minion."""
+
+        def should_delete(current):
+            row = _decode_by_id_value(current)
+            return bool(row and row["minion"] == minion_id)
+
+        deleted = sum(
+            self._primary.delete(srn, should_delete=should_delete) for srn in srn_keys
+        )
+        if deleted:
+            self._invalidate_version_cache()
+            self._touch_primary_mtime()
+        return deleted
 
     # ------------------------------------------------------------------
     # Compaction
@@ -459,6 +500,15 @@ class _ResourceIndexStore:
         """
         self._ensure_derived_fresh()
         return list(self._by_type.get(resource_type, ()))
+
+    def match_resource_ids(self, predicate):
+        """Return distinct bare resource IDs selected by a predicate."""
+        self._ensure_derived_fresh()
+        return list(
+            dict.fromkeys(
+                rid for ids in self._by_type.values() for rid in ids if predicate(rid)
+            )
+        )
 
     def resource_types(self):
         """
@@ -672,6 +722,72 @@ class ResourceRegistry:
         )
         self._last_compact_check = 0.0
 
+        # ------------------------------------------------------------------
+        # Chunked register accumulator (used by chunked register RPC)
+        # ------------------------------------------------------------------
+        #
+        # The minion-side register loop ships resource inventory in
+        # per-type chunks (see
+        # :meth:`salt.minion.Minion._register_resources_with_master`).
+        # Each non-final chunk must additively ``put`` its SRNs with NO
+        # delete pass -- a mid-stream delete-diff against a previous full
+        # inventory would prune already-persisted earlier chunks of the
+        # same registration window.  Deletes only run on the terminal
+        # (``chunk_final=True``) chunk, computed against the union of
+        # every SRN seen during the window for that ``(minion_id, rtype)``
+        # pair.
+        #
+        # ``self._pending_registers`` is per-minion state keyed by
+        # ``minion_id`` holding the cumulative SRN set for the current
+        # in-progress registration window.  The entry is cleared when the
+        # final chunk commits.  Each chunk is tagged with a scope --
+        # either ``"__all__"`` (legacy single-shot register that replaces
+        # every type at once) or ``"<rtype>"`` (chunked per-type register)
+        # -- so the terminal delete only prunes within the types the
+        # minion is actually re-registering.  A minion that re-registers
+        # only ``dummy`` must not wipe its previously-registered ``ssh``
+        # entries.
+        #
+        # Per-scope layout (new): the window state for each scope is a
+        # ``dict`` with keys:
+        #
+        # * ``keys`` -- cumulative set of SRNs seen in this window.
+        # * ``seen_indexes`` -- set of ``chunk_index`` values observed.
+        # * ``final_pending`` -- ``None`` if no final chunk has arrived
+        #   yet, else the ``chunk_index`` of the final chunk (the maximum
+        #   index of the window).  A non-``None`` value means an
+        #   out-of-order ``chunk_final=True`` landed before the full
+        #   ``0..final_pending`` sequence was in; the prune is deferred
+        #   until the missing indices fill in.
+        # * ``created_ts`` -- ``time.monotonic()`` when the first chunk
+        #   for this ``(minion, scope)`` landed.  Used by the TTL
+        #   sweep to detect crash-loop-abandoned windows.
+        # * ``last_activity_ts`` -- ``time.monotonic()`` when the most
+        #   recent chunk for this scope arrived.  A long gap between
+        #   now and this timestamp triggers eviction via
+        #   :meth:`_evict_stale_pending_registers_locked`.  Refreshing
+        #   on activity means active-but-slow registers never evict
+        #   their own window.
+        #
+        # ``_pending_registers_lock`` guards both the map structure and
+        # the per-scope mutations (``put_many``, prune) so concurrent
+        # peer-side apply threads cannot interleave a prune pass against
+        # a partially-populated window.  Peer-side arrival ordering is
+        # now FIFO per minion (see
+        # :func:`salt.cache._cluster_replicator._get_peer_apply_executor`),
+        # so this lock is primarily cross-process (originator MWorker
+        # vs. peer apply) and TTL-sweep safety.
+        self._pending_registers = {}
+        self._pending_registers_lock = threading.Lock()
+        # Per-entry TTL for stale pending-window eviction.  See
+        # :data:`DEFAULT_PENDING_REGISTERS_TTL` for rationale.
+        self._pending_registers_ttl = float(
+            opts.get(
+                "cluster_resource_register_pending_ttl",
+                DEFAULT_PENDING_REGISTERS_TTL,
+            )
+        )
+
     def close(self):
         """
         Close the backing mmap so temp dirs can be removed and FDs are not
@@ -715,7 +831,8 @@ class ResourceRegistry:
     def get_managing_minions_for_srn(self, resource_type, resource_id):
         """
         Return the list of minion IDs that manage the resource identified
-        by the SRN ``(resource_type, resource_id)``, or an empty list.
+        by the composite key ``(resource_type, resource_id)``, or an
+        empty list.
 
         Preferred over :meth:`get_managing_minions_for_id` — composite
         keys avoid cross-type collisions.
@@ -774,7 +891,8 @@ class ResourceRegistry:
 
     def has_srn(self, resource_type, resource_id):
         """
-        Return ``True`` if any minion currently manages this SRN.
+        Return ``True`` if any minion currently manages this
+        ``(resource_type, resource_id)`` pair.
 
         :rtype: bool
         """
@@ -796,7 +914,7 @@ class ResourceRegistry:
         out = []
         try:
             for rtype in self._store.resource_types():
-                if resource_id in self._store.rids_by_type(rtype):
+                if self.has_srn(rtype, resource_id):
                     out.append((rtype, resource_id))
         except Exception as exc:  # pylint: disable=broad-except
             log.warning(
@@ -805,6 +923,14 @@ class ResourceRegistry:
                 exc,
             )
         return out
+
+    def resource_types(self):
+        """Return the types registered by managing minions."""
+        return self._store.resource_types()
+
+    def match_resource_ids(self, predicate):
+        """Return the registered bare resource IDs selected by a predicate."""
+        return self._store.match_resource_ids(predicate)
 
     def get_resource_ids_by_type(self, resource_type):
         """
@@ -823,7 +949,7 @@ class ResourceRegistry:
         """
         Register the full set of resources managed by ``minion_id``,
         replacing any prior set. Per-minion delta is computed internally so
-        only changed SRN keys are written to the primary.
+        only changed ``<type>:<id>`` keys are written to the primary.
 
         :param str minion_id: The reporting minion.
         :param dict resources: ``{resource_type: [resource_id, ...]}``
@@ -838,7 +964,7 @@ class ResourceRegistry:
             for rid in rids or ():
                 srn = resource_index_srn_key(rtype, rid)
                 new_keys.add(srn)
-                to_put.append((srn, minion_id, rtype))
+                to_put.append((srn, rtype))
 
         to_delete = []
         for rtype, rids in previous.items():
@@ -850,15 +976,238 @@ class ResourceRegistry:
         # Order matters only for correctness under concurrent reads: puts
         # first so that a resource moving from one type to another (rare)
         # is never transiently missing.
-        self._store.put_many(to_put)
-        self._store.delete_many(to_delete)
+        added = self._store.claim_many(minion_id, to_put)
+        deleted = self._store.delete_many(to_delete, minion_id)
 
         # Opportunistic compaction on the write path. Time-throttled so
         # the O(num_slots) ``get_stats`` call doesn't run more than once
         # per :data:`DEFAULT_COMPACT_MIN_INTERVAL` seconds.
         self.maybe_compact()
 
-        return len(to_put), len(to_delete)
+        return len(added), deleted
+
+    def register_minion_chunk(
+        self, minion_id, resources, chunk_final, chunk_scope=None, chunk_index=None
+    ):
+        """
+        Chunk-aware register: additively ``put`` the entries in ``resources``
+        and only prune stale SRNs on the terminal chunk of a registration
+        window.
+
+        Multiple calls with ``chunk_final=False`` accumulate SRNs in
+        ``self._pending_registers[minion_id]`` without computing any
+        delete-diff.  A single call with ``chunk_final=True`` commits the
+        remaining SRNs and then runs the prune pass against the union of
+        every SRN seen in the window.
+
+        ``chunk_scope`` selects which of the previously-registered SRNs
+        the terminal chunk is allowed to delete:
+
+        * ``None`` or ``"__all__"`` -- legacy single-shot semantics; the
+          final chunk prunes against ALL previous SRNs for this minion
+          (equivalent to :meth:`register_minion`).
+        * ``<rtype>`` -- scoped per-type register; the final chunk prunes
+          only previously-registered SRNs of ``rtype``.  This preserves
+          the invariant that re-registering one type's inventory does
+          not wipe the minion's resources of other types.
+
+        ``chunk_index`` is used to detect and buffer out-of-order chunk
+        arrivals on peer masters (where the publish-daemon dispatches
+        each ``cluster/peer/delegate-resource-register-write`` event
+        into the default thread pool via ``run_in_executor`` -- the
+        executor gives no FIFO guarantee).  If a ``chunk_final=True``
+        arrives with gaps in the ``0..chunk_index`` sequence, the prune
+        is deferred until the missing indices land.  Legacy callers
+        that omit ``chunk_index`` get pre-chunk semantics (prune on
+        every ``chunk_final=True``, no gap check).
+
+        :param str minion_id: The reporting minion.
+        :param dict resources: ``{resource_type: [resource_id, ...]}`` --
+            the slice carried by this chunk.  May be empty for a
+            type-less terminal chunk that only exists to trigger prune.
+        :param bool chunk_final: True iff this chunk ends a registration
+            window.  Only the terminal chunk runs the delete pass.
+        :param str chunk_scope: see above.
+        :param int chunk_index: Monotonically-increasing index assigned
+            by the minion-side sender (0-based within the window).
+            ``None`` disables the gap check (used by legacy single-shot
+            callers).
+        :returns: ``(n_put, n_deleted)`` for logging.  ``n_deleted`` is
+            always zero on non-final chunks AND on terminal chunks whose
+            prune was deferred because of a missing earlier index.
+        """
+        scope = chunk_scope or "__all__"
+        # Materialize this chunk's SRN set and ``put_many`` payload.
+        new_keys = set()
+        to_put = []
+        for rtype, rids in (resources or {}).items():
+            for rid in rids or ():
+                srn = resource_index_srn_key(rtype, rid)
+                new_keys.add(srn)
+                to_put.append((srn, rtype))
+        # The mmap write is itself fsync'd and independent per SRN, so
+        # it can safely run outside the lock (duplicate ``put_many`` is
+        # idempotent).  But accumulating into ``_pending_registers`` and
+        # computing the prune MUST be under the lock -- a concurrent
+        # peer-apply thread for the same ``(minion_id, scope)`` could
+        # otherwise observe a half-populated ``keys`` set and wipe
+        # valid SRNs.
+        added = self._store.claim_many(minion_id, to_put)
+
+        now = time.monotonic()
+        with self._pending_registers_lock:
+            # Evict stale pending windows (crash-loop minions that
+            # shipped some non-final chunks then disconnected).  Runs
+            # under the write-path lock so no background task is
+            # required; amortized cost is O(number of live pending
+            # scopes), which is small (bounded by N_minions * N_types).
+            self._evict_stale_pending_registers_locked(now)
+
+            pending = self._pending_registers.setdefault(minion_id, {})
+            scope_state = pending.get(scope)
+            if scope_state is None:
+                scope_state = {
+                    "keys": set(),
+                    "seen_indexes": set(),
+                    "final_pending": None,
+                    "created_ts": now,
+                    "last_activity_ts": now,
+                }
+                pending[scope] = scope_state
+            else:
+                scope_state["last_activity_ts"] = now
+            scope_state["keys"].update(new_keys)
+            if chunk_index is not None:
+                scope_state["seen_indexes"].add(chunk_index)
+
+            # If a final chunk has already arrived out-of-order and this
+            # chunk fills a gap, re-check readiness so the deferred
+            # prune can fire now.  Otherwise honor the caller's
+            # ``chunk_final`` flag.
+            final_index = scope_state["final_pending"]
+            if chunk_final and chunk_index is not None:
+                # New terminal arrival: record its index, pick the max
+                # if a prior terminal already landed (defensive -- the
+                # minion-side sender only ships one terminal per window).
+                final_index = (
+                    chunk_index
+                    if final_index is None
+                    else max(final_index, chunk_index)
+                )
+                scope_state["final_pending"] = final_index
+            elif chunk_final and chunk_index is None:
+                # Legacy single-shot path -- no index-based gap check.
+                # Treat as "ready to prune" below.
+                scope_state["final_pending"] = -1
+                final_index = -1
+
+            # Determine whether the terminal chunk is ready to prune.
+            # Ready iff a final has arrived (``final_pending`` not
+            # ``None``) AND either the legacy sentinel (``-1``) applies,
+            # OR every index 0..final_index has been observed.
+            ready_to_prune = False
+            if final_index is not None:
+                if final_index == -1:
+                    ready_to_prune = True
+                else:
+                    expected = set(range(final_index + 1))
+                    ready_to_prune = expected.issubset(scope_state["seen_indexes"])
+
+            if not ready_to_prune:
+                if chunk_final:
+                    log.debug(
+                        "register_minion_chunk: deferring terminal prune for "
+                        "minion=%s scope=%s final_index=%s seen_indexes=%s "
+                        "(out-of-order chunk arrival)",
+                        minion_id,
+                        scope,
+                        final_index,
+                        sorted(scope_state["seen_indexes"]),
+                    )
+                return len(added), 0
+
+            # Ready to prune: snapshot the committed SRN set and clear
+            # the per-scope entry (and the minion entry if it's now
+            # empty) before releasing the lock.  The ``delete_many``
+            # call below runs outside the lock so it doesn't hold up
+            # concurrent registrations for other minions.
+            committed = scope_state["keys"]
+            del pending[scope]
+            if not pending:
+                self._pending_registers.pop(minion_id, None)
+
+        # Prune stale SRNs within the window's scope.
+        previous = self._store.resources_by_minion(minion_id)
+        to_delete = []
+        for rtype, rids in previous.items():
+            if scope != "__all__" and rtype != scope:
+                continue
+            for rid in rids:
+                srn = resource_index_srn_key(rtype, rid)
+                if srn not in committed:
+                    to_delete.append(srn)
+        deleted = self._store.delete_many(to_delete, minion_id)
+
+        # Opportunistic compaction on the write path -- same policy as
+        # :meth:`register_minion`.
+        self.maybe_compact()
+
+        return len(added), deleted
+
+    def _evict_stale_pending_registers_locked(self, now):
+        """
+        Evict ``_pending_registers`` entries whose last activity is
+        older than :attr:`_pending_registers_ttl` seconds.
+
+        Called from :meth:`register_minion_chunk` on the write path
+        while holding :attr:`_pending_registers_lock`.  No background
+        task required: every new chunk arrival runs the sweep and
+        drops any abandoned windows that belong to a different
+        ``(minion_id, chunk_scope)`` pair.
+
+        Each eviction is logged at WARNING level so operators notice
+        crash-loop minions.  The eviction is intentionally quiet when
+        the pending map is empty (no log spam on cold start).
+
+        :param float now: Current ``time.monotonic()`` reading.
+            Threaded in rather than re-read so the caller's single
+            clock sample is reused for both the sweep and the
+            incoming-chunk ``last_activity_ts`` update, avoiding
+            a boundary where the just-added entry could be evicted
+            on its own creation call.
+        """
+        ttl = self._pending_registers_ttl
+        if ttl <= 0 or not self._pending_registers:
+            return
+        stale_entries = []
+        for minion_id, scopes in self._pending_registers.items():
+            for scope, state in scopes.items():
+                last_activity = state.get("last_activity_ts") or state.get("created_ts")
+                if last_activity is None:
+                    # Legacy-shape entry predating TTL tracking: stamp
+                    # it now so the next sweep can age it correctly.
+                    state["last_activity_ts"] = now
+                    continue
+                age = now - last_activity
+                if age > ttl:
+                    stale_entries.append((minion_id, scope, age, len(state["keys"])))
+        for minion_id, scope, age, srn_count in stale_entries:
+            log.warning(
+                "resource_registry: evicting stale pending-register window "
+                "minion=%s scope=%s age=%.1fs srn_count=%d (TTL=%.1fs). "
+                "Minion likely crashed mid-register or never sent chunk_final.",
+                minion_id,
+                scope,
+                age,
+                srn_count,
+                ttl,
+            )
+            scopes = self._pending_registers.get(minion_id)
+            if scopes is None:
+                continue
+            scopes.pop(scope, None)
+            if not scopes:
+                self._pending_registers.pop(minion_id, None)
 
     def unregister_minion(self, minion_id):
         """
@@ -873,8 +1222,7 @@ class ResourceRegistry:
             for rtype, rids in previous.items()
             for rid in rids
         ]
-        self._store.delete_many(to_delete)
-        return len(to_delete)
+        return self._store.delete_many(to_delete, minion_id)
 
     # ------------------------------------------------------------------
     # Maintenance
@@ -1002,6 +1350,15 @@ class _NullResourceRegistry:
         return False
 
     def resolve_bare_resource_id(self, resource_id):
+        return []
+
+    def resource_types(self):
+        return ()
+
+    def match_resource_ids(self, predicate):
+        return []
+
+    def get_managing_minions_for_srn(self, resource_type, resource_id):
         return []
 
     def get_resource_ids_by_type(self, resource_type):

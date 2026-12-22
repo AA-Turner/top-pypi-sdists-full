@@ -130,7 +130,7 @@ class MilestonesClient:
 
         Milestones belonging to an unlaunched project are not returned.
 
-        **Rate limit:** 120 requests per minute
+        **Rate limit:** 240 requests per minute
 
         Parameters
         ----------
@@ -170,7 +170,7 @@ class MilestonesClient:
         """
         Returns a single milestone by ID.
 
-        **Rate limit:** 300 requests per minute
+        **Rate limit:** 600 requests per minute
 
         Parameters
         ----------
@@ -411,7 +411,7 @@ class AsyncMilestonesClient:
 
         Milestones belonging to an unlaunched project are not returned.
 
-        **Rate limit:** 120 requests per minute
+        **Rate limit:** 240 requests per minute
 
         Parameters
         ----------
@@ -462,7 +462,7 @@ class AsyncMilestonesClient:
         """
         Returns a single milestone by ID.
 
-        **Rate limit:** 300 requests per minute
+        **Rate limit:** 600 requests per minute
 
         Parameters
         ----------

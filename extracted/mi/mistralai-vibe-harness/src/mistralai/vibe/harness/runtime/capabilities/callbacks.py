@@ -1,6 +1,6 @@
 """Callback-backed capability execution with deterministic callback identities."""
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from datetime import timedelta
 from enum import StrEnum
 from typing import Annotated, Literal, NamedTuple, Protocol, Self, TypeGuard, cast
@@ -462,6 +462,7 @@ def describe_callback_tool(
             revisions. Every provided tool's namespace has one, so this is a Runtime bug;
             the tool gets no made-up kind.
     """
+    # Keep precedence in lockstep with tool_kind_from_revisions and tool_kinds_from_revisions.
     namespace = tool_id.partition(".")[0]
     if (
         namespace in core_protocol.ALWAYS_RESERVED_TOOL_NAMESPACES
@@ -512,6 +513,23 @@ def _approval_definition(tool: McpRemoteToolDefinition) -> dict[str, JsonValue]:
     return tool.model_dump(mode="json", by_alias=True, exclude_none=True, exclude=exclude)
 
 
+def _ordered_materializations(
+    materializations: Mapping[int, SessionMaterialization],
+    *,
+    active_revision: int,
+    call_revision: int,
+) -> list[SessionMaterialization]:
+    revisions = sorted(
+        materializations,
+        key=lambda revision: (
+            revision != call_revision,
+            revision != active_revision,
+            -revision,
+        ),
+    )
+    return [materializations[revision] for revision in revisions]
+
+
 def describe_tool_from_revisions(
     materializations: Mapping[int, SessionMaterialization],
     *,
@@ -527,18 +545,131 @@ def describe_tool_from_revisions(
     dropped.
     """
 
-    revisions = sorted(
-        materializations,
-        key=lambda revision: (
-            revision != call_revision,
-            revision != active_revision,
-            -revision,
-        ),
-    )
     return describe_callback_tool(
-        [materializations[revision] for revision in revisions],
+        _ordered_materializations(
+            materializations, active_revision=active_revision, call_revision=call_revision
+        ),
         tool_id,
     )
+
+
+def tool_kind_from_revisions(
+    materializations: Mapping[int, SessionMaterialization],
+    *,
+    active_revision: int,
+    call_revision: int,
+    tool_id: str,
+) -> ToolKind:
+    """Return a tool's kind with the same revision and ownership precedence as
+    `describe_tool_from_revisions`, without building an approval description."""
+
+    # Keep precedence in lockstep with describe_callback_tool and tool_kinds_from_revisions.
+    namespace, sep, tool_name = tool_id.partition(".")
+    if (
+        namespace in core_protocol.ALWAYS_RESERVED_TOOL_NAMESPACES
+        and tool_id in core_protocol.RUNTIME_BUILTIN_TOOL_NAMES
+    ):
+        return "builtin"
+    ordered = _ordered_materializations(
+        materializations, active_revision=active_revision, call_revision=call_revision
+    )
+    if sep:
+        for materialization in ordered:
+            for group in materialization.core_capabilities.tool_groups:
+                if group.name == namespace and any(tool.name == tool_name for tool in group.tools):
+                    return namespace_kind(materialization, group.name)
+    for materialization in ordered:
+        if namespace in materialization.namespace_owners:
+            return namespace_kind(materialization, namespace)
+    if tool_id in core_protocol.RUNTIME_BUILTIN_TOOL_NAMES:
+        return "builtin"
+    raise LookupError(f"no capability revision has an owner for the tool {tool_id!r}")
+
+
+def tool_kinds_from_revisions(
+    materializations: Mapping[int, SessionMaterialization],
+    *,
+    active_revision: int,
+    call_revision: int,
+    tool_ids: Iterable[str],
+) -> dict[str, ToolKind]:
+    """Resolve kinds for a batch of tool ids with the same precedence as
+    `describe_tool_from_revisions`, sharing per-call revision indices."""
+
+    # Keep precedence in lockstep with describe_callback_tool and tool_kind_from_revisions.
+    resolved: dict[str, ToolKind] = {}
+    pending: list[tuple[str, str, str, str]] = []
+    seen: set[str] = set()
+    wanted_namespaces: set[str] = set()
+    for tool_id in tool_ids:
+        if tool_id in seen:
+            continue
+        seen.add(tool_id)
+        namespace, sep, tool_name = tool_id.partition(".")
+        if (
+            namespace in core_protocol.ALWAYS_RESERVED_TOOL_NAMESPACES
+            and tool_id in core_protocol.RUNTIME_BUILTIN_TOOL_NAMES
+        ):
+            resolved[tool_id] = "builtin"
+            continue
+        pending.append((tool_id, namespace, sep, tool_name))
+        if sep:
+            wanted_namespaces.add(namespace)
+    if not pending:
+        return resolved
+
+    ordered = _ordered_materializations(
+        materializations, active_revision=active_revision, call_revision=call_revision
+    )
+    revision_count = len(ordered)
+    connectors_by_rev: list[set[str] | None] = [None] * revision_count
+    ns_kinds_by_rev: list[dict[str, ToolKind]] = [{} for _ in range(revision_count)]
+    listed_by_rev: list[dict[str, set[str]] | None] = [None] * revision_count
+
+    def kind_for(rev_idx: int, namespace: str) -> ToolKind:
+        cached = ns_kinds_by_rev[rev_idx].get(namespace)
+        if cached is not None:
+            return cached
+        mat = ordered[rev_idx]
+        kind = mat.namespace_kinds.get(namespace)
+        if kind is None:
+            connectors = connectors_by_rev[rev_idx]
+            if connectors is None:
+                connectors = _connector_namespaces(mat)
+                connectors_by_rev[rev_idx] = connectors
+            kind = _namespace_kind_with_connectors(mat, namespace, connectors)
+        ns_kinds_by_rev[rev_idx][namespace] = kind
+        return kind
+
+    def listed_tools(rev_idx: int) -> dict[str, set[str]]:
+        listed = listed_by_rev[rev_idx]
+        if listed is None:
+            listed = {}
+            for group in ordered[rev_idx].core_capabilities.tool_groups:
+                if group.name in wanted_namespaces:
+                    listed.setdefault(group.name, set()).update(tool.name for tool in group.tools)
+            listed_by_rev[rev_idx] = listed
+        return listed
+
+    for tool_id, namespace, sep, tool_name in pending:
+        kind: ToolKind | None = None
+        if sep:
+            for rev_idx in range(revision_count):
+                if tool_name in listed_tools(rev_idx).get(namespace, ()):
+                    kind = kind_for(rev_idx, namespace)
+                    break
+        if kind is None:
+            for rev_idx, mat in enumerate(ordered):
+                if namespace in mat.namespace_owners:
+                    kind = kind_for(rev_idx, namespace)
+                    break
+        if kind is None:
+            if tool_id in core_protocol.RUNTIME_BUILTIN_TOOL_NAMES:
+                kind = "builtin"
+            else:
+                raise LookupError(f"no capability revision has an owner for the tool {tool_id!r}")
+        resolved[tool_id] = kind
+    return resolved
 
 
 def _object_schema(schema: core_protocol.JsonSchema | None) -> dict[str, JsonValue] | None:
@@ -594,7 +725,17 @@ def _namespace_kind_from_sources(
         LookupError: The namespace has no owner in this revision.
     """
 
-    if namespace in _connector_namespaces(materialization):
+    return _namespace_kind_with_connectors(
+        materialization, namespace, _connector_namespaces(materialization)
+    )
+
+
+def _namespace_kind_with_connectors(
+    materialization: SessionMaterialization,
+    namespace: str,
+    connector_namespaces: Collection[str],
+) -> ToolKind:
+    if namespace in connector_namespaces:
         return "connector"
     owner = materialization.namespace_owners.get(namespace)
     if owner is None:
@@ -686,4 +827,6 @@ __all__ = [
     "describe_callback_tool",
     "describe_tool_from_revisions",
     "hook_tool_id",
+    "tool_kind_from_revisions",
+    "tool_kinds_from_revisions",
 ]

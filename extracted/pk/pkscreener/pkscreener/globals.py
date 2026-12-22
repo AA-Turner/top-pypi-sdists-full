@@ -1169,6 +1169,8 @@ def main(userArgs=None, optionalFinalOutcome_df=None):
             )
         if outlookOption == "0":
             return None, None
+        if str(outlookOption).upper() == "D":
+            outlookOption = "1"
         if outlookOption not in level3_X_NewsOutlook_MenuDict:
             message = f"Invalid News Outlook option: {outlookOption}"
             default_logger().warning(message)
@@ -1620,8 +1622,13 @@ def main(userArgs=None, optionalFinalOutcome_df=None):
                     consumers = None
                 if menuOption in ["C"]:
                     runOptionName = PKScanRunner.getFormattedChoices(userPassedArgs,selectedChoice)
-                    if ((":0:" in runOptionName or "_0_" in runOptionName) and userPassedArgs.progressstatus is not None) or userPassedArgs.progressstatus is not None:
-                        runOptionName = userPassedArgs.progressstatus.split("=>")[0].split("  [+] ")[1].strip()
+                    progress_status = getattr(userPassedArgs, "progressstatus", None)
+                    import re
+                    predefined_match = re.search(r"P_1_\d+", str(progress_status or ""))
+                    if predefined_match:
+                        runOptionName = predefined_match.group(0)
+                    elif isinstance(runOptionName, str) and re.search(r"P_1_\d+", runOptionName):
+                        runOptionName = re.search(r"P_1_\d+", runOptionName).group(0)
                     if saveResults is not None and not saveResults.empty:
                         saveResults, screenResults = PKMarketOpenCloseAnalyser.runOpenCloseAnalysis(stockDictPrimary,endOfdayCandles,screenResults, saveResults,runOptionName=runOptionName,filteredListOfStocks=listStockCodes)
             if downloadOnly and menuOption in ["X"]:
@@ -4299,7 +4306,7 @@ def saveNotifyResultsFile(screenResults, saveResults, defaultAnswer, menuChoiceH
             userPassedArgs.triggertimestamp = int(PKDateUtilities.currentDateTimestamp())
         OutputControls().printOutput(
             colorText.GREEN
-            + f"  [+] Screening Completed. Found {len(screenResults) if screenResults is not None else 0} results in {round(elapsed_time,2)} sec. for {colorText.END}{colorText.FAIL}{pastDate}{colorText.END}{colorText.GREEN}. Queue Wait Time:{int(PKDateUtilities.currentDateTimestamp()-userPassedArgs.triggertimestamp-round(elapsed_time,2))}s! Press Enter to Continue.."
+            + f"  [+] Screening Completed. Strict Mode: {configManager.strictMode}. Found {len(screenResults) if screenResults is not None else 0} results in {round(elapsed_time,2)} sec. for {colorText.END}{colorText.FAIL}{pastDate}{colorText.END}{colorText.GREEN}. Queue Wait Time:{int(PKDateUtilities.currentDateTimestamp()-userPassedArgs.triggertimestamp-round(elapsed_time,2))}s! Press Enter to Continue.."
             + colorText.END
             , enableMultipleLineOutput=True
         )

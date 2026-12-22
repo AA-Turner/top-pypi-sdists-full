@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: mjlab
-Version: 1.6.1
+Version: 1.6.2
 Summary: Isaac Lab API, powered by MuJoCo-Warp, for RL and robotics research.
 Keywords: mujoco,mujoco-warp,simulation,reinforcement-learning,robotics
 Author: The MjLab Developers
@@ -22,7 +22,7 @@ Classifier: Natural Language :: English
 Requires-Dist: prettytable
 Requires-Dist: tqdm
 Requires-Dist: tyro>=1.0.1
-Requires-Dist: torch>=2.7.0
+Requires-Dist: torch>=2.7.0,<2.16
 Requires-Dist: torchrunx>=0.3.4
 Requires-Dist: warp-lang>=1.14.0
 Requires-Dist: mujoco-warp~=3.11.0
@@ -38,9 +38,9 @@ Requires-Dist: tensordict
 Requires-Dist: rsl-rl-lib==5.4.2
 Requires-Dist: tensorboard>=2.20.0
 Requires-Dist: onnxscript>=0.5.4
-Requires-Dist: wandb>=0.22.3
-Requires-Dist: torch>=2.7.0 ; extra == 'cpu'
-Requires-Dist: torch>=2.7.0 ; extra == 'cu128'
+Requires-Dist: wandb>=0.22.3,<0.29
+Requires-Dist: torch>=2.7.0,<2.16 ; extra == 'cpu'
+Requires-Dist: torch>=2.7.0,<2.16 ; extra == 'cu128'
 Requires-Python: >=3.10, <3.14
 Project-URL: Bug Reports, https://github.com/mujocolab/mjlab/issues
 Project-URL: Source, https://github.com/mujocolab/mjlab

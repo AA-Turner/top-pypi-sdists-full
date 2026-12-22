@@ -4,31 +4,25 @@ use crate::discovered_sets::types::DiscoveredSets;
 use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::{DateTime, Utc};
+use dagnet_server::groups::models::{JobGroupMember, QueueWait, RunStatus, VersionPolicy};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::authorization::models::Action;
-use crate::declarations::models::{PoolSlots, ShownVariable};
+use crate::declarations::models::ShownVariable;
 use crate::group_outcomes::models::{HeldBackNode, UpstreamOutcome};
 use crate::lost_runs::models::{ConfirmedFrom, Takeover};
 use crate::runs::_helpers::lifecycle::{error_text::bounded_error_text, narrowing};
 use crate::runs::constants::{
-    CANCEL_REQUESTED_EVENT, FORCE_CANCEL_REQUESTED_EVENT, LOST_RUN_BLOCK_CLEARED_EVENT,
-    NODE_STOPPING_EVENT, NODES_HELD_BACK_EVENT, RUN_LAUNCHED_EVENT, RUN_TERMINATED_EVENT,
+    LOST_RUN_BLOCK_CLEARED_EVENT, NODES_HELD_BACK_EVENT, RUN_LAUNCHED_EVENT, RUN_TERMINATED_EVENT,
     SINK_DELIVERIES_EVENT, STATEMENTS_CONFIRMED_STOPPED_EVENT, UNTAGGED_STATEMENTS_EVENT,
     WAREHOUSE_DEADLINE_EVENT, WAREHOUSE_USER_EVENT,
 };
 use crate::runs::types::CommandPlanner;
-
-/// Which published version a group run's members run.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum VersionPolicy {
-    /// Each member runs the newest published version when it starts; the group's default.
-    Newest,
-    /// Every member runs the version the group run started on: `pin_version = true`.
-    Pinned,
-}
+use dagnet_server::declarations::models::PoolSlots;
+use dagnet_server::runs::constants::{
+    CANCEL_REQUESTED_EVENT, FORCE_CANCEL_REQUESTED_EVENT, NODE_STOPPING_EVENT,
+};
 
 /// An input a group member read that an earlier member of its group run built on an older version, and whose content has changed since.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
@@ -168,33 +162,6 @@ impl RunOrigin {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum RunStatus {
-    Queued,
-    Launched,
-    Running,
-    Unresponsive,
-    Success,
-    Warn,
-    Failed,
-    Cancelled,
-    /// A group member the group did not run because a job it depends on failed.
-    Skipped,
-    /// A group member that ran, failed nothing of its own, and skipped nodes because another member's nodes did not succeed.
-    Blocked,
-}
-
-impl RunStatus {
-    #[must_use]
-    pub const fn is_terminal(self) -> bool {
-        !matches!(
-            self,
-            Self::Queued | Self::Launched | Self::Running | Self::Unresponsive
-        )
-    }
-}
-
 /// Typed CLI cursor bounds: the start is included, a timestamp end is not, and an integer end is.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
@@ -306,21 +273,6 @@ pub struct JobRunRequest {
     /// Leave nodes out of the job with `sqb build` selectors.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub exclude: Vec<String>,
-}
-
-/// A retry derives its execution scope from a terminal run, never from caller selectors.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
-#[serde(deny_unknown_fields)]
-pub struct RerunRequest {
-    /// A new random (UUID v4) or time-ordered (UUID v7) ID; name-based (v5) IDs are refused as the server derives those.
-    pub run_id: Uuid,
-    pub source_run_id: Uuid,
-    pub from_failure: bool,
-    pub reason: String,
-    pub priority: i64,
-    /// Rerun only these nodes of the source run; each must be in its selection.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub nodes: Vec<String>,
 }
 
 /// A person's retry of a member job inside its group run, which is still going: the member's next attempt there.
@@ -507,16 +459,7 @@ pub struct RunRecord {
     pub not_waited_for: Vec<crate::group_outcomes::models::NotWaitedFor>,
 }
 
-/// A node a claimed run waits for and the run holding it, unnamed when that run is in another location or target.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
-pub struct NodeWait {
-    pub node_key: String,
-    pub run_id: Option<Uuid>,
-    /// The holding run's job, in a run listing; absent for a run of no job, a holder that isn't named, and in the run's log.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub job_key: Option<String>,
-}
-
+use dagnet_server::runs::models::NodeWait;
 /// A queued run's place in claim order within its location and target, and what holds it back.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct RunQueueState {
@@ -524,40 +467,6 @@ pub struct RunQueueState {
     pub position: u32,
     /// Empty when nothing holds the run back and it starts on a free worker.
     pub waits: Vec<QueueWait>,
-}
-
-/// Why the scheduler cannot claim a queued run yet. Runs outside the listed location and target are counted, never named.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum QueueWait {
-    /// Its group run has not started yet, or is stopping.
-    GroupParent { run_id: Uuid },
-    /// A job this one runs after in the same group has not finished.
-    UpstreamJob {
-        run_id: Uuid,
-        job_key: String,
-        /// The upstream job's attempt when the group is retrying it; absent for its first attempt.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        attempt: Option<u8>,
-    },
-    /// Another run of the same job is running.
-    JobRunning { run_id: Uuid },
-    /// Running runs of the same location and target hold the slots of a pool this run takes.
-    PoolFull { pool: String, holders: Vec<Uuid> },
-    /// An earlier queued run takes the same pool, so it goes first.
-    EarlierRun { run_id: Option<Uuid>, pool: String },
-    /// A running run of this location holds the local DuckDB or SQLite file this run's target uses, which one run opens at a time; one running for another target is not named.
-    DatabaseFile { file: String, holders: Vec<Uuid> },
-    /// An earlier queued run of this location uses the same database file, so it goes first; one queued for another target is not named.
-    EarlierFileRun { run_id: Option<Uuid>, file: String },
-    /// An automatic retry waits out the job's retry delay.
-    RetryDelay { attempt: u8, due_at: DateTime<Utc> },
-    /// A group member waits for its `not_before` time of day, `time` in `timezone`, which falls at `due_at`.
-    NotBefore {
-        time: String,
-        timezone: String,
-        due_at: DateTime<Utc>,
-    },
 }
 
 /// A job an ad-hoc selection names: the frozen nodes it gives its settings to, and those settings.
@@ -766,16 +675,7 @@ pub struct RunFamily {
     pub runs: Vec<RunRecord>,
 }
 
-/// A run row the store holds but can't read, such as one whose stored request no longer decodes. Listings name it here rather than leave it out or fail whole.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
-pub struct UnreadableRun {
-    pub run_id: Uuid,
-    /// When it was queued; a page counts it with its runs when it pages on.
-    pub queued_at: DateTime<Utc>,
-    /// Why the row couldn't be read.
-    pub error: String,
-}
-
+use dagnet_server::runs::models::UnreadableRun;
 /// A listing of runs: those it read, and a marker for each row in the same window it couldn't read.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct RunListing {
@@ -1027,34 +927,7 @@ pub(crate) struct ExecutionMetadata {
     pub(crate) sqb_version: String,
 }
 
-/// Terminal outcomes cannot be confused with a request to change an active status.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum RunOutcome {
-    Success,
-    Warn,
-    Failed,
-    Cancelled,
-    /// Only a group sets it, on a member it did not run because a job the member depends on failed.
-    Skipped,
-    /// Only the server sets it, on a member that ran, failed nothing of its own, and skipped nodes because another member's nodes did not succeed.
-    Blocked,
-}
-
-impl RunOutcome {
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Success => "success",
-            Self::Warn => "warn",
-            Self::Failed => "failed",
-            Self::Cancelled => "cancelled",
-            Self::Skipped => "skipped",
-            Self::Blocked => "blocked",
-        }
-    }
-}
-
+use dagnet_server::runs::models::RunOutcome;
 /// Why a run ended without succeeding, from a closed set; a failed run always has one, except from a worker of a release before codes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "snake_case")]
@@ -1450,14 +1323,6 @@ pub struct RunChangeRequest {
     pub change: RunChange,
 }
 
-/// Constructed after authentication; this authority is never deserialized from a request body.
-#[derive(Clone, Copy, Debug)]
-pub enum RunAuthority<'a> {
-    Scheduler(&'a dagnet_control::scheduler::models::SchedulerLease),
-    Worker { run_id: Uuid, claim_id: Uuid },
-    Operator(&'a dagnet_auth::credentials::models::AuditContext),
-}
-
 /// A node a claimed run waits for, and the run holding it when that run shares its location and target.
 #[derive(Clone, Debug, Deserialize)]
 pub(crate) struct WaitingNode {
@@ -1479,12 +1344,6 @@ pub(crate) struct QueueHolder {
 pub(crate) struct RunningJob {
     pub(crate) run_id: Uuid,
     pub(crate) job_key: String,
-}
-
-#[derive(Clone, Debug, Deserialize)]
-pub(crate) struct QueueCandidate {
-    pub(crate) request_json: RunRequest,
-    pub(crate) queued_at: DateTime<Utc>,
 }
 
 /// Fairness covers runnable launcher scopes, not queues the installation cannot dispatch.
@@ -1509,31 +1368,16 @@ impl<'a> From<(Uuid, &'a str)> for RunDispatch<'a> {
     }
 }
 
-#[derive(Clone, Debug, Deserialize)]
-pub(crate) struct ChangingRun {
-    pub(crate) status: RunStatus,
-    pub(crate) worker_instance: Option<Uuid>,
-    pub(crate) cancel_requested_at: Option<DateTime<Utc>>,
-    pub(crate) node_counts_json: BTreeMap<String, i64>,
-    #[serde(default)]
-    pub(crate) ignored_audit_failures: i64,
-}
-
+use dagnet_server::runs::models::ChangingRun;
 /// Virtual parents and physical children use the same lifecycle evidence during group progress.
 #[derive(Debug, Deserialize)]
 pub(crate) struct JobGroupRun {
     pub(crate) request_json: RunRequest,
     pub(crate) queued_at: DateTime<Utc>,
+    #[serde(default)]
+    pub(crate) ignored_audit_failures: i64,
     #[serde(flatten)]
     pub(crate) state: ChangingRun,
-}
-
-/// A queued top-level run and the limits it takes when admitted, in queue order.
-#[derive(Debug)]
-pub(crate) struct LimitWaiter {
-    pub(crate) rank: (std::cmp::Reverse<i64>, DateTime<Utc>, Uuid),
-    pub(crate) run_id: Uuid,
-    pub(crate) limits: BTreeSet<String>,
 }
 
 /// A group member whose stored request no longer decodes, as its own columns say: it counts with the group's other members by its job and status, and runs, retries and admits nothing.
@@ -1541,17 +1385,10 @@ pub(crate) struct LimitWaiter {
 pub(crate) struct UnreadableMember {
     pub(crate) run_id: Uuid,
     pub(crate) job_key: String,
+    #[serde(default)]
+    pub(crate) ignored_audit_failures: i64,
     #[serde(flatten)]
     pub(crate) state: ChangingRun,
-}
-
-/// One member of a group as the group's rules read it: its run, job, status and, for a readable member being retried, its attempt.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct JobGroupMember<'a> {
-    pub(crate) run_id: Uuid,
-    pub(crate) job_key: &'a str,
-    pub(crate) status: RunStatus,
-    pub(crate) attempt: Option<u8>,
 }
 
 #[derive(Debug)]
@@ -1570,14 +1407,14 @@ pub(crate) struct JobGroupContext {
 
 impl JobGroupContext {
     /// The group the run runs, declared or ad hoc.
-    pub(crate) fn declaration(&self) -> Option<&crate::declarations::models::JobGroupDefinition> {
+    pub(crate) fn declaration(&self) -> Option<&crate::declarations::types::JobGroupDefinition> {
         self.parent
             .request_json
             .group_declaration(&self.definitions)
     }
 
     /// Every member, readable or not, for the rules that read only its job and status: what a member waits for, what held it back, and how the group ends.
-    pub(crate) fn members(&self) -> impl Iterator<Item = JobGroupMember<'_>> {
+    pub(crate) fn members(&self) -> impl Iterator<Item = JobGroupMember<'_>> + Clone {
         let readable = self.children.iter().filter_map(|child| {
             Some(JobGroupMember {
                 run_id: child.request_json.run_id,
@@ -1987,4 +1824,62 @@ pub struct PlanJob {
     /// Leave nodes out of the job with `sqb build` selectors, as a launch does.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub exclude: Vec<String>,
+}
+
+impl dagnet_server::runs::types::AdmissionRequest for RunRequest {
+    fn ready_at(&self, now: DateTime<Utc>) -> bool {
+        self.due(now)
+    }
+    fn admission(&self) -> dagnet_server::runs::models::Admission<'_> {
+        dagnet_server::runs::models::Admission {
+            run_id: self.run_id,
+            location_id: self.location_id,
+            target: &self.target,
+            parent_run_id: self.parent_run_id,
+            priority: self.priority,
+            snapshot_id: self.snapshot_id,
+            group: self.kind == RunKind::JobGroup,
+            exclusive_job: self
+                .job_key
+                .as_deref()
+                .filter(|_| self.origin != RunOrigin::Rerun),
+            pools: &self.pools,
+            write_set: &self.write_set,
+        }
+    }
+}
+
+impl dagnet_server::runs::types::FamilyMember for RunRecord {
+    fn run_id(&self) -> Uuid {
+        self.run_id
+    }
+    fn version(&self) -> i64 {
+        self.last_event_storage_id
+    }
+    fn status(&self) -> RunStatus {
+        self.status
+    }
+    fn is_group(&self) -> bool {
+        self.kind == RunKind::JobGroup
+    }
+}
+
+impl dagnet_server::runs::types::RerunExecution for RunRequest {
+    fn job_key(&self) -> Option<&str> {
+        self.job_key.as_deref()
+    }
+}
+
+impl dagnet_server::runs::types::WorkerClaim for RunClaim {
+    type Request = RunRequest;
+    fn claimed(claim_id: Uuid, request: RunRequest, job_group_key: Option<String>) -> Self {
+        Self {
+            claim_id,
+            request,
+            job_group_key,
+        }
+    }
+    fn request(&self) -> &RunRequest {
+        &self.request
+    }
 }

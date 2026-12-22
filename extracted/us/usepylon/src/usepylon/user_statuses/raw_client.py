@@ -29,7 +29,7 @@ class RawUserStatusesClient:
         """
         Returns the built-in and custom user statuses for the organization. Use `slug` in a team's `assignment_configuration.assignable_user_statuses`.
 
-        **Rate limit:** 30 requests per minute
+        **Rate limit:** 60 requests per minute
 
         Parameters
         ----------
@@ -131,7 +131,7 @@ class AsyncRawUserStatusesClient:
         """
         Returns the built-in and custom user statuses for the organization. Use `slug` in a team's `assignment_configuration.assignable_user_statuses`.
 
-        **Rate limit:** 30 requests per minute
+        **Rate limit:** 60 requests per minute
 
         Parameters
         ----------
